@@ -99,7 +99,7 @@ internal class NativeSmartSync<T>{
         }else if(!hold){
             // An unclocked stream cannot guarantee sync. Keep the UI live rather than freezing forever.
             val since=missingSince?:now.also{missingSince=it}
-            if(shown==null||now-since>=3000L)shown=tracks.lastOrNull()?:shown
+            if(shown==null){shown=tracks.lastOrNull{it.start>0&&it.start<=serverNow-12000L}?:tracks.firstOrNull()}else if(now-since>=12000L){val ready=tracks.lastOrNull{if(it.start>0)it.start<=serverNow-12000L else it.received<=now-12000L};if(ready!=null)shown=ready}
         }
         shown?.let{old->tracks.lastOrNull{sameEvent(old,it)}?.let{shown=it}}
         val seconds=epoch?.let{((serverNow-it).coerceAtLeast(0)/1000).toInt()}

@@ -34,10 +34,11 @@ class NativeSmartSyncTest{
         s.accept(item("Anterior",now-60000))
         assertEquals("Anterior",s.resolve(now,now,0,true,null,null).track?.title)
         s.accept(item("Nova",now))
-        val next=s.resolve(now+3000,now+3000,3000,true,null,null)
+        assertEquals("Anterior",s.resolve(now+3000,now+3000,3000,true,null,null).track?.title)
+        val next=s.resolve(now+12000,now+12000,12000,true,null,null)
         assertEquals("Nova",next.track?.title);assertNull(next.epoch)
         s.accept(item("Antiga",now-10000))
-        assertEquals("Nova",s.resolve(now+4000,now+4000,4000,true,null,null).track?.title)
+        assertEquals("Nova",s.resolve(now+13000,now+13000,13000,true,null,null).track?.title)
     }
     @Test fun manualIsLocalAndPlaybackResetDropsLearnedClock(){
         val s=NativeSmartSync<String>()
