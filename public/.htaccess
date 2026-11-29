@@ -13,6 +13,8 @@
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
+  # Direct mobile pairing links must always reach the SPA.
+  RewriteRule ^(positiva|positivafm|interativa|interativafm)/pair/?$ index.html [L,QSA]
 
   # Set XML MIME type and UTF-8 charset
   <FilesMatch "\.xml$">

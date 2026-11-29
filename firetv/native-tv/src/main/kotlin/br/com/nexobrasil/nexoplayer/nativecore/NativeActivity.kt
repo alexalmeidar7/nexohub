@@ -66,8 +66,8 @@ class NativeActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = 5894
         val http=DefaultHttpDataSource.Factory().setUserAgent("NexoTV/"+BuildConfig.VERSION_NAME).setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
-        playerState = ExoPlayer.Builder(this,LevelingRenderers(this)).setLoadControl(nativeLoadControl(this)).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this,http))).build().apply {
-            setAudioAttributes(AudioAttributes.DEFAULT,true)
+        playerState = ExoPlayer.Builder(this).setLoadControl(nativeLoadControl(this)).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(this,http))).build().apply {
+            setAudioAttributes(AudioAttributes.DEFAULT,false)
         }
         val info=applicationInfo
         runCatching { android.util.Log.i("NexoLauncher","package="+packageName+" icon="+resources.getResourceName(info.icon)+" banner="+resources.getResourceName(info.banner)+" model="+android.os.Build.MODEL+" sdk="+android.os.Build.VERSION.SDK_INT) }
@@ -244,7 +244,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
             selected?.let{player.setMediaItem(liveItem(it))};player.prepare()
         }
         playerError=null
-        if(autoplay&&!player.isPlaying){player.volume=0f;fadeRequest++}
+        if(autoplay&&!player.isPlaying){if(selected?.type=="video_live")player.volume=1f else{player.volume=0f;fadeRequest++}}
         player.playWhenReady=autoplay
         if(autoplay) playbackAttempt++
     }
@@ -254,6 +254,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
         return smartBreakVideoMedia(media)
     }
     fun select(channel: StationChannel, destination: Screen, autoplay: Boolean = true, allowCampaignWait:Boolean=true) {
+        mosaic=false
         mosaic=false
         val watch=destination==Screen.AUDIO||destination==Screen.VIDEO
         val now=System.currentTimeMillis()
@@ -507,13 +508,13 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
         while(true){
             delay(1000)
             val now=android.os.SystemClock.elapsedRealtime();val current=player.currentPosition
-            if(!liveRequested||player.playbackSuppressionReason!=Player.PLAYBACK_SUPPRESSION_REASON_NONE){stalledAt=0L;position=current;continue}
-            if(player.isPlaying&&current>position+100){stalledAt=0L;recoveryCount=0;nextRetry=0;playerError=null}
+            if(!liveRequested||smartQueue.isNotEmpty()){stalledAt=0L;position=current;continue}
+            if(player.isPlaying&&(current>position+100||current<position-100)){stalledAt=0L;recoveryCount=0;nextRetry=0;playerError=null}
             else{if(stalledAt==0L)stalledAt=now;val expired=now-stalledAt>=8000L||player.playerError!=null||player.playbackState==Player.STATE_ENDED
                 if(expired&&now>=nextRetry&&nativeNetworkAvailable(context)){
                     recoveryCount++;totalRecoveries++;nextRetry=now+(2000L*(1L shl recoveryCount.coerceAtMost(4))).coerceAtMost(30000L)
                     android.util.Log.w("NexoPlayback","SMART_RECOVERY="+recoveryCount)
-                    val ch=selected?:continue;sync.resetPlayback();syncEpoch=0L;player.setMediaItem(liveItem(ch));player.prepare();player.play();stalledAt=now
+                    val ch=selected?:continue;sync.resetPlayback();syncEpoch=0L;player.stop();player.setMediaItem(liveItem(ch));player.prepare();player.playWhenReady=true;stalledAt=now
                 }else if(expired)playerError=if(nativeNetworkAvailable(context))"Reconectando ao sinal…" else "Sem conexão. Reconectando automaticamente…"
             };position=current
         }
@@ -542,7 +543,8 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
             delay(250)
         }
     }
-    LaunchedEffect(player,playing,fadeRequest,smartQueue.isNotEmpty()){
+    LaunchedEffect(player,playing,fadeRequest,smartQueue.isNotEmpty(),selected?.type){
+        if(selected?.type=="video_live"&&smartQueue.isEmpty()){player.volume=1f;return@LaunchedEffect}
         if(playing&&smartQueue.isEmpty()){
             val initial=player.volume.coerceIn(0f,1f)
             if(initial<1f)for(step in 1..20){player.volume=initial+(1f-initial)*step/20f;delay(50)}

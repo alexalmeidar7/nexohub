@@ -156,7 +156,7 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
         return (value as? Number)?.toDouble()?:value?.toString()?.toDoubleOrNull()?:error("Pontuação indisponível")
     }
     suspend fun pointsTotal(owner:String,profile:String=""):Double{
-        val v=rpc("nexo_profile_points_total",JSONObject().put("p_radio",owner).put("p_profile",profile),true)
+        val v=try{rpc("nexo_profile_points_total",JSONObject().put("p_radio",owner).put("p_profile",profile),true)}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){if(profile.isNotBlank())throw e;rpc("nexo_listener_points_total",JSONObject().put("p_radio",owner),true)}
         return (v as? Number)?.toDouble()?:v?.toString()?.toDoubleOrNull()?:error("Pontuação indisponível")
     }
     suspend fun removeAccountLike(owner:String,user:String,id:String){
