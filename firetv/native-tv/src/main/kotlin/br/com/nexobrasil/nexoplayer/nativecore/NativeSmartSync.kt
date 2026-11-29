@@ -68,6 +68,7 @@ internal class NativeSmartSync<T>{
             if(match!=null){
                 val atEvent=serverNow-(now-event.received)
                 if(atEvent-match.start in -2000L..120000L){
+                    if(position>=event.position){shown=match}
                     anchor=match.start to event.position
                     lastConfirmedDelay=(atEvent-match.start).coerceAtLeast(0)
                     signal=null
@@ -82,8 +83,8 @@ internal class NativeSmartSync<T>{
         val projectedHls=hlsAnchor?.let{(start,pos)->(start+position-pos).takeIf{serverNow-it in -2000L..120000L}}
         val learnedEpoch=lastConfirmedDelay?.let{serverNow-it}
         val mode=when{
-            timedEpoch!=null->"Automático · metadados do streaming"
             validPdt!=null->"Automático · HLS"
+            timedEpoch!=null->"Automático · metadados do streaming"
             hold->"Aguardando relógio HLS"
             projectedHls!=null->"Automático · relógio HLS contínuo"
             manualEpoch!=null->"Calibração local"
@@ -105,7 +106,7 @@ internal class NativeSmartSync<T>{
                 val start=it.start.takeIf{s->s>0&&s<=serverNow+1000L&&serverNow-s<86400000L}
                 if(start!=null)start<=epoch else if(manual!=null&&mode=="Calibração local")it.received+(serverNow-now)<=epoch else false
             }
-            if(ready!=null)shown=ready
+            if(ready!=null&&(shown==null||ready.start>=shown!!.start))shown=ready
         }else if(!hold){
             // An unclocked stream cannot guarantee sync. Keep the UI live rather than freezing forever.
             val since=missingSince?:now.also{missingSince=it}

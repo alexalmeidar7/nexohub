@@ -22,8 +22,7 @@ private val elegantEase=CubicBezierEasing(.16f,1f,.30f,1f)
 
 @Composable internal fun NativeTrackText(u:TvUnits,title:String,artist:String,titleSize:Int,artistSize:Int,gap:Dp,lines:Int=1){
     Column(verticalArrangement=Arrangement.spacedBy(gap)){
-        TrackMaskedLine(u,title,titleSize,700,0,lines)
-        TrackMaskedLine(u,artist,artistSize,400,200,lines)
+        AnimatedContent(targetState=title to artist,transitionSpec={fadeIn(tween(140)) togetherWith fadeOut(tween(100))},label="trackText"){item->Column(verticalArrangement=Arrangement.spacedBy(gap)){Copy(item.first,u,titleSize,700,lines=lines);Copy(item.second,u,artistSize,400,lines=lines)}}
     }
 }
 
@@ -38,8 +37,8 @@ private val elegantEase=CubicBezierEasing(.16f,1f,.30f,1f)
 @Composable internal fun NativeAnimatedAudioCover(u:TvUnits,services:NativeServices,account:JSONObject?,owner:String,title:String,artist:String,cover:String,modifier:Modifier,buttonModifier:Modifier){
     val current=Triple(title,artist,cover)
     AnimatedContent(targetState=current,modifier=modifier,transitionSpec={
-        ((slideInHorizontally(tween(1050,delayMillis=450,easing=elegantEase)){-it*2}+fadeIn(tween(600,delayMillis=450))) togetherWith
-        (slideOutHorizontally(tween(600,easing=elegantEase)){-it*2}+fadeOut(tween(500)))).using(SizeTransform(clip=false))
+        ((slideInHorizontally(tween(280,easing=elegantEase)){-it*2}+fadeIn(tween(180))) togetherWith
+        (slideOutHorizontally(tween(240,easing=elegantEase)){-it*2}+fadeOut(tween(180)))).using(SizeTransform(clip=false))
     },label="audioCoverSlide"){item->
         NativeLike(u,services,account,owner,item.first,item.second,item.third,Modifier.fillMaxSize(),if(item==current)buttonModifier else Modifier,enabled=item==current)
     }

@@ -343,7 +343,7 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
                         NativeAnimatedAudioCover(u,services,account,station?.ownerId.orEmpty(),title,artist,cover,u.at(100,296,440,440),Modifier.focusRequester(likeFocus).focusProperties{down=focus;right=sparkFocus})
                         Column(u.at(582,376,625,330),verticalArrangement=Arrangement.spacedBy(u.space(18))) {
                             Copy("tocando",u,20,700)
-                            NativeTrackText(u,title.uppercase(),artist.uppercase(),50,27,u.space(18),2)
+                            NativeTrackText(u,title.uppercase(),artist.uppercase(),50,27,u.space(4),2)
                             // Standard live audio renderer is used until PCM compatibility is confirmed on Fire TV.
                             if(buffering) Copy("Carregando…",u,22,500)
                         }
