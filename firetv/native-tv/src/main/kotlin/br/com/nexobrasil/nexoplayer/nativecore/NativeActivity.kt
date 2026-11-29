@@ -165,7 +165,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
     val context=LocalContext.current
     val prefs=remember { context.getSharedPreferences("native_tv_settings",0) }
     val syncKey="smart_sync_ms:"+BuildConfig.STATION_SLUG+":"+selected?.id.orEmpty()
-    var manualSync by remember(syncKey){mutableStateOf<Long?>(null)}
+    var manualSync by remember(syncKey){mutableStateOf<Long?>(if(prefs.contains(syncKey))prefs.getLong(syncKey,0L)else null)}
     fun saveSync(delayMs:Long?){
         if(delayMs==null)prefs.edit().remove(syncKey).apply()else prefs.edit().putLong(syncKey,delayMs.coerceIn(0L,120000L)).apply()
         manualSync=delayMs?.coerceIn(0L,120000L)
@@ -342,7 +342,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onMetadata(metadata:Metadata){
-                if(!player.isPlaying)return
+                if(player.playbackState==Player.STATE_IDLE)return
                 var title="";var artist=""
                 for(i in 0 until metadata.length())when(val entry=metadata.get(i)){
                     is IcyInfo->title=entry.title.orEmpty()
@@ -540,7 +540,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
                 artistArtwork=item.artwork;trackStart=item.start
                 if(changed||trackLocalStart==0L)trackLocalStart=if(item.start>0&&result.epoch!=null)now-(result.epoch-item.start).coerceAtLeast(0L)else now
             }
-            delay(250)
+            delay(100)
         }
     }
     LaunchedEffect(player,playing,fadeRequest,smartQueue.isNotEmpty(),selected?.type){

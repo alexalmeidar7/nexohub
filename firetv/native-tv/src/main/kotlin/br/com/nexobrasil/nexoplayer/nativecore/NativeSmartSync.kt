@@ -18,10 +18,12 @@ internal class NativeSmartSync<T>{
     private var lastPosition:Long?=null
     private var lastPdtAt:Long?=null
     private var missingSince:Long?=null
+    private var lastConfirmedDelay:Long?=null
+    private var hlsAnchor:Pair<Long,Long>?=null
     private fun norm(s:String)=Normalizer.normalize(s,Normalizer.Form.NFD).replace(Regex("\\p{M}+"),"").lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+")," ").trim()
     private fun same(a:SyncTrack<T>,b:SyncTrack<T>)=norm(a.title)==norm(b.title)&&norm(a.artist)==norm(b.artist)
     private fun sameEvent(a:SyncTrack<T>,b:SyncTrack<T>)=same(a,b)&&(a.start==b.start||a.start==0L||b.start==0L)
-    fun resetPlayback(){signal=null;anchor=null;manualAnchor=null;manualValue=null;lastPosition=null;lastPdtAt=null;missingSince=null}
+    fun resetPlayback(){signal=null;anchor=null;manualAnchor=null;manualValue=null;lastPosition=null;lastPdtAt=null;missingSince=null;hlsAnchor=null;lastConfirmedDelay=null}
     fun clear(){tracks.clear();shown=null;resetPlayback()}
     fun accept(item:SyncTrack<T>){
         if(item.title.isBlank())return
@@ -49,6 +51,7 @@ internal class NativeSmartSync<T>{
         val x=norm(s.title);val title=norm(t.title);val artist=norm(t.artist)
         if(x.isBlank()||title.isBlank())return false
         if(s.artist.isNotBlank())return x==title&&norm(s.artist)==artist
+        if(x==title)return true
         return artist.isNotBlank()&&(x==norm(t.artist+" "+t.title)||x==norm(t.title+" "+t.artist))
     }
     fun latestStart():Long?=tracks.lastOrNull()?.start?.takeIf{it>0}
@@ -57,7 +60,7 @@ internal class NativeSmartSync<T>{
         if(previous!=null&&position+1000<previous)resetPlayback()
         lastPosition=position
         val validPdt=pdt?.takeIf{serverNow-it in -2000L..120000L}
-        if(validPdt!=null&&playing){lastPdtAt=now}
+        if(validPdt!=null&&playing){lastPdtAt=now;hlsAnchor=validPdt to position;lastConfirmedDelay=(serverNow-validPdt).coerceAtLeast(0)}
         if(!playing)return SyncResult(shown,null,SyncStatus("Aguardando reprodução"))
         val event=signal
         if(event!=null&&now-event.received in 0L..120000L){
@@ -66,6 +69,7 @@ internal class NativeSmartSync<T>{
                 val atEvent=serverNow-(now-event.received)
                 if(atEvent-match.start in -2000L..120000L){
                     anchor=match.start to event.position
+                    lastConfirmedDelay=(atEvent-match.start).coerceAtLeast(0)
                     signal=null
                 }
             }
@@ -75,15 +79,21 @@ internal class NativeSmartSync<T>{
         if(manual!=null&&manualAnchor==null)manualAnchor=(serverNow-manual) to position
         val manualEpoch=manualAnchor?.let{(start,pos)->start+position-pos}
         val hold=lastPdtAt?.let{now-it<2000L}==true
+        val projectedHls=hlsAnchor?.let{(start,pos)->(start+position-pos).takeIf{serverNow-it in -2000L..120000L}}
+        val learnedEpoch=lastConfirmedDelay?.let{serverNow-it}
         val mode=when{
+            timedEpoch!=null->"Automático · metadados do streaming"
             validPdt!=null->"Automático · HLS"
             hold->"Aguardando relógio HLS"
-            timedEpoch!=null->"Automático · metadados do streaming"
+            projectedHls!=null->"Automático · relógio HLS contínuo"
             manualEpoch!=null->"Calibração local"
+            learnedEpoch!=null->"Automático · atraso aprendido"
             else->"Sem referência temporal"
         }
         val epoch=when(mode){
             "Automático · HLS"->validPdt
+            "Automático · relógio HLS contínuo"->projectedHls
+            "Automático · atraso aprendido"->learnedEpoch
             "Automático · metadados do streaming"->timedEpoch
             "Calibração local"->manualEpoch
             else->null
@@ -99,7 +109,7 @@ internal class NativeSmartSync<T>{
         }else if(!hold){
             // An unclocked stream cannot guarantee sync. Keep the UI live rather than freezing forever.
             val since=missingSince?:now.also{missingSince=it}
-            if(shown==null){shown=tracks.lastOrNull{it.start>0&&it.start<=serverNow-12000L}?:tracks.firstOrNull()}else if(now-since>=12000L){val ready=tracks.lastOrNull{if(it.start>0)it.start<=serverNow-12000L else it.received<=now-12000L};if(ready!=null)shown=ready}
+            if(shown==null||now-since>=3000L)shown=tracks.lastOrNull{it.start<=serverNow}?:shown
         }
         shown?.let{old->tracks.lastOrNull{sameEvent(old,it)}?.let{shown=it}}
         val seconds=epoch?.let{((serverNow-it).coerceAtLeast(0)/1000).toInt()}
