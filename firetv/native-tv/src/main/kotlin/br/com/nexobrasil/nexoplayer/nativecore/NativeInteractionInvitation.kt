@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import kotlinx.coroutines.delay
 
@@ -32,10 +33,10 @@ import kotlinx.coroutines.delay
 @Composable internal fun NativeInteractionInvitation(u:TvUnits,accent:Color,modifier:Modifier){
     val rotation=remember{Animatable(0f)}
     LaunchedEffect(Unit){while(true){rotation.snapTo(0f);rotation.animateTo(360f,tween(10000,easing=LinearEasing))}}
-    val fg=if(BuildConfig.STATION_SLUG=="interativafm")android.graphics.Color.BLACK else android.graphics.Color.WHITE
+    val vibrant=if(BuildConfig.STATION_SLUG=="interativafm")accent else Color(0xFFFF1744)
+    val fg=if(vibrant.luminance()>.45f)android.graphics.Color.BLACK else android.graphics.Color.WHITE
     Canvas(modifier){
         val r=size.minDimension/2f
-        val vibrant=if(BuildConfig.STATION_SLUG=="interativafm")Color(0xFF00E9FF) else Color(0xFFFF1744)
         drawCircle(vibrant,radius=r)
         drawCircle(Color(0xFF222222),radius=r*.69f)
         drawIntoCanvas{canvas->

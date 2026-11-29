@@ -47,4 +47,14 @@ class NativeSmartSyncTest{
         s.resetPlayback();s.accept(item("Seguinte",now+8000))
         assertEquals("Nova",s.resolve(now+8000,now+8000,0,true,null,null).track?.title)
     }
+    @Test fun confirmedHlsClockContinuesWhenTimestampTemporarilyMissing(){
+        val s=NativeSmartSync<String>()
+        s.accept(item("Anterior",now-60000));s.accept(item("Nova",now))
+        assertEquals("Anterior",s.resolve(now,now,1000,true,now-5000,null).track?.title)
+        assertEquals("Nova",s.resolve(now+5000,now+5000,6000,true,null,null).track?.title)
+    }
+    @Test fun timedTitleWithoutArtistCanAnchor(){
+        val s=NativeSmartSync<String>();s.accept(item("Nova",now));s.timedMetadata(SyncSignal("Nova","",5000,now+5000))
+        assertEquals("Nova",s.resolve(now+5000,now+5000,5000,true,null,null).track?.title)
+    }
 }
