@@ -84,7 +84,7 @@ function PairPage() {
   const [clock, setClock] = useState(() => new Date());
   // Nenhuma fonte de pontuação real está disponível no schema atual.
   const [points,setPoints]=useState<number|null>(null);
-  useEffect(()=>{let active=true;setPoints(null);if(!user?.id||user.is_anonymous||!isRadioId(station?.userId))return;const refresh=async()=>{if(document.hidden)return;try{const {data,error}=await (playerSupabase as any).rpc("nexo_listener_points_total",{p_radio:station.userId});if(active&&!error&&data!=null&&Number.isFinite(Number(data)))setPoints(Number(data));}catch{/* keep last confirmed total */}};void refresh();const timer=window.setInterval(refresh,60000);return()=>{active=false;window.clearInterval(timer);};},[user?.id,user?.is_anonymous,station?.userId]);
+  useEffect(()=>{let active=true;setPoints(null);if(!user?.id||user.is_anonymous||!isRadioId(station?.userId))return;const refresh=async()=>{if(document.hidden)return;try{const {data,error}=await (playerSupabase as any).rpc("nexo_profile_points_total",{p_radio:station.userId,p_profile:""});if(active&&!error&&data!=null&&Number.isFinite(Number(data)))setPoints(Number(data));}catch{/* keep last confirmed total */}};void refresh();const timer=window.setInterval(refresh,60000);return()=>{active=false;window.clearInterval(timer);};},[user?.id,user?.is_anonymous,station?.userId]);
   const [panel, setPanel] = useState<"profile" | "chat" | "friends" | null>(null);
   const [panelLeaving,setPanelLeaving]=useState(false);
   const openPanel=(next:"profile"|"chat"|"friends")=>{setPanelLeaving(false);setPanel(next);};

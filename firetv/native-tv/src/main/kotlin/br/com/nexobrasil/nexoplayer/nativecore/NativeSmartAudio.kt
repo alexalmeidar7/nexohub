@@ -31,13 +31,13 @@ internal class NativeLeveler:BaseAudioProcessor(){
             var power=0.0
             for(i in 0 until count){val v=source.getShort(start+i*2)/32768.0;power+=v*v}
             val level=sqrt(power/count)
-            if(level>.003){rms=if(rms==0.0)level else rms*.90+level*.10}
-            val target=if(rms>.003)(.126/rms).coerceIn(.25,4.0)else 1.0
-            val next=if(target<gain)gain+(target-gain)*.28 else gain+(target-gain)*.035
+            if(level>.003){rms=if(rms==0.0)level else rms*.995+level*.005}
+            val target=if(rms>.003)(.126/rms).coerceIn(.85,1.15)else 1.0
+            val next=if(target<gain)gain+(target-gain)*.012 else gain+(target-gain)*.004
             for(i in 0 until count){
                 val v=source.short/32768.0
                 val g=gain+(next-gain)*(i+1)/count
-                out.putShort((v*g*32768).roundToInt().coerceIn(-26000,26000).toShort())
+                out.putShort((v*g*32768).roundToInt().coerceIn(-32768,32767).toShort())
             }
             gain=next
         }

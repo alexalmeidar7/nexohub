@@ -168,7 +168,7 @@ internal fun nativeProfileAvatar(url:String):Any{
             LaunchedEffect(Unit){withFrameNanos{};runCatching{mobileFocus.requestFocus()}}
             Column(Modifier.width(u.space(510)).background(interactionGlass,u.round(28)).padding(u.space(24)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(20))){
                 Copy("Acessar no celular",u,30,600)
-                NativeQr("https://housemix.nexobrasil.net/"+(if(BuildConfig.STATION_SLUG=="positivafm")"positiva" else if(BuildConfig.STATION_SLUG=="interativafm")"interativa" else BuildConfig.STATION_SLUG)+"/pair?resume=1",Modifier.size(u.space(300)))
+                NativeQr("https://housemix.nexobrasil.net/"+BuildConfig.STATION_SLUG+"/pair?resume=1",Modifier.size(u.space(300)))
                 Copy("Escaneie e entre com sua conta Google se necessário.",u,22,400,lines=3,align=androidx.compose.ui.text.style.TextAlign.Center)
                 GlassButton(u,"Fechar",Modifier.height(u.space(52)).focusRequester(mobileFocus)){mobileQr=false;runCatching{focus.requestFocus()}}
             }
