@@ -45,9 +45,31 @@ class StaticDeployTest(unittest.TestCase):
             (root / "assets").mkdir()
             (root / "assets" / "PlayerHub-new.js").write_text("fixture", encoding="utf-8")
             uploaded = []
-            with patch.object(deploy, "ROOT", root), patch.object(deploy, "upload_batch", lambda files, immutable=False: uploaded.extend(files)), patch.object(deploy, "verify_public", side_effect=RuntimeError("unavailable")):
+            with patch.object(deploy, "ROOT", root), patch.object(deploy, "upload_batch", lambda files, immutable=False: uploaded.extend(files)), patch.object(deploy, "verify_or_repair", side_effect=RuntimeError("unavailable")):
                 with self.assertRaises(RuntimeError): deploy.main()
             self.assertFalse(any(p.name == "index.html" for p in uploaded))
+
+    def test_public_failure_forces_reupload_and_rechecks(self):
+        file = deploy.ROOT / "assets" / "PlayerHub-new.js"
+        with patch.object(deploy, "verify_public", side_effect=[RuntimeError("HTML"), None]) as verify, patch.object(deploy, "upload_batch") as upload, patch.object(deploy.time, "sleep"):
+            deploy.verify_or_repair(file)
+            upload.assert_called_once_with([file], immutable=False)
+            self.assertEqual(verify.call_count, 2)
+
+    def test_public_content_must_match_uploaded_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            file = root / "module.js"
+            file.write_bytes(b"expected")
+            class Response:
+                status = 200
+                headers = {"Content-Type": "application/javascript"}
+                def __enter__(self): return self
+                def __exit__(self, *args): pass
+                def read(self): return b"wrong"
+            with patch.object(deploy, "ROOT", root), patch.object(deploy.urllib.request, "urlopen", return_value=Response()):
+                with self.assertRaisesRegex(RuntimeError, "content mismatch"):
+                    deploy.verify_public(file)
 
 
 if __name__ == "__main__": unittest.main()

@@ -4,6 +4,9 @@ No remote deletion. Immutable hashed assets with a matching size are reused.
 Each worker owns its FTP connection, with bounded retries and progress output.
 """
 import concurrent.futures
+import hashlib
+import urllib.parse
+import urllib.error
 import os
 from pathlib import Path
 import re
@@ -65,27 +68,43 @@ def upload_batch(files, immutable=False):
 
 def verify_public(local):
     rel = local.relative_to(ROOT).as_posix()
-    request = urllib.request.Request(f"{PUBLIC}/{rel}?verify={os.environ.get('DEPLOY_SHA', 'assets')}", method="HEAD")
+    request = urllib.request.Request(f"{PUBLIC}/{urllib.parse.quote(rel)}?verify={os.environ.get('DEPLOY_SHA', 'assets')}-{time.time_ns()}", headers={"Cache-Control": "no-cache", "Pragma": "no-cache", "Accept-Encoding": "identity"}, method="GET")
     with urllib.request.urlopen(request, timeout=20) as response:
         mime = response.headers.get("Content-Type", "").lower()
         if response.status != 200 or (local.suffix == ".js" and not any(t in mime for t in ("javascript", "ecmascript"))):
             raise RuntimeError(f"Public module is not JavaScript: {rel} ({mime})")
+        if hashlib.sha256(response.read()).digest() != hashlib.sha256(local.read_bytes()).digest():
+            raise RuntimeError(f"Public asset content mismatch: {rel}")
     print(f"Public asset OK: {rel}", flush=True)
 
 
+def verify_or_repair(local):
+    # A successful FTP SIZE does not prove the public virtual host serves the file.
+    for attempt in range(3):
+        try:
+            verify_public(local)
+            return
+        except (RuntimeError, OSError, urllib.error.URLError) as exc:
+            if attempt == 2:
+                raise
+            print(f"Public validation failed ({attempt + 1}/3): {exc}; forcing re-upload", flush=True)
+            upload_batch([local], immutable=False)
+            time.sleep(5 * (attempt + 1))
+
+
 def main():
-    assets = sorted((ROOT / "assets").glob("*"))
+    assets = sorted((ROOT / "assets").rglob("*"))
     assets = [p for p in assets if p.is_file()]
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         futures = [pool.submit(upload_batch, assets[i::3], True) for i in range(3)]
         for future in concurrent.futures.as_completed(futures):
             future.result()
     # Fonts/images/rewrites are ready before the new HTML is made visible.
-    extras = [p for p in ROOT.rglob("*") if p.is_file() and p.parent != ROOT / "assets" and p.name not in ("index.html", "deploy-info.json")]
+    extras = [p for p in ROOT.rglob("*") if p.is_file() and (ROOT / "assets") not in p.parents and p.name not in ("index.html", "deploy-info.json")]
     upload_batch(sorted(extras))
     critical = [p for p in assets if p.suffix == ".js" and re.match(r"(?:index|PlayerHub|PlayerTvWelcome|PlayerHome|Player-|AudioPlayerScreen|react-vendor|playerBranding)-?", p.name)]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-        list(pool.map(verify_public, critical))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(verify_or_repair, critical))
     upload_batch([ROOT / "index.html"])
     upload_batch([ROOT / "deploy-info.json"])
     print("SPA entry point published after asset validation.", flush=True)

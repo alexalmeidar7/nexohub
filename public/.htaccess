@@ -126,6 +126,10 @@
   # Sem isso, um deploy-info.json fora do docroot parecia "HTTP 200 text/html".
   RewriteRule \.(json|exe|pdb)$ - [R=404,L]
 
+  # Missing static modules must never be rewritten to the SPA.
+  RewriteRule ^assets/ - [R=404,L]
+  RewriteRule \.(js|mjs|css|wasm|map)$ - [R=404,L]
+
   # 3. Single Page Application (SPA) routing fallback
   RewriteRule ^ index.html [L]
 </IfModule>
