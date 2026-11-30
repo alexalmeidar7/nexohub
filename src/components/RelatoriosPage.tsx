@@ -185,178 +185,21 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
     };
   }, [reportUserIdsKey, active]);
 
+  // The server collector is the single source of audience samples.
   useEffect(() => {
     if (active !== "audiencia" || !userId) return;
     let cancelled = false;
-    let interval: ReturnType<typeof setInterval> | undefined;
-    let config: AnyRow | null = null;
-    let programs: AnyRow[] = [];
-    let latestAudio: number | null = null;
-    let latestVideo: number | null = null;
-    let lastPersistedAt = 0;
-    let persistInFlight = false;
-    let currentProgram = "Programa não identificado";
-    const dayNames = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
-    const getCurrentProgram = () => {
-      const now = new Date();
-      const day = dayNames[now.getDay()];
-      const hhmm = now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", hour12: false });
-      const matching = programs.filter(p => {
-        if (p.ativo === false) return false;
-        const days = Array.isArray(p.dias_semana) ? p.dias_semana : [];
-        const start = String(p.horario_inicio || "").slice(0, 5);
-        const end = String(p.horario_fim || "").slice(0, 5);
-        if (!days.includes(day) || !start || !end) return false;
-        return start <= end ? hhmm >= start && hhmm < end : hhmm >= start || hhmm < end;
-      });
-      return matching[0]?.nome || "Programa não identificado";
-    };
-    const poll = async () => {
-      if (!config) return;
-      currentProgram = getCurrentProgram();
-      const normalizeSources = (key: "audio" | "video") => {
-        const arr = Array.isArray(config?.[key === "audio" ? "audio_sources" : "video_sources"])
-          ? config[key === "audio" ? "audio_sources" : "video_sources"] as AnyRow[] : [];
-        const primaryUrl = String(config?.[key === "audio" ? "audio_stream_api_url" : "video_stream_api_url"] || "").trim();
-        const primaryXpath = String(config?.[key === "audio" ? "audio_stream_xpath" : "video_stream_xpath"] || "").trim();
-        const sources = [{ url: primaryUrl, xpath: primaryXpath }, ...arr.map(s => ({ url: String(s?.url || "").trim(), xpath: String(s?.xpath || "").trim() }))].filter(s => s.url);
-        return sources.filter((s, i, all) => all.findIndex(x => x.url === s.url) === i);
-      };
-      const audioSources = normalizeSources("audio");
-      const videoSources = normalizeSources("video");
-      const countAudio = async () => {
-        if (!audioSources.length) return null;
-        const results = await Promise.all(audioSources.map(async source => {
-          try {
-            const body: AnyRow = { userId, urls: [source.url] };
-            if (source.xpath) body.xpath = source.xpath;
-            const { data } = await supabase.functions.invoke("count-stream-listeners", { body });
-            return (data as any)?.ok && typeof (data as any).listeners === "number" ? (data as any).listeners as number : null;
-          } catch { return null; }
-        }));
-        return results.some(n => n !== null) ? results.reduce<number>((sum, n) => sum + (n ?? 0), 0) : null;
-      };
-      const countVideo = async () => {
-        if (!videoSources.length) return null;
-        const results = await Promise.all(videoSources.map(async source => {
-          try {
-            const body: AnyRow = { userId, urls: [source.url] };
-            if (source.xpath) body.xpath = source.xpath;
-            const { data } = await supabase.functions.invoke("count-video-viewers", { body });
-            return (data as any)?.ok && typeof (data as any).viewers === "number" ? (data as any).viewers as number : null;
-          } catch { return null; }
-        }));
-        return results.some(n => n !== null) ? results.reduce<number>((sum, n) => sum + (n ?? 0), 0) : null;
-      };
-      const [audio, video] = await Promise.all([countAudio(), countVideo()]);
+    const loadLatest = async () => {
+      const { data, error } = await (supabase.from("audiencia_amostras" as any)
+        .select("coletado_em, programa, audio, video").eq("user_id", userId)
+        .order("coletado_em", { ascending: false }).limit(1).maybeSingle() as any);
       if (cancelled) return;
-      if (audio !== null) latestAudio = audio;
-      if (video !== null) latestVideo = video;
-      const now = new Date().toISOString();
-      setLiveAudience({
-        program: currentProgram,
-        audio: latestAudio,
-        video: latestVideo,
-        updatedAt: now,
-        configured: audioSources.length > 0 || videoSources.length > 0,
-      });
-
-      // Persiste os picos observados pelo próprio relatório no banco, sem depender
-      // de o widget da página inicial estar aberto. O coletor em background continua
-      // responsável pela coleta quando nenhum navegador está aberto.
-      const nowMs = Date.now();
-      if (
-        !persistInFlight &&
-        (latestAudio !== null || latestVideo !== null) &&
-        nowMs - lastPersistedAt >= 5 * 60 * 1000
-      ) {
-        persistInFlight = true;
-        lastPersistedAt = nowMs;
-        try {
-          const todayStart = new Date();
-          todayStart.setHours(0, 0, 0, 0);
-          const snapshotTime = new Date().toISOString();
-          const { data: existingRows, error: lookupError } = await supabase
-            .from("audiencia_historico")
-            .select("id, audio, video, created_at")
-            .eq("user_id", userId as any)
-            .eq("programa", currentProgram)
-            .gte("created_at", todayStart.toISOString())
-            .order("created_at", { ascending: true })
-            .limit(1);
-
-          if (lookupError) {
-            console.error("Relatório de audiência: falha ao consultar histórico para gravação:", lookupError.message);
-          } else {
-            const existing = existingRows?.[0] as AnyRow | undefined;
-            const audioPeak = Math.max(Number(existing?.audio) || 0, latestAudio ?? 0);
-            const videoPeak = Math.max(Number(existing?.video) || 0, latestVideo ?? 0);
-            if (existing?.id) {
-              if (audioPeak !== (Number(existing.audio) || 0) || videoPeak !== (Number(existing.video) || 0)) {
-                const { error: updateError } = await supabase
-                  .from("audiencia_historico")
-                  .update({ audio: audioPeak, video: videoPeak })
-                  .eq("id", existing.id);
-                if (updateError) {
-                  console.error("Relatório de audiência: falha ao atualizar pico:", updateError.message);
-                } else if (audienceDate === todayISO()) {
-                  setAudienceRows(rows => rows.map(row =>
-                    row.created_at === existing.created_at && row.programa === currentProgram
-                      ? { ...row, audio: audioPeak, video: videoPeak }
-                      : row
-                  ));
-                }
-              }
-            } else {
-              const { data: inserted, error: insertError } = await supabase
-                .from("audiencia_historico")
-                .insert({
-                  user_id: userId,
-                  programa: currentProgram,
-                  audio: audioPeak,
-                  video: videoPeak,
-                  youtube: 0,
-                  created_at: snapshotTime,
-                } as any)
-                .select("created_at, programa, audio, video")
-                .maybeSingle();
-              if (insertError) {
-                console.error("Relatório de audiência: falha ao gravar histórico:", insertError.message);
-              } else if (inserted && audienceDate === todayISO()) {
-                setAudienceRows(rows => [...rows, inserted as AnyRow]);
-              }
-            }
-          }
-        } catch (error) {
-          console.error("Relatório de audiência: erro inesperado ao persistir os dados:", error);
-        } finally {
-          persistInFlight = false;
-        }
-      }
+      setLiveAudience(!error && data ? { program: data.programa, audio: data.audio, video: data.video, updatedAt: data.coletado_em, configured: true } : null);
     };
-    const initialize = async () => {
-      const [{ data: configData, error: configError }, { data: programData }] = await Promise.all([
-        supabase.from("empresa_config").select("audio_stream_api_url, audio_stream_xpath, video_stream_api_url, video_stream_xpath, audio_sources, video_sources").eq("user_id", userId as any).maybeSingle(),
-        supabase.from("programas").select("nome, dias_semana, horario_inicio, horario_fim, ativo").eq("user_id", userId as any),
-      ]);
-      if (cancelled) return;
-      config = (configData || {}) as AnyRow;
-      programs = (programData || []) as AnyRow[];
-      if (configError) {
-        setAudienceUnavailable(true);
-        setLiveAudience(null);
-        return;
-      }
-      await poll();
-      if (cancelled) return;
-      interval = setInterval(() => { void poll(); }, 60_000);
-    };
-    void initialize();
-    return () => {
-      cancelled = true;
-      if (interval) clearInterval(interval);
-    };
-  }, [active, userId, audienceDate]);
+    void loadLatest();
+    const timer = setInterval(() => { void loadLatest(); }, 5 * 60_000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [active, userId]);
 
   useEffect(() => {
     let lastDay = todayISO();
@@ -400,7 +243,8 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
       setAudienceLoading(false);
     };
     void loadAudience();
-    return () => { cancelled = true; };
+    const timer = setInterval(() => { if (audienceDate === todayISO()) void loadAudience(); }, 5 * 60_000);
+    return () => { cancelled = true; clearInterval(timer); };
   }, [active, audienceDate, userId]);
 
   const prizeById = useMemo(() => new Map(prizes.map(p => [p.id, p])), [prizes]);
@@ -444,25 +288,27 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
   const vmixTotalPoints = useMemo(() => vmixPeriodEvents.reduce((sum, event) => sum + (Number(event.points) || 0), 0), [vmixPeriodEvents]);
 
   const audienceByProgram = useMemo(() => {
-    type Group = { program: string; audio: number; video: number; lastSeen: string; averaged: boolean; samples: number };
+    type Group = { program: string; audio: number; video: number; lastSeen: string; averaged: boolean; samples: number; audioPeak: number; videoPeak: number; audioCount: number; videoCount: number };
     const groups = new Map<string, Group>();
     for (const row of audienceRows) {
       const program = String(row.programa || "").trim() || "Programa não identificado";
       const audio = Math.max(0, Number(row.audio) || 0);
       const video = Math.max(0, Number(row.video) || 0);
-      const current = groups.get(program) || { program, audio: 0, video: 0, lastSeen: "", averaged: false, samples: 0 };
+      const current = groups.get(program) || { program, audio: 0, video: 0, lastSeen: "", averaged: false, samples: 0, audioPeak: 0, videoPeak: 0, audioCount: 0, videoCount: 0 };
       current.audio = Math.max(current.audio, audio);
       current.video = Math.max(current.video, video);
+      current.audioPeak = current.audio; current.videoPeak = current.video;
+      if (row.audio != null) current.audioCount++; if (row.video != null) current.videoCount++;
       if (row.created_at && row.created_at > current.lastSeen) current.lastSeen = row.created_at;
       groups.set(program, current);
     }
     // Programas com leituras de 15 min usam a média; os demais mantêm o pico antigo.
-    const sums = new Map<string, { audio: number; video: number; count: number; lastSeen: string }>();
+    const sums = new Map<string, { audio: number; video: number; count: number; lastSeen: string; audioCount: number; videoCount: number; audioPeak: number; videoPeak: number }>();
     for (const row of audienceSamples) {
       const program = String(row.programa || "").trim() || "Programa não identificado";
-      const sum = sums.get(program) || { audio: 0, video: 0, count: 0, lastSeen: "" };
-      sum.audio += Math.max(0, Number(row.audio) || 0);
-      sum.video += Math.max(0, Number(row.video) || 0);
+      const sum = sums.get(program) || { audio: 0, video: 0, count: 0, lastSeen: "", audioCount: 0, videoCount: 0, audioPeak: 0, videoPeak: 0 };
+      if (row.audio != null) { const n = Math.max(0, Number(row.audio) || 0); sum.audio += n; sum.audioCount++; sum.audioPeak = Math.max(sum.audioPeak, n); }
+      if (row.video != null) { const n = Math.max(0, Number(row.video) || 0); sum.video += n; sum.videoCount++; sum.videoPeak = Math.max(sum.videoPeak, n); }
       sum.count += 1;
       if (row.coletado_em && row.coletado_em > sum.lastSeen) sum.lastSeen = row.coletado_em;
       sums.set(program, sum);
@@ -470,7 +316,8 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
     sums.forEach((sum, program) => {
       groups.set(program, {
         program, averaged: true, samples: sum.count, lastSeen: sum.lastSeen,
-        audio: Math.round(sum.audio / sum.count), video: Math.round(sum.video / sum.count),
+        audio: sum.audioCount ? Math.round(sum.audio / sum.audioCount) : 0, video: sum.videoCount ? Math.round(sum.video / sum.videoCount) : 0,
+        audioCount: sum.audioCount, videoCount: sum.videoCount, audioPeak: Math.max(sum.audioPeak, groups.get(program)?.audioPeak || 0), videoPeak: Math.max(sum.videoPeak, groups.get(program)?.videoPeak || 0),
       });
     });
     return Array.from(groups.values()).map(row => ({ ...row, total: row.audio + row.video }))
@@ -650,21 +497,21 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
                 {active === "audiencia" && (
                   <div className="space-y-5">
                     <div className="rounded-2xl border border-emerald-100 bg-gradient-to-r from-emerald-50 to-white p-4">
-                      <div className="mb-3 flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700"><Radio size={15} /> Audiência ao vivo · programa no ar</div>
+                      <div className="mb-3 flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700"><Radio size={15} /> Última audiência coletada · programa</div>
                       {liveAudience ? <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-                        <div className="min-w-0 flex-1"><div className="text-lg font-black text-slate-900">{liveAudience.program}</div><div className="mt-1 text-[10px] text-slate-500">{liveAudience.configured ? `Atualizado às ${new Date(liveAudience.updatedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} · atualização automática a cada minuto` : "Cadastre as URLs dos streamings de áudio e/ou vídeo em Configurações para iniciar a leitura."}</div></div>
+                        <div className="min-w-0 flex-1"><div className="text-lg font-black text-slate-900">{liveAudience.program}</div><div className="mt-1 text-[10px] text-slate-500">{liveAudience.configured ? `Atualizado às ${new Date(liveAudience.updatedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} · coleta automática a cada 15 minutos` : "Cadastre as URLs dos streamings de áudio e/ou vídeo em Configurações para iniciar a leitura."}</div></div>
                         <div className="grid grid-cols-3 gap-2 lg:min-w-[390px]">
                           <div className="rounded-xl border border-white bg-white px-3 py-2"><div className="text-[9px] font-bold uppercase text-slate-400">Áudio</div><div className="mt-1 text-xl font-black text-blue-700">{liveAudience.audio === null ? "—" : liveAudience.audio.toLocaleString("pt-BR")}</div></div>
                           <div className="rounded-xl border border-white bg-white px-3 py-2"><div className="text-[9px] font-bold uppercase text-slate-400">Vídeo</div><div className="mt-1 text-xl font-black text-violet-700">{liveAudience.video === null ? "—" : liveAudience.video.toLocaleString("pt-BR")}</div></div>
                           <div className="rounded-xl border border-white bg-white px-3 py-2"><div className="text-[9px] font-bold uppercase text-slate-400">Total</div><div className="mt-1 text-xl font-black text-emerald-700">{liveAudience.audio === null && liveAudience.video === null ? "—" : ((liveAudience.audio || 0) + (liveAudience.video || 0)).toLocaleString("pt-BR")}</div></div>
                         </div>
-                      </div> : <div className="text-xs text-slate-500"><Loader2 size={14} className="mr-2 inline animate-spin" />Conectando aos streamings cadastrados...</div>}
+                      </div> : <div className="text-xs text-slate-500">Sem amostra disponível. Confira as fontes de streaming e o coletor automático.</div>}
                     </div>
                     <div className="flex flex-col gap-4 xl:flex-row xl:items-stretch">
                       <div className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-slate-50 p-4">
                         <label htmlFor="audience-report-date" className="mb-2 flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-500"><CalendarDays size={14} className="text-blue-600" /> Selecionar dia</label>
                         <DateInput id="audience-report-date" value={audienceDate} max={todayISO()} onChange={e => setAudienceDate(e.target.value)} className="h-11 w-full max-w-xs rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
-                        <p className="mt-2 text-[10px] text-slate-400">Mostra a média de audiência de cada programa no dia (leituras a cada 15 minutos, em segundo plano). Dias anteriores mostram o pico.</p>
+                        <p className="mt-2 text-[10px] text-slate-400">Mostra a média de audiência de cada programa no dia (leituras a cada 15 minutos, em segundo plano). Sem amostras, é exibido somente o pico histórico.</p>
                       </div>
                       <div className="w-full rounded-2xl border border-amber-100 bg-gradient-to-br from-amber-50 to-white p-4 xl:max-w-[390px]">
                         <div className="mb-3 flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-wider text-amber-700"><Trophy size={15} /> Top 3 programas por audiência</div>
@@ -682,7 +529,7 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
                       : audienceUnavailable ? <TableEmpty text="Não foi possível carregar a audiência. Verifique a conexão com o banco de dados." />
                       : (audienceRows.length || audienceSamples.length) ? <div className="max-h-[440px] overflow-auto rounded-xl border border-slate-100">
                         <table className="w-full">
-                          <thead className="sticky top-0 z-10 bg-slate-50"><tr><Th>Última leitura</Th><Th>Dia</Th><Th>Programa</Th><Th><span className="inline-flex items-center gap-1"><Headphones size={12} /> Áudio</span></Th><Th><span className="inline-flex items-center gap-1"><Video size={12} /> Vídeo</span></Th><Th>Total (áudio + vídeo)</Th><Th>Base</Th></tr></thead>
+                          <thead className="sticky top-0 z-10 bg-slate-50"><tr><Th>Última leitura</Th><Th>Dia</Th><Th>Programa</Th><Th><span className="inline-flex items-center gap-1"><Headphones size={12} /> Áudio</span></Th><Th><span className="inline-flex items-center gap-1"><Video size={12} /> Vídeo</span></Th><Th>Total (áudio + vídeo)</Th><Th>Pico áudio</Th><Th>Pico vídeo</Th><Th>Base</Th></tr></thead>
                           <tbody>{audienceByProgram.map((row, index) => {
                             const audio = Math.max(0, Number(row.audio) || 0);
                             const video = Math.max(0, Number(row.video) || 0);
@@ -691,9 +538,10 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
                               <Td><span className="font-bold text-slate-700">{row.lastSeen ? new Date(row.lastSeen).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "—"}</span></Td>
                               <Td>{dateOnly(audienceDate)}</Td>
                               <Td className="font-bold text-slate-900">{row.program}</Td>
-                              <Td>{audio.toLocaleString("pt-BR")}</Td>
-                              <Td>{video.toLocaleString("pt-BR")}</Td>
+                              <Td>{row.audioCount ? audio.toLocaleString("pt-BR") : "—"}</Td>
+                              <Td>{row.videoCount ? video.toLocaleString("pt-BR") : "—"}</Td>
                               <Td><span className="inline-flex min-w-16 items-center justify-center rounded-full bg-blue-50 px-3 py-1.5 text-xs font-black text-blue-700">{total.toLocaleString("pt-BR")}</span></Td>
+                              <Td>{row.audioCount ? row.audioPeak.toLocaleString("pt-BR") : "—"}</Td><Td>{row.videoCount ? row.videoPeak.toLocaleString("pt-BR") : "—"}</Td>
                               <Td><span className="text-[10px] font-bold text-slate-500">{row.averaged ? `Média de ${row.samples} leitura(s)` : "Pico do dia"}</span></Td>
                             </tr>;
                           })}</tbody>
