@@ -99,6 +99,7 @@ interface CenarioConfig {
   city: string;
   useProgramThumbAsBg?: boolean;
   programThumbPosition?: string;
+  programSealSize?: number;
   thumbOverlayEnabled?: boolean;
   thumbOverlayColor?: string;
   thumbOverlayOpacity?: number;
@@ -2098,25 +2099,21 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                           <div className="space-y-3 pt-2 animate-in slide-in-from-top-2 duration-300 border-t border-black/5 mt-1">
                             <div className="flex flex-col gap-3">
                               <div className="flex items-center justify-between">
-                                <Label className="text-[10px] font-bold uppercase opacity-60">Ajustar Alinhamento</Label>
-                                <span className="text-[10px] font-mono opacity-60">{config.programThumbPosition || "50%"}</span>
+                                <Label className="text-[10px] font-bold uppercase opacity-60">Tamanho do selo</Label>
+                                <span className="text-[10px] font-mono opacity-60">{config.programSealSize ?? 65}%</span>
                               </div>
                               <div className="flex items-center gap-3 px-1">
-                                <span className="text-[10px] opacity-50 uppercase font-extrabold">Esq</span>
+                                <span className="text-[10px] opacity-50 uppercase font-extrabold">Menor</span>
                                 <Slider 
-                                  value={[(() => {
-                                    const pos = config.programThumbPosition || "50%";
-                                    const val = parseInt(pos);
-                                    return isNaN(val) ? 50 : val;
-                                  })()]} 
+                                  value={[config.programSealSize ?? 65]} 
                                   min={0} 
                                   max={100} 
                                   step={1} 
-                                  onValueChange={([v]) => setConfig(c => ({ ...c, programThumbPosition: `${v}%` }))}
+                                  onValueChange={([v]) => setConfig(c => ({ ...c, programSealSize: Math.max(10, v) }))}
                                   className="flex-1"
                                   style={{ "--primary": "var(--layout-accent-color)" } as any}
                                 />
-                                <span className="text-[10px] opacity-50 uppercase font-extrabold">Dir</span>
+                                <span className="text-[10px] opacity-50 uppercase font-extrabold">Maior</span>
                               </div>
                             </div>
 
@@ -2126,7 +2123,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                                   <div className="p-1 rounded bg-[var(--layout-accent-color)]/10 text-[var(--layout-accent-color)]">
                                     <Palette size={14} />
                                   </div>
-                                  <Label className="text-[10px] font-bold uppercase">Overlay por cima da Thumb</Label>
+                                  <Label className="text-[10px] font-bold uppercase">Overlay por cima do selo</Label>
                                 </div>
                                 <Switch 
                                   checked={!!config.thumbOverlayEnabled} 
@@ -3281,7 +3278,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                               <img 
                                 src={thumbSrc} 
                                 alt="" 
-                                className="absolute inset-0 m-auto w-[65%] h-[65%] object-contain" 
+                                className="absolute inset-0 m-auto object-contain" style={{ width: `${config.programSealSize ?? 65}%`, height: `${config.programSealSize ?? 65}%` }} 
                               />
                               {config.thumbOverlayEnabled && (
                                 <div 
@@ -3438,7 +3435,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                                       <img 
                                         src={thumbSrc} 
                                         alt="" 
-                                        className="absolute inset-0 m-auto w-[65%] h-[65%] object-contain" 
+                                        className="absolute inset-0 m-auto object-contain" style={{ width: `${config.programSealSize ?? 65}%`, height: `${config.programSealSize ?? 65}%` }} 
                                       />
                                       {!altMode && (
                                         <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0.55) 100%)" }} />
