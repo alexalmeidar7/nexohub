@@ -11,6 +11,13 @@ export interface MusicException {
 type CacheEntry = { list: MusicException[]; ts: number };
 const cache = new Map<string, CacheEntry>();
 const TTL_MS = 30_000;
+const localKey = (id: string) => "nexohub_music_exceptions_" + id;
+export function readCachedMusicExceptions(id: string): MusicException[] {
+  try { const list = JSON.parse(localStorage.getItem(localKey(id)) || "[]"); return Array.isArray(list) ? list : []; } catch { return []; }
+}
+export function storeCachedMusicExceptions(id: string, list: MusicException[]) {
+  try { localStorage.setItem(localKey(id), JSON.stringify(list)); } catch {}
+}
 
 /**
  * Busca exceções de música (artistas ou títulos) com metadados (capa/fundo).
@@ -22,7 +29,7 @@ export async function getMusicExceptions(userId: string | null | undefined): Pro
   if (hit && now - hit.ts < TTL_MS) return hit.list;
   
   try {
-    const [{ data }, { data: settings }] = await Promise.all([
+    const [{ data, error }, { data: settings }] = await Promise.all([
       supabase.from("infomusic_excecoes").select("*").eq("user_id", userId),
       supabase
         .from("user_settings")
@@ -31,6 +38,7 @@ export async function getMusicExceptions(userId: string | null | undefined): Pro
         .maybeSingle(),
     ]);
 
+    if (error) throw error;
     // Imagens gerais da lista de exceções (valem para todos os termos sem imagem própria)
     const defaultCapa = (settings as any)?.infomusic_excecoes_capa_url || null;
     const defaultArtista = (settings as any)?.infomusic_excecoes_artista_url || null;
@@ -45,9 +53,10 @@ export async function getMusicExceptions(userId: string | null | undefined): Pro
 
 
     cache.set(userId, { list, ts: now });
+    storeCachedMusicExceptions(userId, list);
     return list;
   } catch {
-    return hit?.list || [];
+    return hit?.list || readCachedMusicExceptions(userId);
   }
 }
 

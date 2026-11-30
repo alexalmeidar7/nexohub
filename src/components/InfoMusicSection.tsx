@@ -7,7 +7,7 @@ import { Sparkles, Loader2, Trash2, RefreshCw, Ban, Save, Send, Music, Search, X
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
-import { invalidateMusicExceptionsCache, matchesMusicException } from "@/lib/musicExceptions";
+import { invalidateMusicExceptionsCache, matchesMusicException, readCachedMusicExceptions, storeCachedMusicExceptions } from "@/lib/musicExceptions";
 
 interface InfoMusicRow {
   id: string;
@@ -229,11 +229,11 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       );
 
       const { data: blockedRows, error: blockedError } = await supabase.from("infomusic_excecoes").select("*").eq("user_id", user.id);
-      if (blockedError) throw blockedError;
+      const blockList = blockedError ? readCachedMusicExceptions(user.id) : (blockedRows || []);
       (historyData || []).forEach(h => {
         const artista = (h.artista || "").trim();
         const musica = (h.musica || "").trim();
-        if (!artista || !musica || matchesMusicException([...(blockedRows || []), "break"], artista, musica)) return;
+        if (!artista || !musica || matchesMusicException([...blockList, "break"], artista, musica)) return;
         const key = `${artista.toLowerCase()}::${musica.toLowerCase()}`;
         if (!existingKeys.has(key)) {
           existingKeys.add(key);
@@ -298,9 +298,10 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
         .order("created_at", { ascending: false })
         .limit(5000)
     ]);
-    const exceptions = exceptionsRes.data || [];
+    const exceptions = exceptionsRes.error ? readCachedMusicExceptions(user.id) : (exceptionsRes.data || []);
+    if (!exceptionsRes.error) storeCachedMusicExceptions(user.id, exceptions);
     setExcecoes(exceptions);
-    setAllCuriosities(curiositiesRes.data || []);
+    if (!curiositiesRes.error) setAllCuriosities(curiositiesRes.data || []);
     setLoadingAllCuriosities(false);
 
     const data = settingsRes.data as any;

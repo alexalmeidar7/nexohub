@@ -4,7 +4,7 @@ export type SmartVideo = { id: string; url: string; duration: number; name?: str
 export type SmartFields = {
  categoryId?: string; categoryName?: string; categoryKind?: SmartKind;
  song?: string; artist?: string; artistImage?: string; artistImageMode?: 'auto'|'manual';
- productDescription?: string; productPrice?: string; buttonLabel?: string;
+ productImage?: string; productDescription?: string; productPrice?: string; buttonLabel?: string;
  sbsEntry?: SmartVideo[]; sbsExit?: SmartVideo[];
 };
 export const DEFAULT_SMART_CATEGORIES: SmartCategory[] = [

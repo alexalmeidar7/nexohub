@@ -1310,7 +1310,38 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         const decodeFull = (v: string) => { let s = v; for (let i = 0; i < 3; i++) { const d = decodeHtmlEntities(s); if (d === s) break; s = d; } return s; };
         
         const extractedTitle = decodeFull(title || "Notícia");
-        const extractedImage = decodeFull(image);
+        let extractedImage = decodeFull(image);
+        if (extractedImage) {
+          try {
+            extractedImage = new URL(extractedImage, url).href;
+            if (/^https?:\/\//i.test(extractedImage) && user) {
+              const response = await fetch(extractedImage, { signal: AbortSignal.timeout(8000) });
+              if (response.ok) {
+                const blob = await response.blob();
+                if (blob.type === "image/webp" || /\.webp(?:[?#]|$)/i.test(extractedImage)) {
+                  if (blob.size > 20 * 1024 * 1024) throw new Error("Imagem muito grande");
+                  const bitmap = await createImageBitmap(blob);
+                  try {
+                    const canvas = document.createElement("canvas");
+                    const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
+                    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+                    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+                    const ctx = canvas.getContext("2d");
+                    if (!ctx) throw new Error("Conversão indisponível");
+                    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                    const jpg = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
+                    if (!jpg) throw new Error("Falha na conversão");
+                    const imagePath = `apoio/${effectiveUserId || user.id}/${crypto.randomUUID()}.jpg`;
+                    const { error: uploadError } = await supabase.storage.from("empresa-assets").upload(imagePath, jpg, { contentType: "image/jpeg", upsert: false });
+                    if (uploadError) throw uploadError;
+                    extractedImage = supabase.storage.from("empresa-assets").getPublicUrl(imagePath).data.publicUrl;
+                  } finally { bitmap.close(); }
+                }
+              }
+            }
+          } catch (error) { console.warn("[Roteiro] Imagem não convertida; mantendo URL original", error); }
+        }
         const extractedSummary = decodeFull(summary);
         const extractedJournalisticText = data.journalisticText || "";
 
