@@ -128,12 +128,28 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
     var track by remember { mutableStateOf<JSONObject?>(null) }
     var artistArtwork by remember { mutableStateOf("") }
     var incomingTrack by remember { mutableStateOf<JSONObject?>(null) }
+    var liveResponseHasArtwork by remember { mutableStateOf(false) }
+    var incomingArtistArtwork by remember { mutableStateOf("") }
     var incomingStart by remember { mutableLongStateOf(0L) }
-    val sync=remember{NativeSmartSync<JSONObject>()}
+    var metadataHistory by remember { mutableStateOf(NativeSyncHistory<JSONObject>()) }
+    val channelSync = remember { mutableMapOf<Triple<String, String, String>, NativeSmartSync<JSONObject>>() }
+    var sync by remember { mutableStateOf<NativeSmartSync<JSONObject>?>(null) }
     var syncStatus by remember{mutableStateOf(SyncStatus())}
     var syncEpoch by remember{mutableLongStateOf(0L)}
     var trackStart by remember { mutableLongStateOf(0L) }
-    var trackLocalStart by remember { mutableLongStateOf(0L) }
+    fun bindSync(channel: StationChannel?) {
+        sync?.resetPlayback(keepTrack = false)
+        sync = channel?.takeUnless { youtubeVideoId(it.url) != null }?.let {
+            channelSync.getOrPut(Triple(it.type, it.id, it.url)) {
+                NativeSmartSync(metadataHistory)
+            }
+        }
+        track = null
+        artistArtwork = ""
+        trackStart = 0L
+        syncEpoch = 0L
+        syncStatus = SyncStatus(if (channel != null && sync == null) "Sem sincronização confirmada" else "Aguardando reprodução")
+    }
     var fadeRequest by remember { mutableIntStateOf(0) }
     var smartQueue by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var smartIndex by remember { mutableIntStateOf(0) }
@@ -164,18 +180,6 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
     var weather by remember { mutableStateOf<JSONObject?>(null) }
     val context=LocalContext.current
     val prefs=remember { context.getSharedPreferences("native_tv_settings",0) }
-    val syncKey="smart_sync_ms:"+BuildConfig.STATION_SLUG+":"+selected?.id.orEmpty()
-    var manualSync by remember(syncKey){mutableStateOf<Long?>(if(prefs.contains(syncKey))prefs.getLong(syncKey,0L)else null)}
-    fun saveSync(delayMs:Long?){
-        if(delayMs==null)prefs.edit().remove(syncKey).apply()else prefs.edit().putLong(syncKey,delayMs.coerceIn(0L,120000L)).apply()
-        manualSync=delayMs?.coerceIn(0L,120000L)
-    }
-    fun calibrateNow(){
-        if(!player.isPlaying)return
-        val start=sync.latestStart()?:return
-        val delta=System.currentTimeMillis()+api.serverClockOffsetMs-start
-        if(delta in 0L..120000L)saveSync(delta)
-    }
     val services=remember { NativeServices(api,context) }
     val scope=rememberCoroutineScope()
 
@@ -240,7 +244,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
         if(youtubeVideoId(selected?.url.orEmpty())!=null)return
         if(player.mediaItemCount==0)return
         if(player.playbackState==Player.STATE_IDLE || player.playbackState==Player.STATE_ENDED || player.playerError!=null) {
-            sync.resetPlayback();syncEpoch=0L
+            sync?.resetPlayback();syncEpoch=0L
             selected?.let{player.setMediaItem(liveItem(it))};player.prepare()
         }
         playerError=null
@@ -265,17 +269,18 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
         if(watch&&autoplay&&!campaignsReady&&allowCampaignWait){pendingWatch=Triple(channel,destination,autoplay);return}
         pendingWatch=null
         val candidates=if(eligible) campaigns.filter{it.str("start_date")<=date&&it.str("end_date")>=date&&(it.strings("program_ids").isEmpty()||program in it.strings("program_ids"))}.sortedBy{it.str("id")}.flatMap{it.rows("media")}.filter{it.str("placement")==placement&&it.str("url").startsWith("https://")} else emptyList()
-        val entryTrack=incomingTrack?:track
-        val entryStart=if(incomingTrack!=null)incomingStart else trackStart
-        val directSmart=if(youtubeVideoId(channel.url)==null&&watch&&autoplay&&isNativeBreak(entryTrack)&&smartBreakTiming(entryStart,entryTrack?.optDouble("duracao",0.0)?:0.0,now+api.serverClockOffsetMs)?.second!=0L)smartMediaFor()else emptyList()
-        val nextAd=if(directSmart.isNotEmpty())null else candidates.getOrNull(if(candidates.isEmpty())0 else ((now/300000)%candidates.size).toInt())
+        // Prioritize Smart Break only when this same playhead already confirmed it.
+        val currentBreak = selected == channel && player.isPlaying &&
+            isNativeBreak(track) && smartBreakTiming(trackStart, track?.optDouble("duracao", 0.0) ?: 0.0, syncEpoch)?.second?.let { it > 0 } == true
+        val nextAd = if (currentBreak && smartMediaFor().isNotEmpty()) null
+            else candidates.getOrNull(if(candidates.isEmpty()) 0 else ((now/300000)%candidates.size).toInt())
         // Live must not wait on the commercial API.
         if(nextAd!=null)player.pause()
         smartQueue=emptyList()
         if(youtubeVideoId(channel.url)!=null){
-            player.pause();player.stop();player.clearMediaItems();sync.resetPlayback();syncEpoch=0L;selected=channel;youtubePlaying=false
-        }else if(selected?.id!=channel.id||selected?.url!=channel.url||player.mediaItemCount==0||player.playerError!=null){
-            sync.resetPlayback();syncEpoch=0L
+            player.pause();player.stop();player.clearMediaItems();bindSync(channel);selected=channel;youtubePlaying=false
+        }else if(selected?.id!=channel.id||selected?.type!=channel.type||selected?.url!=channel.url||player.mediaItemCount==0||player.playerError!=null){
+            bindSync(channel)
             player.setMediaItem(liveItem(channel));selected=channel;recoveryCount=0
             android.util.Log.i("NexoPlayback","SELECT "+channel.type+" host="+android.net.Uri.parse(channel.url.trim()).host)
             player.prepare()
@@ -286,9 +291,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
         if(watch)android.util.Log.i("NexoPlayback","PREROLL placement="+placement+" eligible="+eligible+" campaignsReady="+campaignsReady+" candidates="+candidates.size)
         screen=destination;controls=true
         resumeLive(autoplay&&nextAd==null)
-        if(directSmart.isNotEmpty()){
-            smartAttempt=channel.id+":"+(if(entryStart>0)entryStart else trackLocalStart);smartIndex=0;smartFailures=0;smartSerial++;smartQueue=directSmart;player.volume=0f
-        }else if(destination==Screen.AUDIO&&autoplay&&nextAd==null){player.volume=0f;fadeRequest++}
+        if(destination==Screen.AUDIO&&autoplay&&nextAd==null){player.volume=0f;fadeRequest++}
     }
     LaunchedEffect(pendingWatch){
         val request=pendingWatch?:return@LaunchedEffect
@@ -310,7 +313,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
         mosaic=false
         pendingWatch=null;ad=null;smartQueue=emptyList();prerollFrequency.home()
         if (selected?.type == "video_live" || selected==null) {
-            sync.resetPlayback();syncEpoch=0L
+            bindSync(null)
             player.stop(); player.clearMediaItems(); selected = null
             audio.firstOrNull()?.let { select(it,Screen.HOME,audioIntent) }
         }
@@ -339,19 +342,31 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
     }
     fun animatedBack(){if(ad==null&&pendingWatch==null&&(panel==null||panelPinned)&&notice==null&&!interaction&&!scheduleOpening&&!entryPending)transition{back()}else back()}
     BackHandler(ad!=null || pendingWatch!=null || screen != Screen.HOME || interaction || notice != null || panel != null) { animatedBack() }
+    val syncWindow = remember { androidx.media3.common.Timeline.Window() }
+    fun playbackWindow(): androidx.media3.common.Timeline.Window? {
+        val timeline = player.currentTimeline
+        val index = player.currentMediaItemIndex
+        return if (index in 0 until timeline.windowCount) timeline.getWindow(index, syncWindow) else null
+    }
+    fun syncPosition(window: androidx.media3.common.Timeline.Window?): Long =
+        player.currentPosition + (window?.positionInFirstPeriodMs ?: 0L)
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onMetadata(metadata:Metadata){
                 if(player.playbackState==Player.STATE_IDLE)return
-                var title="";var artist=""
+                var title="";var artist="";var icy=false
                 for(i in 0 until metadata.length())when(val entry=metadata.get(i)){
-                    is IcyInfo->title=entry.title.orEmpty()
+                    is IcyInfo->{ title=entry.title.orEmpty(); icy=true }
                     is TextInformationFrame->when(entry.id){
-                        "TIT2","TT2"->title=entry.values.firstOrNull().orEmpty()
+                        "TIT2","TT2"->{ title=entry.values.firstOrNull().orEmpty(); icy=false }
                         "TPE1","TP1"->artist=entry.values.firstOrNull().orEmpty()
                     }
                 }
-                if(title.isNotBlank())sync.timedMetadata(SyncSignal(title,artist,player.currentPosition,System.currentTimeMillis()))
+                if (title.isNotBlank()) sync?.timedMetadata(SyncSignal(title, artist, syncPosition(playbackWindow()), icy))
+            }
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                sync?.resetPlayback()
+                syncEpoch = 0L
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying; if(isPlaying){playerError=null;android.util.Log.i("NexoPlayback","LIVE_PLAYING")} }
             override fun onPlaybackStateChanged(playbackState: Int) { buffering = playbackState == Player.STATE_BUFFERING;android.util.Log.i("NexoPlayback","STATE="+playbackState+" requested="+player.playWhenReady) }
@@ -381,13 +396,14 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
             val resolved=StationBootstrap.fromJson(data)
             check(resolved.ownerId.isNotBlank())
             val changedOwner=station?.ownerId!=resolved.ownerId
-            if(changedOwner){sync.clear();track=null;artistArtwork="";trackStart=0L;trackLocalStart=0L;incomingTrack=null;incomingStart=0L;if(selected!=null){player.stop();player.clearMediaItems();selected=null}}
+            if(changedOwner){liveResponseHasArtwork=false;bindSync(null);channelSync.clear();metadataHistory = NativeSyncHistory();incomingTrack=null;incomingStart=0L;if(selected!=null){player.stop();player.clearMediaItems();selected=null}}
             station = resolved
             payload = data
             prefs.edit().putString(cacheKey,data.toString()).putLong(cacheKey+":at",System.currentTimeMillis()).apply()
             incomingTrack=data.optJSONObject("musicData")
+            incomingArtistArtwork=data.str("musicDeezerArtistImg")
             incomingStart=nativeEpoch(data.opt("musicStartTime")?:incomingTrack?.opt("startTime")?:incomingTrack?.opt("startedAt"))
-            incomingTrack?.let{sync.accept(SyncTrack(it.str("titulo"),it.str("artista"),incomingStart,System.currentTimeMillis(),it,data.str("musicDeezerArtistImg").ifBlank{it.str("capa")}))}
+            incomingTrack?.let{metadataHistory.accept(SyncTrack(it.str("titulo"),it.str("artista"),syncTrackStart(data, incomingStart),it,data.str("musicDeezerArtistImg").ifBlank{it.str("capa")}))}
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { if(station==null){failure = "Não foi possível carregar a emissora."; startup = false} }
     }
@@ -429,6 +445,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
                 musicReads++
                 val data=api.nowPlaying(BuildConfig.STATION_SLUG)
                 check(data.str("userId")==owner)
+                liveResponseHasArtwork = data.has("musicDeezerArtistImg")
                 lastMusicRtt=android.os.SystemClock.elapsedRealtime()-lastCall;lastMusicResponse=System.currentTimeMillis();errors=0
                 val next=data.optJSONObject("musicData")?:data.str("musica").takeIf{it.isNotBlank()}?.let{JSONObject().put("titulo",it).put("artista",data.str("artista")).put("capa",data.str("capa")).put("duracao",data.optDouble("duracao",0.0))}
                 if(next!=null&&next.str("titulo").isNotBlank()){
@@ -437,13 +454,14 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
                     if(start<=0L||incomingStart<=0L||start>=incomingStart){
                         if(previous!=null&&!event.matches(previous!!)){val verified=expected?.matches(event)==true&&android.os.SystemClock.elapsedRealtime()-expectedAt<=8000;proof.observe(verified);if(verified)verifiedWakes++;expected=null}else if(expected?.matches(event)==true){expected=null}
                         previous=event
-                        if(incomingTrack?.toString()!=next.toString()||incomingStart!=start){incomingTrack=next;incomingStart=start}
-                        sync.accept(SyncTrack(event.title,event.artist,start,System.currentTimeMillis(),next,data.str("musicDeezerArtistImg")))
+                        if(incomingTrack?.toString()!=next.toString()||incomingStart!=start){incomingTrack=next;incomingStart=start;incomingArtistArtwork=""}
+                        data.str("musicDeezerArtistImg").takeIf { it.isNotBlank() }?.let { incomingArtistArtwork = it }
+                        metadataHistory.accept(SyncTrack(event.title,event.artist,syncTrackStart(data, start),next,incomingArtistArtwork))
                     }
                 }
                 if(expected!=null&&android.os.SystemClock.elapsedRealtime()-expectedAt>8000){expected=null;proof.reset()}
                 val dur=incomingTrack?.optDouble("duracao",0.0)?:0.0
-                val untilEnd=if(incomingStart>0&&dur>0)incomingStart+(dur*1000).toLong()-(System.currentTimeMillis()+api.serverClockOffsetMs)else Long.MIN_VALUE
+                val untilEnd=if(incomingStart>0&&dur>0)incomingStart+(dur*1000).toLong()-(api.serverNowMs() ?: System.currentTimeMillis())else Long.MIN_VALUE
                 val critical=isNativeBreak(incomingTrack)||untilEnd<=15000L||expected!=null
                 waiting=proof.interval(wake?.healthy()==true&&!forcePolling,critical)
                 if(waiting>2000L)waiting=waiting.coerceAtMost((untilEnd-15000L).coerceAtLeast(2000L))
@@ -452,12 +470,23 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
             }catch(e:CancellationException){throw e}catch(_:Exception){proof.reset();expected=null;errors++;waiting=(2000L*(1L shl errors.coerceAtMost(3))).coerceAtMost(16000L);musicMode="Reconectando metadados"}
         }}finally{wake?.close()}
     }
-    LaunchedEffect(station?.ownerId,incomingTrack.str("titulo"),incomingTrack.str("artista"),incomingStart){
-        // Allow the metadata transition to finish before fetching the full station payload.
-        delay(1000)
+    LaunchedEffect(foreground, incomingTrack.str("capa"), incomingArtistArtwork) {
+        if (!foreground) return@LaunchedEffect
+        val images = listOf(incomingTrack.str("capa") to 440, incomingArtistArtwork to 1920)
+        for ((url, width) in images.distinctBy { it.first }) {
+            safeImage(url)?.let {
+                context.imageLoader.execute(ImageRequest.Builder(context).data(it).size(width).build())
+            }
+        }
+    }
+    LaunchedEffect(station?.ownerId, liveResponseHasArtwork, incomingTrack.str("titulo").takeUnless { liveResponseHasArtwork },
+        incomingTrack.str("artista").takeUnless { liveResponseHasArtwork }, incomingStart.takeUnless { liveResponseHasArtwork }) {
+        // The upgraded fast path already supplies artwork. Keep refreshing
+        // the other station fields at the existing periodic cadence.
+        delay(if (liveResponseHasArtwork) 120_000L else 1_000L)
         val owner=station?.ownerId?:return@LaunchedEffect
         val title=incomingTrack.str("titulo");val artist=incomingTrack.str("artista");val start=incomingStart
-        if(title.isBlank())return@LaunchedEffect
+        if(title.isBlank() && !liveResponseHasArtwork)return@LaunchedEffect
         while(true){
             try{
                 val full=api.stationPayload(BuildConfig.STATION_SLUG)
@@ -465,8 +494,11 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
                     payload=full
                     val current=full.optJSONObject("musicData")
                     val actualStart=nativeEpoch(full.opt("musicStartTime"))
-                    if(current.str("titulo")==title&&current.str("artista")==artist&&(start<=0||actualStart==start)){
-                        sync.enrich(title,artist,start,full.str("musicDeezerArtistImg").ifBlank{current.str("capa")})
+                    val playableStart=syncTrackStart(full, actualStart)
+                    if(!liveResponseHasArtwork && current.str("titulo")==title&&current.str("artista")==artist&&(start<=0||actualStart==start)){
+                        val art = full.str("musicDeezerArtistImg").ifBlank { current.str("capa") }
+                        metadataHistory.enrich(title, artist, playableStart, art)
+                        incomingArtistArtwork = art
                     }
                 }
             }catch(e:CancellationException){throw e}catch(_:Exception){}
@@ -514,33 +546,38 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
                 if(expired&&now>=nextRetry&&nativeNetworkAvailable(context)){
                     recoveryCount++;totalRecoveries++;nextRetry=now+(2000L*(1L shl recoveryCount.coerceAtMost(4))).coerceAtMost(30000L)
                     android.util.Log.w("NexoPlayback","SMART_RECOVERY="+recoveryCount)
-                    val ch=selected?:continue;sync.resetPlayback();syncEpoch=0L;player.stop();player.setMediaItem(liveItem(ch));player.prepare();player.playWhenReady=true;stalledAt=now
+                    val ch=selected?:continue;sync?.resetPlayback();syncEpoch=0L;player.stop();player.setMediaItem(liveItem(ch));player.prepare();player.playWhenReady=true;stalledAt=now
                 }else if(expired)playerError=if(nativeNetworkAvailable(context))"Reconectando ao sinal…" else "Sem conexão. Reconectando automaticamente…"
             };position=current
         }
     }
-    LaunchedEffect(player){
-        val window=androidx.media3.common.Timeline.Window()
-        while(true){
-            val now=System.currentTimeMillis()
-            val serverNow=now+api.serverClockOffsetMs
-            val pdt=runCatching{
-                if(!player.isPlaying||!player.isCurrentMediaItemLive||player.currentTimeline.isEmpty)null else {
-                    player.currentTimeline.getWindow(player.currentMediaItemIndex,window)
-                    window.windowStartTimeMs.takeIf{it>0}?.plus(player.currentPosition)
+    LaunchedEffect(player, foreground) {
+        if (!foreground) {
+            sync?.resetPlayback()
+            syncEpoch = 0L
+            syncStatus = SyncStatus()
+            return@LaunchedEffect
+        }
+        while (true) {
+            val state = sync
+            if (state != null) {
+                val window = playbackWindow()
+                val position = player.currentPosition
+                val pdt = window?.windowStartTimeMs?.takeIf { player.isCurrentMediaItemLive && it > 0 }?.plus(position)
+                val result = state.resolve(
+                    api.serverNowMs(), position + (window?.positionInFirstPeriodMs ?: 0L),
+                    player.isPlaying, pdt, window?.uid,
+                )
+                if (syncStatus.mode != result.status.mode) android.util.Log.i("NexoSmartSync", result.status.mode)
+                syncStatus = result.status
+                syncEpoch = result.epoch ?: 0L
+                result.track?.let { item ->
+                    if (track !== item.content && track?.toString() != item.content.toString()) track = item.content
+                    artistArtwork = item.artwork
+                    trackStart = item.start
                 }
-            }.getOrNull()
-            val result=sync.resolve(now,serverNow,player.currentPosition,player.isPlaying,pdt,manualSync)
-            if(syncStatus.mode!=result.status.mode)android.util.Log.i("NexoSmartSync",result.status.mode)
-            syncStatus=result.status
-            syncEpoch=result.epoch?:0L
-            result.track?.let{item->
-                val changed=trackStart!=item.start||track.str("titulo")!=item.title||track.str("artista")!=item.artist
-                if(track!==item.content&&track?.toString()!=item.content.toString())track=item.content
-                artistArtwork=item.artwork;trackStart=item.start
-                if(changed||trackLocalStart==0L)trackLocalStart=if(item.start>0&&result.epoch!=null)now-(result.epoch-item.start).coerceAtLeast(0L)else now
             }
-            delay(100)
+            delay(if (player.isPlaying) 100L else 250L)
         }
     }
     LaunchedEffect(player,playing,fadeRequest,smartQueue.isNotEmpty(),selected?.type){
@@ -554,24 +591,35 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
     val youtubeSelected=youtubeVideoId(selected?.url.orEmpty())!=null
     val actualPlaying=if(youtubeSelected)youtubePlaying else playing
     val actualBuffering=if(youtubeSelected)false else buffering
-    val sourceBreak=if(isNativeBreak(incomingTrack)&&smartBreakTiming(incomingStart,incomingTrack?.optDouble("duracao",0.0)?:0.0,System.currentTimeMillis()+api.serverClockOffsetMs)?.second!=0L)incomingTrack else null
-    val breakActive=isNativeBreak(track)||(smartQueue.isNotEmpty()&&sourceBreak!=null)
-    val breakMetadata=if(isNativeBreak(track))track else sourceBreak
-    val breakStart=if(isNativeBreak(track))trackStart else incomingStart
-    val breakDuration=breakMetadata?.optDouble("duracao",0.0)?:0.0
-    val breakId=selected?.id.orEmpty()+":"+(if(breakStart>0)breakStart else trackLocalStart)
-    val hasSyncEpoch by remember{derivedStateOf{syncEpoch>0}}
-    LaunchedEffect(watch,breakActive,breakId,ad,campaigns,playing,hasSyncEpoch){
-        if(!watch||!breakActive||youtubeSelected){smartAttempt="";smartQueue=emptyList();return@LaunchedEffect}
-        if(ad!=null||!playing||smartQueue.isNotEmpty()||smartAttempt==breakId)return@LaunchedEffect
-        if(smartBreakTiming(breakStart,breakDuration,System.currentTimeMillis()+api.serverClockOffsetMs)?.second==0L)return@LaunchedEffect
-        val queue=selected?.let{smartMediaFor()}.orEmpty()
-        if(queue.isNotEmpty()){smartAttempt=breakId;smartIndex=0;smartFailures=0;smartSerial++;smartQueue=queue;player.volume=0f}
+    val breakActive = isNativeBreak(track)
+    val breakId = if (breakActive && trackStart > 0) selected?.id.orEmpty() + ":" + trackStart else ""
+    val breakTiming = remember {
+        derivedStateOf { if (isNativeBreak(track)) smartBreakTiming(trackStart, track?.optDouble("duracao", 0.0) ?: 0.0, syncEpoch) else null }
     }
-    LaunchedEffect(smartQueue.isNotEmpty(),breakDuration,breakStart){
-        while(smartQueue.isNotEmpty()&&breakStart>0&&breakDuration>0){
-            if(smartBreakTiming(breakStart,breakDuration,System.currentTimeMillis()+api.serverClockOffsetMs)?.second==0L){smartQueue=emptyList();break}
-            delay(250)
+    val confirmedBreak by remember {
+        derivedStateOf { breakTiming.value?.second?.let { it > 0 } == true }
+    }
+    LaunchedEffect(watch, breakActive, breakId, ad, campaigns, playing, confirmedBreak, foreground) {
+        if (!watch || !breakActive || youtubeSelected || !foreground) {
+            smartQueue = emptyList()
+            return@LaunchedEffect
+        }
+        if (!confirmedBreak) {
+            // Uncertain playhead during a stall: stop the replacement and
+            // allow re-entry only if playback confirms the same break again.
+            if (smartQueue.isNotEmpty() && breakTiming.value == null) smartAttempt = ""
+            smartQueue = emptyList()
+            return@LaunchedEffect
+        }
+        if (ad != null || !playing || smartQueue.isNotEmpty() || smartAttempt == breakId) return@LaunchedEffect
+        val queue = selected?.let { smartMediaFor() }.orEmpty()
+        if (queue.isNotEmpty()) {
+            smartAttempt = breakId
+            smartIndex = 0
+            smartFailures = 0
+            smartSerial++
+            smartQueue = queue
+            player.volume = 0f
         }
     }
     LaunchedEffect(smartQueue.isNotEmpty()){
@@ -696,7 +744,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
         entryPending=entryPending, guestName=displayProfileName, guestAvatar=guestAvatar, displayAvatar=displayAvatar, mainProfileName=mainProfileName, mainAvatar=mainAvatar, listenerProfile=listenerProfile, onListenerProfile={listenerProfile=it}, onSelectProfile={selectedProfileId=it},
         spectrum=spectrum, panel=panel,panelPinned=panelPinned,onPin={panelPinned=!panelPinned;suspendedPin=null;if(screen!=Screen.VIDEO)controls=true},forecast=forecast,lyrics=lyrics,cep=cep,api=api,services=services,account=account,
         onAccount={account=it;restorePinnedPanel()},onLogout={scope.launch{try{services.logout();account=null}catch(e:CancellationException){throw e}catch(_:Exception){notice="Não foi possível encerrar a sessão."}}},
-        scheduleOpening=scheduleOpening,interactionReturn=interactionReturn,channelOpening=pendingWatch?.second,syncStatus=syncStatus,manualSync=manualSync,onSaveSync=::saveSync,onCalibrateSync=::calibrateNow,canCalibrateSync=playing&&sync.latestStart()?.let{System.currentTimeMillis()+api.serverClockOffsetMs-it in 0L..120000L}==true,
+        scheduleOpening=scheduleOpening,interactionReturn=interactionReturn,channelOpening=pendingWatch?.second,syncStatus=syncStatus,
         onPanel={next->if(next==null)closePanel()else{if(next in listOf("schedule","search","cep","pair"))showTemporaryPanel(next)else{if(next!=panel){panelPinned=false;suspendedPin=null};panel=next};fromInteraction=interaction;interaction=false;if(next=="schedule"){scheduleOpening=false;controls=true}}},onCepSaved={digits,loc -> prefs.edit().putString("cep",digits).putString("location",loc.toString()).apply();cep=digits;location=loc;restorePinnedPanel()},
         onGuestSave={name,avatar -> guestName=name;guestAvatar=avatar},
         onProfileContinue={transition{
@@ -717,7 +765,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
                 else -> openPage(destination)
             }}
             if(destination in listOf(Screen.HOME,Screen.PROFILE,Screen.VIDEO,Screen.CATALOG))transition(navigate) else navigate()
-        },onChannel=onChannel,onVideo={select(it,Screen.VIDEO)},onMosaic={if(video.size>1){mosaicReturn=selected;pendingWatch=null;ad=null;smartQueue=emptyList();liveRequested=false;player.pause();player.stop();player.clearMediaItems();selected=null;sync.resetPlayback();syncEpoch=0L;mosaic=true}},onInteraction={if(interaction){interaction=false;interactionReturn++}else interaction=true},
+        },onChannel=onChannel,onVideo={select(it,Screen.VIDEO)},onMosaic={if(video.size>1){mosaicReturn=selected;pendingWatch=null;ad=null;smartQueue=emptyList();liveRequested=false;player.pause();player.stop();player.clearMediaItems();selected=null;bindSync(null);mosaic=true}},onInteraction={if(interaction){interaction=false;interactionReturn++}else interaction=true},
         onNotice={notice=it}) }
     if (!startup && watch && !mosaic && ad == null && smartQueue.isEmpty() && panel == null && !interaction) {
         val product = remember(campaigns, stationDate, currentProgram.str("id"), track.str("titulo"), track.str("artista")) {
@@ -731,7 +779,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
     var retainedSmartMedia by remember{mutableStateOf<Pair<Int,JSONObject>?>(null)}
     SideEffect{if(activeSmartMedia!=null)retainedSmartMedia=activeSmartMedia}
     AnimatedVisibility(visible=activeSmartMedia!=null,enter=fadeIn(tween(500)),exit=fadeOut(tween(500))){
-        (activeSmartMedia?:retainedSmartMedia)?.let{(serial,media)->NativePreroll(media,false,onStarted={},onFinish={if(smartQueue.isNotEmpty()&&smartSerial==serial){smartFailures++;if(smartFailures>=smartQueue.size)smartQueue=emptyList()else{smartIndex=(smartIndex+1)%smartQueue.size;smartSerial++}}},smart=true,breakStart=breakStart,breakDuration=breakDuration,serverClockOffset=api.serverClockOffsetMs,onPlayed={if(smartSerial==serial)smartFailures=0},onBack={home()},commercialPhone=data?.optJSONObject("empresa").str("telefone_comercial"),smartSerial=serial,smartActive=activeSmartMedia!=null,onSaveProduct=saveAdvertisedProduct,productAvatar=displayAvatar)}
+        (activeSmartMedia?:retainedSmartMedia)?.let{(serial,media)->NativePreroll(media,false,onStarted={},onFinish={if(smartQueue.isNotEmpty()&&smartSerial==serial){smartFailures++;if(smartFailures>=smartQueue.size)smartQueue=emptyList()else{smartIndex=(smartIndex+1)%smartQueue.size;smartSerial++}}},smart=true,breakTiming={breakTiming.value},onPlayed={if(smartSerial==serial)smartFailures=0},onBack={home()},commercialPhone=data?.optJSONObject("empresa").str("telefone_comercial"),smartSerial=serial,smartActive=activeSmartMedia!=null,onSaveProduct=saveAdvertisedProduct,productAvatar=displayAvatar)}
     }
     AnimatedVisibility(visible=startup, enter=fadeIn(tween(650)), exit=fadeOut(tween(650))) {
         StartupSplash(startupStage)
@@ -739,6 +787,9 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
     if(diagnostic)NativePerformanceOverlay(player,musicMode,musicReads,verifiedWakes,totalRecoveries,lastMusicResponse,lastMusicRtt,syncStatus,forcePolling){forcePolling=!forcePolling;prefs.edit().putBoolean("music_force_polling",forcePolling).apply()}
     }
 }
+
+private fun syncTrackStart(payload: JSONObject, legacyStart: Long): Long =
+    if (payload.has("syncTrackStartTime")) nativeEpoch(payload.opt("syncTrackStartTime")) else legacyStart
 
 internal fun nativeEpoch(value:Any?):Long {val n=(value as? Number)?.toDouble()?:value?.toString()?.toDoubleOrNull();return if(n!=null&&n.isFinite()&&n>0)(if(n<1e12)n*1000 else n).toLong()else runCatching{java.time.Instant.parse(value.toString()).toEpochMilli()}.getOrDefault(0L)}
 

@@ -1,6 +1,7 @@
 package br.com.nexobrasil.nexoplayer.nativecore
 
 import android.net.Uri
+import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -8,9 +9,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class HouseMixClient(supabaseOrigin: String, internal val publishableKey: String) {
-    @Volatile internal var serverClockOffsetMs:Long=0L
-        private set
-    private var clockSampled=false
+    private val serverClock = NativeServerClock()
+    internal fun serverNowMs(): Long? = serverClock.now(SystemClock.elapsedRealtime())
+
     internal val origin = Uri.parse(supabaseOrigin).also {
         require(it.scheme == "https" && it.host != null && it.encodedUserInfo == null)
     }
@@ -70,20 +71,25 @@ class HouseMixClient(supabaseOrigin: String, internal val publishableKey: String
             connection.setRequestProperty("Accept", "application/json")
             connection.useCaches=false
             connection.setRequestProperty("Cache-Control","no-cache, no-store")
+            val sent = SystemClock.elapsedRealtime()
             if (body != null) {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             }
-            val sent=System.currentTimeMillis()
             val status = connection.responseCode
-            val received=System.currentTimeMillis()
-            if(name=="public-player-data"&&body?.optString("section")=="now_playing"&&received-sent in 0L..1500L){
-                val date=connection.getHeaderFieldDate("Date",-1L)
-                if(date>0){val sample=date-(sent+received)/2;if(kotlin.math.abs(sample)<86400000L){serverClockOffsetMs=if(!clockSampled||kotlin.math.abs(sample-serverClockOffsetMs)>1500)sample else (serverClockOffsetMs*.9+sample*.1).toLong();clockSampled=true}}
-            }
             check(status in 200..299) { "House Mix request failed ($name, HTTP $status)" }
-            JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+            val json = JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+            if (liveRead) {
+                serverClock.observe(
+                    sent,
+                    SystemClock.elapsedRealtime(),
+                    json.optLong("serverReceivedAt"),
+                    json.optLong("serverSentAt"),
+                    connection.getHeaderFieldDate("Date", -1L),
+                )
+            }
+            json
         } finally {
             connection.disconnect()
         }

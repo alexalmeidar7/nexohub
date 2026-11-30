@@ -35,6 +35,7 @@ internal fun nativeLoadControl(context:Context,mosaic:Boolean=false):DefaultLoad
             Copy("Leituras: $reads  •  Eventos confirmados: $events  •  Reconexões: $recoveries",u,18,400,lines=2)
             Copy("API: ${rtt} ms  •  Última resposta: ${if(lastResponse>0)java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.ROOT).format(java.util.Date(lastResponse))else "—"}",u,18)
             Copy(sync.mode,u,18,400,lines=2)
+            sync.delaySeconds?.let { Copy("Última latência medida: ${it}s",u,18) }
             Copy(sample,u,18,400,lines=5)
             GlassButton(u,if(forcePolling)"Restaurar Realtime experimental" else "Forçar consultas de 2s",Modifier.height(u.space(48)),onClick=onTogglePolling)
             Copy("Menu 3 vezes para ocultar",u,16)
