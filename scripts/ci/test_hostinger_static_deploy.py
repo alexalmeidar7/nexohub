@@ -16,7 +16,7 @@ class StaticDeployTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "assets").mkdir()
-            for file in ("assets/index-new.js", "assets/PlayerHub-new.js", "index.html", "deploy-info.json", "fonts.txt"):
+            for file in ("assets/index-new.js", "assets/PlayerHub-new.js", "assets/arbitrary-dependency.js", "assets/theme.css", "index.html", "deploy-info.json", "fonts.txt"):
                 (root / file).write_text("fixture", encoding="utf-8")
             events = []
             def upload(files, immutable=False):
@@ -27,6 +27,8 @@ class StaticDeployTest(unittest.TestCase):
             with patch.object(deploy, "ROOT", root), patch.object(deploy, "upload_batch", upload), patch.object(deploy, "verify_public", verify):
                 deploy.main()
             self.assertLess(events.index(("verify", "PlayerHub-new.js")), events.index(("upload", "index.html")))
+            self.assertLess(events.index(("verify", "arbitrary-dependency.js")), events.index(("upload", "index.html")))
+            self.assertLess(events.index(("verify", "theme.css")), events.index(("upload", "index.html")))
             self.assertEqual(events[-1], ("upload", "deploy-info.json"))
 
     def test_missing_module_spa_fallback_is_rejected(self):

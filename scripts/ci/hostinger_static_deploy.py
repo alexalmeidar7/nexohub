@@ -9,7 +9,6 @@ import urllib.parse
 import urllib.error
 import os
 from pathlib import Path
-import re
 import time
 import urllib.request
 from ftplib import error_perm
@@ -68,7 +67,7 @@ def upload_batch(files, immutable=False):
 
 def verify_public(local):
     rel = local.relative_to(ROOT).as_posix()
-    request = urllib.request.Request(f"{PUBLIC}/{urllib.parse.quote(rel)}?verify={os.environ.get('DEPLOY_SHA', 'assets')}-{time.time_ns()}", headers={"Cache-Control": "no-cache", "Pragma": "no-cache", "Accept-Encoding": "identity"}, method="GET")
+    request = urllib.request.Request(f"{PUBLIC}/{urllib.parse.quote(rel)}", headers={"Cache-Control": "no-cache", "Pragma": "no-cache", "Accept-Encoding": "identity"}, method="GET")
     with urllib.request.urlopen(request, timeout=20) as response:
         mime = response.headers.get("Content-Type", "").lower()
         if response.status != 200 or (local.suffix == ".js" and not any(t in mime for t in ("javascript", "ecmascript"))):
@@ -102,7 +101,7 @@ def main():
     # Fonts/images/rewrites are ready before the new HTML is made visible.
     extras = [p for p in ROOT.rglob("*") if p.is_file() and (ROOT / "assets") not in p.parents and p.name not in ("index.html", "deploy-info.json")]
     upload_batch(sorted(extras))
-    critical = [p for p in assets if p.suffix == ".js" and re.match(r"(?:index|MasterViewHome|PlayerHub|PlayerTvWelcome|PlayerHome|Player-|AudioPlayerScreen|react-vendor|playerBranding)-?", p.name)]
+    critical = [p for p in assets if p.suffix in (".js", ".mjs", ".css", ".wasm")]
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(verify_or_repair, critical))
     upload_batch([ROOT / "index.html"])

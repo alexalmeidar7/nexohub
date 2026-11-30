@@ -2,6 +2,8 @@
 # Always serve the latest SPA entry point. Hashed Vite assets remain cacheable,
 # but stale index.html can keep some users on an old command picker/catalog.
 <IfModule mod_headers.c>
+  # Avoid retaining a transient missing-module response in browsers and proxies.
+  Header always set Cache-Control "no-store" "expr=%{REQUEST_STATUS} >= 400"
   <FilesMatch "^index\.html$">
     Header always set Cache-Control "no-cache, no-store, must-revalidate"
     Header always set Pragma "no-cache"
@@ -12,6 +14,10 @@
 
 <IfModule mod_rewrite.c>
   RewriteEngine On
+  # Prevent LiteSpeed from caching the SPA route or negative asset responses.
+  <IfModule LiteSpeed>
+    RewriteRule ^ - [E=Cache-Control:no-cache]
+  </IfModule>
   RewriteBase /
   # Direct mobile pairing links must always reach the SPA.
   RewriteRule ^(positiva|positivafm|interativa|interativafm)/pair/?$ index.html [L,QSA]
