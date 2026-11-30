@@ -62,8 +62,8 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
   // O relatório da conta principal também inclui cliques do usuário autenticado quando ele opera como subusuário.
   const reportUserIds = Array.from(new Set([effectiveUserId, user?.id].filter((id): id is string => Boolean(id))));
   const reportUserIdsKey = reportUserIds.join(",");
-  const [active, setActive] = useState<ReportKey>("estoque");
-  const [prizesMenuOpen, setPrizesMenuOpen] = useState(true);
+  const [active, setActive] = useState<ReportKey>("audiencia");
+  const [prizesMenuOpen, setPrizesMenuOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -391,6 +391,14 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
           <aside className="h-fit rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
             <p className="px-3 pb-2 pt-3 text-[9px] font-extrabold uppercase tracking-[0.18em] text-slate-400">Escolha um relatório</p>
             <nav className="space-y-1">
+              {REPORTS.filter(report => ["audiencia", "vmix", "blitz", "comercial"].includes(report.key)).sort((a, b) => ["audiencia", "vmix", "blitz", "comercial"].indexOf(a.key) - ["audiencia", "vmix", "blitz", "comercial"].indexOf(b.key)).map(report => {
+                const ItemIcon = report.icon;
+                const selected = active === report.key;
+                return <button key={report.key} onClick={() => { setActive(report.key); setSearch(""); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition ${selected ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}>
+                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${selected ? "bg-white/15" : "bg-slate-100 text-blue-600"}`}><ItemIcon size={17} /></span>
+                  <span className="min-w-0"><span className="block text-[11px] font-extrabold uppercase">{report.label}</span><span className={`mt-1 block text-[9px] leading-snug ${selected ? "text-blue-100" : "text-slate-400"}`}>{report.description}</span></span>
+                </button>;
+              })}
               <button
                 onClick={() => setPrizesMenuOpen(value => !value)}
                 aria-expanded={prizesMenuOpen}
@@ -411,14 +419,7 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
                   </button>;
                 })}
               </div>}
-              {REPORTS.filter(report => ["blitz", "comercial", "vmix", "audiencia"].includes(report.key)).map(report => {
-                const ItemIcon = report.icon;
-                const selected = active === report.key;
-                return <button key={report.key} onClick={() => { setActive(report.key); setSearch(""); }} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition ${selected ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}>
-                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${selected ? "bg-white/15" : "bg-slate-100 text-blue-600"}`}><ItemIcon size={17} /></span>
-                  <span className="min-w-0"><span className="block text-[11px] font-extrabold uppercase">{report.label}</span><span className={`mt-1 block text-[9px] leading-snug ${selected ? "text-blue-100" : "text-slate-400"}`}>{report.description}</span></span>
-                </button>;
-              })}
+
             </nav>
           </aside>
 
