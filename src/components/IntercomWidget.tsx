@@ -553,19 +553,7 @@ export default function IntercomWidget() {
   };
 
 
-  const handleBack = () => {
-    stopTalking();
-    pcRef.current?.close();
-    pcRef.current = null;
-    remoteStreamRef.current = null;
-    streamRef.current?.getTracks().forEach(t => t.stop());
-    streamRef.current = null;
-    setRole("none");
-    setError(null);
-    setConnectionState("");
-    setReceiving(false);
-    setListenerName("");
-  };
+  const handleBack = () => handleClose();
 
   const confirmListenerName = () => {
     const trimmed = nameInput.trim();
