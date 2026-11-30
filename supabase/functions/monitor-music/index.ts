@@ -220,6 +220,10 @@ Deno.serve(async (req) => {
           return;
         }
 
+        const { data: blocked, error: blockedError } = await supabase.from("infomusic_excecoes").select("termo").eq("user_id", setting.user_id);
+        if (blockedError) throw blockedError;
+        if ((blocked || []).some((row: { termo: string }) => { const term = row.termo?.trim().toLowerCase(); return !!term && (artista.toLowerCase().includes(term) || titulo.toLowerCase().includes(term)); })) return;
+
         // Skip if this exact song is already the last recorded for this user.
         const { data: lastSong } = await supabase
           .from("musicas_tocadas")
@@ -241,7 +245,7 @@ Deno.serve(async (req) => {
         const programa = getCurrentProgram(programas || []);
 
         const now = new Date();
-        await supabase.from("musicas_tocadas").upsert({
+        const { error: historyError } = await supabase.from("musicas_tocadas").upsert({
           user_id: setting.user_id,
           dia: now.toISOString().slice(0, 10),
           horario: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`,
@@ -250,6 +254,7 @@ Deno.serve(async (req) => {
           musica: titulo,
         }, { onConflict: "user_id,musica,artista,dia", ignoreDuplicates: true });
 
+        if (historyError) throw historyError;
         inserted++;
       } catch {
         // Skip this user on error
