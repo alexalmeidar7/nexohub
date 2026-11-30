@@ -144,6 +144,7 @@ const PNG_MAGIC = Buffer.from([137,80,78,71,13,10,26,10]);
 const isPng = bytes => bytes.length >= 24 && bytes.subarray(0,8).equals(PNG_MAGIC);
 let imageDecoder = null;
 let decoderReady = null;
+let decoderUsers = 0;
 async function convertImageToPng(bytes, mime = "") {
   if (isPng(bytes)) return bytes;
   // Native decoder first; Chromium canvas covers WebP, AVIF, GIF and SVG.
@@ -159,6 +160,8 @@ async function convertImageToPng(bytes, mime = "") {
     imageDecoder.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     decoderReady = imageDecoder.loadURL("data:text/html,<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:\">");
   }
+  decoderUsers++;
+  try {
   await decoderReady;
   const data = "data:" + (mime || "image/webp") + ";base64," + bytes.toString("base64");
   const result = await imageDecoder.webContents.executeJavaScript(`(async () => {
@@ -170,6 +173,9 @@ async function convertImageToPng(bytes, mime = "") {
   const png = Buffer.from(result, "base64");
   if (!isPng(png)) throw Error("PNG conversion failed");
   return png;
+  } finally {
+    if (--decoderUsers === 0 && imageDecoder && !imageDecoder.isDestroyed()) { imageDecoder.destroy(); imageDecoder = null; decoderReady = null; }
+  }
 }
 function mimeFromPath(file) {
   const ext = path.extname(file).slice(1).toLowerCase();
@@ -794,7 +800,7 @@ app.whenReady().then(async () => {
     if (startupOAuthCallback) forwardPlayerOAuthCallback(startupOAuthCallback);
     scheduleDesktopUpdates();
     app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+      if (BrowserWindow.getAllWindows().filter(win => win !== imageDecoder).length === 0) createMainWindow();
     });
   } catch {
     dialog.showErrorBox(
