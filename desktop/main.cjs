@@ -1,8 +1,8 @@
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
-const { pathToFileURL } = require("node:url");
-const { app, BrowserWindow, dialog, shell, protocol, net, Notification, ipcMain, safeStorage } = require("electron");
+const { pathToFileURL, fileURLToPath } = require("node:url");
+const { app, BrowserWindow, dialog, shell, protocol, net, Notification, ipcMain, safeStorage, nativeImage } = require("electron");
 const { spawn } = require("node:child_process");
 const { createWindowOptions, isAllowedExternalUrl, resolveRendererRequestPath } = require("./runtime.cjs");
 const { startLocalApiHost } = require("./local-api-host.cjs");
@@ -139,6 +139,62 @@ function localImageUrl(accountSlug, relativePath) {
   return `housemix-local://asset/${safeAccountSlug(accountSlug)}/${relativePath}`;
 }
 
+const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "avif", "svg", "bmp", "tif", "tiff"];
+const PNG_MAGIC = Buffer.from([137,80,78,71,13,10,26,10]);
+const isPng = bytes => bytes.length >= 24 && bytes.subarray(0,8).equals(PNG_MAGIC);
+let imageDecoder = null;
+let decoderReady = null;
+let decoderUsers = 0;
+async function convertImageToPng(bytes, mime = "") {
+  if (isPng(bytes)) return bytes;
+  // Native decoder first; Chromium canvas covers WebP, AVIF, GIF and SVG.
+  if (!/svg/i.test(mime)) {
+    const image = nativeImage.createFromBuffer(bytes);
+    if (!image.isEmpty()) {
+      const png = image.toPNG();
+      if (isPng(png)) return png;
+    }
+  }
+  if (!imageDecoder || imageDecoder.isDestroyed()) {
+    imageDecoder = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true } });
+    imageDecoder.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    decoderReady = imageDecoder.loadURL("data:text/html,<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:\">");
+  }
+  decoderUsers++;
+  try {
+  await decoderReady;
+  const data = "data:" + (mime || "image/webp") + ";base64," + bytes.toString("base64");
+  const result = await imageDecoder.webContents.executeJavaScript(`(async () => {
+    const img = new Image(); img.src = ${JSON.stringify(data)}; await img.decode();
+    if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth * img.naturalHeight > 64000000) throw Error("Invalid image size");
+    const canvas = document.createElement("canvas"); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+    canvas.getContext("2d").drawImage(img, 0, 0); return canvas.toDataURL("image/png").split(",")[1];
+  })()`);
+  const png = Buffer.from(result, "base64");
+  if (!isPng(png)) throw Error("PNG conversion failed");
+  return png;
+  } finally {
+    if (--decoderUsers === 0 && imageDecoder && !imageDecoder.isDestroyed()) { imageDecoder.destroy(); imageDecoder = null; decoderReady = null; }
+  }
+}
+function mimeFromPath(file) {
+  const ext = path.extname(file).slice(1).toLowerCase();
+  return "image/" + ({ jpg: "jpeg", svg: "svg+xml", tif: "tiff" }[ext] || ext);
+}
+async function writePng(target, bytes, mime) {
+  const png = await convertImageToPng(bytes, mime);
+  await fs.promises.mkdir(path.dirname(target), { recursive: true });
+  const temporary = target + "." + crypto.randomUUID() + ".tmp";
+  try { await fs.promises.writeFile(temporary, png, { flag: "wx" }); await fs.promises.rename(temporary, target); }
+  finally { await fs.promises.rm(temporary, { force: true }).catch(() => {}); }
+}
+async function ensurePngFile(source, target = source.replace(/\.[^.]+$/, ".png")) {
+  try {
+    if (fs.existsSync(target) && isPng(await fs.promises.readFile(target))) return target;
+    await writePng(target, await fs.promises.readFile(source), mimeFromPath(source));
+    return target;
+  } catch { return null; }
+}
 async function cacheRemoteImage(sourceUrl, hint, accountSlug, forceRefresh = false) {
   const safeSlug = safeAccountSlug(accountSlug);
   if (!safeSlug) return null;
@@ -155,60 +211,24 @@ async function cacheRemoteImage(sourceUrl, hint, accountSlug, forceRefresh = fal
 
   const category = imageCategory(sourceUrl, hint);
   const key = crypto.createHash("sha256").update(sourceUrl).digest("hex");
-  const extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif", "image/svg+xml": "svg" };
+  const relativePath = `imagens/${category}/${key}.png`;
+  const target = cachedImagePath(safeSlug, relativePath);
   let existingRelative = null;
-  for (const extension of Object.values(extensions)) {
-    const relativePath = `imagens/${category}/${key}.${extension}`;
-    if (fs.existsSync(cachedImagePath(safeSlug, relativePath))) {
-      existingRelative = relativePath;
-      if (!forceRefresh) return localImageUrl(safeSlug, relativePath);
-      break;
+  for (const oldCategory of [...new Set([category, "geral", "diversas", "logos", "fundos", "selos", "capas", "apresentadores", "banners", "deezer"])]) {
+    for (const ext of IMAGE_EXTENSIONS) {
+      const source = cachedImagePath(safeSlug, `imagens/${oldCategory}/${key}.${ext}`);
+      if (fs.existsSync(source) && await ensurePngFile(source, target)) { existingRelative = relativePath; break; }
     }
+    if (existingRelative) break;
   }
-
-  // Reuse older account-scoped catch-all cache files without deleting them.
-  if (!existingRelative) {
-    for (const oldCategory of ["geral", "diversas"]) {
-      for (const extension of Object.values(extensions)) {
-        const oldRelative = `imagens/${oldCategory}/${key}.${extension}`;
-        const oldPath = cachedImagePath(safeSlug, oldRelative);
-        if (!fs.existsSync(oldPath)) continue;
-        existingRelative = `imagens/${category}/${key}.${extension}`;
-        const target = cachedImagePath(safeSlug, existingRelative);
-        await fs.promises.mkdir(path.dirname(target), { recursive: true });
-        try { await fs.promises.copyFile(oldPath, target, fs.constants.COPYFILE_EXCL); }
-        catch (error) { if (error.code !== "EEXIST") throw error; }
-        if (!forceRefresh) return localImageUrl(safeSlug, existingRelative);
-        break;
-      }
-      if (existingRelative) break;
+  if (!existingRelative) for (const oldCategory of ["apresentadores","banners","fundos","programas","logos","geral"]) {
+    for (const ext of IMAGE_EXTENSIONS) {
+      const source = legacyCachedImagePath(`imagens/${oldCategory}/${key}.${ext}`);
+      if (source && fs.existsSync(source) && await ensurePngFile(source,target)) { existingRelative = relativePath; break; }
     }
+    if (existingRelative) break;
   }
-
-  const legacyCategory = (() => {
-    const value = `${sourceUrl} ${hint}`.toLowerCase();
-    if (/apresentador|locutor|speaker|host/.test(value)) return "apresentadores";
-    if (/banner/.test(value)) return "banners";
-    if (/fundo|background|wallpaper/.test(value)) return "fundos";
-    if (/programa|capa|album|cover/.test(value)) return "programas";
-    if (/logo|patrocin|sponsor|anunciante/.test(value)) return "logos";
-    return "geral";
-  })();
-  let legacyPath = null;
-  for (const extension of Object.values(extensions)) {
-    const candidate = legacyCachedImagePath(`imagens/${legacyCategory}/${key}.${extension}`);
-    if (candidate && fs.existsSync(candidate)) { legacyPath = candidate; break; }
-  }
-  if (!existingRelative && legacyPath) {
-    const extension = path.extname(legacyPath).slice(1);
-    existingRelative = `imagens/${category}/${key}.${extension}`;
-    const target = cachedImagePath(safeSlug, existingRelative);
-    await fs.promises.mkdir(path.dirname(target), { recursive: true });
-    try { await fs.promises.copyFile(legacyPath, target, fs.constants.COPYFILE_EXCL); }
-    catch (error) { if (error.code !== "EEXIST") throw error; }
-    if (!forceRefresh) return localImageUrl(safeSlug, existingRelative);
-  }
-
+  if (existingRelative && !forceRefresh) return localImageUrl(safeSlug, existingRelative);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
@@ -222,98 +242,85 @@ async function cacheRemoteImage(sourceUrl, hint, accountSlug, forceRefresh = fal
     if (!finalHostAllowed) return existingRelative ? localImageUrl(safeSlug, existingRelative) : null;
     const contentType = response.headers.get("content-type")?.split(";")[0].toLowerCase() || "";
     if (!response.ok || !contentType.startsWith("image/")) return existingRelative ? localImageUrl(safeSlug, existingRelative) : null;
-    const extension = extensions[contentType];
-    if (!extension) return existingRelative ? localImageUrl(safeSlug, existingRelative) : null;
+    if (!/^image\/(png|jpeg|webp|gif|avif|svg\+xml|bmp|tiff)$/.test(contentType)) return existingRelative ? localImageUrl(safeSlug, existingRelative) : null;
     const length = Number(response.headers.get("content-length") || 0);
     if (length > 20 * 1024 * 1024) return existingRelative ? localImageUrl(safeSlug, existingRelative) : null;
     const bytes = Buffer.from(await response.arrayBuffer());
     if (!bytes.length || bytes.length > 20 * 1024 * 1024) return existingRelative ? localImageUrl(safeSlug, existingRelative) : null;
-    const relativePath = `imagens/${category}/${key}.${extension}`;
-    const target = cachedImagePath(safeSlug, relativePath);
-    await fs.promises.mkdir(path.dirname(target), { recursive: true });
-    const temporary = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    await fs.promises.writeFile(temporary, bytes, { flag: "wx" });
-    try { await fs.promises.rename(temporary, target); }
-    catch (error) {
-      await fs.promises.rm(temporary, { force: true });
-      if (!fs.existsSync(target)) throw error;
-    }
+    await writePng(target, bytes, contentType);
     return localImageUrl(safeSlug, relativePath);
   } catch {
     return existingRelative ? localImageUrl(safeSlug, existingRelative) : null;
-  } finally {
-    clearTimeout(timeout);
-  }
+  } finally { clearTimeout(timeout); }
 }
-
 async function saveLocalImage(accountSlug, input, contentType, hint = "") {
-  const safeSlug = safeAccountSlug(accountSlug);
-  const bytes = input instanceof ArrayBuffer ? Buffer.from(input) : (Buffer.isBuffer(input) || input instanceof Uint8Array ? Buffer.from(input) : null);
-  const extension = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif", "image/svg+xml": "svg", "image/bmp": "bmp", "image/tiff": "tiff" }[String(contentType || "").split(";")[0].toLowerCase()];
-  if (!safeSlug || !bytes || !bytes.length || bytes.length > 20 * 1024 * 1024 || !extension) throw new Error("Invalid local image payload");
-  const category = imageCategory("", hint);
-  const key = crypto.createHash("sha256").update(bytes).digest("hex");
-  const relativePath = `imagens/${category}/${key}.${extension}`;
-  const target = cachedImagePath(safeSlug, relativePath);
-  await fs.promises.mkdir(path.dirname(target), { recursive: true });
-  if (!fs.existsSync(target)) await fs.promises.writeFile(target, bytes, { flag: "wx" });
-  return localImageUrl(safeSlug, relativePath);
-}
-
-async function cacheImageFileUrl(sourceUrl, hint, accountSlug) {
   const slug = safeAccountSlug(accountSlug);
-  if (!slug || typeof sourceUrl !== "string") return null;
-  let localUrl = sourceUrl;
-  if (!sourceUrl.startsWith("housemix-local://")) {
-    localUrl = await cacheRemoteImage(sourceUrl, hint, slug);
-  }
-  if (!localUrl) return null;
-  return localImageFileUrl(localUrl, slug);
+  const bytes = input instanceof ArrayBuffer ? Buffer.from(input) : (Buffer.isBuffer(input) || input instanceof Uint8Array ? Buffer.from(input) : null);
+  if (!slug || !bytes?.length || bytes.length > 20 * 1024 * 1024 || !/^image\/(png|jpeg|webp|gif|avif|svg\+xml|bmp|tiff)$/i.test(String(contentType).split(";")[0])) throw Error("Invalid local image payload");
+  const key = crypto.createHash("sha256").update(bytes).digest("hex");
+  const relative = `imagens/${imageCategory("", hint)}/${key}.png`;
+  const target = cachedImagePath(slug, relative);
+  if (!fs.existsSync(target) || !isPng(await fs.promises.readFile(target))) await writePng(target, bytes, contentType);
+  return localImageUrl(slug, relative);
 }
-
-function localImageFileUrl(localUrl, slug) {
+async function localImageFileUrl(localUrl, slug) {
   try {
     const parsed = new URL(localUrl);
     if (parsed.protocol !== "housemix-local:" || parsed.hostname !== "asset") return null;
     const [assetSlug, ...segments] = decodeURIComponent(parsed.pathname).replace(/^\//, "").split("/");
-    if (assetSlug !== slug || segments.length === 0) return null;
-    const imagePath = cachedImagePath(assetSlug, segments.join("/"));
-    return fs.existsSync(imagePath) ? pathToFileURL(imagePath).href : null;
-  } catch {
-    return null;
-  }
+    if (assetSlug !== slug || !segments.length) return null;
+    const source = cachedImagePath(slug, segments.join("/"));
+    const png = await ensurePngFile(source);
+    return png ? pathToFileURL(png).href : null;
+  } catch { return null; }
 }
-
-function getCachedImageFileUrl(sourceUrl, hint, accountSlug) {
+async function cacheImageFileUrl(sourceUrl, hint, accountSlug) {
+  const slug = safeAccountSlug(accountSlug);
+  if (!slug || typeof sourceUrl !== "string") return null;
+  const localUrl = sourceUrl.startsWith("housemix-local://") ? sourceUrl : await cacheRemoteImage(sourceUrl, hint, slug);
+  return localUrl ? localImageFileUrl(localUrl, slug) : null;
+}
+async function getCachedImageFileUrl(sourceUrl, hint, accountSlug) {
   const slug = safeAccountSlug(accountSlug);
   if (!slug || typeof sourceUrl !== "string") return null;
   if (sourceUrl.startsWith("housemix-local://")) return localImageFileUrl(sourceUrl, slug);
-
   let parsed;
   try { parsed = new URL(sourceUrl); } catch { return null; }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  if (!["http:", "https:"].includes(parsed.protocol)) return null;
   const candidates = [sourceUrl];
-  if (parsed.searchParams.has("v")) {
-    parsed.searchParams.delete("v");
-    const unversioned = parsed.toString();
-    if (unversioned !== sourceUrl) candidates.push(unversioned);
-  }
-  const categories = [...new Set([
-    imageCategory(sourceUrl, hint), "apresentadores", "banners", "fundos", "capas", "selos",
-    "deezer", "logos", "diversas", "geral", "player/logo-canal", "player/capa-canal",
-    "player/thumb-canal", "player/capas-videos", "player/thumb-videos"
-  ])];
-  const extensions = ["png", "jpg", "jpeg", "webp", "gif", "avif", "svg", "bmp", "tif", "tiff"];
-
+  if (parsed.searchParams.has("v")) { parsed.searchParams.delete("v"); candidates.push(parsed.toString()); }
+  const categories = [...new Set([imageCategory(sourceUrl,hint),"apresentadores","banners","fundos","capas","selos","deezer","logos","diversas","geral","player/logo-canal","player/capa-canal","player/thumb-canal","player/capas-videos","player/thumb-videos"])];
   for (const candidate of candidates) {
     const key = crypto.createHash("sha256").update(candidate).digest("hex");
-    for (const category of categories) for (const extension of extensions) {
-      const relativePath = `imagens/${category}/${key}.${extension}`;
-      const imagePath = cachedImagePath(slug, relativePath);
-      if (fs.existsSync(imagePath)) return pathToFileURL(imagePath).href;
+    for (const category of categories) for (const ext of IMAGE_EXTENSIONS) {
+      const source = cachedImagePath(slug, `imagens/${category}/${key}.${ext}`);
+      if (!fs.existsSync(source)) continue;
+      const png = await ensurePngFile(source);
+      if (png) return pathToFileURL(png).href;
     }
   }
   return null;
+}
+async function pngOnlyXml(content, slug) {
+  const refs = [...new Set(content.match(/(?:file:\/\/|housemix-local:\/\/|https?:\/\/)[^\s<>"']+?\.(?:webp|jpe?g|gif|avif|svg|bmp|tiff?)(?:[?#][^\s<>"']*)?(?=[\s<>"']|$)/gi) || [])];
+  for (const raw of refs) {
+    let converted = null;
+    try {
+      const url = raw.replace(/&amp;/gi, "&");
+      if (url.startsWith("file:")) {
+        const source = fileURLToPath(url);
+        const root = path.resolve(accountAssetsRoot(slug), "imagens");
+        const rel = path.relative(root, source);
+        if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+          const png = await ensurePngFile(cachedImagePath(slug, "imagens/" + rel.split(path.sep).join("/")));
+          if (png) converted = pathToFileURL(png).href;
+        }
+      } else converted = await getCachedImageFileUrl(url, "", slug);
+    } catch {}
+    content = content.split(raw).join(converted || "");
+  }
+  // Never publish a residual WebP path, including an unrecognized legacy path.
+  return content.replace(/[^\s<>"']*\.webp(?:[?#][^\s<>"']*)?/gi, "");
 }
 
 async function ensureAccountLocalAssetFolders(accountSlug) {
@@ -334,8 +341,27 @@ async function ensureAccountLocalAssetFolders(accountSlug) {
   return root;
 }
 
+async function migrateAccountXmlToPng(slug) {
+  const root = accountAssetsRoot(slug);
+  const folder = path.join(root, "xmls");
+  let files = [];
+  try { files = await fs.promises.readdir(folder); } catch { return; }
+  for (const name of files.filter(safeXmlName)) {
+    try {
+      const target = xmlFilePath(slug, name);
+      const previous = await fs.promises.readFile(target, "utf8");
+      const next = await pngOnlyXml(previous, slug);
+      if (next !== previous) await writeXmlIfChanged(target, next);
+    } catch (error) { console.warn("Local XML PNG migration:", name, error.message); }
+  }
+}
+
 async function initializeLocalAssetFolders() {
   await fs.promises.mkdir(getLocalAssetsRoot(), { recursive: true });
+  const accounts = await fs.promises.readdir(getLocalAssetsRoot(), { withFileTypes: true });
+  for (const account of accounts) {
+    if (account.isDirectory() && account.name !== "imagens" && safeAccountSlug(account.name)) await migrateAccountXmlToPng(account.name);
+  }
 }
 
 function configureDesktopIpc() {
@@ -442,7 +468,7 @@ function configureDesktopIpc() {
     await ensureAccountLocalAssetFolders(slug);
     const target = xmlFilePath(slug, filename);
     // Only changed XML bytes reach the disk and the local-write indicator.
-    const result = await writeXmlIfChanged(target, content, {
+    const result = await writeXmlIfChanged(target, await pngOnlyXml(content, slug), {
       emit(activity) {
         try {
           if (!event.sender.isDestroyed()) event.sender.send("housemix:local-activity", activity);
@@ -653,15 +679,16 @@ async function registerRendererProtocol() {
     if (!filePath) return new Response("Not found", { status: 404 });
     return net.fetch(pathToFileURL(filePath).toString());
   });
-  protocol.handle("housemix-local", (request) => {
+  protocol.handle("housemix-local", async (request) => {
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
     try {
       const parsed = new URL(request.url);
       if (parsed.hostname !== "asset") return new Response("Not found", { status: 404 });
       const [accountSlug, ...segments] = decodeURIComponent(parsed.pathname).replace(/^\//, "").split("/");
       const filePath = cachedImagePath(accountSlug, segments.join("/"));
-      if (!fs.existsSync(filePath)) return new Response("Not found", { status: 404 });
-      return net.fetch(pathToFileURL(filePath).toString());
+      const png = await ensurePngFile(filePath);
+      if (!png) return new Response("Not found", { status: 404 });
+      return net.fetch(pathToFileURL(png).toString());
     } catch {
       return new Response("Not found", { status: 404 });
     }
@@ -773,7 +800,7 @@ app.whenReady().then(async () => {
     if (startupOAuthCallback) forwardPlayerOAuthCallback(startupOAuthCallback);
     scheduleDesktopUpdates();
     app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+      if (BrowserWindow.getAllWindows().filter(win => win !== imageDecoder).length === 0) createMainWindow();
     });
   } catch {
     dialog.showErrorBox(
