@@ -102,7 +102,7 @@ def main():
     # Fonts/images/rewrites are ready before the new HTML is made visible.
     extras = [p for p in ROOT.rglob("*") if p.is_file() and (ROOT / "assets") not in p.parents and p.name not in ("index.html", "deploy-info.json")]
     upload_batch(sorted(extras))
-    critical = [p for p in assets if p.suffix == ".js" and re.match(r"(?:index|PlayerHub|PlayerTvWelcome|PlayerHome|Player-|AudioPlayerScreen|react-vendor|playerBranding)-?", p.name)]
+    critical = [p for p in assets if p.suffix == ".js" and re.match(r"(?:index|MasterViewHome|PlayerHub|PlayerTvWelcome|PlayerHome|Player-|AudioPlayerScreen|react-vendor|playerBranding)-?", p.name)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(verify_or_repair, critical))
     upload_batch([ROOT / "index.html"])

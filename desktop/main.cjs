@@ -15,7 +15,7 @@ const { writeXmlIfChanged } = require("./local-xml-write.cjs");
 const { readStationRole, writeStationRole } = require("./lan-role-preference.cjs");
 const { getDesktopDeviceIdentity } = require("./device-identity.cjs");
 const { createLocalMusicSourceManager } = require("./local-music-source.cjs");
-const { nextDailyInstallAt, saveVmixUpdateRestore, takeVmixUpdateRestore } = require("./auto-update-schedule.cjs");
+const { saveVmixUpdateRestore, takeVmixUpdateRestore } = require("./auto-update-schedule.cjs");
 
 const isLocutor = app.getName() === "House Mix - Locutor";
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
@@ -527,18 +527,6 @@ function isVmixControlWindow(win) {
       (url.pathname === "/vmix-control" || url.pathname.startsWith("/vmix-control/"));
   } catch { return false; }
 }
-function scheduleDownloadedInstall() {
-  if (updateInstallTimer) clearTimeout(updateInstallTimer);
-  const installDate = nextDailyInstallAt(new Date());
-  latestUpdateStatus = { ...latestUpdateStatus, status: "downloaded",
-    installAt: installDate.toISOString(), percent: 100 };
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("housemix:update-status", latestUpdateStatus);
-  updateInstallTimer = setTimeout(() => {
-    updateInstallTimer = null;
-    if (updateDownloaded && !installingDownloadedUpdate) void installDownloadedUpdate();
-  }, Math.max(0, installDate.getTime() - Date.now()));
-  updateInstallTimer.unref?.();
-}
 async function installDownloadedUpdate() {
   if (!updateDownloaded || !desktopAutoUpdater || installingDownloadedUpdate) return false;
   installingDownloadedUpdate = true;
@@ -597,7 +585,7 @@ function configureAutoUpdater() {
     ({ autoUpdater: desktopAutoUpdater } = require("electron-updater"));
     if (isLocutor) desktopAutoUpdater.channel = "locutor";
     desktopAutoUpdater.autoDownload = true;
-    // Install only at 00:30 (or when explicitly requested), not on normal exit.
+    // Install only when explicitly requested, not on normal exit.
     desktopAutoUpdater.autoInstallOnAppQuit = false;
     desktopAutoUpdater.autoRunAppAfterInstall = true;
     const publishStatus = (status) => {
@@ -618,7 +606,6 @@ function configureAutoUpdater() {
     desktopAutoUpdater.on("update-downloaded", (info) => {
       updateDownloaded = true;
       publishStatus({ status: "downloaded", version: info.version, percent: 100 });
-      scheduleDownloadedInstall();
     });
   } catch {
     // Updates are optional; an updater issue must not block the local app.

@@ -20,7 +20,7 @@ interface CurrencyConfig { enabled: boolean; currencies: string[]; bgImage: stri
 interface EnqueteConfig { enabled: boolean; bgImage: string; }
 interface ChatConfig { enabled: boolean; youtubeVideoUrl: string; bgImage: string; }
 interface HomeConfig { bgImage: string; bgGradient?: boolean; bgGradientColorA?: string; bgGradientColorB?: string; bgGradientType?: "linear" | "radial"; bgGradientAngle?: number; exceptionWords?: string; elementPositions?: Record<string, { x: number; y: number; scale: number }>; artistOverlayEnabled?: boolean; artistOverlayColor?: string; artistOverlayOpacity?: number; showMusicCover?: boolean; showProgramThumb?: boolean; colorButtonBgOff?: string; colorButtonBgOn?: string; colorButtonOff?: string; colorButtonOn?: string; colorClock?: string; colorDate?: string; colorMusicName?: string; colorMusicTitle?: string; colorASeguirLabel?: string; colorNextProgram?: string; colorProgressBar?: string; }
-interface CenarioConfig { city: string; useProgramThumbAsBg?: boolean; programThumbPosition?: string; thumbOverlayEnabled?: boolean; thumbOverlayColor?: string; thumbOverlayOpacity?: number; bgAlternateMode?: boolean; home: HomeConfig; weather: WeatherConfig; traffic: TrafficConfig; currency: CurrencyConfig; enquete: EnqueteConfig; chat: ChatConfig; }
+interface CenarioConfig { city: string; useProgramThumbAsBg?: boolean; programThumbPosition?: string; programSealSize?: number; thumbOverlayEnabled?: boolean; thumbOverlayColor?: string; thumbOverlayOpacity?: number; bgAlternateMode?: boolean; home: HomeConfig; weather: WeatherConfig; traffic: TrafficConfig; currency: CurrencyConfig; enquete: EnqueteConfig; chat: ChatConfig; }
 
 interface PublicCenarioPayload {
   ok: boolean;
@@ -1416,7 +1416,7 @@ export default function CenarioTela() {
           {!isMapTab && (() => {
             const altMode = !!config.bgAlternateMode;
             const isHomeOrChat = activeTab === "home" || activeTab === "chat";
-            const thumbUrl = (currentProgram?.thumb || currentProgram?.capa) as string | undefined;
+            const thumbUrl = (currentProgram?.selo || undefined) as string | undefined;
             const hasThumb = !!thumbUrl;
             const hasArtist = !!artistBgUrl && !!musicData?.artista && !isBreakTrack;
 
@@ -1468,7 +1468,7 @@ export default function CenarioTela() {
                 <div className="absolute inset-0" style={{ zIndex: 3 }}>
                   {hasThumb && (activeTab === "home" || activeTab === "weather" || activeTab === "currency" || activeTab === "chat") && (
                     <div className="absolute inset-0" style={{ opacity: thumbVisible ? 1 : 0, transition: "opacity 900ms ease-in-out", willChange: "opacity" }}>
-                      <img src={thumbUrl as string} alt="" className="absolute inset-0 w-full h-full object-cover" style={altMode ? { filter: "brightness(0.7)", objectPosition: config.programThumbPosition || "center" } : { filter: "blur(22px) brightness(0.7)", transform: "scale(1.1)", objectPosition: config.programThumbPosition || "center" }} />
+                      <img src={thumbUrl as string} alt="" className="absolute inset-0 m-auto object-contain" style={{ width: `${config.programSealSize ?? 65}%`, height: `${config.programSealSize ?? 65}%` }} />
                       {config.thumbOverlayEnabled && (
                         <div 
                           className="absolute inset-0" 

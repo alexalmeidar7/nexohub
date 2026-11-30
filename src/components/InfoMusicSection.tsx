@@ -3,11 +3,11 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip";
-import { Sparkles, Loader2, Trash2, RefreshCw, Ban, Save, Send, Music, Search, X, AlertTriangle, CheckCircle2, HelpCircle, Plus, Download, Upload, ImagePlus } from "lucide-react";
+import { Sparkles, Loader2, Trash2, RefreshCw, Ban, Save, Send, Music, Search, X, AlertTriangle, CheckCircle2, HelpCircle, Plus, Download, Upload, ImagePlus, Settings } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
-import { invalidateMusicExceptionsCache } from "@/lib/musicExceptions";
+import { invalidateMusicExceptionsCache, matchesMusicException } from "@/lib/musicExceptions";
 
 interface InfoMusicRow {
   id: string;
@@ -74,6 +74,9 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   const [lastTrackKey, setLastTrackKey] = useState<string>("");
   const [manualCuriosityText, setManualCuriosityText] = useState("");
   const [savingManualCuriosity, setSavingManualCuriosity] = useState(false);
+  const [blockDialog, setBlockDialog] = useState(false);
+  const [blockTerms, setBlockTerms] = useState("");
+  const [blockSaving, setBlockSaving] = useState(false);
   const [showManualForm, setShowManualForm] = useState(false);
   const curiosityFetchKeyRef = useRef<string>("");
   const [xmlTelemetry, setXmlTelemetry] = useState<{ source: "manual" | "ai" | "none"; text: string; until?: string }>({ source: "none", text: "" });
@@ -335,7 +338,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     input.click();
   };
 
-  /** Salva a imagem geral da lista de EXCEÇÕES (vale para todos os termos sem imagem própria) */
+  /** Salva a imagem geral da lista de BLOQUEADAS (vale para todos os termos sem imagem própria) */
   const saveDefaultExcecaoImage = async (kind: "capa" | "artista", file: File) => {
     if (!user) return;
     try {
@@ -427,7 +430,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   }, [user]);
 
   const filteredHistoryRows = useMemo(() => {
-    let list = historyRows;
+    let list = historyRows.filter(r => !matchesMusicException(excecoes, r.artista, r.musica));
     if (filterField === "sem_curiosidade") {
       list = list.filter(r => !r.curiosidade || !r.curiosidade.trim());
     } else if (filterField === "artista") {
@@ -440,7 +443,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       r.musica.toLowerCase().includes(s) || 
       (r.curiosidade || "").toLowerCase().includes(s)
     );
-  }, [historyRows, search, filterField]);
+  }, [historyRows, search, filterField, excecoes]);
 
   const filteredRows = useMemo(() => {
     let list = rows;
@@ -703,7 +706,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                 } catch (e: any) {
                   console.error("Erro ao adicionar exceção:", e);
                   if (e.code === '23505') {
-                    toast.error(`"${nowPlaying.artista}" já está na lista de exceções`);
+                    toast.error(`"${nowPlaying.artista}" já está na lista de bloqueadas`);
                   } else {
                     toast.error("Erro ao adicionar exceção");
                   }
@@ -828,7 +831,9 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
           <div className="flex items-center justify-between flex-shrink-0 h-10">
             <div className="flex items-center gap-2">
               <div className="w-1 h-4 bg-amber-500 rounded-full" />
-              <h4 className="text-xs font-black uppercase tracking-wider">EXCEÇÕES ({excecoes.length})</h4>
+              <h4 className="text-xs font-black uppercase tracking-wider">BLOQUEADAS ({excecoes.length})</h4>
+              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={() => { setBlockTerms(""); setBlockDialog(true); }}><Settings size={16} /></button>
+              <Dialog open={blockDialog} onOpenChange={setBlockDialog}><DialogContent><DialogHeader><DialogTitle>Bloqueio automático</DialogTitle></DialogHeader><p className="text-sm">Adicione palavras separadas por vírgula para bloquear títulos e artistas correspondentes.</p><textarea className="w-full rounded border p-2" value={blockTerms} onChange={e => setBlockTerms(e.target.value)} placeholder="Vinheta, Comercial, Break" /><DialogFooter><Button disabled={blockSaving || !blockTerms.trim()} onClick={async () => { if (!user) return; setBlockSaving(true); try { const terms = [...new Set(blockTerms.split(",").map(t => t.trim().toLowerCase()).filter(Boolean))].filter(t => !excecoes.some(e => e.termo?.toLowerCase() === t)); if (terms.length) { const { error } = await supabase.from("infomusic_excecoes").upsert(terms.map(termo => ({ user_id: user.id, termo })), { onConflict: "user_id,termo", ignoreDuplicates: true }); if (error) throw error; } invalidateMusicExceptionsCache(user.id); await loadExcecoes(); setBlockDialog(false); toast.success("Regras de bloqueio salvas"); } catch { toast.error("Não foi possível salvar as regras"); } finally { setBlockSaving(false); } }}>Salvar</Button></DialogFooter></DialogContent></Dialog>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[9px] font-black uppercase tracking-wider text-gray-400">Imagens gerais</span>
@@ -1031,7 +1036,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                 ))}
                 {excecoes.length === 0 && (
                   <tr>
-                    <td colSpan={2} style={{ padding: "40px 0", textAlign: "center", opacity: 0.4, fontStyle: "italic" }}>Nenhuma exceção</td>
+                    <td colSpan={2} style={{ padding: "40px 0", textAlign: "center", opacity: 0.4, fontStyle: "italic" }}>Nenhuma música bloqueada</td>
                   </tr>
                 )}
               </tbody>
