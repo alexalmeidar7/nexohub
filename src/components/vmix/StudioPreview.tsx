@@ -68,12 +68,12 @@ export default function StudioPreview({ connectionId, remote, ...previewProps }:
     if (stream) void video.current.play().catch(() => {});
   }, [stream]);
 
-  const controls = host ? <div className="mb-2 rounded-md border border-white/10 p-2 text-white">
+  const controls = host ? <div className="mb-2 text-white">
     <div className="flex items-center justify-between gap-2">
-      <span className="text-[10px] font-bold">Retorno remoto</span>
+      <span className="text-[10px] font-bold">{enabled ? "Envio ativo" : ""}</span>
       <button type="button" aria-pressed={enabled} disabled={!enabled && (!session || !image || !audioSource)} onClick={() => setEnabled(v => !v)} className={`rounded px-2 py-1 text-[10px] font-bold disabled:opacity-40 ${enabled ? "bg-red-700" : "bg-blue-600"}`}>{enabled ? "Desligar envio" : "Habilitar envio"}</button>
     </div>
-    {status && <p role="status" className="mt-1 text-[10px] text-slate-300">{status}</p>}
+    {enabled && status && <p role="status" className="mt-1 text-[10px] text-slate-300">{status}</p>}
 
   </div> : undefined;
 
@@ -88,8 +88,6 @@ export default function StudioPreview({ connectionId, remote, ...previewProps }:
         {sources.map(s => <option key={s.name} value={s.name}>{s.name}</option>)}
       </select>
     </label>
-    <p className="mt-1 text-[9px] text-slate-400">Áudio 64 Kbps · vídeo 300, 500 ou 900 Kbps. Sem operador assistindo, não há envio.</p>
-    {!relayConfigured && <p className="mt-1 text-[9px] text-amber-200">Conexão direta disponível. Relay gratuito entre redes ainda não configurado.</p>}
   </div> : undefined;
 
   if (!remote) return <FloatingNdiPreview {...previewProps} controls={controls} settings={sourceSettings} onSources={setSources} onImage={setImage} onPreviewHidden={() => setEnabled(false)} />;
