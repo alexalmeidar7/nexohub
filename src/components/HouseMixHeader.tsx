@@ -265,7 +265,7 @@ export default function HouseMixHeader({
   // Menu navigation shift state when intercom is active/open
   const [menuShift, setMenuShift] = useState<number>(0);
   const isIntercomEnabled = intercomMenuOpen;
-  const itemPaddingClass = isIntercomEnabled ? "px-2.5" : "px-3";
+  const itemPaddingClass = isIntercomEnabled ? "px-1" : "px-1.5 xl:px-2";
 
   useEffect(() => {
     const shift1Pages = [
@@ -483,7 +483,7 @@ export default function HouseMixHeader({
         {/* Main Navbar Card (Pure white rounded bar matching Super Admin) */}
         <div
           ref={dropdownContainerRef}
-          className="rounded-full px-2 sm:px-3 lg:px-3 xl:px-4 2xl:px-6 py-2 lg:py-2.5 xl:py-3 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 relative z-40"
+          className="rounded-full px-2 sm:px-3 lg:px-3 xl:px-4 2xl:px-6 py-2 lg:py-2.5 xl:py-3 flex flex-nowrap items-center justify-between gap-x-1 relative z-40"
           style={{
             background: "rgba(255,255,255,0.78)",
             backdropFilter: "blur(20px) saturate(1.8)",
@@ -510,7 +510,7 @@ export default function HouseMixHeader({
           </div>
 
           {/* Center: Navigation Links & Hover Dropdowns */}
-          <nav className={`hidden lg:flex flex-1 min-w-0 flex-wrap content-center justify-center items-center ${isIntercomEnabled ? "gap-0" : "gap-0 lg:gap-0.5 xl:gap-1"}`}>
+          <nav className={`hidden lg:flex flex-1 min-w-0 flex-nowrap content-center justify-center items-center ${isIntercomEnabled ? "gap-0" : "gap-0 lg:gap-0.5 xl:gap-1"}`}>
             {/* Seta esquerda para itens anteriores quando intercom estiver habilitado */}
             {isIntercomEnabled && (
               <button
@@ -1159,7 +1159,7 @@ export default function HouseMixHeader({
           </nav>
 
           {/* Right: Bots, Audio Player, Intercom, Bell, Settings, Profile & Clock */}
-          <div className={`flex items-center ${isIntercomEnabled ? "gap-1.5 xl:gap-2" : "gap-2"} shrink-0`} onMouseEnter={handleDirectItemHover}>
+          <div className={`flex items-center ${isIntercomEnabled ? "gap-1" : "gap-1"} shrink-0`} onMouseEnter={handleDirectItemHover}>
             {/* Intercom with inline submenu to the right */}
             <div ref={intercomContainerRef} className="relative flex items-center shrink-0">
               <Tooltip>
