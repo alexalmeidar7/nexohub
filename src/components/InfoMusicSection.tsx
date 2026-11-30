@@ -190,6 +190,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   }, [aiEnabled, rows, fetchingIds, user, fetchSpeed]);
 
 
+  const trackKey = (r: { artista?: string | null; musica?: string | null }) => `${(r.artista || "").trim().toLowerCase()}::${(r.musica || "").trim().toLowerCase()}`;
   const load = async (append = false) => {
     if (!user) return;
     if (!append) setLoading(true); else setLoadingMore(true);
@@ -207,6 +208,8 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
 
       if (historyError) throw historyError;
 
+      // Preserve the playback history even if the curiosity table cannot be read or written.
+      setHistoryRows(historyData || []);
       // 2) Fetch curiosity records to map to history
       const { data: infoData, error: infoError } = await supabase
         .from("infomusic")
@@ -225,10 +228,12 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
         currentRows.map(r => `${r.artista.trim().toLowerCase()}::${r.musica.trim().toLowerCase()}`)
       );
 
+      const { data: blockedRows, error: blockedError } = await supabase.from("infomusic_excecoes").select("*").eq("user_id", user.id);
+      if (blockedError) throw blockedError;
       (historyData || []).forEach(h => {
         const artista = (h.artista || "").trim();
         const musica = (h.musica || "").trim();
-        if (!artista || !musica) return;
+        if (!artista || !musica || matchesMusicException([...(blockedRows || []), "break"], artista, musica)) return;
         const key = `${artista.toLowerCase()}::${musica.toLowerCase()}`;
         if (!existingKeys.has(key)) {
           existingKeys.add(key);
@@ -247,6 +252,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
             .from("infomusic")
             .insert(missingToInsert)
             .select("*");
+          if (insertErr) console.warn("[InfoMusic] Missing track registration failed:", insertErr);
           if (!insertErr && insertedRows) {
             currentRows = [...insertedRows, ...currentRows];
           }
@@ -429,6 +435,18 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     };
   }, [user]);
 
+  const pendingCuriosityRows = useMemo(() => {
+    const known = new Set([...rows, ...allCuriosities].filter(r => r.curiosidade?.trim()).map(trackKey));
+    const pending = new Map<string, InfoMusicRow>();
+    for (const r of [...rows, ...historyRows.map(h => ({ ...h, id: "history:" + h.id, curiosidade: h.curiosidade || "", expires_at: "" }))]) {
+      const key = trackKey(r);
+      if (!r.artista?.trim() || !r.musica?.trim() || known.has(key) || pending.has(key) ||
+          matchesMusicException([...excecoes, "break"], r.artista, r.musica)) continue;
+      pending.set(key, r);
+    }
+    return Array.from(pending.values());
+  }, [rows, historyRows, allCuriosities, excecoes]);
+
   const filteredHistoryRows = useMemo(() => {
     let list = historyRows.filter(r => !matchesMusicException(excecoes, r.artista, r.musica));
     if (filterField === "sem_curiosidade") {
@@ -467,10 +485,11 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       const expiresAt = new Date();
       expiresAt.setMonth(expiresAt.getMonth() + 6);
       
-      const { error } = await supabase
-        .from("infomusic")
-        .update({ curiosidade: curiosidadeText.trim(), expires_at: expiresAt.toISOString() })
-        .eq("id", editMusic.id);
+      const payload = { curiosidade: curiosidadeText.trim(), expires_at: expiresAt.toISOString() };
+      const existing = rows.find(r => trackKey(r) === trackKey(editMusic));
+      const { error } = existing || !String(editMusic.id).startsWith("history:")
+        ? await supabase.from("infomusic").update(payload).eq("user_id", user.id).eq("id", existing?.id || editMusic.id)
+        : await supabase.from("infomusic").insert({ ...payload, user_id: user.id, artista: editMusic.artista, musica: editMusic.musica });
       
       if (error) throw error;
       toast.success("Curiosidade salva!");
@@ -486,7 +505,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   const exportSemCuriosidadesExcel = async () => {
     try {
       setExportingXlsx(true);
-      const semCuriosidade = rows.filter(r => !r.curiosidade || !r.curiosidade.trim());
+      const semCuriosidade = pendingCuriosityRows;
       
       const data = semCuriosidade.map(r => ({
         "ARTISTA": r.artista,
@@ -1049,7 +1068,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
           <div className="flex items-center justify-between flex-shrink-0 h-10">
             <div className="flex items-center gap-2">
               <div className="w-1 h-4 bg-red-500 rounded-full" />
-              <h4 className="text-xs font-black uppercase tracking-wider">MUSICAS SEM CURIOSIDADES ({rows.filter(r => !r.curiosidade || !r.curiosidade.trim()).length})</h4>
+              <h4 className="text-xs font-black uppercase tracking-wider">MUSICAS SEM CURIOSIDADES ({pendingCuriosityRows.length})</h4>
               <div className="flex gap-1 ml-auto">
                 <input 
                   type="file" 
@@ -1096,7 +1115,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                 </tr>
               </thead>
               <tbody>
-                {rows.filter(r => !r.curiosidade || !r.curiosidade.trim()).map((r, idx) => (
+                {pendingCuriosityRows.map((r, idx) => (
                   <tr 
                     key={r.id} 
                     style={{ 
@@ -1134,7 +1153,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                     </td>
                   </tr>
                 ))}
-                {rows.filter(r => !r.curiosidade || !r.curiosidade.trim()).length === 0 && (
+                {pendingCuriosityRows.length === 0 && (
                   <tr>
                     <td colSpan={2} style={{ padding: "40px 0", textAlign: "center", opacity: 0.4, fontStyle: "italic" }}>Tudo em dia!</td>
                   </tr>
