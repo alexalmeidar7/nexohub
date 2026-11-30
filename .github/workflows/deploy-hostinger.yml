@@ -50,6 +50,8 @@ jobs:
         run: bun install
 
       - name: Build
+        env:
+          VITE_HMO_VERSION: 1.0.${{ github.run_number }}
         run: bun run build
 
       - name: Registrar commit exato do artefato

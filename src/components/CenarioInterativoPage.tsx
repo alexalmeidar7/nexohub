@@ -1,3 +1,4 @@
+import { SealBackgroundPicker, sealBackground, type SealBackgroundConfig } from "@/components/SealBackgroundPicker";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { createPortal } from "react-dom";
@@ -95,7 +96,7 @@ interface HomeConfig {
 
 }
 
-interface CenarioConfig {
+interface CenarioConfig extends SealBackgroundConfig {
   city: string;
   useProgramThumbAsBg?: boolean;
   programThumbPosition?: string;
@@ -2132,6 +2133,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                                 />
                               </div>
 
+                              <SealBackgroundPicker config={config} onChange={patch => setConfig(c => ({...c,...patch}))}/>
                               {config.thumbOverlayEnabled && (
                                 <div className="space-y-3 pt-2 animate-in fade-in duration-300">
                                   <div className="grid grid-cols-2 gap-3">
@@ -3275,6 +3277,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                           )}
                           {useThumb && thumbSrc && (
                             <>
+                              <div className="absolute inset-0" style={{background: sealBackground(config)}}/>
                               <img 
                                 src={thumbSrc} 
                                 alt="" 
@@ -3431,7 +3434,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                                 <>
                                   {/* Thumb layer (always mounted for fade) */}
                                   {hasThumb && (
-                                    <div className="absolute inset-0" style={{ opacity: thumbVisible ? 1 : 0, transition: "opacity 1.2s ease-in-out" }}>
+                                    <div className="absolute inset-0" style={{ background: sealBackground(config), opacity: thumbVisible ? 1 : 0, transition: "opacity 1.2s ease-in-out" }}>
                                       <img 
                                         src={thumbSrc} 
                                         alt="" 

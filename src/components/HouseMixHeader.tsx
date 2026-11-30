@@ -502,9 +502,9 @@ export default function HouseMixHeader({
             >
               <HouseMixBrandLogo variant="dark" className="h-8 w-auto max-w-[120px] object-contain shrink-0" />
             </button>
-            {window.houseMixDesktop && desktopVersion && (
-              <span className="px-2 py-1 rounded-md border border-slate-300 bg-white/75 text-[10px] font-bold text-slate-700 whitespace-nowrap" title="Versão instalada do House Mix Desktop">
-                v{desktopVersion}
+            {(!window.houseMixDesktop || desktopVersion) && (
+              <span className="px-2 py-1 rounded-md border border-slate-300 bg-white/75 text-[10px] font-bold text-slate-700 whitespace-nowrap" title={window.houseMixDesktop ? "Versão instalada do House Mix Desktop" : "Versão publicada do House Mix Online"}>
+                v{window.houseMixDesktop ? desktopVersion : (import.meta.env.VITE_HMO_VERSION || "1.0.3-dev")}
               </span>
             )}
           </div>
@@ -730,7 +730,7 @@ export default function HouseMixHeader({
                       currentPage === "redessociais" ? "text-black font-bold bg-slate-100/80" : "text-slate-700 hover:text-black hover:bg-slate-100/70"
                     }`}
                   >
-                    Redes Sociais
+                    redes sociais
                   </button>
                 ),
               },

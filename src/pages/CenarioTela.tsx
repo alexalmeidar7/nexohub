@@ -1,3 +1,4 @@
+import { sealBackground, type SealBackgroundConfig } from "@/components/SealBackgroundPicker";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Home, CloudSun, Car, DollarSign, MessageCircle, Thermometer, Droplets, CloudRain, CalendarDays, TrendingUp, TrendingDown, Minus, Loader2, ChevronUp, ChevronDown, Pen, Eraser, Clock, Music, Mic, Play, MapPin, Sun, Tag } from "lucide-react";
 import { WeatherIcon } from "@/components/WeatherIcons";
@@ -20,7 +21,7 @@ interface CurrencyConfig { enabled: boolean; currencies: string[]; bgImage: stri
 interface EnqueteConfig { enabled: boolean; bgImage: string; }
 interface ChatConfig { enabled: boolean; youtubeVideoUrl: string; bgImage: string; }
 interface HomeConfig { bgImage: string; bgGradient?: boolean; bgGradientColorA?: string; bgGradientColorB?: string; bgGradientType?: "linear" | "radial"; bgGradientAngle?: number; exceptionWords?: string; elementPositions?: Record<string, { x: number; y: number; scale: number }>; artistOverlayEnabled?: boolean; artistOverlayColor?: string; artistOverlayOpacity?: number; showMusicCover?: boolean; showProgramThumb?: boolean; colorButtonBgOff?: string; colorButtonBgOn?: string; colorButtonOff?: string; colorButtonOn?: string; colorClock?: string; colorDate?: string; colorMusicName?: string; colorMusicTitle?: string; colorASeguirLabel?: string; colorNextProgram?: string; colorProgressBar?: string; }
-interface CenarioConfig { city: string; useProgramThumbAsBg?: boolean; programThumbPosition?: string; programSealSize?: number; thumbOverlayEnabled?: boolean; thumbOverlayColor?: string; thumbOverlayOpacity?: number; bgAlternateMode?: boolean; home: HomeConfig; weather: WeatherConfig; traffic: TrafficConfig; currency: CurrencyConfig; enquete: EnqueteConfig; chat: ChatConfig; }
+interface CenarioConfig extends SealBackgroundConfig { city: string; useProgramThumbAsBg?: boolean; programThumbPosition?: string; programSealSize?: number; thumbOverlayEnabled?: boolean; thumbOverlayColor?: string; thumbOverlayOpacity?: number; bgAlternateMode?: boolean; home: HomeConfig; weather: WeatherConfig; traffic: TrafficConfig; currency: CurrencyConfig; enquete: EnqueteConfig; chat: ChatConfig; }
 
 interface PublicCenarioPayload {
   ok: boolean;
@@ -1467,7 +1468,7 @@ export default function CenarioTela() {
                 {/* Camada 3: Thumb do programa (fica por cima da camada 1 e 2) */}
                 <div className="absolute inset-0" style={{ zIndex: 3 }}>
                   {hasThumb && (activeTab === "home" || activeTab === "weather" || activeTab === "currency" || activeTab === "chat") && (
-                    <div className="absolute inset-0" style={{ opacity: thumbVisible ? 1 : 0, transition: "opacity 900ms ease-in-out", willChange: "opacity" }}>
+                    <div className="absolute inset-0" style={{ background: sealBackground(config), opacity: thumbVisible ? 1 : 0, transition: "opacity 900ms ease-in-out", willChange: "opacity" }}>
                       <img src={thumbUrl as string} alt="" className="absolute inset-0 m-auto object-contain" style={{ width: `${config.programSealSize ?? 65}%`, height: `${config.programSealSize ?? 65}%` }} />
                       {config.thumbOverlayEnabled && (
                         <div 
