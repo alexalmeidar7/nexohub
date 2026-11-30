@@ -121,7 +121,7 @@ export default function CenariosPage({ effectiveUserId }: { effectiveUserId?: st
         {tab === "estudio" && (
           <Button 
             onClick={() => onAddTemplate?.()} 
-            className="ml-auto h-9 px-5 rounded-full bg-[#C6F03C] hover:bg-[#C6F03C]/90 text-[#0A2540] text-[10px] font-bold uppercase tracking-wider shadow-sm whitespace-nowrap"
+            className="ml-auto h-9 px-5 rounded-full bg-[#0055ff] hover:bg-[#0055ff]/90 text-white text-[10px] font-bold uppercase tracking-wider shadow-sm whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5 mr-1.5" /> Novo Template
           </Button>
