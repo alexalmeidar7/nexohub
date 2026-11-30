@@ -12,9 +12,56 @@ type CacheEntry = { list: MusicException[]; ts: number };
 const cache = new Map<string, CacheEntry>();
 const TTL_MS = 30_000;
 const localKey = (id: string) => "nexohub_music_exceptions_" + id;
-export function readCachedMusicExceptions(id: string): MusicException[] {
-  try { const list = JSON.parse(localStorage.getItem(localKey(id)) || "[]"); return Array.isArray(list) ? list : []; } catch { return []; }
+export const MUSIC_EXCEPTIONS_CHANGED = "music-exceptions-changed";
+const pendingKey = (id: string) => localKey(id) + "_pending";
+
+function readList<T>(key: string): T[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
 }
+
+export function includePendingMusicExceptions(id: string, list: MusicException[]): MusicException[] {
+  const known = new Set(list.map(rule => rule.termo.trim().toLowerCase()));
+  return [...list, ...readList<string>(pendingKey(id)).filter(term => !known.has(term)).map(termo => ({
+    id: `pending:${termo}`, termo, capa_url: null, artista_url: null, background_url: null,
+  }))];
+}
+
+export function readCachedMusicExceptions(id: string): MusicException[] {
+  return includePendingMusicExceptions(id, readList<MusicException>(localKey(id)));
+}
+
+const pendingSync = new Map<string, Promise<void>>();
+
+export function queueMusicExceptionTerms(id: string, terms: string[]) {
+  const list = [...new Set([...readList<string>(pendingKey(id)), ...terms])];
+  localStorage.setItem(pendingKey(id), JSON.stringify(list));
+  invalidateMusicExceptionsCache(id);
+  window.dispatchEvent(new Event(MUSIC_EXCEPTIONS_CHANGED));
+}
+
+export function syncQueuedMusicExceptionTerms(id: string): Promise<void> {
+  const active = pendingSync.get(id);
+  if (active) return active;
+  const terms = readList<string>(pendingKey(id));
+  if (!terms.length || !navigator.onLine) return Promise.resolve();
+  const sync = (async () => {
+    const { error } = await supabase.from("infomusic_excecoes")
+      .upsert(terms.map(termo => ({ user_id: id, termo })), { onConflict: "user_id,termo", ignoreDuplicates: true });
+    if (error) throw error;
+    storeCachedMusicExceptions(id, readCachedMusicExceptions(id));
+    const remaining = readList<string>(pendingKey(id)).filter(term => !terms.includes(term));
+    localStorage.setItem(pendingKey(id), JSON.stringify(remaining));
+    invalidateMusicExceptionsCache(id);
+  })().finally(() => pendingSync.delete(id));
+  pendingSync.set(id, sync);
+  return sync;
+}
+
 export function storeCachedMusicExceptions(id: string, list: MusicException[]) {
   try { localStorage.setItem(localKey(id), JSON.stringify(list)); } catch {}
 }
@@ -24,9 +71,10 @@ export function storeCachedMusicExceptions(id: string, list: MusicException[]) {
  */
 export async function getMusicExceptions(userId: string | null | undefined): Promise<MusicException[]> {
   if (!userId) return [];
+  if (!navigator.onLine) return readCachedMusicExceptions(userId);
   const hit = cache.get(userId);
   const now = Date.now();
-  if (hit && now - hit.ts < TTL_MS) return hit.list;
+  if (hit && now - hit.ts < TTL_MS) return includePendingMusicExceptions(userId, hit.list);
   
   try {
     const [{ data, error }, { data: settings }] = await Promise.all([
@@ -54,9 +102,9 @@ export async function getMusicExceptions(userId: string | null | undefined): Pro
 
     cache.set(userId, { list, ts: now });
     storeCachedMusicExceptions(userId, list);
-    return list;
+    return includePendingMusicExceptions(userId, list);
   } catch {
-    return hit?.list || readCachedMusicExceptions(userId);
+    return readCachedMusicExceptions(userId);
   }
 }
 

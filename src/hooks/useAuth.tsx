@@ -1,3 +1,4 @@
+import { BACKUP_SESSION_KEY, KEEP_CONNECTED_KEY, dashboardAuthStorage } from "@/integrations/supabase/sessionStorage";
 import { useState, useEffect, useRef, createContext, useContext, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 /* NEXO_CHAT_GOOGLE_RETURN_V3 */
@@ -6,7 +7,6 @@ import type { User, Session } from "@supabase/supabase-js";
 import { ensureMusicScopeForUser } from "@/lib/musicStorageKeys";
 
 type AppRole = "admin" | "user";
-const KEEP_CONNECTED_KEY = "nexohub_keep_connected";
 const SIGNED_OUT_FLAG = "nexohub_signed_out";
 const EXPLICIT_LOGOUT_KEY = "nexohub_explicit_logout";
 
@@ -138,7 +138,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // so a hard refresh keeps the user signed in and on the welcome screen
     // without requiring an explicit "keep connected" opt-in.
     if (!signedOutIntentionally && !lastGoodSessionRef.current) {
-      const backup = localStorage.getItem('nexohub_backup_session');
+      const backup = dashboardAuthStorage.getItem(BACKUP_SESSION_KEY);
       if (backup) {
         try {
           lastGoodSessionRef.current = JSON.parse(backup);
@@ -301,8 +301,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         lastGoodSessionRef.current = session;
         if (session) {
           try {
-            localStorage.setItem(KEEP_CONNECTED_KEY, "true");
-            localStorage.setItem('nexohub_backup_session', JSON.stringify(session));
+            dashboardAuthStorage.setItem(BACKUP_SESSION_KEY, JSON.stringify(session));
           } catch { /* storage may be full or blocked */ }
         }
       }
@@ -340,7 +339,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               }).then(({ data: setRes, error: setErr }) => {
                 if (!mounted) return;
                 if (setErr || !setRes?.session) {
-                  localStorage.removeItem("nexohub_backup_session");
+                  dashboardAuthStorage.removeItem(BACKUP_SESSION_KEY);
                   lastGoodSessionRef.current = null;
                   void updateAuth(null);
                   return;
@@ -407,7 +406,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (data.session && mounted) {
           lastGoodSessionRef.current = data.session;
           setSession(data.session);
-          try { localStorage.setItem('nexohub_backup_session', JSON.stringify(data.session)); } catch { /* ignore */ }
+          try { dashboardAuthStorage.setItem(BACKUP_SESSION_KEY, JSON.stringify(data.session)); } catch { /* ignore */ }
         }
       } catch (e) {
         console.warn(`Auth: proactive refresh (${reason}) threw`, e);

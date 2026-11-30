@@ -778,9 +778,12 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
+  const loadedRoteiroRef = useRef<ExpressEditData | null>(null);
   useEffect(() => {
+    if (!editData) loadedRoteiroRef.current = null;
     if (editData) {
-      console.log("Loading editData:", editData);
+      if (loadedRoteiroRef.current === editData) return;
+      loadedRoteiroRef.current = editData;
       
       // Localiza o programa por ID ou por nome normalizado
       let matchedProg = editData.programaId ? programas.find(p => p.id === editData.programaId) : null;
@@ -1315,6 +1318,11 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           try {
             extractedImage = new URL(extractedImage, url).href;
             if (/^https?:\/\//i.test(extractedImage) && user) {
+              const desktop = window.houseMixDesktop;
+              if (desktop?.isDesktop) {
+                const slug = resolveDesktopRoteiroSlug(effectiveUserId || user.id);
+                void desktop.cacheImage(extractedImage, "geral", slug).catch(() => {});
+              }
               const response = await fetch(extractedImage, { signal: AbortSignal.timeout(8000) });
               if (response.ok) {
                 const blob = await response.blob();

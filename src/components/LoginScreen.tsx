@@ -1,3 +1,4 @@
+import { BACKUP_SESSION_KEY, KEEP_CONNECTED_KEY, dashboardAuthStorage } from "@/integrations/supabase/sessionStorage";
 import { useEffect, useState } from "react";
 import { ArrowRight, Loader2, CheckCircle, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -5,7 +6,6 @@ import HouseMixBrandLogo from "@/components/HouseMixBrandLogo";
 
 const AUTH_TIMEOUT_MS = 12000;
 const MAX_RETRIES = 3;
-const KEEP_CONNECTED_KEY = "nexohub_keep_connected";
 const REMEMBERED_USER_KEY = "nexohub_remembered_user";
 const SIGNED_OUT_FLAG = "nexohub_signed_out";
 
@@ -236,8 +236,7 @@ export default function LoginScreen() {
       if (new URLSearchParams(window.location.search).get("signed_out") === "1") {
         window.history.replaceState({}, "", "/");
       }
-      localStorage.setItem("nexohub_backup_session", JSON.stringify(data.session));
-      localStorage.setItem(KEEP_CONNECTED_KEY, "true");
+      dashboardAuthStorage.setItem(BACKUP_SESSION_KEY, JSON.stringify(data.session));
       window.location.replace(new URLSearchParams(window.location.search).get("app") === "locutor" ? "/locutor" : "/home");
     } catch (err) {
       const rawMessage = getErrorMessage(err);

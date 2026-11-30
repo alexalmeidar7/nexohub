@@ -2148,6 +2148,14 @@ export default function ConfiguracoesPage({
               <Settings size={14} className="ml-1 opacity-40" />
             </div>
 
+            {canalMode === "live" && targetUid === "452ebd1e-61a0-42dd-bf80-231a3f426c83" &&
+              !editingCanal && !canais.some(channel => channel.type === "video_live" &&
+                (Number(channel.numero_canal) === 2 || channel.url === "https://youtu.be/uPeZ68nIPUY")) && (
+              <button type="button" className="mb-3 rounded-full border px-4 py-2 text-xs font-bold" onClick={() =>
+                setCanalForm(previous => ({ ...previous, type: "video_live", name: "Positiva Cast", numero_canal: "2", url: "https://youtu.be/uPeZ68nIPUY" }))
+              }>Preparar Canal 2 — Positiva Cast</button>
+            )}
+
             {canalMode === "live" ? (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1.5">

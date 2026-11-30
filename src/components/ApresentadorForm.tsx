@@ -1,3 +1,4 @@
+import { BACKUP_SESSION_KEY, dashboardAuthStorage } from "@/integrations/supabase/sessionStorage";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -191,7 +192,7 @@ export async function getApresentadores(userId?: string, userEmail?: string | nu
   let resolvedStation = normalizeClientKey(acc?.nome || acc?.slug || userEmail || userId);
   if (!resolvedStation && typeof window !== "undefined") {
     try {
-      const backup = localStorage.getItem("nexohub_backup_session");
+      const backup = dashboardAuthStorage.getItem(BACKUP_SESSION_KEY);
       if (backup) {
         const parsed = JSON.parse(backup);
         const email = parsed?.user?.email;

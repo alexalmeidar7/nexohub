@@ -80,3 +80,27 @@ Base ef166ac, APK 0.1.25 CI aprovado e preservado. Performance: cache local do b
 
 ## 30/11/2026 — Pareamento mobile (HMO)
 Base ef2eea8. Identidade validada pelo proprietário retornado da API; aceita homeAccent legado, usa logo local somente para emissora conhecida e proprietário correspondente, falha de imagem não bloqueia login. Testes adicionados; CI e teste físico pendentes. Sem acesso ao ambiente local ou resposta real da API; nenhuma mudança de APK, schema ou HMD. Marcador [hmo-only] impede release desktop automático quando presente no commit de merge.
+
+## 30/11/2026 — House Mix e Nexo Player, PR #345
+
+Base fdfd437, branch `fix/housemix-13-ajustes-20261130`. Alterações locais em `ProgramaExpressInline.tsx`, `InfoMusicSection.tsx`, `missingCuriosities.ts`, `MusicaNoAr.tsx` e `Dashboard.tsx`. O editor preserva o campo fixo entre mudanças de estado. O catálogo de curiosidades usa paginação. Música no Ar tem controle de restauração quadrado com horários da leitura local e do envio ao Supabase.
+
+Os dois testes de `ProgramaExpressArquivo.test.tsx` passaram após a correção da reidratação. O Supabase configurado retornou zero registros em `infomusic` e zero cenários para o proprietário da Positiva. A origem do catálogo histórico ainda precisa ser localizada. A URL do podcast fixada no player é `https://youtu.be/uPeZ68nIPUY`. A recuperação dos dados, a validação do HMD em Windows, do vMix e do Player em Fire TV, e os demais itens da solicitação seguem pendentes. Nenhuma alteração de dados ou envio à PR.
+
+Verificações locais com as alterações: Vitest, 177 testes em 48 arquivos, build Vite e `tsgo -p tsconfig.app.json --noEmit` passaram. `tsc -b` apontou erros de tipagem de jsdom e DOM no plugin Vite `localSponsorXml.ts`. Os dois testes de credenciais offline passaram. A suíte de scripts Desktop teve 29 sucessos e três falhas em `local-api-host.test.cjs` no Linux, onde o host se desativa antes de alcançar as rotas exclusivas de Windows. O painel administrativo contém 17 entradas de referência no código, sem evidência de que representem os cadastros históricos pedidos.
+
+### Retomada em 30/11/2026
+
+As alterações locais anteriores foram preservadas. A recuperação histórica foi adiada a pedido do usuário. Esta rodada usou apenas fixtures e código local. Bloqueios de música passam por fila local com reenvio idempotente. A preferência de sessão define o armazenamento do dashboard. O feed de ADS inclui Venda e Link por música/artista, consumidos no player web/OTT. Os botões de vídeo e o Mosaico web/OTT usam a lista de canais e o cadastro da Positiva oferece preenchimento do Canal 2. Os identificadores sintéticos da geração antiga da Positiva são filtrados na listagem, sem exclusão. O retorno vMix conserva o preview fixo e oferece tela cheia no cabeçalho. O Roteiro solicita cache local da imagem importada, reutilizando a conversão existente do HMD.
+
+Continuam pendentes o provisionamento efetivo do Canal 2 em ambiente de teste, o ADS Produto no cliente Fire TV nativo e a validação integrada com Windows, Locutor, vMix, TV e XML Broadcast. Nenhuma publicação, merge, alteração de dados de produção ou envio à PR nesta rodada.
+
+A rodada final com endpoint fictício passou no Vitest, no build Vite e na verificação de tipos da aplicação. Os 32 testes Desktop e os dois testes de credenciais offline passaram. Os dois testes de seleção de ADS Produto passaram em execução separada. O teste do host local agora simula Windows para exercer as mesmas asserções no Linux.
+
+### Consolidação para a PR #345
+
+O Fire TV nativo consome o mesmo feed de ADS Produto por música, artista e programa. A curiosidade automática fica associada à faixa com validade para o XML Broadcast. O envio manual faz atualização parcial das configurações da emissora. O workflow Windows empacota os dois instaladores com dados de teste e confere o manifesto e o blockmap do Locutor. O workflow Android compila os dois flavors e inclui o teste de seleção do ADS Produto.
+
+A conferência física em Windows, vMix e Fire TV fica registrada como pendente. O Canal 2 pode ser preparado no cadastro existente, sem alteração de dados de produção nesta entrega. A recuperação histórica está fora deste pacote.
+
+Antes do envio, a suíte web passou com 182 testes, os testes de Desktop e credenciais offline passaram com 34 casos, e o build Vite e a verificação de tipos da aplicação passaram com endpoint fictício.

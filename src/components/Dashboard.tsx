@@ -45,6 +45,7 @@ const WeatherWidget = lazyRetry(() => import("./WeatherWidget"));
 const OnAirWidget = lazyRetry(() => import("./OnAirWidget"));
 const UpcomingEventsWidget = lazyRetry(() => import("./UpcomingEventsWidget"));
 
+import type { MusicReaderStatus } from "./MusicaNoAr";
 const MusicaNoAr = lazyRetry(() => import("./MusicaNoAr"));
 const AgendaPage = lazyRetry(() => import("./AgendaPage"));
 const MusicWidget = lazyRetry(() => import("./MusicWidget"));
@@ -441,6 +442,8 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
     "testemunhais", "promocoes", "logos", "broadcast", "cenario", "batalha",
     "enquete", "quiz", "cortevideo", "configtelapromo", "configuracoes", "chatbot"
   ];
+
+  const [musicReaderStatus, setMusicReaderStatus] = useState<MusicReaderStatus | null>(null);
 
   // State for minimized modules (array to allow multiple)
   const [minimizedModules, setMinimizedModules] = useState<Page[]>(() => {
@@ -1637,7 +1640,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
               {isAdmin && (currentPage === "musica" || (minimizedModules.includes("musica") && currentPage === "dashboard")) && (
                 <div style={{ display: currentPage === "musica" ? "block" : "none" }}>
                   <Suspense fallback={<ModulePageSkeleton variant="musica" />}>
-                    <MusicaNoAr effectiveUserId={effectiveUserId} autoStartReader={desktopStartupEnabled} />
+                    <MusicaNoAr effectiveUserId={effectiveUserId} autoStartReader={desktopStartupEnabled} onReaderStatus={setMusicReaderStatus} />
                   </Suspense>
                 </div>
               )}
@@ -2181,7 +2184,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
             }}
           >
             <Suspense fallback={<ModulePageSkeleton variant="musica" />}>
-              <MusicaNoAr effectiveUserId={effectiveUserId} autoStartReader={desktopStartupEnabled} />
+              <MusicaNoAr effectiveUserId={effectiveUserId} autoStartReader={desktopStartupEnabled} onReaderStatus={setMusicReaderStatus} />
             </Suspense>
           </HouseMixWindow>
         )}
@@ -2579,7 +2582,42 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
             className={`fixed bottom-5 ${!isAdmin ? "left-1/2 -translate-x-1/2" : "left-[88px]"} z-[70] flex flex-wrap items-center justify-center gap-2.5 pointer-events-none p-1`}
             style={{ maxWidth: "calc(100vw - 120px)" }}
           >
-            {minimizedModules.filter(mod => mod !== currentPage).map((mod, idx) => (
+            {minimizedModules.filter(mod => mod !== currentPage).map((mod, idx) => mod === "musica" ? (
+              <div key={mod} className="relative pointer-events-auto">
+                <TooltipProvider>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label="Restaurar Música no Ar"
+                        className="relative grid h-11 w-11 place-items-center rounded-xl bg-[#0055ff] text-white shadow-lg hover:bg-[#0047d4]"
+                        onClick={() => {
+                          setMinimizedModules(prev => prev.filter(m => m !== mod));
+                          setCurrentPage(mod);
+                        }}
+                      >
+                        <Music size={20} className="motion-safe:animate-pulse" />
+                        <span className={`absolute bottom-1.5 right-1.5 h-2 w-2 rounded-full ${musicReaderStatus?.healthy && musicReaderStatus.cloudSyncAt && !musicReaderStatus.cloudSyncFailed ? "bg-emerald-400" : "bg-yellow-300"}`} />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">
+                      <p className="font-semibold">Música no Ar</p>
+                      <p>Última leitura local: {musicReaderStatus?.localReadAt ? new Date(musicReaderStatus.localReadAt).toLocaleTimeString("pt-BR") : "Aguardando leitura"}</p>
+                      <p>Último envio ao Supabase: {musicReaderStatus?.cloudSyncAt ? new Date(musicReaderStatus.cloudSyncAt).toLocaleTimeString("pt-BR") : "Aguardando envio"}</p>
+                      {musicReaderStatus?.cloudSyncFailed && <p>Falha na tentativa de envio mais recente</p>}
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+                <button
+                  type="button"
+                  aria-label="Fechar Música no Ar"
+                  className="absolute -right-1 -top-1 grid h-4 w-4 place-items-center rounded-full bg-slate-800 text-white hover:bg-slate-600"
+                  onClick={() => setMinimizedModules(prev => prev.filter(m => m !== mod))}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            ) : (
               <div 
                 key={mod}
                 className="animate-in slide-in-from-bottom-3 duration-200 pointer-events-auto"
@@ -2603,7 +2641,6 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
                       if (mod === "sorteios") return <Gift size={15} />;
                       if (mod === "previsao") return <CloudRain size={15} />;
                       if (mod === "agenda") return <CalendarDays size={15} />;
-                      if (mod === "musica") return <Music size={15} />;
                       if (mod === "blitz") return <Siren size={15} />;
                       if (mod === "noticias") return <FileText size={15} />;
                       if (mod === "broadcast") return <Radio size={15} />;
@@ -2629,11 +2666,6 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
                   <span className="text-white text-[12px] font-bold uppercase tracking-wider truncate max-w-[220px]">
                     {HOUSEMIX_MODULE_DISPLAY_NAMES[mod] || pageTitle[mod] || mod}
                   </span>
-
-                  {/* XML Ativo indicator for musica */}
-                  {mod === "musica" && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] shrink-0" title="XML Ativo" />
-                  )}
 
                   {/* Subtle vertical divider */}
                   <div className="h-4 w-px bg-white/20 mx-0.5 shrink-0" />

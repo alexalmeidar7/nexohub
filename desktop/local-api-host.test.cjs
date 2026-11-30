@@ -4,6 +4,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { startLocalApiHost } = require("./local-api-host.cjs");
 
+function onWindows(t) {
+  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { ...descriptor, value: "win32" });
+  t.after(() => Object.defineProperty(process, "platform", descriptor));
+}
+
 function fakeChild() {
   const child = new EventEmitter();
   child.stdin = { write: () => true };
@@ -21,7 +27,8 @@ function fakeChild() {
   return child;
 }
 
-test("does not start unless explicitly enabled", async () => {
+test("does not start unless explicitly enabled", async (t) => {
+  onWindows(t);
   let spawned = false;
   const host = startLocalApiHost({
     executablePath: path.resolve("host.exe"), env: {},
@@ -32,13 +39,15 @@ test("does not start unless explicitly enabled", async () => {
   assert.equal(spawned, false);
 });
 
-test("requires an absolute host path", () => {
+test("requires an absolute host path", (t) => {
+  onWindows(t);
   assert.throws(() => startLocalApiHost({
     executablePath: "host.exe", env: { HOUSEMIX_LOCAL_API_ENABLED: "true" }
   }), /absolute/);
 });
 
-test("resolves bundled Node and API paths from the runtime root", async () => {
+test("resolves bundled Node and API paths from the runtime root", async (t) => {
+  onWindows(t);
   const child = fakeChild();
   let options;
   const executablePath = path.resolve("resources/runtime/local-api-host/HouseMix.OfflineFirst.Host.exe");
@@ -55,7 +64,8 @@ test("resolves bundled Node and API paths from the runtime root", async () => {
   await host.stop();
 });
 
-test("waits for readiness and stops the supervised process", async () => {
+test("waits for readiness and stops the supervised process", async (t) => {
+  onWindows(t);
   const child = fakeChild();
   const host = startLocalApiHost({
     executablePath: path.resolve("host.exe"),

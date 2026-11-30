@@ -570,8 +570,10 @@ export default function PlayerPage() {
     const main = stationCanais.find(c => c.type === "video_live" && c.active !== false && !!c.url && !/cast|podcast/i.test(c.name));
     if (!main) return stationCanais;
     const cast = { ...main, id: "nexo-positiva-twitch", name: "Positiva Cast", url: "https://youtu.be/uPeZ68nIPUY", numero_canal: "2" };
-    const oldCast = stationCanais.findIndex(c => c.type === "video_live" && /cast|podcast/i.test(c.name));
-    return oldCast >= 0 ? stationCanais.map((c,i)=>i===oldCast?cast:c) : [...stationCanais,cast];
+    const registeredCast = stationCanais.find(c => c.type === "video_live" && c.url === cast.url);
+    return registeredCast
+      ? stationCanais.map(c => c.id === registeredCast.id ? { ...c, id: cast.id } : c)
+      : [...stationCanais, cast];
   }, [stationCanais, userSlug, isWatchRoute]);
   const autoPlayedRef = useRef(false);
   const [currentIndex, setCurrentIndex] = useState(() => {
@@ -2745,7 +2747,7 @@ export default function PlayerPage() {
     const currentLiveIndex = canal ? navigationChannels.findIndex(c => c.id === canal.id || (canal.id === "nexo-positiva-twitch" && c.type === "video_live")) : -1;
     const baseIndex = currentLiveIndex >= 0 ? currentLiveIndex : 0;
     const nextLiveIndex = (baseIndex + dir + navigationChannels.length) % navigationChannels.length;
-    const nextChannel = targetVideoId ? liveChannels.find((c) => String(c.id) === targetVideoId && (c.type === "video_live" || c.type === "audio_live" || c.type === "audio")) : navigationChannels[nextLiveIndex];
+    const nextChannel = targetVideoId ? liveChannels.find((c) => String(c.id) === targetVideoId && (c.type === "video_live" || c.type === "video" || c.type === "audio_live" || c.type === "audio")) : navigationChannels[nextLiveIndex];
     if (!nextChannel || (targetVideoId && String(nextChannel.id) === String(canal?.id))) return;
 
     const nextIndex = canais.findIndex((c) => c.id === nextChannel.id);

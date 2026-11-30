@@ -78,11 +78,11 @@ export function computeMissingCuriosities(
  * Fetch all rows from `infomusic` in chunks. Extracted so tests can inject a
  * fake supabase-like client and verify pagination.
  */
-export async function fetchAllInfomusic(
-  fetchPage: (from: number, to: number) => Promise<{ data: InfoMusicInput[] | null; error: unknown }>,
+export async function fetchAllInfomusic<Row extends InfoMusicInput>(
+  fetchPage: (from: number, to: number) => Promise<{ data: Row[] | null; error: unknown }>,
   chunkSize = 1000,
-): Promise<InfoMusicInput[]> {
-  const all: InfoMusicInput[] = [];
+): Promise<Row[]> {
+  const all: Row[] = [];
   for (let from = 0; ; from += chunkSize) {
     const { data, error } = await fetchPage(from, from + chunkSize - 1);
     if (error || !data || data.length === 0) break;

@@ -719,6 +719,12 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
             if(destination in listOf(Screen.HOME,Screen.PROFILE,Screen.VIDEO,Screen.CATALOG))transition(navigate) else navigate()
         },onChannel=onChannel,onVideo={select(it,Screen.VIDEO)},onMosaic={if(video.size>1){mosaicReturn=selected;pendingWatch=null;ad=null;smartQueue=emptyList();liveRequested=false;player.pause();player.stop();player.clearMediaItems();selected=null;sync.resetPlayback();syncEpoch=0L;mosaic=true}},onInteraction={if(interaction){interaction=false;interactionReturn++}else interaction=true},
         onNotice={notice=it}) }
+    if (!startup && watch && !mosaic && ad == null && smartQueue.isEmpty() && panel == null && !interaction) {
+        val product = remember(campaigns, stationDate, currentProgram.str("id"), track.str("titulo"), track.str("artista")) {
+            nativeProductAd(campaigns, stationDate, currentProgram.str("id"), track.str("titulo"), track.str("artista"))
+        }
+        product?.let { NativeProductAd(it) }
+    }
     val saveAdvertisedProduct:suspend (JSONObject)->Boolean={media->val owner=station?.ownerId;if(owner==null||account.str("id").isBlank())false else try{services.saveProduct(owner,media);true}catch(e:CancellationException){throw e}catch(_:Exception){false}}
     ad?.let{media->NativePreroll(media,selected?.type=="audio_live",onSaveProduct=saveAdvertisedProduct,productAvatar=displayAvatar,onStarted={prerollFrequency.played(activeAdPlacement,System.currentTimeMillis())},onFinish={ad=null;activeAdPlacement="";scope.launch { withFrameNanos { };resumeLive(resumeAfterAd) }})}
     val activeSmartMedia=if(ad==null)smartQueue.getOrNull(smartIndex)?.let{smartSerial to it}else null

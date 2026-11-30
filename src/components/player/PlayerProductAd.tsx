@@ -1,0 +1,68 @@
+import { useEffect, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
+import { load, type Campaign } from "./tv/OttCommercialHomeBanner";
+
+const stationDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" });
+const trackPart = (value?: string) => (value || "").normalize("NFC").trim().replace(/\s+/g, " ").toLocaleLowerCase("pt-BR");
+
+export function selectProductAd(campaigns: Campaign[], day: string, programId?: string, song?: string, artist?: string) {
+  const title = trackPart(song);
+  const performer = trackPart(artist);
+  if (!title || !performer) return undefined;
+  return campaigns
+    .filter(campaign => campaign.start_date <= day && day <= campaign.end_date &&
+      (!campaign.program_ids?.length || campaign.program_ids.includes(programId || "")))
+    .flatMap(campaign => campaign.media)
+    .find(media => media.placement === "product" && /^https?:\/\//i.test(media.link) &&
+      trackPart(media.song) === title && trackPart(media.artist) === performer);
+}
+
+export default function PlayerProductAd({ stationId, programId, song, artist, tv = false }: {
+  stationId?: string | null;
+  programId?: string;
+  song?: string;
+  artist?: string;
+  tv?: boolean;
+}) {
+  const [snapshot, setSnapshot] = useState<{ stationId: string; campaigns: Campaign[]; day: string }>();
+  useEffect(() => {
+    if (!stationId) return;
+    let active = true;
+    const refresh = async () => {
+      if (document.hidden) return;
+      try {
+        const campaigns = await load(stationId);
+        if (active) setSnapshot({ stationId, campaigns, day: stationDay.format(new Date()) });
+      } catch {
+        if (active) setSnapshot(undefined);
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [stationId]);
+
+  const media = snapshot && snapshot.stationId === stationId &&
+    selectProductAd(snapshot.campaigns, snapshot.day, programId, song, artist);
+  if (!media) return null;
+  const linkMode = media.productType === "link";
+  const label = linkMode ? media.linkLine2 : media.productName;
+  return (
+    <aside aria-label="Publicidade vinculada à música" className="absolute bottom-28 right-4 z-30 flex max-w-xs items-center gap-3 rounded-xl bg-slate-950/90 p-3 text-white">
+      {!linkMode && media.url && <img src={media.url} alt="" className="h-16 w-16 rounded-lg object-cover" />}
+      <div>
+        {linkMode && <p className="text-xs">{media.linkLine1 || "Acesse"}</p>}
+        <p className="text-sm font-bold">{label}</p>
+        <p className="text-xs">{linkMode ? media.linkDescription : media.productDescription}</p>
+        {!linkMode && <p className="text-sm font-semibold">{media.productPrice}</p>}
+        {!tv && <a href={media.link} target="_blank" rel="noopener noreferrer" className="text-sm text-sky-300 underline">{linkMode ? "Abrir link" : media.buttonLabel || "Comprar"}</a>}
+      </div>
+      {tv && <QRCodeSVG value={media.link} size={72} marginSize={2} title={label} />}
+    </aside>
+  );
+}

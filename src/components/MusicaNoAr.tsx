@@ -1,3 +1,4 @@
+import { CURIOSITY_TTL_MS, trackSignature } from "@/lib/musicTrackUpdate";
 import { decodeMusicBytes, xmlDeclarationUtf8 } from "@/lib/musicByteEncoding";
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from "react";
 import { Music, User, Loader2, Check, Globe, FolderOpen, Clock, Upload, Monitor, ChevronDown, ChevronUp, AlertTriangle, Circle, Sparkles, X, Settings, CheckCircle2, Radio, Disc } from "lucide-react";
@@ -11,7 +12,7 @@ import { getApresentadores } from "./ApresentadorForm";
 import { normalizeMusicText } from "@/lib/textEncoding";
 import { mergeUserDashboardItems } from "@/lib/userSettings";
 import { useCoverPalette, getPaletteContrast } from "@/lib/coverPalette";
-import { matchesMusicException, getMusicExceptions, MusicException } from "@/lib/musicExceptions";
+import { matchesMusicException, getMusicExceptions, MusicException, MUSIC_EXCEPTIONS_CHANGED, readCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
 import { findClientAccountById, findClientAccountByEmail } from "@/lib/clientAuthAccounts";
 import { fetchTrackCover } from "@/lib/musicCoverResolver";
 import { getMusicData } from "@/lib/musicData";
@@ -354,7 +355,14 @@ async function addUploadLogToDb(
   return loadUploadHistoryFromDb(userId);
 }
 
-export default function MusicaNoAr({ effectiveUserId, autoStartReader = false }: { effectiveUserId?: string | null; autoStartReader?: boolean }) {
+export interface MusicReaderStatus {
+  localReadAt: number | null;
+  cloudSyncAt: number | null;
+  healthy: boolean;
+  cloudSyncFailed: boolean;
+}
+
+export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, onReaderStatus }: { effectiveUserId?: string | null; autoStartReader?: boolean; onReaderStatus?: (status: MusicReaderStatus | null) => void }) {
   const { user } = useAuth();
   const clientAcc = user ? (findClientAccountByEmail(user.email || "") || findClientAccountById(user.id)) : null;
 
@@ -505,10 +513,24 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false }:
 
   useEffect(() => {
     if (!dataUserId) return;
-    getMusicExceptions(dataUserId).then(setAllExceptions);
-    // Poll exceptions every 60s
-    const iv = setInterval(() => getMusicExceptions(dataUserId).then(setAllExceptions), window.houseMixDesktop?.isDesktop ? 600_000 : 60_000);
-    return () => clearInterval(iv);
+    let active = true;
+    const readLocal = () => setAllExceptions(readCachedMusicExceptions(dataUserId));
+    const refresh = async () => {
+      await syncQueuedMusicExceptionTerms(dataUserId).catch(() => {});
+      const rules = await getMusicExceptions(dataUserId);
+      if (active) setAllExceptions(rules);
+    };
+    readLocal();
+    void refresh();
+    const interval = setInterval(refresh, window.houseMixDesktop?.isDesktop ? 600_000 : 60_000);
+    window.addEventListener("online", refresh);
+    window.addEventListener(MUSIC_EXCEPTIONS_CHANGED, readLocal);
+    return () => {
+      active = false;
+      clearInterval(interval);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener(MUSIC_EXCEPTIONS_CHANGED, readLocal);
+    };
   }, [dataUserId]);
 
   // Source health tracking — tracks last SUCCESSFUL response (not song change)
@@ -1022,6 +1044,8 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false }:
       local_reader_device_name: currentDeviceName,
       local_reader_active_at: Date.now(),
       music_current_curiosity: "",
+      music_current_curiosity_track: trackSignature(data.titulo, data.artista),
+      music_current_curiosity_expires_at: null,
       music_current_excecao: null,
       music_deezer_artist_img: "",
     };
@@ -1165,7 +1189,11 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false }:
               const stillCurrent = localStorage.getItem(MUSIC_START_KEY) === String(songStartTime);
               if (stillCurrent) {
                 await Promise.allSettled(
-                  candidateUserIds.map(uid => mergeUserDashboardItems(uid, { music_current_curiosity: curData.curiosidade }))
+                  candidateUserIds.map(uid => mergeUserDashboardItems(uid, {
+                    music_current_curiosity: curData.curiosidade,
+                    music_current_curiosity_track: trackSignature(data.titulo, data.artista),
+                    music_current_curiosity_expires_at: new Date(Date.now() + CURIOSITY_TTL_MS).toISOString(),
+                  }))
                 );
               }
             }
@@ -1309,6 +1337,8 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false }:
   const pendingLocalPublishRef = useRef<{ data: MusicData; text: string; modified: number } | null>(null);
   const lastUploadedContentRef = useRef<string | null>(null);
   const lastUploadedPathRef = useRef<string | null>(null);
+  const [cloudSyncAt, setCloudSyncAt] = useState<number | null>(null);
+  const [cloudSyncFailed, setCloudSyncFailed] = useState(false);
 
   // Keep stable refs to avoid interval restarts
   const processMusicRef = useRef(processMusic);
@@ -1351,9 +1381,12 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false }:
         });
         lastUploadedPathRef.current = filePath;
       }
+      setCloudSyncAt(Date.now());
+      setCloudSyncFailed(false);
       // Do NOT overwrite music_xml_url — the online URL is independent from local sync
       // History logging happens inside processMusic (with real artist/music).
     } catch (err) {
+      setCloudSyncFailed(true);
       console.warn("[MusicaNoAr] syncToStorage failed:", err);
       try {
         await mergeUserDashboardItems(uid, {
@@ -2240,6 +2273,12 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false }:
     const id = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+
+  const localReadHealthy = Boolean(isLocalSelected && localMonitoring && !localError && localLastReadAt && nowTick - localLastReadAt < 15000);
+  useEffect(() => {
+    onReaderStatus?.({ localReadAt: localLastReadAt, cloudSyncAt, cloudSyncFailed, healthy: localReadHealthy });
+  }, [onReaderStatus, localLastReadAt, cloudSyncAt, cloudSyncFailed, localReadHealthy]);
+  useEffect(() => () => onReaderStatus?.(null), [onReaderStatus]);
 
   const formatAgo = (ts: number | null) => {
     if (!ts) return null;

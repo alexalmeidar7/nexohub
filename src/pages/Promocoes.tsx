@@ -1,3 +1,4 @@
+import { BACKUP_SESSION_KEY, dashboardAuthStorage } from "@/integrations/supabase/sessionStorage";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import DOMPurify from "dompurify";
 import { useParams, Navigate } from "react-router-dom";
@@ -522,7 +523,7 @@ export default function PromocoesKiosk() {
 
     // 5. Fallback storage de sessão
     try {
-      const backup = JSON.parse(localStorage.getItem("nexohub_backup_session") || "{}");
+      const backup = JSON.parse(dashboardAuthStorage.getItem(BACKUP_SESSION_KEY) || "{}");
       const email = (backup?.user?.email || "").toLowerCase();
       if (email.includes("positiva")) return true;
       if (isPositivaOwnerId(backup?.user?.id)) return true;
@@ -842,7 +843,7 @@ export default function PromocoesKiosk() {
       } catch { /* ignore */ }
       if (!localUid && typeof window !== "undefined") {
         try {
-          localUid = JSON.parse(localStorage.getItem("nexohub_backup_session") || "{}")?.user?.id || null;
+          localUid = JSON.parse(dashboardAuthStorage.getItem(BACKUP_SESSION_KEY) || "{}")?.user?.id || null;
         } catch { /* ignore */ }
       }
 
