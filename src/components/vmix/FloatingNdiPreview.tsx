@@ -103,7 +103,7 @@ export default function FloatingNdiPreview({ targetSelector = "#custom-buttons-p
         <button type="button" onClick={() => { onPreviewHidden?.(); setVisible(false); }} aria-label="Ocultar preview" className="rounded p-1 text-slate-300 hover:bg-white/10"><X size={13} /></button>
       </header>
       <div className="p-2">
-        <div className="mb-2 flex items-center gap-2"><button type="button" onClick={() => { setSetupOpen(v => !v); void refreshSources(); setPreviewRevision(v => v + 1); }} aria-label="Configurar vídeo e áudio" aria-expanded={setupOpen} className="flex flex-1 items-center justify-center gap-1 rounded-md bg-slate-700 px-2 py-2 text-[11px] font-bold text-white"><Settings size={13} /> Vídeo e áudio</button>{controls}</div>
+        <div className="mb-2 flex items-center gap-2"><button type="button" onClick={() => { setSetupOpen(v => !v); void refreshSources(); }} aria-label="Configurar vídeo e áudio" aria-expanded={setupOpen} className="flex flex-1 items-center justify-center gap-1 rounded-md bg-slate-700 px-2 py-2 text-[11px] font-bold text-white"><Settings size={13} /> Vídeo e áudio</button>{controls}</div>
         {setupOpen && <div className="mb-2">
           <label className="mb-1 block text-[10px] text-slate-300">Vídeo · fonte NDI</label>
           <select value={selectedSource} onChange={e => selectSource(e.target.value)} aria-label="Fonte NDI disponível na rede" className="h-9 w-full min-w-0 rounded-md border border-[#314766] bg-[#0c1525] px-2 text-[11px] text-white outline-none">
@@ -118,7 +118,8 @@ export default function FloatingNdiPreview({ targetSelector = "#custom-buttons-p
           {selectedSource && !previewError && <img ref={onImage} key={`${selectedSource}-${previewRevision}`} crossOrigin="anonymous" src={`${NDI_ORIGIN}/ndi/preview?source=${encodeURIComponent(selectedSource)}&revision=${previewRevision}`} onLoad={() => setPreviewReady(true)} onError={() => { setPreviewError(true); setPreviewReady(false); }} alt={`Preview NDI: ${selectedSource}`} className="absolute inset-0 h-full w-full object-contain" />}
           {(!selectedSource || previewError) && <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-slate-300">
             {previewError ? <AlertTriangle size={25} className="text-amber-400" /> : <MonitorPlay size={25} />}
-            <span className="text-[10px] font-semibold">{previewError ? "Não foi possível receber vídeo desta fonte. Verifique o emissor e atualize o preview." : "Selecione uma fonte NDI da rede para visualizar."}</span>
+            <span className="text-[10px] font-semibold">{previewError ? "Vídeo indisponível." : "Selecione uma fonte de vídeo."}</span>
+            {previewError && <button type="button" className="rounded bg-slate-700 px-2 py-1 text-[10px]" onClick={() => setPreviewRevision(v => v + 1)}>Reconectar</button>}
           </div>}
         </div>
       </div>
