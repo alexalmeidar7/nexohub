@@ -76,3 +76,7 @@ Base f7a5c32. Chat Ads passivo; chat do celular por rádio, visitante via sessã
 ## 27/11/2026 — Nexo TV 0.1.26 (PR #327)
 
 Base ef166ac, APK 0.1.25 CI aprovado e preservado. Performance: cache local do bootstrap/histórico, preparação de áudio limitada a 3s sem bloquear por capas, aquecimento progressivo, LoadControl por capacidade do aparelho, watchdog de reprodução contínuo, grade com janela de renderização, Mosaico limitado por memória e suspenso em background, diagnóstico pelo Menu 3 vezes. Smart Realtime experimental: sinal público já existente music-live-sync somente desperta leitura HTTP, nunca substitui a fonte oficial; três mudanças confirmadas antes de intervalo de 10s, 2s durante BREAK/final de faixa, perda de conexão, divergência ou modo manual. Nenhuma mudança no schema, HMD ou HMO. O canal existente pode não ser publicado por todas as rotinas; se não houver evidência, não reduz leitura. Metas físicas, latência, precisão ADS e economia real ainda não medidas. CI pendente.
+
+
+## 30/11/2026 — Pareamento mobile (HMO)
+Base ef2eea8. Identidade validada pelo proprietário retornado da API; aceita homeAccent legado, usa logo local somente para emissora conhecida e proprietário correspondente, falha de imagem não bloqueia login. Testes adicionados; CI e teste físico pendentes. Sem acesso ao ambiente local ou resposta real da API; nenhuma mudança de APK, schema ou HMD. Marcador [hmo-only] impede release desktop automático quando presente no commit de merge.

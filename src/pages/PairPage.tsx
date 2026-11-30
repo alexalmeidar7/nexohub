@@ -1,3 +1,4 @@
+import { readPairBrand, pairFallbackLogo, type PairBrand } from "@/lib/pairBrand";
 /* NEXO_PAIR_CHAT_MESCLADO_V6: pareamento completo TV + chat separado */
 /* NEXO_PAIRING_MOBILE_V7 */
 import TvProfilePhone from "@/components/player/tv/TvProfilePhone";
@@ -31,25 +32,6 @@ import { Loader2 } from "lucide-react";
  * Página mobile de pareamento com a TV. O usuário lê o QR code, faz login com
  * Google, digita/valida o código de 4 dígitos e confirma o pareamento.
  */
-type PairBrand = {color:string;logo:string;name:string};
-// A identidade vem exclusivamente da resposta pública da própria emissora.
-function readPairBrand(data:any):PairBrand|null {
-  if(!data||data.error||!isRadioId(data.userId)||!data.empresa)return null;
-  if(data.empresa.user_id && String(data.empresa.user_id).toLowerCase()!==String(data.userId).toLowerCase())return null;
-  const color=typeof data.playerColors?.dominantColor==="string"?data.playerColors.dominantColor.trim():"";
-  const name=typeof data.empresa.nome==="string"?data.empresa.nome.trim():"";
-  const logo=[data.empresa.logo,data.empresa.logo_url].find(value=>typeof value==="string"&&/^(https?:\/\/|\/(?!\/)|data:image\/)/i.test(value.trim()));
-  if(!/^#[0-9a-f]{6}$/i.test(color)||!name||typeof logo!=="string")return null;
-  return {color,logo:logo.trim(),name};
-}
-function preloadPairLogo(url:string):Promise<void>{
-  return new Promise((resolve,reject)=>{
-    const image=new Image();
-    const timer=window.setTimeout(()=>finish(false),12000);
-    function finish(ok:boolean){window.clearTimeout(timer);image.onload=null;image.onerror=null;ok?resolve():reject(new Error("Logo indisponível"));}
-    image.onload=()=>finish(true);image.onerror=()=>finish(false);image.src=url;
-  });
-}
 function PairPage() {
   const { userSlug: rawSlug } = useParams();
   const userSlug = (rawSlug || "").toLowerCase();
@@ -80,7 +62,7 @@ function PairPage() {
   const [brandRetry,setBrandRetry]=useState(0);
   const station=stationRecord?.slug===userSlug?stationRecord.data:null;
   const brand=stationRecord?.slug===userSlug?stationRecord.brand:null;
-  const onBrandImageError=()=>{setStationRecord(null);setBrandFailure(true);};
+  const onBrandImageError=()=>{setStationRecord(prev=>{if(!prev || prev.slug!==userSlug)return prev;const fallback=pairFallbackLogo(prev.slug,prev.data.userId);return {...prev,brand:{...prev.brand,logo:fallback!==prev.brand.logo?fallback:""}};});};
   const [clock, setClock] = useState(() => new Date());
   // Nenhuma fonte de pontuação real está disponível no schema atual.
   const [points,setPoints]=useState<number|null>(null);
@@ -94,7 +76,7 @@ function PairPage() {
   const [friendsCount,setFriendsCount]=useState(0);
   useEffect(() => {
     let active=true, busy=false, confirmed=false;
-    let confirmedLogo="", confirmedOwner="";
+    let confirmedOwner="";
     let retryTimer:number|undefined;
     setBrandFailure(false);
     const load=async()=>{
@@ -103,13 +85,12 @@ function PairPage() {
       try {
         const {data,error}=await playerSupabase.functions.invoke("public-player-data",{body:{slug:userSlug}});
         if(!active)return;
-        const nextBrand=readPairBrand(data);
+        const nextBrand=readPairBrand(data,userSlug);
         if(error||!nextBrand)throw new Error("Identidade da emissora indisponível");
         if(confirmedOwner&&confirmedOwner!==data.userId)throw new Error("Identidade da emissora mudou");
-        if(confirmedLogo!==nextBrand.logo)await preloadPairLogo(nextBrand.logo);
         if(!active)return;
-        confirmed=true;confirmedLogo=nextBrand.logo;confirmedOwner=data.userId;
-        setStationRecord({slug:userSlug,data,brand:nextBrand});setBrandFailure(false);
+        confirmed=true;confirmedOwner=data.userId;
+        setStationRecord(prev=>({slug:userSlug,data,brand:prev?.slug===userSlug && prev.data.userId===data.userId && prev.data.empresa?.logo===data.empresa?.logo && prev.data.empresa?.logo_url===data.empresa?.logo_url ? {...nextBrand,logo:prev.brand.logo}:nextBrand}));setBrandFailure(false);
       }catch{
         if(active&&!confirmed)setBrandFailure(true);
       }finally{busy=false;}
@@ -288,12 +269,12 @@ function PairPage() {
 @keyframes pair5-in{from{opacity:0}to{opacity:1}} @keyframes pair5-up{from{transform:translateY(12px)}to{transform:translateY(0)}}
 @media(prefers-reduced-motion:reduce){.pair30 .pair30-success-message{animation-duration:2.7s;}.pair30 .pair30-success-live{animation-duration:0.01s;}}
 `}</style>
-      {(showLogin || (loading && !preview)) && <div className="pair7-login-brand">{logo && <img src={logo} alt={radioName} onError={onBrandImageError}/>}</div>}
+      {(showLogin || (loading && !preview)) && <div className="pair7-login-brand">{logo ? <img src={logo} alt={radioName} onError={onBrandImageError}/> : <strong>{radioName}</strong>}</div>}
       {loading && !preview ? <div className="pair30-center" role="status"><Loader2 className="animate-spin"/> Carregando…</div> : showLogin ? <>
         <h1 className="pair7-login-title">Faça login com sua conta Google</h1>
         <div className="pair30-center"><button className="pair30-google" aria-label="Faça login com Google" disabled={signingIn} onClick={handleGoogleLogin}>{signingIn ? <Loader2 className="animate-spin"/> : <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.25 5.48-4.76 7.18l7.73 6C44.43 38.02 46.98 31.9 46.98 24.55z"/><path fill="#FBBC05" d="M10.53 28.59a14.4 14.4 0 010-9.18l-7.98-6.19A24 24 0 000 24c0 3.87.93 7.53 2.56 10.78z"/><path fill="#34A853" d="M24 48c6.48 0 11.94-2.13 15.91-5.8l-7.73-6c-2.15 1.45-4.92 2.3-8.18 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>}</button></div>
       </> : <>
-        <div className="pair7-header"><div className="pair30-avatar">{avatar ? <img src={String(avatar)} alt=""/> : <span>{displayName.charAt(0).toUpperCase()}</span>}</div><div className="pair7-person"><strong>olá,</strong><h1>{displayName}</h1><div className="pair6-points" role="status" title={preview ? "Pontuação fictícia para prévia" : visiblePoints === null ? "Pontuação ainda indisponível" : "Pontuação do ouvinte"}><span aria-hidden="true">★</span><span className="pair6-points-value">{visiblePoints === null ? "—" : visiblePoints.toLocaleString("pt-BR")} pts</span></div></div>{logo && <img className="pair7-brand" src={logo} alt={radioName} onError={onBrandImageError}/>}</div>
+        <div className="pair7-header"><div className="pair30-avatar">{avatar ? <img src={String(avatar)} alt=""/> : <span>{displayName.charAt(0).toUpperCase()}</span>}</div><div className="pair7-person"><strong>olá,</strong><h1>{displayName}</h1><div className="pair6-points" role="status" title={preview ? "Pontuação fictícia para prévia" : visiblePoints === null ? "Pontuação ainda indisponível" : "Pontuação do ouvinte"}><span aria-hidden="true">★</span><span className="pair6-points-value">{visiblePoints === null ? "—" : visiblePoints.toLocaleString("pt-BR")} pts</span></div></div>{logo ? <img className="pair7-brand" src={logo} alt={radioName} onError={onBrandImageError}/> : <strong>{radioName}</strong>}</div>
         {done ? <><div className="pair30-success-sequence"><h2 className="pair30-success-message" aria-label={"Tudo certo! Aproveite essa experiência com a " + radioName + "!"}><span className="pair7-first" aria-hidden="true">Tudo certo!</span><span className="pair7-phrase" aria-hidden="true">{["Aproveite","essa","experiência","com","a"].map((word,index)=><span key={index} className="pair7-word" style={{"--word-delay": (0.50+index*0.10)+"s"} as CSSProperties}>{word}</span>)}<span className="pair7-radio">{radioName}!</span></span></h2><div className="pair30-live pair30-success-live"><div className="pair12-stage"><div className="pair5-portraits" aria-hidden="true">{photos.map((url,i)=><img key={url} className={i===photoIndex%photos.length?"active":""} src={url} alt=""/>)}</div>{current && <div className="pair30-onair"><b>no ar</b><strong>{current.nome}</strong><small>{current.horario_inicio.slice(0,5)} - {current.horario_fim.slice(0,5)}</small>{(presenter?.nome || current.apresentador_nome) && <small>{presenter?.nome || current.apresentador_nome}</small>}</div>}<div className="pair12-panel" data-kind={panel||"closed"} data-leaving={panelLeaving?"true":"false"} hidden={!panel} role="region" aria-label={panel==="profile"?"Minha "+radioName:panel==="chat"?"Chat oficial da rádio":"Friends"}><button className="pair12-close" type="button" aria-label="Fechar painel" onClick={closePanel}>×</button><div className="pair12-panel-body">
  {panel==="profile"&&<PairMyRadio likes={<PairLiveLikes radioId={station?.userId} userId={user?.id}/>} cart={<PairCart radioId={station?.userId} userId={user?.id} preview={!!preview}/>} radioName={radioName} displayName={displayName} avatar={avatar?String(avatar):undefined} googleAvatar={googleAvatar} onAvatarChange={changeAvatar} points={visiblePoints} preview={!!preview} registrationComplete={!!preview&&registrationComplete(previewRegistration)}><PairRegistration preview={!!preview} radioId={station?.userId} displayName={displayName} draft={previewRegistration} onDraft={setPreviewRegistration} earned={previewEarned} onEarn={key=>setPreviewEarned(prev=>prev.includes(key)?prev:[...prev,key])}/></PairMyRadio>}
  {panel==="chat"&&<><div className="pair13-chat-ad"><OttCommercialSlot radioId={station?.userId} placement="chat_ads" programId={current?.id}/></div><PairOfficialChat radioId={station?.userId || ""} preview={!!preview} displayName={displayName}/></>}
