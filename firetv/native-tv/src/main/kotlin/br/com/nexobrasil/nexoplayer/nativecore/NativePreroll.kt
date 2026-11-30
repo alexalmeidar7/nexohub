@@ -63,7 +63,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-@Composable internal fun NativePreroll(media:JSONObject,audio:Boolean,onStarted:()->Unit,onFinish:()->Unit,smart:Boolean=false,breakStart:Long=0L,breakDuration:Double=0.0,serverClockOffset:Long=0L,onPlayed:()->Unit={},onBack:()->Unit={},commercialPhone:String="",smartSerial:Int=0,smartActive:Boolean=true,onSaveProduct:suspend (JSONObject)->Boolean={false},productAvatar:Any?=null){
+@Composable internal fun NativePreroll(media:JSONObject,audio:Boolean,onStarted:()->Unit,onFinish:()->Unit,smart:Boolean=false,breakTiming:()->Pair<Float,Long>?={null},onPlayed:()->Unit={},onBack:()->Unit={},commercialPhone:String="",smartSerial:Int=0,smartActive:Boolean=true,onSaveProduct:suspend (JSONObject)->Boolean={false},productAvatar:Any?=null){
     val context=LocalContext.current
     val finish by rememberUpdatedState(onFinish)
     val started by rememberUpdatedState(onStarted)
@@ -71,9 +71,7 @@ import org.json.JSONObject
     val skipFocus=remember{FocusRequester()}
     var progress by remember{mutableFloatStateOf(0f)}
     var breakRemaining by remember{mutableLongStateOf(-1L)}
-    val currentBreakStart by rememberUpdatedState(breakStart)
-    val currentBreakDuration by rememberUpdatedState(breakDuration)
-    val currentClockOffset by rememberUpdatedState(serverClockOffset)
+    val currentBreakTiming by rememberUpdatedState(breakTiming)
     val player=remember(media,smartSerial){
         val http=DefaultHttpDataSource.Factory().setUserAgent("NexoTV/"+BuildConfig.VERSION_NAME).setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         ExoPlayer.Builder(context,LevelingRenderers(context)).setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(DefaultDataSource.Factory(context,http))).build().apply{setAudioAttributes(AudioAttributes.DEFAULT,false);volume=0f}
@@ -132,7 +130,7 @@ import org.json.JSONObject
             if(position==player.currentPosition)stall++ else stall=0
             position=player.currentPosition
             if(stall>=48||android.os.SystemClock.elapsedRealtime()>=deadline){complete();break}
-            if(smart){val timing=smartBreakTiming(currentBreakStart,currentBreakDuration,System.currentTimeMillis()+currentClockOffset);progress=timing?.first?:0f;breakRemaining=timing?.second?:-1L}
+            if(smart){val timing=currentBreakTiming();progress=timing?.first?:0f;breakRemaining=timing?.second?:-1L}
             delay(250)
         }
     }
@@ -201,7 +199,7 @@ import org.json.JSONObject
 
 /** Use the House Mix source clock, not the duration of the current ad. */
 internal fun smartBreakTiming(start:Long,duration:Double,now:Long):Pair<Float,Long>?{
-    if(start<=0L||!duration.isFinite()||duration<=0.0)return null
+    if(start<=0L||now<start||!duration.isFinite()||duration<=0.0)return null
     val elapsed=((now-start)/1000.0).coerceIn(0.0,duration)
     return (elapsed/duration).toFloat() to ceil(duration-elapsed).toLong()
 }

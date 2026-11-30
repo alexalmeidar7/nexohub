@@ -148,6 +148,7 @@ const fastSupabaseFetch: typeof fetch = (input, init = {}) =>
   fetch(input, { ...init, signal: init.signal ?? AbortSignal.timeout(8000) });
 
 Deno.serve(async (req) => {
+  const serverReceivedAt = Date.now();
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -386,8 +387,14 @@ Deno.serve(async (req) => {
           horario: musicData?.horario || "",
           musicData,
           musicStartTime: dbMusic?.musicStartTime ?? (typeof dashboardItems?.music_start_time === "number" ? dashboardItems.music_start_time : null),
+          // Bind the source timestamp and artist artwork to the same snapshot
+          // as the label. An XML-only fallback may have no reliable epoch.
+          syncTrackStartTime: dbMusic?.musicStartTime ?? null,
+          musicDeezerArtistImg: dbMusic?.deezerArtistImg || null,
+          serverReceivedAt,
+          serverSentAt: Date.now(),
         }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" } }
       );
     }
 
@@ -410,7 +417,8 @@ Deno.serve(async (req) => {
     const dashboardItems = (settingsRes.data?.dashboard_items ?? null) as Record<string, any> | null;
 
     // Try dashboard first, and enrich missing cover from XML when needed
-    let musicResult = readMusicFromDashboard(dashboardItems);
+    const dashboardMusic = readMusicFromDashboard(dashboardItems);
+    let musicResult = dashboardMusic;
     const deezerArtistImgFromDash = (dashboardItems?.music_deezer_artist_img as string) || "";
     if ((musicResult?.musicData && (!musicResult.musicData.capa || damagedMusic(musicResult.musicData))) || (!musicResult?.musicData && settingsRes.data?.music_xml_url && !dashboardItems?.music_current_excecao)) {
       const xmlMusic = await fetchMusicSource(supabase,userId,settingsRes.data,musicResult?.musicData ?? null);
@@ -489,6 +497,7 @@ Deno.serve(async (req) => {
         shopActive: isShopActive,
         musicData: musicResult?.musicData || null,
         musicStartTime: musicResult?.musicStartTime || null,
+        syncTrackStartTime: dashboardMusic?.musicStartTime ?? null,
         musicDeezerArtistImg: musicResult?.deezerArtistImg || deezerArtistImgFromDash || null,
         // Public branding preferences are safe to expose with the station's
         // public player payload; the backing user_settings row remains private.

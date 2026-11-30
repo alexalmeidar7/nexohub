@@ -104,3 +104,13 @@ O Fire TV nativo consome o mesmo feed de ADS Produto por música, artista e prog
 A conferência física em Windows, vMix e Fire TV fica registrada como pendente. O Canal 2 pode ser preparado no cadastro existente, sem alteração de dados de produção nesta entrega. A recuperação histórica está fora deste pacote.
 
 Antes do envio, a suíte web passou com 182 testes, os testes de Desktop e credenciais offline passaram com 34 casos, e o build Vite e a verificação de tipos da aplicação passaram com endpoint fictício.
+
+## 30/11/2026 — Smart Sync V4 (branch independente)
+
+Base local e main remota confirmadas em `812006ec2`. Branch `feature/smart-sync-v4`, independente da PR #345. Alterações no módulo nativo e na resposta aditiva de `public-player-data`. O playhead de cada canal autoriza título, capa, foto e Smart Break. Sem referência válida, o player mantém o último item confirmado e sinaliza a incerteza. O atraso medido é preservado por canal durante reconexões e atualizado com a próxima amostra válida. A resposta now_playing reutiliza a leitura existente para retornar relógio em milissegundos e foto. O payload completo mantém a atualização periódica e a compatibilidade com o endpoint anterior.
+
+HLS com Program Date Time e posição relativa ao período fornece época de reprodução. ID3 e ICY correlacionam a faixa com o ponto em que o Media3 entrega o metadado. O primeiro bloco ICY é descartado para confirmação porque o Media3 o posiciona no início da leitura. Borda ao vivo, duração do buffer, hora da consulta e hora de chegada do XML, isoladamente, não identificam o conteúdo reproduzido. Smart Break exige tempo de início, duração e relógio de mídia para iniciar ou retomar a substituição.
+
+Os 15 testes JVM isolados do motor, relógio e Smart Break passaram. A checagem Deno e os dois testes do now_playing com PostgREST simulado passaram, incluindo a contagem de uma leitura de configurações. Gradle 8.9 com JDK 17 compilou os APKs debug Positiva e Interativa e executou 37 testes por flavor, todos aprovados. Os identificadores dos APKs foram conferidos com aapt. A validação física foi autorizada para depois da abertura da PR. A rede do ambiente retornou HTTP 403 ao tentar acessar o endpoint público real. A validação em Fire TV e Android TV físicas, nos dois sinais reais e com medição de precisão e fluidez, segue pendente.
+
+Após o merge da PR #345, a branch foi atualizada sobre a main em `ebcb974d0`. O conflito neste registro foi resolvido preservando as duas entradas. Os dois APKs debug foram recompilados e verificados com aapt. Passaram 38 testes por flavor, os dois testes Deno do endpoint simulado e a verificação TypeScript. A validação física ficou para depois da abertura da PR.
