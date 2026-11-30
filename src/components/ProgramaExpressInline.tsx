@@ -2874,6 +2874,22 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
   const collapsed = !isOpen;
   const setCollapsed = (v: boolean) => onToggleOpen(!v);
   const isFetching = fetchingLink === `${bi}-${ni}`;
+  const [failedImageUrl, setFailedImageUrl] = useState("");
+  useEffect(() => {
+    const url = noticia.imagemUrl?.trim();
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    let active = true;
+    const img = new window.Image();
+    img.onload = () => { if (active) setFailedImageUrl(old => old === url ? "" : old); };
+    img.onerror = () => { if (active) setFailedImageUrl(url); };
+    img.src = url;
+    return () => { active = false; img.onload = null; img.onerror = null; };
+  }, [noticia.imagemUrl]);
+  const imageWarning = !!noticia.titulo?.trim() && !isFetching && (
+    !noticia.imagemUrl?.trim() || failedImageUrl === noticia.imagemUrl?.trim() ||
+    /\.webp(?:[?#]|$)/i.test(noticia.imagemUrl || "")
+  );
+  const warningClass = imageWarning ? " motion-safe:animate-pulse ring-2 ring-red-500" : "";
 
   const handlePasteLink = (url: string) => { setLinkInput(url); if (url.startsWith("http")) onFetchLink(bi, ni, url); };
   const handleKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -2903,7 +2919,7 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
         tabIndex={0}
         onKeyDown={handleKey}
         title="Alt+↑/↓ mover · Delete remover · Enter abrir"
-        className="rounded-lg px-3 py-2 flex items-center justify-between cursor-pointer hover:opacity-90 transition-all overflow-hidden focus:outline-none focus:ring-2"
+        className={"rounded-lg px-3 py-2 flex items-center justify-between cursor-pointer hover:opacity-90 transition-all overflow-hidden focus:outline-none focus:ring-2" + warningClass}
         style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-bg, #ffffff) 80%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 15%, transparent)" }}
         onClick={() => setCollapsed(false)}
       >
@@ -2932,7 +2948,7 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
   }
 
   return (
-    <div tabIndex={0} onKeyDown={handleKey} className="rounded-lg p-2.5 space-y-2 w-full min-w-0 overflow-hidden focus:outline-none focus:ring-2" style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-bg, #ffffff) 80%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 15%, transparent)", maxWidth: "100%", boxSizing: "border-box" }}>
+    <div tabIndex={0} onKeyDown={handleKey} className={"rounded-lg p-2.5 space-y-2 w-full min-w-0 overflow-hidden focus:outline-none focus:ring-2" + warningClass} style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-bg, #ffffff) 80%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 15%, transparent)", maxWidth: "100%", boxSizing: "border-box" }}>
       <div className="flex items-center justify-between min-w-0">
         <p className="text-[10px] font-bold uppercase" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 50%, transparent)" }}>Notícia {ni + 1}</p>
         <div className="flex items-center gap-1 shrink-0">
@@ -3042,7 +3058,7 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
       </div>
       <div className="w-full min-w-0 max-w-full overflow-hidden">
         <div className="flex items-center gap-1 mb-1"><Image size={10} style={{ color: "var(--layout-icon-color)" }} /><span className="text-[10px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>URL Imagem</span>{editedFields?.has(`noticia-${bi}-${ni}-imagemUrl`) && <EditedCheck />}</div>
-        {noticia.link?.trim() && !noticia.imagemUrl?.trim() && !isFetching && <span role="status" className="block mb-1 text-[10px] font-semibold text-amber-600">Sem imagem importada do link</span>}
+        {imageWarning && <span role="status" className="block mb-1 text-[10px] font-semibold text-red-600">Imagem ausente, indisponível ou WebP: verifique a compatibilidade com vMix.</span>}
         <input value={noticia.imagemUrl} onChange={e => onUpdate(bi, ni, "imagemUrl", e.target.value)} placeholder="https://..." className="block w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg text-[11px] outline-none" style={{ ...inputStyle, width: "100%", maxWidth: "100%", boxSizing: "border-box" }} />
       </div>
       {noticia.imagemUrl && noticia.imagemUrl.startsWith("http") && <img src={noticia.imagemUrl} alt="" className="w-16 h-10 object-cover rounded" onError={e => (e.currentTarget.style.display = "none")} />}
