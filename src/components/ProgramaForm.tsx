@@ -676,7 +676,6 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [loadingData, setLoadingData] = useState(true);
-  const [showSuccess, setShowSuccess] = useState(false);
   const [formOpen, setFormOpen] = useState(true);
 
   // Auto-open form when editing
@@ -1336,8 +1335,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
       await load();
       resetForm();
       setSaving(false);
-      setShowSuccess(true);
-      setTimeout(() => setShowSuccess(false), 2000);
+      toast({ title: "Programa salvo com sucesso!" });
       return;
     }
 
@@ -1430,8 +1428,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
     await load();
     resetForm();
     setSaving(false);
-    setShowSuccess(true);
-    setTimeout(() => setShowSuccess(false), 2000);
+    toast({ title: "Programa salvo com sucesso!" });
   };
 
   const startEdit = (p: Programa) => {
@@ -2581,16 +2578,6 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
 
 
 
-      {showSuccess && (
-        <div style={{ position: "fixed", inset: 0, zIndex: 50, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(10, 37, 64, 0.4)" }}>
-          <div style={{ width: 420, padding: "28px 32px", background: CARD_BG, borderRadius: 24, display: "flex", alignItems: "center", justifyContent: "center", gap: 12, boxShadow: "0 20px 60px rgba(10, 37, 64, 0.3)" }}>
-            <CheckCircle size={24} style={{ color: CYAN }} />
-            <span style={{ fontSize: 14, fontWeight: 800, color: DARK, letterSpacing: 1, textTransform: "uppercase" }}>
-              Salvo com sucesso!
-            </span>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
