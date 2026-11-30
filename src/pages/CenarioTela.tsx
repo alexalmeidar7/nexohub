@@ -1416,7 +1416,7 @@ export default function CenarioTela() {
           {!isMapTab && (() => {
             const altMode = !!config.bgAlternateMode;
             const isHomeOrChat = activeTab === "home" || activeTab === "chat";
-            const thumbUrl = (currentProgram?.thumb || currentProgram?.capa) as string | undefined;
+            const thumbUrl = (currentProgram?.selo || undefined) as string | undefined;
             const hasThumb = !!thumbUrl;
             const hasArtist = !!artistBgUrl && !!musicData?.artista && !isBreakTrack;
 
@@ -1468,7 +1468,7 @@ export default function CenarioTela() {
                 <div className="absolute inset-0" style={{ zIndex: 3 }}>
                   {hasThumb && (activeTab === "home" || activeTab === "weather" || activeTab === "currency" || activeTab === "chat") && (
                     <div className="absolute inset-0" style={{ opacity: thumbVisible ? 1 : 0, transition: "opacity 900ms ease-in-out", willChange: "opacity" }}>
-                      <img src={thumbUrl as string} alt="" className="absolute inset-0 w-full h-full object-cover" style={altMode ? { filter: "brightness(0.7)", objectPosition: config.programThumbPosition || "center" } : { filter: "blur(22px) brightness(0.7)", transform: "scale(1.1)", objectPosition: config.programThumbPosition || "center" }} />
+                      <img src={thumbUrl as string} alt="" className="absolute inset-0 m-auto w-[65%] h-[65%] object-contain" />
                       {config.thumbOverlayEnabled && (
                         <div 
                           className="absolute inset-0" 
