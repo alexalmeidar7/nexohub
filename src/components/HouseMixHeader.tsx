@@ -720,6 +720,21 @@ export default function HouseMixHeader({
                 ),
               },
               {
+                id: "redessociais",
+                visible: isPageVisible("redessociais"),
+                node: (
+                  <button
+                    onClick={() => handleNavigate("redessociais")}
+                    onMouseEnter={() => { handleDirectItemHover();  }}
+                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold ${itemPaddingClass} py-1.5 rounded-full cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      currentPage === "redessociais" ? "text-black font-bold bg-slate-100/80" : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                    }`}
+                  >
+                    Redes Sociais
+                  </button>
+                ),
+              },
+              {
                 id: "site",
                 visible: (!isIntercomEnabled || menuShift > 0),
                 node: (

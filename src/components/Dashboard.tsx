@@ -90,6 +90,7 @@ const FloatingMiniPlayer = lazyRetry(() => import("./FloatingMiniPlayer"));
 const FloatingOnAirPresenter = lazyRetry(() => import("./FloatingOnAirPresenter"));
 const BackupPage = lazyRetry(() => import("./BackupPage"));
 const NexoPluginsPage = lazyRetry(() => import("./NexoPluginsPage"));
+const SocialMediaPage = lazyRetry(() => import("./SocialMediaPage"));
 const LinkBioPage = lazyRetry(() => import("./LinkBioPage"));
 
 
@@ -105,7 +106,7 @@ import HouseMixHeader from "./HouseMixHeader";
 import HouseMixWindow from "./HouseMixWindow";
 import ServerClock from "./ServerClock";
 
-type Page = "linkbio" | "nexoplugins" | "dashboard" | "previsao" | "noticias" | "apresentadores" | "ouvintes" | "programas" | "musica" | "agenda" | "configuracoes" | "testemunhais" | "promocoes" | "logos" | "curtidas" | "shopping" | "preroll" | "cortevideo" | "playerconfig" | "vmix" | "propostas" | "tp" | "cenario" | "fans" | "configtelapromo" | "broadcast" | "batalha" | "enquete" | "quiz" | "site" | "sorteios" | "blitz" | "clientes" | "modulos" | "subusuarios" | "pacotes" | "admininfomusic" | "financeiro" | "chatbot" | "housemix" | "produtos" | "backup" | "relatorios";
+type Page = "redessociais" | "linkbio" | "nexoplugins" | "dashboard" | "previsao" | "noticias" | "apresentadores" | "ouvintes" | "programas" | "musica" | "agenda" | "configuracoes" | "testemunhais" | "promocoes" | "logos" | "curtidas" | "shopping" | "preroll" | "cortevideo" | "playerconfig" | "vmix" | "propostas" | "tp" | "cenario" | "fans" | "configtelapromo" | "broadcast" | "batalha" | "enquete" | "quiz" | "site" | "sorteios" | "blitz" | "clientes" | "modulos" | "subusuarios" | "pacotes" | "admininfomusic" | "financeiro" | "chatbot" | "housemix" | "produtos" | "backup" | "relatorios";
 
 // Sidebar structured menu
 interface MenuChild {
@@ -144,6 +145,7 @@ const sidebarMenu: MenuItem[] = [
   { icon: FileText, label: "roteiro de programa", page: "noticias" },
   { icon: Music, label: "música no ar", page: "musica" },
   { icon: CalendarDays, label: "agenda", page: "agenda" },
+  { icon: MessageCircle, label: "redes sociais", page: "redessociais" },
   {
     icon: Globe, label: "site", children: [
       { icon: Globe, label: "site", page: "site" },
@@ -324,6 +326,7 @@ const collectModuleKeys = (items: { label: string; page?: unknown; children?: an
 const KNOWN_MODULE_KEYS = new Set([...collectModuleKeys(adminModulosGroups as any), "clientes", "subusuarios", "pacotes"]);
 
 const pageTitle: Record<Page, string> = {
+  redessociais: "Redes Sociais",
   nexoplugins: "Downloads",
   linkbio: "Ferramentas — Link Bio",
   dashboard: "Home",
@@ -370,6 +373,7 @@ const pageTitle: Record<Page, string> = {
 };
 
 const HOUSEMIX_MODULE_DISPLAY_NAMES: Partial<Record<Page, string>> = {
+  redessociais: "Redes Sociais",
   site: "Gestor de Site",
   playerconfig: "Configuração do Player",
   preroll: "ADS / Pré-Roll",
@@ -431,6 +435,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
   
   // Lista de páginas que suportam minimização (Expandida para quase todos os módulos)
   const MINIMIZABLE_PAGES: Page[] = [
+    "redessociais",
     "apresentadores", "ouvintes", "programas", "clientes", "previsao", "sorteios",
     "blitz", "noticias", "musica", "agenda", "site", "playerconfig", "preroll",
     "testemunhais", "promocoes", "logos", "broadcast", "cenario", "batalha",
@@ -491,6 +496,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
 
   // Modo Janela para House Mix (Cadastros, Sorteios, Blitz, Roteiro, Música no Ar, Agenda, Gestor de Site, Player, Comercial, vMix, Ferramentas, Configurações, Chatbot)
   const HOUSEMIX_WINDOW_PAGES: Page[] = [
+    "redessociais",
     "linkbio",
     "nexoplugins",
     "clientes",
@@ -1872,6 +1878,28 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
           {/* end max-w wrapper */}
           </div>
         </div>
+
+        {/* House Mix Window Mode - Redes Sociais */}
+        {!isAdmin && (currentPage === "redessociais" || (minimizedModules.includes("redessociais") && (currentPage === "dashboard" || isWindowMode))) && (
+          <HouseMixWindow
+            title="HOUSE MIX – REDES SOCIAIS"
+            wide
+            isOpen={currentPage === "redessociais"}
+            onClose={() => {
+              setMinimizedModules(prev => prev.filter(p => p !== "redessociais"));
+              setCurrentPage("dashboard");
+            }}
+            onMinimize={() => {
+              setMinimizedModules(prev => prev.includes("redessociais") ? prev : [...prev, "redessociais"]);
+              setCurrentPageState("dashboard");
+              try { window.dispatchEvent(new Event("app:page-change")); } catch { /* noop */ }
+            }}
+          >
+            <Suspense fallback={<ModulePageSkeleton variant="form" />}>
+              <SocialMediaPage />
+            </Suspense>
+          </HouseMixWindow>
+        )}
 
         {/* House Mix Window Mode - Link Bio */}
         {!isAdmin && (currentPage === "linkbio" || (minimizedModules.includes("linkbio") && (currentPage === "dashboard" || isWindowMode))) && (
