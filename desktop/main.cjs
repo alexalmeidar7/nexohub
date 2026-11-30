@@ -335,8 +335,27 @@ async function ensureAccountLocalAssetFolders(accountSlug) {
   return root;
 }
 
+async function migrateAccountXmlToPng(slug) {
+  const root = accountAssetsRoot(slug);
+  const folder = path.join(root, "xmls");
+  let files = [];
+  try { files = await fs.promises.readdir(folder); } catch { return; }
+  for (const name of files.filter(safeXmlName)) {
+    try {
+      const target = xmlFilePath(slug, name);
+      const previous = await fs.promises.readFile(target, "utf8");
+      const next = await pngOnlyXml(previous, slug);
+      if (next !== previous) await writeXmlIfChanged(target, next);
+    } catch (error) { console.warn("Local XML PNG migration:", name, error.message); }
+  }
+}
+
 async function initializeLocalAssetFolders() {
   await fs.promises.mkdir(getLocalAssetsRoot(), { recursive: true });
+  const accounts = await fs.promises.readdir(getLocalAssetsRoot(), { withFileTypes: true });
+  for (const account of accounts) {
+    if (account.isDirectory() && account.name !== "imagens" && safeAccountSlug(account.name)) await migrateAccountXmlToPng(account.name);
+  }
 }
 
 function configureDesktopIpc() {
@@ -654,15 +673,16 @@ async function registerRendererProtocol() {
     if (!filePath) return new Response("Not found", { status: 404 });
     return net.fetch(pathToFileURL(filePath).toString());
   });
-  protocol.handle("housemix-local", (request) => {
+  protocol.handle("housemix-local", async (request) => {
     if (request.method !== "GET" && request.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
     try {
       const parsed = new URL(request.url);
       if (parsed.hostname !== "asset") return new Response("Not found", { status: 404 });
       const [accountSlug, ...segments] = decodeURIComponent(parsed.pathname).replace(/^\//, "").split("/");
       const filePath = cachedImagePath(accountSlug, segments.join("/"));
-      if (!fs.existsSync(filePath)) return new Response("Not found", { status: 404 });
-      return net.fetch(pathToFileURL(filePath).toString());
+      const png = await ensurePngFile(filePath);
+      if (!png) return new Response("Not found", { status: 404 });
+      return net.fetch(pathToFileURL(png).toString());
     } catch {
       return new Response("Not found", { status: 404 });
     }
