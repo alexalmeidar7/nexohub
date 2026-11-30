@@ -138,10 +138,10 @@ Deno.serve(async (req: Request) => {
             ...(config.youtube_channel_id ? { youtubeChannelId: config.youtube_channel_id } : {}),
           }, "viewers")
         : null;
-      const audio = audioResults.some(n => n !== null) ? audioResults.reduce<number>((sum, n) => sum + (n ?? 0), 0) : null;
-      const videoValues = [...videoResults, youtubeCount];
-      const video = videoValues.some(n => n !== null) ? videoValues.reduce<number>((sum, n) => sum + (n ?? 0), 0) : null;
-      if (audio === null && video === null) { skipped++; continue; }
+      const audio = audioResults.length && audioResults.every(n => n !== null) ? audioResults.reduce<number>((sum, n) => sum + (n ?? 0), 0) : null;
+      const videoValues = [...videoResults, ...(config.youtube || config.youtube_channel_id ? [youtubeCount] : [])];
+      const video = videoValues.length && videoValues.every(n => n !== null) ? videoValues.reduce<number>((sum, n) => sum + (n ?? 0), 0) : null;
+      if (audio === null && video === null) { skipped++; failures.push(`${userId}: no valid streaming sample`); continue; }
 
       // Leitura individual usada para a média do programa; falha aqui não impede o pico diário.
       const sampleResponse = await fetch(`${base}/rest/v1/audiencia_amostras`, {
@@ -149,7 +149,7 @@ Deno.serve(async (req: Request) => {
         headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json", Prefer: "return=minimal" },
         body: JSON.stringify({ user_id: userId, programa: program, audio, video, coletado_em: now.toISOString() }),
       });
-      if (!sampleResponse.ok) failures.push(`${userId}: sample ${sampleResponse.status}`);
+      if (!sampleResponse.ok) { failures.push(`${userId}: sample ${sampleResponse.status}`); skipped++; continue; }
 
       // Keep one row per program per local calendar day. During the show, update
       // the row with the peak concurrent audience instead of creating a row

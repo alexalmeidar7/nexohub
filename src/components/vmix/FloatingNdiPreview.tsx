@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { AlertTriangle, Maximize2, Minimize2, MonitorPlay, RefreshCw, Settings, X } from "lucide-react";
+import { AlertTriangle, Maximize2, Minimize2, MonitorPlay, Settings, X } from "lucide-react";
 
 type NdiNetworkSource = { name: string; address: string };
 const NDI_ORIGIN = "http://127.0.0.1:8765";
@@ -19,7 +19,7 @@ export default function FloatingNdiPreview({ targetSelector = "#custom-buttons-p
 }) {
   const [visible, setVisible] = useState(true);
   const [expanded, setExpanded] = useState(false);
-  const [setupOpen, setSetupOpen] = useState(true);
+  const [setupOpen, setSetupOpen] = useState(false);
   const [rightOffset, setRightOffset] = useState(16);
   const [sources, setSources] = useState<NdiNetworkSource[]>([]);
   const [message, setMessage] = useState("");
@@ -99,31 +99,29 @@ export default function FloatingNdiPreview({ targetSelector = "#custom-buttons-p
       <header className="flex items-center gap-2 border-b border-[#314766] bg-[#17243d] px-3 py-2">
         <span className={`h-2 w-2 rounded-full ${previewReady && !previewError ? "bg-lime-400" : "bg-slate-500"}`} />
         <span className="flex-1 text-[10px] font-black uppercase tracking-wider text-white">Preview</span>
-        <button type="button" onClick={() => { void refreshSources(); setPreviewRevision(v => v + 1); }} aria-label="Atualizar fontes NDI" title="Atualizar fontes NDI" className="rounded p-1 text-slate-300 hover:bg-white/10"><RefreshCw size={13} className={loading ? "animate-spin" : ""} /></button>
-        <button type="button" onClick={() => setSetupOpen(v => !v)} aria-label="Configurar fontes do preview" aria-expanded={setupOpen} className="rounded p-1 text-slate-300 hover:bg-white/10"><Settings size={13} /></button>
         <button type="button" onClick={() => setExpanded(v => !v)} aria-label={expanded ? "Reduzir preview" : "Expandir preview"} className="rounded p-1 text-slate-300 hover:bg-white/10">{expanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}</button>
         <button type="button" onClick={() => { onPreviewHidden?.(); setVisible(false); }} aria-label="Ocultar preview" className="rounded p-1 text-slate-300 hover:bg-white/10"><X size={13} /></button>
       </header>
       <div className="p-2">
-        {controls}
+        <div className="mb-2 flex items-center gap-2"><button type="button" onClick={() => { setSetupOpen(v => !v); void refreshSources(); }} aria-label="Configurar vídeo e áudio" aria-expanded={setupOpen} className="flex flex-1 items-center justify-center gap-1 rounded-md bg-slate-700 px-2 py-2 text-[11px] font-bold text-white"><Settings size={13} /> Vídeo e áudio</button>{controls}</div>
         {setupOpen && <div className="mb-2">
-          {settings}
+          <label className="mb-1 block text-[10px] text-slate-300">Vídeo · fonte NDI</label>
           <select value={selectedSource} onChange={e => selectSource(e.target.value)} aria-label="Fonte NDI disponível na rede" className="h-9 w-full min-w-0 rounded-md border border-[#314766] bg-[#0c1525] px-2 text-[11px] text-white outline-none">
             <option value="">{loading && !sources.length ? "Buscando fontes NDI na rede..." : "Selecione uma fonte NDI da rede..."}</option>
             {selectedSource && !sources.some(s => s.name === selectedSource) && <option value={selectedSource}>{selectedSource} (aguardando rede)</option>}
             {sources.map(s => <option key={s.name} value={s.name}>{s.name}</option>)}
           </select>
+          {settings}
           {message && <p role="status" className="mt-1 px-1 text-[10px] leading-snug text-slate-400">{message}</p>}
         </div>}
         <div className="relative aspect-video overflow-hidden rounded-md border border-[#25344b] bg-[#05080e]">
           {selectedSource && !previewError && <img ref={onImage} key={`${selectedSource}-${previewRevision}`} crossOrigin="anonymous" src={`${NDI_ORIGIN}/ndi/preview?source=${encodeURIComponent(selectedSource)}&revision=${previewRevision}`} onLoad={() => setPreviewReady(true)} onError={() => { setPreviewError(true); setPreviewReady(false); }} alt={`Preview NDI: ${selectedSource}`} className="absolute inset-0 h-full w-full object-contain" />}
           {(!selectedSource || previewError) && <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-slate-300">
             {previewError ? <AlertTriangle size={25} className="text-amber-400" /> : <MonitorPlay size={25} />}
-            <span className="text-[10px] font-semibold">{previewError ? "Não foi possível receber vídeo desta fonte. Verifique o emissor e atualize o preview." : "Selecione uma fonte NDI da rede para visualizar."}</span>
+            <span className="text-[10px] font-semibold">{previewError ? "Vídeo indisponível." : "Selecione uma fonte de vídeo."}</span>
+            {previewError && <button type="button" className="rounded bg-slate-700 px-2 py-1 text-[10px]" onClick={() => setPreviewRevision(v => v + 1)}>Reconectar</button>}
           </div>}
         </div>
-        {selectedSource && <p className="mt-1.5 truncate text-[9px] font-bold text-slate-400" title={selectedSource}>{selectedSource}</p>}
-        <a href="https://ndi.video/" target="_blank" rel="noreferrer" className="mt-1 block text-[9px] text-slate-500">NDI®</a>
       </div>
     </aside>
   );

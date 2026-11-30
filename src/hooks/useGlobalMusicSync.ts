@@ -279,6 +279,7 @@ export function useGlobalMusicSync(overrideUserId?: string | null, enabled: bool
 
 
     const recordToHistory = async (titulo: string, artista: string) => {
+      if (matchesMusicException(excecoesRef.current, artista, titulo)) return;
       const now = new Date();
       const day = now.toISOString().slice(0, 10);
       const key = `${day}||${artista}||${titulo}`;

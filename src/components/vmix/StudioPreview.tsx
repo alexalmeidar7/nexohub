@@ -68,14 +68,7 @@ export default function StudioPreview({ connectionId, remote, ...previewProps }:
     if (stream) void video.current.play().catch(() => {});
   }, [stream]);
 
-  const controls = host ? <div className="mb-2 text-white">
-    <div className="flex items-center justify-between gap-2">
-      <span className="text-[10px] font-bold">{enabled ? "Envio ativo" : ""}</span>
-      <button type="button" aria-pressed={enabled} disabled={!enabled && (!session || !image || !audioSource)} onClick={() => setEnabled(v => !v)} className={`rounded px-2 py-1 text-[10px] font-bold disabled:opacity-40 ${enabled ? "bg-red-700" : "bg-blue-600"}`}>{enabled ? "Desligar envio" : "Habilitar envio"}</button>
-    </div>
-    {enabled && status && <p role="status" className="mt-1 text-[10px] text-slate-300">{status}</p>}
-
-  </div> : undefined;
+  const controls = host ? <button type="button" aria-pressed={enabled} disabled={!enabled && (!session || !image || !audioSource)} onClick={() => setEnabled(v => !v)} title={status} className={`flex-1 rounded-md px-2 py-2 text-[11px] font-bold text-white disabled:opacity-40 ${enabled ? "bg-red-700" : "bg-blue-600"}`}>{enabled ? "Parar transmissão" : "Transmitir"}</button> : undefined;
 
   const sourceSettings = host ? <div className="mb-2">
     <label className="mt-2 block text-[10px] text-slate-300">Áudio da mesa · fonte NDI

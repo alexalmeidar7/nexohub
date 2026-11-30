@@ -1090,14 +1090,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false }:
             const lower = `${titulo} ${artista}`.toLowerCase();
             if (["break", "ebs curtas", "intervalo", "commercial break", "standby musical"].some((k) => lower.includes(k))) return;
 
-            const { data: settings } = await supabase
-              .from("user_settings")
-              .select("infomusic_excecoes")
-              .eq("user_id", dataUserId)
-              .maybeSingle();
-            const excecoes = ((settings?.infomusic_excecoes || "") as string)
-              .split(",").map((s) => s.trim()).filter(Boolean);
-            if (matchesMusicException(excecoes, artista, titulo)) return;
+            if (matchesMusicException(allExceptions, artista, titulo)) return;
 
             const { data: programas } = await supabase
               .from("programas")
