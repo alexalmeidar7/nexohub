@@ -25,7 +25,7 @@ export default function StudioPreview({ connectionId, remote, ...previewProps }:
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [audioSource, setAudioSource] = useState("");
   const [muted, setMuted] = useState(true);
-  const [relayConfigured, setRelayConfigured] = useState(false);
+  const [, setRelayConfigured] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
