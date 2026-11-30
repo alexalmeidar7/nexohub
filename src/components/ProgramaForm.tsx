@@ -647,6 +647,7 @@ function GradeBody({ gradeSlots, diasSemana, diaAtual, currentTimeStr, getProgra
 export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
   const { user, session } = useAuth();
   const { toast } = useToast();
+  const [pendingInactivation, setPendingInactivation] = useState<{id: string; nome: string} | null>(null);
   const targetUserId = effectiveUserId || user?.id;
   const [nome, setNome] = useState("");
   const nomeInputRef = useRef<HTMLInputElement>(null);
@@ -1335,7 +1336,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
       await load();
       resetForm();
       setSaving(false);
-      toast({ title: "Programa salvo com sucesso!" });
+      toast({ title: editingId ? "Programa atualizado com sucesso!" : "Programa cadastrado com sucesso!" });
       return;
     }
 
@@ -1428,7 +1429,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
     await load();
     resetForm();
     setSaving(false);
-    toast({ title: "Programa salvo com sucesso!" });
+    toast({ title: editingId ? "Programa atualizado com sucesso!" : "Programa cadastrado com sucesso!" });
   };
 
   const startEdit = (p: Programa) => {
@@ -1500,6 +1501,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
     } catch {}
     window.dispatchEvent(new CustomEvent("nexohub:programas-updated", { detail: { programId: id } }));
     await load();
+    toast({ title: current ? "Programa inativado com sucesso!" : "Programa ativado com sucesso!" });
   };
 
   const addEstudio = () => {
@@ -1791,6 +1793,16 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
 
   return (
     <div className="animate-fade-in space-y-8 w-full max-w-none mx-0" style={{ fontFamily: "'Montserrat', sans-serif" }}>
+      <Dialog open={!!pendingInactivation} onOpenChange={open => { if (!open) setPendingInactivation(null); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Inativar programa</DialogTitle></DialogHeader>
+          <p>Deseja realmente inativar o programa <strong>{pendingInactivation?.nome}</strong>?</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="rounded-full border px-4 py-2" onClick={() => setPendingInactivation(null)}>Cancelar</button>
+            <button type="button" className="rounded-full bg-[#0055ff] text-white px-4 py-2" onClick={() => { const target = pendingInactivation; setPendingInactivation(null); if (target) void toggleAtivo(target.id,true); }}>OK</button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {/* Header handled by Dashboard Portal */}
       <div id="module-header-title" style={{ display: "none" }}>
         Cadastro de Programas
@@ -2466,7 +2478,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
                         <button onClick={() => startEdit(p)} title="Editar" style={{ width: 30, height: 30, borderRadius: "50%", background: CARD_BG, border: "none", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", color: DARK }}>
                           <Pencil size={14} />
                         </button>
-                        <button onClick={() => toggleAtivo(p.id, p.ativo)} title={p.ativo ? "Desativar" : "Ativar"} style={{ width: 30, height: 30, borderRadius: "50%", background: p.ativo ? "#DCFCE7" : "#FEE2E2", border: "none", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", color: p.ativo ? "#166534" : "#991B1B" }}>
+                        <button onClick={() => p.ativo ? setPendingInactivation({id:p.id,nome:p.nome}) : void toggleAtivo(p.id, false)} title={p.ativo ? "Desativar" : "Ativar"} style={{ width: 30, height: 30, borderRadius: "50%", background: p.ativo ? "#DCFCE7" : "#FEE2E2", border: "none", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", color: p.ativo ? "#166534" : "#991B1B" }}>
                           <Power size={14} />
                         </button>
                         <button onClick={() => removePrograma(p.id)} title="Remover" style={{ width: 30, height: 30, borderRadius: "50%", background: "#FEE2E2", border: "none", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", color: "#DC2626" }}>
