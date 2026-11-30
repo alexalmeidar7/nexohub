@@ -2076,7 +2076,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                             <div className={`p-1.5 rounded-lg ${config.bgType === 'thumb' ? 'bg-[var(--layout-accent-color)] text-white' : 'bg-[var(--layout-accent-color)]/10 text-[var(--layout-accent-color)]'}`}>
                               <Shapes size={16} />
                             </div>
-                            <h4 className="text-xs font-bold uppercase tracking-wider">3. Fundo Thumb Programa</h4>
+                            <h4 className="text-xs font-bold uppercase tracking-wider">3. Selo do Programa</h4>
                             {openSections.thumb ? <ChevronUp size={14} className="opacity-40 ml-auto" /> : <ChevronDown size={14} className="opacity-40 ml-auto" />}
                           </button>
                           <div className="pl-4 border-l border-black/5 ml-2">
@@ -3269,7 +3269,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                       const bgType = config.bgType || "static";
                       const useThumb = bgType === "thumb" && (activeTab === "home" || activeTab === "weather" || activeTab === "currency" || activeTab === "chat");
                       const useGradient = bgType === "gradient" && (activeTab === "home" || activeTab === "weather" || activeTab === "currency" || activeTab === "chat");
-                      const thumbSrc = currentProgram?.thumb || currentProgram?.capa || "";
+                      const thumbSrc = currentProgram?.selo || "";
                       
                       return (
                         <div className="absolute inset-0" style={{ background: useGradient ? buildHomeGradient(config.home) : (bgType === "static" && config.home.bgImage ? "#e8e8e8" : "transparent"), zIndex: 0 }}>
@@ -3281,12 +3281,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                               <img 
                                 src={thumbSrc} 
                                 alt="" 
-                                className="absolute inset-0 w-full h-full object-cover" 
-                                style={{ 
-                                  filter: "blur(18px) brightness(0.55)", 
-                                  transform: "scale(1.1)",
-                                  objectPosition: config.programThumbPosition || "center"
-                                }} 
+                                className="absolute inset-0 m-auto w-[65%] h-[65%] object-contain" 
                               />
                               {config.thumbOverlayEnabled && (
                                 <div 
@@ -3421,7 +3416,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                           <div ref={homeContentRef} className="absolute inset-0" style={{ color: "#fff", overflow: "hidden" }}>
                             {(() => {
                               const altMode = !!config.bgAlternateMode;
-                              const thumbSrc = currentProgram?.thumb || currentProgram?.capa || "";
+                              const thumbSrc = currentProgram?.selo || "";
                               const hasThumb = !!thumbSrc;
                               const hasArtist = !!artistBgUrl;
                               const bgType = config.bgType || "static";
@@ -3443,11 +3438,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                                       <img 
                                         src={thumbSrc} 
                                         alt="" 
-                                        className="absolute inset-0 w-full h-full object-cover" 
-                                        style={{ 
-                                          ...(altMode ? {} : { filter: "blur(18px) brightness(0.55)", transform: "scale(1.1)" }),
-                                          objectPosition: config.programThumbPosition || "center"
-                                        }} 
+                                        className="absolute inset-0 m-auto w-[65%] h-[65%] object-contain" 
                                       />
                                       {!altMode && (
                                         <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(0,0,0,0.25) 0%, rgba(0,0,0,0.55) 100%)" }} />
