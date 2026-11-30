@@ -19,20 +19,22 @@ describe("studio and remote preview interfaces", () => {
     expect(screen.getByLabelText("Qualidade do vídeo remoto")).toBeInTheDocument();
     expect(screen.queryByLabelText("Fonte NDI disponível na rede")).not.toBeInTheDocument();
     expect(screen.queryByText("Áudio da mesa · fonte NDI")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Habilitar envio" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Transmitir" })).not.toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
   });
   it("the studio gear hides both source selectors while keeping the video and send button mounted", async () => {
     localStorage.setItem("housemix:ndi-preview-network-source:v1", "Video da radio");
     await act(async () => { render(<StudioPreview connectionId={null} remote={false} inputs={[]} baseUrl="http://127.0.0.1:8088" />); });
     const video = screen.getByAltText("Preview NDI: Video da radio");
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Configurar vídeo e áudio" }));
     expect(screen.getByLabelText("Fonte NDI disponível na rede")).toBeInTheDocument();
     expect(screen.getByLabelText("Áudio da mesa · fonte NDI")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Configurar fontes do preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Configurar vídeo e áudio" }));
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Habilitar envio" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Transmitir" })).toBeInTheDocument();
     expect(screen.getByAltText("Preview NDI: Video da radio")).toBe(video);
-    fireEvent.click(screen.getByRole("button", { name: "Configurar fontes do preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Configurar vídeo e áudio" }));
     expect(screen.getByLabelText("Fonte NDI disponível na rede")).toHaveValue("Video da radio");
     expect(screen.getByLabelText("Áudio da mesa · fonte NDI")).toBeInTheDocument();
   });
