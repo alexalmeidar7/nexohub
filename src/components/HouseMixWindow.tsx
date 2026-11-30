@@ -21,6 +21,7 @@ export default function HouseMixWindow({
   bodyClassName,
   wide = false,
 }: HouseMixWindowProps) {
+  const topLimit = () => Math.max(150, Math.ceil(document.querySelector("header.w-full")?.getBoundingClientRect().bottom || 0) + 12);
   const windowRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -46,8 +47,8 @@ export default function HouseMixWindow({
     const calcDefaultPos = () => {
       const winWidth = Math.min(1600, window.innerWidth * 0.94);
       const defaultX = Math.max(10, (window.innerWidth - winWidth) / 2);
-      const defaultY = 138; // sits comfortably below the HouseMix header & date pill
-      setPosition((prev) => prev ?? { x: defaultX, y: defaultY });
+      const defaultY = topLimit(); // sits comfortably below the HouseMix header & date pill
+      setPosition((prev) => prev ? { ...prev, y: Math.max(prev.y, defaultY) } : { x: defaultX, y: defaultY });
     };
 
     calcDefaultPos();
@@ -84,8 +85,8 @@ export default function HouseMixWindow({
     const winWidth = windowRef.current?.offsetWidth || 1240;
     const minX = -winWidth + 120;
     const maxX = window.innerWidth - 120;
-    const minY = 60; // keep below top bar
-    const maxY = Math.max(60, window.innerHeight - 80);
+    const minY = topLimit(); // keep below top bar
+    const maxY = Math.max(minY, window.innerHeight - 80);
 
     setPosition({
       x: Math.min(Math.max(newX, minX), maxX),
@@ -114,7 +115,7 @@ export default function HouseMixWindow({
       style={{
         display: isOpen ? "flex" : "none",
         left: position ? `${position.x}px` : "50%",
-        top: position ? `${position.y}px` : "138px",
+        top: position ? `${Math.max(position.y, topLimit())}px` : "150px",
         transform: position ? "none" : "translateX(-50%)",
       }}
     >
