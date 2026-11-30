@@ -209,7 +209,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
     // Program-linked templates are valid only when every linked program belongs to
     // this same account. Legacy local caches are intentionally not read here:
     // earlier fallback logic could cache another station's program artwork under this account.
-    let gs: Grupo[] = ownGroupRows
+    const gs: Grupo[] = ownGroupRows
       .filter((g) => {
         const ids = Array.isArray(g.programa_ids) ? g.programa_ids : [];
         return ids.length === 0 || ids.every((id: string) => ownProgramIds.has(id));
@@ -224,12 +224,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
         tvs: tvsByGrupo[g.id] || [],
       }));
 
-    // Generate defaults only from programs fetched by the authenticated owner's ID.
-    // Never use cross-account/station fallback services for this page.
-    const hasValidTemplates = gs.some((g) => g.tvs.some((tv) => tv.posicao === 0 && !!tv.imagem_url));
-    if (!hasValidTemplates) {
-      gs = getDefaultCenariosEstudioGrupos(ownerId, progs);
-    }
+    // Only explicitly saved templates are displayed, including empty templates.
 
     setGrupos(gs);
     setProgramas(progs);
