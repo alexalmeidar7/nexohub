@@ -267,7 +267,7 @@ export default function PreRollPage() {
     <div className="nexo-scope animate-fade-in w-full max-w-none mx-0" style={{ fontFamily: "Montserrat, system-ui, sans-serif" }}>
       {/* Header handled by Dashboard Portal */}
       <div id="module-header-title" style={{ display: "none" }}>
-        ADS — Pre-Roll
+        ADS
       </div>
       <div className="rounded-3xl p-6" style={{ background: BG }}>
         {/* Header */}

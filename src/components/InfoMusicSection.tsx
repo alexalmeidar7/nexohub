@@ -1,3 +1,5 @@
+import { mergeUserDashboardItems } from "@/lib/userSettings";
+import { CURIOSITY_TTL_MS } from "@/lib/musicTrackUpdate";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -7,7 +9,8 @@ import { Sparkles, Loader2, Trash2, RefreshCw, Ban, Save, Send, Music, Search, X
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
-import { invalidateMusicExceptionsCache, matchesMusicException } from "@/lib/musicExceptions";
+import { invalidateMusicExceptionsCache, includePendingMusicExceptions, matchesMusicException, queueMusicExceptionTerms, readCachedMusicExceptions, storeCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
+import { fetchAllInfomusic } from "@/lib/missingCuriosities";
 
 interface InfoMusicRow {
   id: string;
@@ -31,6 +34,21 @@ interface HistoryRow {
 
 const PAGE_SIZE = 50;
 const HARD_CAP = 50;
+
+async function loadCuriosityCatalog(userId: string): Promise<InfoMusicRow[]> {
+  return fetchAllInfomusic(async (from, to) => {
+    const result = await supabase
+      .from("infomusic")
+      .select("*")
+      .eq("user_id", userId)
+      .neq("curiosidade", "")
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to);
+    if (result.error) throw result.error;
+    return result;
+  });
+}
 
 const Highlight = ({ text, term }: { text: string; term: string }) => {
   if (!term.trim()) return <>{text}</>;
@@ -190,6 +208,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   }, [aiEnabled, rows, fetchingIds, user, fetchSpeed]);
 
 
+  const trackKey = (r: { artista?: string | null; musica?: string | null }) => `${(r.artista || "").trim().toLowerCase()}::${(r.musica || "").trim().toLowerCase()}`;
   const load = async (append = false) => {
     if (!user) return;
     if (!append) setLoading(true); else setLoadingMore(true);
@@ -207,6 +226,8 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
 
       if (historyError) throw historyError;
 
+      // Preserve the playback history even if the curiosity table cannot be read or written.
+      setHistoryRows(historyData || []);
       // 2) Fetch curiosity records to map to history
       const { data: infoData, error: infoError } = await supabase
         .from("infomusic")
@@ -225,10 +246,12 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
         currentRows.map(r => `${r.artista.trim().toLowerCase()}::${r.musica.trim().toLowerCase()}`)
       );
 
+      const { data: blockedRows, error: blockedError } = await supabase.from("infomusic_excecoes").select("*").eq("user_id", user.id);
+      const blockList = blockedError ? readCachedMusicExceptions(user.id) : includePendingMusicExceptions(user.id, blockedRows || []);
       (historyData || []).forEach(h => {
         const artista = (h.artista || "").trim();
         const musica = (h.musica || "").trim();
-        if (!artista || !musica) return;
+        if (!artista || !musica || matchesMusicException([...blockList, "break"], artista, musica)) return;
         const key = `${artista.toLowerCase()}::${musica.toLowerCase()}`;
         if (!existingKeys.has(key)) {
           existingKeys.add(key);
@@ -245,8 +268,9 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
         try {
           const { data: insertedRows, error: insertErr } = await supabase
             .from("infomusic")
-            .insert(missingToInsert)
+            .upsert(missingToInsert, { ignoreDuplicates: true })
             .select("*");
+          if (insertErr) console.warn("[InfoMusic] Missing track registration failed:", insertErr);
           if (!insertErr && insertedRows) {
             currentRows = [...insertedRows, ...currentRows];
           }
@@ -283,18 +307,15 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     const [settingsRes, exceptionsRes, curiositiesRes] = await Promise.all([
       supabase.from("user_settings").select("*").eq("user_id", user.id).maybeSingle(),
       supabase.from("infomusic_excecoes").select("*").eq("user_id", user.id).order("created_at", { ascending: false }),
-      supabase
-        .from("infomusic")
-        .select("*", { count: 'exact' })
-        .eq("user_id", user.id)
-        .not("curiosidade", "is", null)
-        .neq("curiosidade", "")
-        .order("created_at", { ascending: false })
-        .limit(5000)
+      loadCuriosityCatalog(user.id).catch(error => {
+        console.warn("[InfoMusic] Failed to load curiosity catalog:", error);
+        return null;
+      }),
     ]);
-    const exceptions = exceptionsRes.data || [];
-    setExcecoes(exceptions);
-    setAllCuriosities(curiositiesRes.data || []);
+    const exceptions = exceptionsRes.error ? readCachedMusicExceptions(user.id) : (exceptionsRes.data || []);
+    if (!exceptionsRes.error) storeCachedMusicExceptions(user.id, exceptions);
+    setExcecoes(includePendingMusicExceptions(user.id, exceptions));
+    if (curiositiesRes) setAllCuriosities(curiositiesRes);
     setLoadingAllCuriosities(false);
 
     const data = settingsRes.data as any;
@@ -429,6 +450,18 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     };
   }, [user]);
 
+  const pendingCuriosityRows = useMemo(() => {
+    const known = new Set([...rows, ...allCuriosities].filter(r => r.curiosidade?.trim()).map(trackKey));
+    const pending = new Map<string, InfoMusicRow>();
+    for (const r of [...rows, ...historyRows.map(h => ({ ...h, id: "history:" + h.id, curiosidade: h.curiosidade || "", expires_at: "" }))]) {
+      const key = trackKey(r);
+      if (!r.artista?.trim() || !r.musica?.trim() || known.has(key) || pending.has(key) ||
+          matchesMusicException([...excecoes, "break"], r.artista, r.musica)) continue;
+      pending.set(key, r);
+    }
+    return Array.from(pending.values());
+  }, [rows, historyRows, allCuriosities, excecoes]);
+
   const filteredHistoryRows = useMemo(() => {
     let list = historyRows.filter(r => !matchesMusicException(excecoes, r.artista, r.musica));
     if (filterField === "sem_curiosidade") {
@@ -467,10 +500,11 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       const expiresAt = new Date();
       expiresAt.setMonth(expiresAt.getMonth() + 6);
       
-      const { error } = await supabase
-        .from("infomusic")
-        .update({ curiosidade: curiosidadeText.trim(), expires_at: expiresAt.toISOString() })
-        .eq("id", editMusic.id);
+      const payload = { curiosidade: curiosidadeText.trim(), expires_at: expiresAt.toISOString() };
+      const existing = rows.find(r => trackKey(r) === trackKey(editMusic));
+      const { error } = existing || !String(editMusic.id).startsWith("history:")
+        ? await supabase.from("infomusic").update(payload).eq("user_id", user.id).eq("id", existing?.id || editMusic.id)
+        : await supabase.from("infomusic").insert({ ...payload, user_id: user.id, artista: editMusic.artista, musica: editMusic.musica });
       
       if (error) throw error;
       toast.success("Curiosidade salva!");
@@ -486,7 +520,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   const exportSemCuriosidadesExcel = async () => {
     try {
       setExportingXlsx(true);
-      const semCuriosidade = rows.filter(r => !r.curiosidade || !r.curiosidade.trim());
+      const semCuriosidade = pendingCuriosityRows;
       
       const data = semCuriosidade.map(r => ({
         "ARTISTA": r.artista,
@@ -832,8 +866,8 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
             <div className="flex items-center gap-2">
               <div className="w-1 h-4 bg-amber-500 rounded-full" />
               <h4 className="text-xs font-black uppercase tracking-wider">BLOQUEADAS ({excecoes.length})</h4>
-              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={() => { setBlockTerms(""); setBlockDialog(true); }}><Settings size={16} /></button>
-              <Dialog open={blockDialog} onOpenChange={setBlockDialog}><DialogContent><DialogHeader><DialogTitle>Bloqueio automático</DialogTitle></DialogHeader><p className="text-sm">Adicione palavras separadas por vírgula para bloquear títulos e artistas correspondentes.</p><textarea className="w-full rounded border p-2" value={blockTerms} onChange={e => setBlockTerms(e.target.value)} placeholder="Vinheta, Comercial, Break" /><DialogFooter><Button disabled={blockSaving || !blockTerms.trim()} onClick={async () => { if (!user) return; setBlockSaving(true); try { const terms = [...new Set(blockTerms.split(",").map(t => t.trim().toLowerCase()).filter(Boolean))].filter(t => !excecoes.some(e => e.termo?.toLowerCase() === t)); if (terms.length) { const { error } = await supabase.from("infomusic_excecoes").upsert(terms.map(termo => ({ user_id: user.id, termo })), { onConflict: "user_id,termo", ignoreDuplicates: true }); if (error) throw error; } invalidateMusicExceptionsCache(user.id); await loadExcecoes(); setBlockDialog(false); toast.success("Regras de bloqueio salvas"); } catch { toast.error("Não foi possível salvar as regras"); } finally { setBlockSaving(false); } }}>Salvar</Button></DialogFooter></DialogContent></Dialog>
+              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={() => { setBlockTerms(excecoes.map(e => e.termo).filter(Boolean).join(", ")); setBlockDialog(true); }}><Settings size={16} /></button>
+              <Dialog open={blockDialog} onOpenChange={setBlockDialog}><DialogContent overlayClassName="bg-transparent" style={{ top: "50%" }} className="-translate-y-1/2 bg-white text-slate-900"><DialogHeader><DialogTitle>Bloqueio automático</DialogTitle></DialogHeader><p className="text-sm">Adicione palavras separadas por vírgula para bloquear títulos e artistas correspondentes.</p><textarea className="w-full rounded border p-2" value={blockTerms} onChange={e => setBlockTerms(e.target.value)} placeholder="Vinheta, Comercial, Break" /><DialogFooter><Button className="bg-[#0055ff] hover:bg-[#0044dd] text-white shadow-none" disabled={blockSaving || !blockTerms.trim()} onClick={async () => { if (!user) return; setBlockSaving(true); try { const terms = [...new Set(blockTerms.split(",").map(t => t.trim().toLowerCase()).filter(Boolean))].filter(t => !excecoes.some(e => e.termo?.toLowerCase() === t)); if (terms.length) { queueMusicExceptionTerms(user.id, terms); setExcecoes(readCachedMusicExceptions(user.id)); } setBlockDialog(false); toast.success("Regras de bloqueio salvas neste dispositivo"); void syncQueuedMusicExceptionTerms(user.id).then(() => { if (navigator.onLine) return loadExcecoes(); }).catch(() => {}); } catch { toast.error("Não foi possível salvar as regras"); } finally { setBlockSaving(false); } }}>Salvar</Button></DialogFooter></DialogContent></Dialog>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[9px] font-black uppercase tracking-wider text-gray-400">Imagens gerais</span>
@@ -1049,7 +1083,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
           <div className="flex items-center justify-between flex-shrink-0 h-10">
             <div className="flex items-center gap-2">
               <div className="w-1 h-4 bg-red-500 rounded-full" />
-              <h4 className="text-xs font-black uppercase tracking-wider">MUSICAS SEM CURIOSIDADES ({rows.filter(r => !r.curiosidade || !r.curiosidade.trim()).length})</h4>
+              <h4 className="text-xs font-black uppercase tracking-wider">MUSICAS SEM CURIOSIDADES ({pendingCuriosityRows.length})</h4>
               <div className="flex gap-1 ml-auto">
                 <input 
                   type="file" 
@@ -1096,7 +1130,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                 </tr>
               </thead>
               <tbody>
-                {rows.filter(r => !r.curiosidade || !r.curiosidade.trim()).map((r, idx) => (
+                {pendingCuriosityRows.map((r, idx) => (
                   <tr 
                     key={r.id} 
                     style={{ 
@@ -1134,7 +1168,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                     </td>
                   </tr>
                 ))}
-                {rows.filter(r => !r.curiosidade || !r.curiosidade.trim()).length === 0 && (
+                {pendingCuriosityRows.length === 0 && (
                   <tr>
                     <td colSpan={2} style={{ padding: "40px 0", textAlign: "center", opacity: 0.4, fontStyle: "italic" }}>Tudo em dia!</td>
                   </tr>
@@ -1210,14 +1244,11 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                         onClick={async () => {
                           if (!user) return;
                           try {
-                            const { error } = await supabase.from("user_settings").update({
-                              dashboard_items: {
-                                ...nowPlaying,
-                                music_current_curiosity: r.curiosidade
-                              } as any
-                            }).eq("user_id", user.id);
-                            
-                            if (error) throw error;
+                            await mergeUserDashboardItems(effectiveUserId || user.id, {
+                              music_curiosity_manual: r.curiosidade,
+                              music_curiosity_manual_until: new Date(Date.now() + CURIOSITY_TTL_MS).toISOString(),
+                              music_curiosity_manual_img: r.deezer_artist_img || "",
+                            });
                             toast.success("Curiosidade enviada ao XML!");
                           } catch (e) {
                             toast.error("Erro ao enviar");

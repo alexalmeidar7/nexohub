@@ -10,7 +10,27 @@ import nexoLote13HotPark from "./nexo-lote13-hotpark.png";
 import { memo, useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import './OttCommercialHomeBanner.css';
-export type Campaign = {id:string;start_date:string;end_date:string;program_ids:string[];media:{placement:string;url:string;link:string;clickable:boolean;order?:number;duration?:number;backgroundUrl?:string}[]};
+export interface CampaignMedia {
+  placement: string;
+  url: string;
+  link: string;
+  clickable: boolean;
+  order?: number;
+  duration?: number;
+  backgroundUrl?: string;
+  productType?: "sale" | "link";
+  song?: string;
+  artist?: string;
+  productName?: string;
+  productDescription?: string;
+  productPrice?: string;
+  buttonLabel?: string;
+  linkLine1?: string;
+  linkLine2?: string;
+  linkDescription?: string;
+}
+
+export type Campaign = {id:string;start_date:string;end_date:string;program_ids:string[];media:CampaignMedia[]};
 const FIVE=300000;
 const REFRESH=60000;
 const HOME_CAMPAIGN_MAX_AGE = FIVE + 15000;

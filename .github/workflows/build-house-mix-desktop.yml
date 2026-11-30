@@ -6,7 +6,9 @@ on:
     branches: [main]
     paths:
       - 'scripts/package-housemix-desktop.ps1'
-      - 'desktop/locutor-installer.nsh'
+      - 'desktop/**'
+      - 'src/components/ProgramaExpressInline.tsx'
+      - 'src/components/vmix/**'
       - '.github/workflows/build-house-mix-desktop.yml'
 
 permissions:
@@ -16,6 +18,9 @@ jobs:
   build-windows:
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      VITE_SUPABASE_URL: https://fixture.invalid
+      VITE_SUPABASE_PUBLISHABLE_KEY: fixture
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -54,7 +59,9 @@ jobs:
         shell: pwsh
         run: ./scripts/bundle-ndi-bridge.ps1
       - name: Test Desktop shell security
-        run: node --test desktop/runtime.test.cjs desktop/local-api-host.test.cjs
+        run: node --test desktop/*.test.cjs
+      - name: Test Roteiro, vMix and Locutor release metadata
+        run: npx vitest run src/components/__tests__/ProgramaExpressArquivo.test.tsx src/components/vmix/StudioPreview.test.tsx src/lib/desktopRoteiroPublish.test.ts src/lib/desktopRelease.test.ts
       - name: Build Desktop frontend
         run: npm run desktop:build
       - name: Verify packaged runtime
@@ -77,6 +84,17 @@ jobs:
           WIN_CSC_LINK: ${{ secrets.HMD_WINDOWS_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.HMD_WINDOWS_CSC_KEY_PASSWORD }}
         run: ./scripts/package-housemix-desktop.ps1
+      - name: Verify separate Locutor update manifest
+        shell: pwsh
+        run: |
+          $manifest = Get-Content 'release-locutor/locutor.yml' -Raw
+          $installer = Get-ChildItem 'release-locutor' -Filter 'House-Mix-Locutor-*-Setup.exe' -File
+          if (@($installer).Count -ne 1 -or -not $manifest.Contains($installer.Name)) {
+            throw 'The Locutor update manifest must reference its independent installer.'
+          }
+          if (-not (Test-Path -LiteralPath ($installer.FullName + '.blockmap'))) {
+            throw 'The Locutor differential update blockmap is missing.'
+          }
       - name: Upload installer
         uses: actions/upload-artifact@v6
         with:

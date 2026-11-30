@@ -1,3 +1,4 @@
+import { BACKUP_SESSION_KEY, KEEP_CONNECTED_KEY, dashboardAuthStorage } from "@/integrations/supabase/sessionStorage";
 import { useEffect, useState } from "react";
 import { ArrowRight, Loader2, CheckCircle, X } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -5,7 +6,6 @@ import HouseMixBrandLogo from "@/components/HouseMixBrandLogo";
 
 const AUTH_TIMEOUT_MS = 12000;
 const MAX_RETRIES = 3;
-const KEEP_CONNECTED_KEY = "nexohub_keep_connected";
 const REMEMBERED_USER_KEY = "nexohub_remembered_user";
 const SIGNED_OUT_FLAG = "nexohub_signed_out";
 
@@ -127,7 +127,7 @@ export default function LoginScreen() {
   const [error, setError] = useState("");
   const [keepConnected, setKeepConnected] = useState(() => {
     try {
-      return localStorage.getItem(KEEP_CONNECTED_KEY) !== "false";
+      return !localStorage.getItem("nexohub_explicit_logout") && localStorage.getItem(KEEP_CONNECTED_KEY) !== "false";
     } catch {
       return true;
     }
@@ -236,8 +236,7 @@ export default function LoginScreen() {
       if (new URLSearchParams(window.location.search).get("signed_out") === "1") {
         window.history.replaceState({}, "", "/");
       }
-      localStorage.setItem("nexohub_backup_session", JSON.stringify(data.session));
-      localStorage.setItem(KEEP_CONNECTED_KEY, "true");
+      dashboardAuthStorage.setItem(BACKUP_SESSION_KEY, JSON.stringify(data.session));
       window.location.replace(new URLSearchParams(window.location.search).get("app") === "locutor" ? "/locutor" : "/home");
     } catch (err) {
       const rawMessage = getErrorMessage(err);
@@ -338,8 +337,8 @@ export default function LoginScreen() {
               </p>
             )}
 
-            <label className="flex items-center gap-3 cursor-pointer select-none px-3 py-2 rounded-xl" style={{ background: "#101B30", border: "1px solid #233754" }}>
-              <input type="checkbox" checked={rememberLogin} disabled={loading} className="w-4 h-4 accent-[#0055ff]" onChange={e => {
+            <label className="flex items-center gap-2 cursor-pointer select-none py-0.5">
+              <input type="checkbox" checked={rememberLogin} disabled={loading} className="w-3.5 h-3.5 rounded accent-[#0055ff] cursor-pointer" onChange={e => {
                 const checked = e.target.checked;
                 setRememberLogin(checked);
                 localStorage.setItem("nexohub_remember_login", String(checked));
@@ -348,13 +347,13 @@ export default function LoginScreen() {
                   void credentialStore?.("clear").catch(() => setError("Não foi possível excluir as credenciais salvas."));
                 }
               }} />
-              <span style={{ fontFamily: FONT_FAMILY, fontSize: 11, fontWeight: 700, color: "#B9C7DD" }}>LEMBRAR E-MAIL E SENHA</span>
+              <span style={{ fontFamily: FONT_FAMILY, fontSize: 11, fontWeight: 500, color: "#B9C7DD" }}>Lembrar e-mail e senha</span>
             </label>
             {!credentialStore && rememberLogin && <p className="text-xs text-slate-400">Permita salvar a senha no gerenciador do navegador.</p>}
             {/* Mantenha-me conectado */}
             <label
               htmlFor="keep-connected"
-              className="flex items-center gap-3 cursor-pointer select-none px-3 py-2 rounded-xl transition-colors" style={{ background: "#101B30", border: "1px solid #233754" }}
+              className="flex items-center gap-2 cursor-pointer select-none py-0.5"
             >
               <input
                 id="keep-connected"
@@ -365,15 +364,13 @@ export default function LoginScreen() {
                   setKeepConnected(e.target.checked);
                   localStorage.setItem(KEEP_CONNECTED_KEY, e.target.checked ? "true" : "false");
                 }}
-                className="w-4 h-4 rounded text-[#0055ff] focus:ring-[#0055ff] accent-[#0055ff] cursor-pointer"
+                className="w-3.5 h-3.5 rounded accent-[#0055ff] cursor-pointer"
               />
               <span
                 style={{
                   fontFamily: FONT_FAMILY,
                   fontSize: 11,
-                  fontWeight: 700,
-                  letterSpacing: 0.8,
-                  textTransform: "uppercase",
+                  fontWeight: 500,
                   color: "#B9C7DD",
                 }}
               >

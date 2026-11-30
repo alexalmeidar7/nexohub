@@ -1,3 +1,4 @@
+import { POSITIVA_USER_ID } from "@/lib/clientAuthAccounts";
 import { notifyLocalOnAir } from "@/lib/desktopLocalOnAir";
 import { useEffect, useState, useCallback, useMemo, forwardRef, useImperativeHandle } from "react";
 import { Plus, Trash2, Image as ImageIcon, Upload, Save, Loader2, LayoutGrid, Radio, ArrowRight, Pencil, Search, Monitor, Link2 } from "lucide-react";
@@ -28,73 +29,10 @@ interface Programa {
   thumb?: string;
 }
 
-export function getDefaultCenariosEstudioGrupos(ownerId: string, progs: Programa[]): Grupo[] {
-  const result: Grupo[] = [];
-
-  // 1. Templates vinculados a cada programa (TVS ÂNCORA 1x2 e TVS CONVIDADOS 2x2)
-  progs.forEach((p) => {
-    const artUrl = p.capa || p.thumb;
-    if (artUrl) {
-      result.push({
-        id: `grupo_${ownerId}_ancora_${p.id}`,
-        user_id: ownerId,
-        nome: `${p.nome} - TVS ÂNCORA`,
-        rows: 1,
-        cols: 2,
-        programa_ids: [p.id],
-        tvs: [{ posicao: 0, imagem_url: artUrl }],
-      });
-
-      const convidadosUrl = p.thumb || p.capa || artUrl;
-      result.push({
-        id: `grupo_${ownerId}_convidados_${p.id}`,
-        user_id: ownerId,
-        nome: `${p.nome} - TVS CONVIDADOS`,
-        rows: 2,
-        cols: 2,
-        programa_ids: [p.id],
-        tvs: [{ posicao: 0, imagem_url: convidadosUrl }],
-      });
-    }
-  });
-
-  // Artes base para templates mestres gerais
-  const generalArt = progs[0]?.capa || progs[0]?.thumb || "/images/CAPA_PH2.png";
-  const generalArt2 = progs[1]?.capa || progs[0]?.capa || generalArt;
-  const generalArt3 = progs[2]?.capa || progs[0]?.thumb || generalArt;
-
-  // 2. Templates mestres de layout (disponíveis para transmissão geral)
-  result.push({
-    id: `master_ancora_${ownerId}`,
-    user_id: ownerId,
-    nome: "TVS ATRÁS ÂNCORA - 2 TVs",
-    rows: 1,
-    cols: 2,
-    programa_ids: [],
-    tvs: [{ posicao: 0, imagem_url: generalArt }],
-  });
-
-  result.push({
-    id: `master_convidados_${ownerId}`,
-    user_id: ownerId,
-    nome: "TVS ATRÁS CONVIDADOS - 4 TVs",
-    rows: 2,
-    cols: 2,
-    programa_ids: [],
-    tvs: [{ posicao: 0, imagem_url: generalArt2 }],
-  });
-
-  result.push({
-    id: `master_videowall_${ownerId}`,
-    user_id: ownerId,
-    nome: "VÍDEO WALL PRINCIPAL - 3 TVs",
-    rows: 1,
-    cols: 3,
-    programa_ids: [],
-    tvs: [{ posicao: 0, imagem_url: generalArt3 }],
-  });
-
-  return result;
+function isGeneratedPositivaScenario(ownerId: string, scenarioId: string): boolean {
+  if (ownerId !== POSITIVA_USER_ID) return false;
+  return ["ancora", "convidados", "videowall"].some(layout => scenarioId === `master_${layout}_${ownerId}`) ||
+    ["ancora", "convidados"].some(layout => scenarioId.startsWith(`grupo_${ownerId}_${layout}_`));
 }
 
 interface Grupo {
@@ -199,7 +137,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
       thumb: p.thumb || "",
     }));
     const ownProgramIds = new Set(progs.map((p) => p.id));
-    const ownGroupRows = ((gruposRes.data as any[]) || []).filter((g) => g.user_id === ownerId);
+    const ownGroupRows = ((gruposRes.data as any[]) || []).filter((g) => g.user_id === ownerId && !isGeneratedPositivaScenario(ownerId, g.id));
     const ownGroupIds = new Set(ownGroupRows.map((g) => g.id));
     const tvsByGrupo: Record<string, TV[]> = {};
     ((tvsRes.data as any[]) || []).filter((t) => ownGroupIds.has(t.grupo_id)).forEach((t) => {
@@ -209,7 +147,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
     // Program-linked templates are valid only when every linked program belongs to
     // this same account. Legacy local caches are intentionally not read here:
     // earlier fallback logic could cache another station's program artwork under this account.
-    let gs: Grupo[] = ownGroupRows
+    const gs: Grupo[] = ownGroupRows
       .filter((g) => {
         const ids = Array.isArray(g.programa_ids) ? g.programa_ids : [];
         return ids.length === 0 || ids.every((id: string) => ownProgramIds.has(id));
@@ -224,12 +162,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
         tvs: tvsByGrupo[g.id] || [],
       }));
 
-    // Generate defaults only from programs fetched by the authenticated owner's ID.
-    // Never use cross-account/station fallback services for this page.
-    const hasValidTemplates = gs.some((g) => g.tvs.some((tv) => tv.posicao === 0 && !!tv.imagem_url));
-    if (!hasValidTemplates) {
-      gs = getDefaultCenariosEstudioGrupos(ownerId, progs);
-    }
+    // Only explicitly saved templates are displayed, including empty templates.
 
     setGrupos(gs);
     setProgramas(progs);

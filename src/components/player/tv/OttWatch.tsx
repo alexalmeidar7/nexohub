@@ -1,3 +1,4 @@
+import PlayerVideoMosaic from "../PlayerVideoMosaic";
 import { useNexoAudioIdle } from "./useNexoAudioIdle";
 import "./NexoAudioIdle.css";
 import NexoLoadingImage from "./NexoLoadingImage";
@@ -39,7 +40,7 @@ interface WatchProgram {
 interface Props {
  presenters?: { id?:string; nome?:string; foto?:string|null }[]; studio?:string|null;  musicTitle?:string; musicArtist?:string; avatar?:string|null; channelKey?:string; audioMedia: () => HTMLMediaElement | null; radioUserId?:string|null; video:boolean; playing:boolean; buffering:boolean; muted:boolean; title:string; subtitle?:string; radioName?:string|null; logo?:string|null; cover?:string|null; programSeal?:string|null; presenterPhoto?:string|null; presenterPhotos?:string[]; programKey?:string; currentProgram?:WatchProgram|null; presenterName?:string|null; presenterSocial?:string|null; guest?:boolean; liked:boolean; programs:WatchProgram[]; loadHistoryCover?:(artist:string,title:string)=>Promise<string|undefined>; onPlay:()=>void; onMute:()=>void; onLike:()=>boolean|void|Promise<boolean|void>; onBack:()=>void; onChannel:(dir:1|-1)=>void;
  unavailable?: boolean; playbackBlocked?: boolean; videoProgressing?: boolean; commercialPlayback?:boolean;
- videoChannels?: Array<{id:string;label:string;cover:string;available:boolean;liveStatus?:"live"|"offline"|"unknown"}>;
+ videoChannels?: Array<{id:string;label:string;cover:string;url:string;available:boolean;liveStatus?:"live"|"offline"|"unknown"}>;
  onSelectVideoChannel?:(id:string)=>void; onOfflineConfirm?:()=>void;
  onProfile?:()=>void; renderProfile?:(onClose:()=>void)=>ReactNode }
 function programHours({ horario_inicio, horario_fim }: WatchProgram) {
@@ -331,7 +332,9 @@ export default function OttWatch(p:Props){
         <span className="ott-positiva-channel-title" aria-hidden="true">{channel.label}</span>
         <span className="nexo-v16-live-status" data-live={channel.liveStatus === "live"} aria-hidden="true">{channel.liveStatus === "live" ? "ao vivo agora" : !channel.available || channel.liveStatus === "offline" ? "sem transmissão no momento" : "status indisponível"}</span>
        </button>
-      ))}</div>
+      ))}
+      <PlayerVideoMosaic channels={p.videoChannels} onSelect={id => p.onSelectVideoChannel?.(id)} />
+      </div>
      </nav>
     )}
     {panel && <OttInteractionPanel key={panel} {...{panel,panelClosing,setPanel,panelBackRef,closePanel}} owner={p.radioUserId} programId={p.currentProgram?.id} title={p.musicTitle||p.title} artist={p.musicArtist||p.subtitle} canVote={!p.guest} loadHistoryCover={p.loadHistoryCover}/>}

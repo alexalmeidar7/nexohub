@@ -4248,7 +4248,7 @@ function SwitcherUI({
   return (
     <div className="w-full max-w-none mx-0 space-y-4 pb-20" style={{ color: "#e7e7e7" }}>
       <div className="rounded-2xl overflow-hidden border border-white/10 shadow-2xl" style={{ backgroundColor: "#151517", display: isButtonDevicePreview ? "none" : undefined }}>
-        <div className="grid min-h-[120px] grid-cols-1 gap-2 p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)] sm:gap-0 sm:p-0">
+        <div role="region" aria-label="Programação do estúdio" className="grid min-h-[120px] grid-cols-1 gap-2 p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)] sm:gap-0 sm:p-0">
           <div className="group/previous relative flex min-w-0 flex-col justify-center overflow-hidden px-4 py-2 sm:px-6">
             {previousProgram?.apresentador_foto && <img src={previousProgram.apresentador_foto} alt="" aria-hidden="true" className="pointer-events-none absolute right-[78px] bottom-0 z-0 h-full max-h-[120px] w-[120px] object-contain object-bottom opacity-85 transition-opacity duration-200 group-hover/previous:opacity-100" />}
             <div className="relative z-10 min-w-0 pr-8">
@@ -4274,9 +4274,9 @@ function SwitcherUI({
                 <div className="mt-0.5 truncate text-[8px] font-medium text-white/75" title={liveTrackData?.artista || "Artista não informado"}>{liveTrackData?.artista || "Artista não informado"}</div>
               </div>
             </div>}
-            <div key={`program-${headerCurrentProgram?.id || activeTitle}-${headerCurrentSchedule}`} className="vmix-onair-enter absolute inset-0 z-10 flex flex-col items-center justify-center text-center pointer-events-none">
+            <div key={`program-${headerCurrentProgram?.id || activeTitle}-${headerCurrentSchedule}`} className="vmix-onair-enter relative z-10 flex min-w-0 flex-1 flex-col items-center justify-center text-center">
               <span style={{ opacity: onAirBlinkOn ? 1 : 0.08, transition: "opacity 80ms linear" }} className="text-[8px] font-black uppercase tracking-[0.22em] text-white">NO AR</span>
-              <span className="mt-1 max-w-[180px] truncate text-[12px] font-black uppercase tracking-[0.08em]">{headerCurrentProgram?.nome || (isPodcastStudio ? "SEM EVENTO NO MOMENTO" : activeTitle)}</span>
+              <span className="mt-1 w-full max-w-[180px] truncate text-[12px] font-black uppercase tracking-[0.08em]">{headerCurrentProgram?.nome || (isPodcastStudio ? "SEM EVENTO NO MOMENTO" : activeTitle)}</span>
               <span className="mt-0.5 text-[9px] font-semibold text-white/85 font-mono">{headerCurrentSchedule || "—"}</span>
             </div>
             <div key={`presenter-${headerCurrentProgram?.apresentador_nome || ""}-${headerCurrentProgram?.apresentador_foto || ""}`} className="vmix-onair-enter relative z-10 ml-auto flex h-full shrink-0 items-center gap-2 pb-0">

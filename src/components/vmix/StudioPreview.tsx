@@ -92,6 +92,9 @@ export default function StudioPreview({ connectionId, remote, ...previewProps }:
         {PREVIEW_VIDEO_RATES.map(value => <option key={value} value={value}>{value} Kbps</option>)}
       </select>
       <button type="button" onClick={() => setWatching(v => !v)} aria-label={watching ? "Pausar retorno" : "Receber retorno"} className="p-1">{watching ? <Pause size={13} /> : <Play size={13} />}</button>
+      <button type="button" aria-label="Tela cheia do retorno" title="Tela cheia" disabled={!stream} className="rounded p-1 hover:bg-white/10 disabled:opacity-40" onClick={() => void video.current?.requestFullscreen?.().catch(() => {})}>
+        <Maximize2 size={13} />
+      </button>
     </header>
     <div className="relative m-2 aspect-video overflow-hidden rounded-md bg-black">
       <video ref={video} autoPlay playsInline muted={muted} controls className="h-full w-full object-contain" />
@@ -99,8 +102,7 @@ export default function StudioPreview({ connectionId, remote, ...previewProps }:
     </div>
     <div className="flex items-center gap-2 px-3 pb-2 text-[10px]">
       <button type="button" onClick={() => { setMuted(v => !v); void video.current?.play().catch(() => {}); }} className="flex items-center gap-1 rounded border border-white/20 px-2 py-1">{muted ? <VolumeX size={13} /> : <Volume2 size={13} />}{muted ? "Ouvir mesa" : "Silenciar"}</button>
-      <span className="flex-1 truncate text-slate-400" title={status}>{stream ? "Áudio 64 Kbps" : status}</span>
-      <button type="button" aria-label="Ampliar retorno" onClick={() => void video.current?.requestFullscreen().catch(() => {})}><Maximize2 size={13} /></button>
+      <span className="flex-1 truncate text-slate-400" role="status" title={status}>{stream ? "Áudio 64 Kbps" : status}</span>
     </div>
   </aside>;
 }

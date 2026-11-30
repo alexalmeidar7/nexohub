@@ -606,7 +606,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
   const programaNome = programas.find(p => p.id === programaId)?.nome || editData?.programaNome || "";
 
-  const loadPresentersForProg = useCallback(async (selectedProgId: string, applyEstudio: boolean = true) => {
+  const loadPresentersForProg = useCallback(async (selectedProgId: string, applyEstudio: boolean = true, resolveOnly = false): Promise<Participante[] | undefined> => {
     if (!selectedProgId) return;
 
     let prog = programas.find(p => p.id === selectedProgId);
@@ -654,6 +654,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     const uniqueIds = Array.from(new Set(rawIds.filter(Boolean)));
 
     if (uniqueIds.length === 0) {
+      if (resolveOnly) return [];
       if (!editingId) {
         setParticipantes([]);
       }
@@ -710,9 +711,10 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           instagram: a.instagram ? (a.instagram.startsWith("@") ? a.instagram : `@${a.instagram.replace(/^@/, "")}`) : "",
         };
       });
+      if (resolveOnly) return matchedPresenters.length === uniqueIds.length ? mapped : undefined;
       setParticipantes(mapped);
       markEdited("participantes");
-    } else if (!editingId) {
+    } else if (!editingId && !resolveOnly) {
       setParticipantes([]);
     }
   }, [programas, effectiveUserId, user, cachedApresentadores, estudio, editingId, markEdited]);
@@ -776,9 +778,12 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
+  const loadedRoteiroRef = useRef<ExpressEditData | null>(null);
   useEffect(() => {
+    if (!editData) loadedRoteiroRef.current = null;
     if (editData) {
-      console.log("Loading editData:", editData);
+      if (loadedRoteiroRef.current === editData) return;
+      loadedRoteiroRef.current = editData;
       
       // Localiza o programa por ID ou por nome normalizado
       let matchedProg = editData.programaId ? programas.find(p => p.id === editData.programaId) : null;
@@ -1308,7 +1313,43 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         const decodeFull = (v: string) => { let s = v; for (let i = 0; i < 3; i++) { const d = decodeHtmlEntities(s); if (d === s) break; s = d; } return s; };
         
         const extractedTitle = decodeFull(title || "Notícia");
-        const extractedImage = decodeFull(image);
+        let extractedImage = decodeFull(image);
+        if (extractedImage) {
+          try {
+            extractedImage = new URL(extractedImage, url).href;
+            if (/^https?:\/\//i.test(extractedImage) && user) {
+              const desktop = window.houseMixDesktop;
+              if (desktop?.isDesktop) {
+                const slug = resolveDesktopRoteiroSlug(effectiveUserId || user.id);
+                void desktop.cacheImage(extractedImage, "geral", slug).catch(() => {});
+              }
+              const response = await fetch(extractedImage, { signal: AbortSignal.timeout(8000) });
+              if (response.ok) {
+                const blob = await response.blob();
+                if (blob.type === "image/webp" || /\.webp(?:[?#]|$)/i.test(extractedImage)) {
+                  if (blob.size > 20 * 1024 * 1024) throw new Error("Imagem muito grande");
+                  const bitmap = await createImageBitmap(blob);
+                  try {
+                    const canvas = document.createElement("canvas");
+                    const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
+                    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+                    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+                    const ctx = canvas.getContext("2d");
+                    if (!ctx) throw new Error("Conversão indisponível");
+                    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                    const jpg = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
+                    if (!jpg) throw new Error("Falha na conversão");
+                    const imagePath = `apoio/${effectiveUserId || user.id}/${crypto.randomUUID()}.jpg`;
+                    const { error: uploadError } = await supabase.storage.from("empresa-assets").upload(imagePath, jpg, { contentType: "image/jpeg", upsert: false });
+                    if (uploadError) throw uploadError;
+                    extractedImage = supabase.storage.from("empresa-assets").getPublicUrl(imagePath).data.publicUrl;
+                  } finally { bitmap.close(); }
+                }
+              }
+            }
+          } catch (error) { console.warn("[Roteiro] Imagem não convertida; mantendo URL original", error); }
+        }
         const extractedSummary = decodeFull(summary);
         const extractedJournalisticText = data.journalisticText || "";
 
@@ -2029,14 +2070,14 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           <button
             onClick={() => {
               const total = blocos.reduce((acc, b) => acc + b.noticias.filter(n => n.titulo || n.imagemUrl || n.texto_materia || (n as any).resumo).length, 0);
-              if (total === 0 && escaladaList.length === 0) { toast.info("Nenhuma notícia para limpar"); return; }
+              if (total === 0 && escaladaList.length === 0 && participantes.length === 0) { toast.info("Roteiro já está limpo"); return; }
               setShowLimparConfirm(true);
             }}
             className="flex items-center gap-1.5 text-[11px] font-semibold py-1.5 px-3 hover:opacity-80 transition-all"
             style={{ backgroundColor: renderAsModal ? "#FFFFFF" : "rgba(255,255,255,0.15)", color: renderAsModal ? "#dc2626" : "var(--layout-header-text, #ffffff)", border: renderAsModal ? `2px solid #dc2626` : "none", borderRadius: renderAsModal ? 999 : 8 }}
-            title="Remove todas as notícias de todos os blocos"
+            title="Limpa notícias, escaladas e convidados"
           >
-            <Trash2 size={13} /> Limpar Notícias
+            <Trash2 size={13} /> Limpar roteiro
           </button>
           <button
             onClick={() => setShowNoticiasFontes(true)}
@@ -2091,7 +2132,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           >
             <h2 className="text-lg font-bold mb-2">Confirmar limpeza do roteiro</h2>
             <p className="text-sm text-muted-foreground mb-4">
-              Isso removerá todas as notícias dos blocos e também as manchetes cadastradas na escalada. Esta ação não pode ser desfeita. Deseja continuar?
+              Isso removerá todas as notícias, escaladas e convidados, mantendo os apresentadores vinculados ao programa. Esta ação não pode ser desfeita. Deseja continuar?
             </p>
             <div className="flex justify-end gap-2">
               <button
@@ -2102,23 +2143,33 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
               </button>
               <button
                 onClick={async () => {
-                  const clearedBlocos = blocos.map(b => ({ ...b, noticias: [{ titulo: "", imagemUrl: "", escalada: false }] }));
-                  setBlocos(clearedBlocos);
-                  setEscaladaList([]);
-                  setShowLimparConfirm(false);
-                  // Persist cleared state directly since autosave short-circuits when there are no news
-                  if (editingId) {
-                    try {
-                      const blocosJson = JSON.stringify({ blocos: clearedBlocos, participantes, escaladaList: [] });
-                      await supabase.from("roteiros").update({
-                        participantes: blocosJson,
-                        tickertitulos: "",
+                  if (!programaId || !user || saveInProgressRef.current) return;
+                  saveInProgressRef.current = true;
+                  try {
+                    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+                    if (autoSaveInFlightRef.current) await autoSaveInFlightRef.current;
+                    const presenters = await loadPresentersForProg(programaId, false, true);
+                    if (!presenters) throw new Error("Não foi possível confirmar os apresentadores vinculados");
+                    const clearedBlocos = blocos.map(b => ({ ...b, noticias: [emptyNewsItem()] }));
+                    if (editingId) {
+                      const blocosJson = JSON.stringify({ ...editData?.dadosAdicionais, blocos: clearedBlocos, participantes: presenters, escaladaList: [], campoFixo });
+                      const { data, error } = await supabase.from("roteiros").update({
+                        participantes: blocosJson, tickertitulos: "", conteudo_html: "",
                         updated_at: new Date().toISOString(),
-                      } as any).eq("id", editingId);
-
-                    } catch (e) { console.error("Erro ao limpar notícias:", e); }
-                  }
-                  toast.success("Notícias e manchetes removidas");
+                      } as any).eq("id", editingId).eq("user_id", effectiveUserId || user.id).select("id");
+                      if (error || !data?.length) throw error || new Error("Roteiro não encontrado");
+                    }
+                    noticiaRemovidaRef.current = true;
+                    setBlocos(clearedBlocos);
+                    setParticipantes(presenters);
+                    setEscaladaList([]);
+                    markEdited("participantes");
+                    setShowLimparConfirm(false);
+                    toast.success("Roteiro limpo; apresentadores mantidos");
+                  } catch (e) {
+                    console.error("Erro ao limpar roteiro:", e);
+                    toast.error("Não foi possível limpar o roteiro");
+                  } finally { saveInProgressRef.current = false; }
                 }}
                 className="px-4 py-2 rounded-md text-sm font-semibold text-white"
                 style={{ background: "#dc2626" }}
@@ -2209,7 +2260,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         {/* Estudio + Programa */}
         <div>
           <p className="text-[10px] font-bold uppercase tracking-wider mb-3" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 40%, transparent)" }}>Identificação do programa</p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,220px)_minmax(0,320px)_auto] gap-3 items-end">
             <div>
               <label className="text-[11px] font-semibold mb-1.5 flex items-center gap-1" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>Estúdio {editedFields.has("estudio") && <EditedCheck />}</label>
               <Select value={estudio} onValueChange={v => { setEstudio(v); setProgramaId(""); if (!editingId) setParticipantes([]); if (editingId) markEdited("estudio"); }}>
@@ -2237,40 +2288,11 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
                   {filteredProgramas.map(p => <SelectItem key={p.id} value={p.id}>{p.nome}</SelectItem>)}
                 </SelectContent>
               </Select>
-              {programaId && (() => {
-                const prog = programas.find(p => p.id === programaId);
-                const tp = selectedProgTipo || prog?.tipo_programa;
-                const hInicio = prog?.horario_inicio?.slice(0, 5) || editData?.horario?.slice(0, 5);
-                const hFim = prog?.horario_fim?.slice(0, 5);
-                const dias = Array.isArray(prog?.dias_semana) ? prog.dias_semana.join(", ") : (prog?.dias_semana || "");
-                return (
-                  <div className="mt-2 p-2.5 rounded-lg text-[11px] space-y-1" style={{ backgroundColor: "color-mix(in srgb, #268ffa 8%, transparent)", border: "1px solid color-mix(in srgb, #268ffa 20%, transparent)" }}>
-                    <div className="flex items-center justify-between flex-wrap gap-1">
-                      {tp && (
-                        <span className="font-bold text-[10px] px-2 py-0.5 rounded-full" style={{ backgroundColor: "color-mix(in srgb, #268ffa 18%, transparent)", color: "#268ffa" }}>
-                          🎙️ {tp}
-                        </span>
-                      )}
-                      {(hInicio || hFim) && (
-                        <span className="font-semibold text-[10px]" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>
-                          ⏰ Horário: <strong style={{ color: "#268ffa" }}>{hInicio}{hFim ? ` às ${hFim}` : ""}</strong>
-                        </span>
-                      )}
-                    </div>
-                    {dias && (
-                      <p className="text-[10px]" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 70%, transparent)" }}>
-                        📅 <strong>Dias:</strong> {dias}
-                      </p>
-                    )}
-                    {prog?.estudio && (
-                      <p className="text-[10px]" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 70%, transparent)" }}>
-                        🏢 <strong>Estúdio:</strong> {prog.estudio}
-                      </p>
-                    )}
-                  </div>
-                );
-              })()}
+
             </div>
+            {programaId && (selectedProgTipo || programas.find(p => p.id === programaId)?.tipo_programa) && (
+              <div className="pb-2"><span className="rounded-full bg-blue-50 px-3 py-1 text-[10px] font-bold text-[#0055ff]">{selectedProgTipo || programas.find(p => p.id === programaId)?.tipo_programa}</span></div>
+            )}
           </div>
         </div>
 
@@ -2891,6 +2913,22 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
   const collapsed = !isOpen;
   const setCollapsed = (v: boolean) => onToggleOpen(!v);
   const isFetching = fetchingLink === `${bi}-${ni}`;
+  const [failedImageUrl, setFailedImageUrl] = useState("");
+  useEffect(() => {
+    const url = noticia.imagemUrl?.trim();
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    let active = true;
+    const img = new window.Image();
+    img.onload = () => { if (active) setFailedImageUrl(old => old === url ? "" : old); };
+    img.onerror = () => { if (active) setFailedImageUrl(url); };
+    img.src = url;
+    return () => { active = false; img.onload = null; img.onerror = null; };
+  }, [noticia.imagemUrl]);
+  const imageWarning = !!noticia.titulo?.trim() && !isFetching && (
+    !noticia.imagemUrl?.trim() || failedImageUrl === noticia.imagemUrl?.trim() ||
+    /\.webp(?:[?#]|$)/i.test(noticia.imagemUrl || "")
+  );
+  const warningClass = imageWarning ? " motion-safe:animate-pulse ring-2 ring-red-500" : "";
 
   const handlePasteLink = (url: string) => { setLinkInput(url); if (url.startsWith("http")) onFetchLink(bi, ni, url); };
   const handleKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -2920,7 +2958,7 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
         tabIndex={0}
         onKeyDown={handleKey}
         title="Alt+↑/↓ mover · Delete remover · Enter abrir"
-        className="rounded-lg px-3 py-2 flex items-center justify-between cursor-pointer hover:opacity-90 transition-all overflow-hidden focus:outline-none focus:ring-2"
+        className={"rounded-lg px-3 py-2 flex items-center justify-between cursor-pointer hover:opacity-90 transition-all overflow-hidden focus:outline-none focus:ring-2" + warningClass}
         style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-bg, #ffffff) 80%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 15%, transparent)" }}
         onClick={() => setCollapsed(false)}
       >
@@ -2949,7 +2987,7 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
   }
 
   return (
-    <div tabIndex={0} onKeyDown={handleKey} className="rounded-lg p-2.5 space-y-2 w-full min-w-0 overflow-hidden focus:outline-none focus:ring-2" style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-bg, #ffffff) 80%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 15%, transparent)", maxWidth: "100%", boxSizing: "border-box" }}>
+    <div tabIndex={0} onKeyDown={handleKey} className={"rounded-lg p-2.5 space-y-2 w-full min-w-0 overflow-hidden focus:outline-none focus:ring-2" + warningClass} style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-bg, #ffffff) 80%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 15%, transparent)", maxWidth: "100%", boxSizing: "border-box" }}>
       <div className="flex items-center justify-between min-w-0">
         <p className="text-[10px] font-bold uppercase" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 50%, transparent)" }}>Notícia {ni + 1}</p>
         <div className="flex items-center gap-1 shrink-0">
@@ -3059,7 +3097,7 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
       </div>
       <div className="w-full min-w-0 max-w-full overflow-hidden">
         <div className="flex items-center gap-1 mb-1"><Image size={10} style={{ color: "var(--layout-icon-color)" }} /><span className="text-[10px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>URL Imagem</span>{editedFields?.has(`noticia-${bi}-${ni}-imagemUrl`) && <EditedCheck />}</div>
-        {noticia.link?.trim() && !noticia.imagemUrl?.trim() && !isFetching && <span role="status" className="block mb-1 text-[10px] font-semibold text-amber-600">Sem imagem importada do link</span>}
+        {imageWarning && <span role="status" className="block mb-1 text-[10px] font-semibold text-red-600">Imagem ausente, indisponível ou WebP: verifique a compatibilidade com vMix.</span>}
         <input value={noticia.imagemUrl} onChange={e => onUpdate(bi, ni, "imagemUrl", e.target.value)} placeholder="https://..." className="block w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg text-[11px] outline-none" style={{ ...inputStyle, width: "100%", maxWidth: "100%", boxSizing: "border-box" }} />
       </div>
       {noticia.imagemUrl && noticia.imagemUrl.startsWith("http") && <img src={noticia.imagemUrl} alt="" className="w-16 h-10 object-cover rounded" onError={e => (e.currentTarget.style.display = "none")} />}

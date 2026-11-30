@@ -843,7 +843,7 @@ export default function HouseMixHeader({
                               }`}
                             >
                               <Film size={13} className="text-white/70" />
-                              <span>ADS / pre-roll</span>
+                              <span>ADS</span>
                             </button>
                           )}
                           {isPageVisible("testemunhais") && (

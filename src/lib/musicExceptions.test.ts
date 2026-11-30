@@ -1,0 +1,33 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const upsert = vi.hoisted(() => vi.fn());
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: { from: () => ({ upsert }) },
+}));
+
+import { getMusicExceptions, matchesMusicException, queueMusicExceptionTerms, syncQueuedMusicExceptionTerms } from "./musicExceptions";
+
+beforeEach(() => {
+  localStorage.clear();
+  upsert.mockReset();
+});
+afterEach(() => vi.restoreAllMocks());
+
+it("applies queued words offline and retries them as a single write on reconnect", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  queueMusicExceptionTerms("station-a", ["vinheta", "vinheta", "comercial"]);
+  await syncQueuedMusicExceptionTerms("station-a");
+  expect(upsert).not.toHaveBeenCalled();
+  expect(matchesMusicException(await getMusicExceptions("station-a"), null, "Vinheta da rádio")?.termo).toBe("vinheta");
+  expect(await getMusicExceptions("station-b")).toEqual([]);
+
+  online.mockReturnValue(true);
+  upsert.mockResolvedValueOnce({ error: new Error("backend down") }).mockResolvedValueOnce({ error: null });
+  await expect(syncQueuedMusicExceptionTerms("station-a")).rejects.toThrow("backend down");
+  await Promise.all([syncQueuedMusicExceptionTerms("station-a"), syncQueuedMusicExceptionTerms("station-a")]);
+  expect(upsert).toHaveBeenCalledTimes(2);
+  expect(upsert).toHaveBeenLastCalledWith(
+    [{ user_id: "station-a", termo: "vinheta" }, { user_id: "station-a", termo: "comercial" }],
+    { onConflict: "user_id,termo", ignoreDuplicates: true },
+  );
+});

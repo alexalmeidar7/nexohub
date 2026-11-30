@@ -1,3 +1,5 @@
+import PlayerVideoMosaic from "@/components/player/PlayerVideoMosaic";
+import PlayerProductAd from "@/components/player/PlayerProductAd";
 import { prepareVideoStatuses, readVideoStatus, rememberVideoStatus, useVideoStatusUpdates } from "@/components/player/tv/tvVideoStatus";
 // NEXO_V716_POSITIVA_VIDEO
 // NEXO_V7_15_AUDIO_HISTORICO_FLUIDEZ
@@ -275,20 +277,17 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
     isCatalog = false,
   } = props;
   const isOttWatch = isPlayerOtt() && !isCatalog;
-  // Multivideo limitado a Positiva. Nenhum outro cliente recebe a barra.
-  const positivaVideo = isVideoChannel && (/^(positiva|positivafm)$/i.test(String(userSlug || ""))
-    || String(radioUserId || effectiveUserId || "").toLowerCase() === "452ebd1e-61a0-42dd-bf80-231a3f426c83");
-  const positivaVideoChannels = useMemo(() => {
-    const videos = (liveChannels || []).filter((c: any) => c?.type === "video_live" && c?.active !== false && c?.url);
-    const castName = (value: any) => /positiva\s*cast|podcast|pod\s*cast|radio\s*cast/i.test(String(value?.name || ""));
-    const principal = videos.find((c: any) => !castName(c)) || videos[0];
-    return [
-      { id: String(principal?.id || ""), label: "Canal Positiva", cover: `${import.meta.env.BASE_URL}nexo-tv/v18/canal-1.jpg`, available: Boolean(principal?.id), url: String(principal?.url || "") },
-      { id: "nexo-positiva-twitch", label: "Positiva Cast", cover: `${import.meta.env.BASE_URL}nexo-tv/v18/canal-2.jpg`, available: videos.some((c: any) => c.id === "nexo-positiva-twitch"), url: "https://youtu.be/uPeZ68nIPUY" },
-    ];
-  }, [liveChannels]);
-  const twitchSelected = isOttWatch && positivaVideo && canal?.id === "nexo-positiva-twitch";
-  const twitch = useTwitchCast(twitchSelected, muted, volume / 100, isOttWatch && positivaVideo);
+  const videoChannels = useMemo(() => (liveChannels || [])
+    .filter(c => ["video_live", "video"].includes(c.type) && c.active !== false && c.url)
+    .map(c => ({
+      id: String(c.id),
+      label: c.name,
+      cover: c.cover_url || c.logo_url || "",
+      available: true,
+      url: c.url,
+    })), [liveChannels]);
+  const twitchSelected = isOttWatch && isVideoChannel && canal?.id === "nexo-positiva-twitch";
+  const twitch = useTwitchCast(twitchSelected, muted, volume / 100, isOttWatch && videoChannels.some(c => c.id === "nexo-positiva-twitch"));
   const getAudioMedia = useCallback(() => audioRef.current, [audioRef]);
   // Estado real do audio que foi transferido da Home (nao reinicia o streaming).
   const [tvMediaPlaying, setTvMediaPlaying] = useState(false);
@@ -300,11 +299,11 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
     probe();const timer=window.setInterval(probe,60000);return()=>clearInterval(timer);
   },[isOttWatch,liveChannels]);
   useEffect(()=>{
-    if(!positivaVideo || twitchSelected)return;
+    if(!isOttWatch || !isVideoChannel || twitchSelected)return;
     if(videoProgress?.channel === String(canal?.id || "") && videoProgress.active) {
-      const c=positivaVideoChannels[0]; if(c)rememberVideoStatus(c.id,c.url,"live");
+      const c=videoChannels.find(item => item.id === String(canal?.id)); if(c)rememberVideoStatus(c.id,c.url,"live");
     }
-  },[positivaVideo,twitchSelected,videoProgress,canal?.id,positivaVideoChannels]);
+  },[isOttWatch,isVideoChannel,twitchSelected,videoProgress,canal?.id,videoChannels]);
   useEffect(()=>{
     if(twitchSelected && twitch.liveStatus!=="unknown")rememberVideoStatus("nexo-positiva-twitch","https://youtu.be/uPeZ68nIPUY",twitch.liveStatus);
   },[twitchSelected,twitch.liveStatus]);
@@ -332,7 +331,7 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
     return () => {window.clearInterval(timer); media.removeEventListener("timeupdate",tick); events.forEach(event => media.removeEventListener(event,stop));};
   }, [isOttWatch,isVideoChannel,canal?.id,videoRef,twitchSelected]);
   const [tvUnavailable, setTvUnavailable] = useState(false);
-  const channelCards = positivaVideoChannels.map((c,i)=>({...c,liveStatus: readVideoStatus(c.id,c.url)}));
+  const channelCards = videoChannels.map(c=>({...c,liveStatus: readVideoStatus(c.id,c.url)}));
   useEffect(() => {
     setTvUnavailable(false);
     if (!isOttWatch || twitchSelected || !props.tvStreamRequested || props.tvUserPaused || props.tvPlaybackBlocked) return;
@@ -1512,11 +1511,20 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
     seekTrackTo(val);
   };
 
+  const productAd = <PlayerProductAd
+    stationId={radioUserId || effectiveUserId}
+    programId={currentProg?.id}
+    song={musicData?.titulo}
+    artist={musicData?.artista}
+    tv={isOttWatch}
+  />;
+
   if (isOttWatch) return <div className="ott-media-host">
+    {!props.commercialPlayback && productAd}
     {isVideoChannel ? <audio ref={audioRef} crossOrigin="anonymous" preload="none" className="hidden" /> : <OttAudioHost mediaRef={audioRef} url={canal?.url} onAdopt={onTvAudioAdopt} />}
     <video ref={videoRef} className={isVideoChannel && !twitchSelected ? "ott-video-element":"hidden"} muted={muted} playsInline preload="auto" />
     {twitchSelected && <TwitchCastSurface host={twitch.host} status={twitch.status}/>}
-    <OttWatch commercialPlayback={props.commercialPlayback} musicTitle={musicData?.titulo} musicArtist={musicData?.artista} avatar={watchAvatar} channelKey={canal?.id} programKey={currentProg?.id} currentProgram={currentProg} presenterName={ottPresenter?.nome} presenterSocial={ottPresenter?.instagram} guest={!user} presenterPhotos={ottPresenterPhotos} audioMedia={getAudioMedia} radioUserId={radioUserId || effectiveUserId} presenterPhoto={locutorFoto} video={isVideoChannel} playing={twitchSelected ? twitch.status === "playing" : tvMediaPlaying} videoProgressing={twitchSelected ? twitch.status === "playing" : videoProgress?.channel === String(canal?.id || "") && videoProgress.active} unavailable={twitchSelected ? twitch.status === "offline" : tvUnavailable} playbackBlocked={twitchSelected ? twitch.status === "blocked" : props.tvPlaybackBlocked} buffering={twitchSelected ? twitch.status === "loading" : buffering} muted={muted} title={isVideoChannel ? currentProg?.nome || canal?.name || "Ao vivo":musicData?.titulo || currentProg?.nome || canal?.name || "Rádio ao vivo"} subtitle={isVideoChannel ? empresaNome || canal?.name:musicData?.artista || currentProg?.nome || empresaNome} radioName={empresaNome} logo={watchLogo} cover={musicData?.capa} programSeal={currentProg?.selo} liked={liked} programs={programas} presenters={apresentadores} studio={canal?.estudio} loadHistoryCover={fetchCover} onPlay={twitchSelected ? twitch.toggle : onTogglePlay} onMute={()=>onSetMuted(!muted)} onLike={onToggleLike} onBack={onBackHome} onChannel={navigateChannel} videoChannels={positivaVideo ? channelCards : undefined} onSelectVideoChannel={(id: string) => props.navigateChannel(1, id)} onOfflineConfirm={() => { if (!isVideoChannel) return; const audio=liveChannels.find((c:any)=>(c.type === "audio_live" || c.type === "audio") && c.url); if(audio) props.navigateChannel(1,String(audio.id)); else onBackHome(); }} onProfile={onSwitchProfile}
+    <OttWatch commercialPlayback={props.commercialPlayback} musicTitle={musicData?.titulo} musicArtist={musicData?.artista} avatar={watchAvatar} channelKey={canal?.id} programKey={currentProg?.id} currentProgram={currentProg} presenterName={ottPresenter?.nome} presenterSocial={ottPresenter?.instagram} guest={!user} presenterPhotos={ottPresenterPhotos} audioMedia={getAudioMedia} radioUserId={radioUserId || effectiveUserId} presenterPhoto={locutorFoto} video={isVideoChannel} playing={twitchSelected ? twitch.status === "playing" : tvMediaPlaying} videoProgressing={twitchSelected ? twitch.status === "playing" : videoProgress?.channel === String(canal?.id || "") && videoProgress.active} unavailable={twitchSelected ? twitch.status === "offline" : tvUnavailable} playbackBlocked={twitchSelected ? twitch.status === "blocked" : props.tvPlaybackBlocked} buffering={twitchSelected ? twitch.status === "loading" : buffering} muted={muted} title={isVideoChannel ? currentProg?.nome || canal?.name || "Ao vivo":musicData?.titulo || currentProg?.nome || canal?.name || "Rádio ao vivo"} subtitle={isVideoChannel ? empresaNome || canal?.name:musicData?.artista || currentProg?.nome || empresaNome} radioName={empresaNome} logo={watchLogo} cover={musicData?.capa} programSeal={currentProg?.selo} liked={liked} programs={programas} presenters={apresentadores} studio={canal?.estudio} loadHistoryCover={fetchCover} onPlay={twitchSelected ? twitch.toggle : onTogglePlay} onMute={()=>onSetMuted(!muted)} onLike={onToggleLike} onBack={onBackHome} onChannel={navigateChannel} videoChannels={channelCards} onSelectVideoChannel={(id: string) => props.navigateChannel(1, id)} onOfflineConfirm={() => { if (!isVideoChannel) return; const audio=liveChannels.find((c:any)=>(c.type === "audio_live" || c.type === "audio") && c.url); if(audio) props.navigateChannel(1,String(audio.id)); else onBackHome(); }} onProfile={onSwitchProfile}
       renderProfile={user ? close => (
        <Suspense fallback={<p role="status">Carregando perfil...</p>}>
         <WatchProfilePopup embedded userId={user.id} userName={userDisplayName}
@@ -1539,6 +1547,11 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
         filter: exiting ? "blur(6px)" : "blur(0)",
       }}
     >
+      {productAd}
+      {isVideoChannel && <nav aria-label="Canais de vídeo" className="absolute left-4 top-20 z-30 flex flex-wrap gap-2">
+        {videoChannels.map(channel => <button type="button" key={channel.id} aria-pressed={canal?.id === channel.id} className="rounded-lg bg-black/75 px-3 py-2 text-sm" onClick={() => navigateChannel(1, channel.id)}>{channel.label}</button>)}
+        <PlayerVideoMosaic channels={videoChannels} onSelect={id => navigateChannel(1, id)} />
+      </nav>}
 
       {/* YouTube Catalog Background */}
       {isCatalog && selectedVideoId && (
