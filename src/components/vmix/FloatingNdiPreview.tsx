@@ -93,13 +93,13 @@ export default function FloatingNdiPreview({ targetSelector = "#custom-buttons-p
   }, [targetSelector]);
 
 
-  if (!visible) return <button type="button" onClick={() => setVisible(true)} className="fixed bottom-16 z-[60] flex items-center gap-2 rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-bold text-white shadow-xl" style={{ right: rightOffset }}><MonitorPlay size={15} /> Preview</button>;
+  if (!visible) return <button type="button" onClick={() => setVisible(true)} className="relative flex items-center gap-2 rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-bold text-white shadow-xl" ><MonitorPlay size={15} /> Preview</button>;
   return (
-    <aside className="fixed bottom-16 z-[60] overflow-hidden rounded-xl border border-[#314766] bg-[#111b2d] shadow-2xl" style={{ right: rightOffset, width: expanded ? "min(640px, calc(100vw - 32px))" : "min(340px, calc(100vw - 32px))" }} aria-label="Preview NDI">
+    <aside className="relative w-full min-w-0 overflow-hidden rounded-xl border border-[#314766] bg-[#111b2d] shadow-2xl"  aria-label="Preview NDI">
       <header className="flex items-center gap-2 border-b border-[#314766] bg-[#17243d] px-3 py-2">
         <span className={`h-2 w-2 rounded-full ${previewReady && !previewError ? "bg-lime-400" : "bg-slate-500"}`} />
         <span className="flex-1 text-[10px] font-black uppercase tracking-wider text-white">Preview</span>
-        <button type="button" onClick={() => setExpanded(v => !v)} aria-label={expanded ? "Reduzir preview" : "Expandir preview"} className="rounded p-1 text-slate-300 hover:bg-white/10">{expanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}</button>
+        <button type="button" onClick={(event) => { const panel = event.currentTarget.closest("aside"); if (document.fullscreenElement) void document.exitFullscreen().then(() => setExpanded(false)).catch(() => {}); else if (panel) void panel.requestFullscreen().then(() => setExpanded(true)).catch(() => {}); }} aria-label={expanded ? "Reduzir preview" : "Expandir preview"} className="rounded p-1 text-slate-300 hover:bg-white/10">{expanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}</button>
         <button type="button" onClick={() => { onPreviewHidden?.(); setVisible(false); }} aria-label="Ocultar preview" className="rounded p-1 text-slate-300 hover:bg-white/10"><X size={13} /></button>
       </header>
       <div className="p-2">

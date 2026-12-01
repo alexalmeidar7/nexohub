@@ -40,18 +40,27 @@ if ($hasCertificate) {
   }
 }
 
-# Build the separate Locutor product from the same verified frontend.
+# Build Locutor without the HMD native runtimes (NDI, local API, Node and database provisioner).
+$locutorConfig = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
+$locutorConfig.build.extraResources = @()
+$locutorConfigPath = Join-Path (Get-Location) "electron-builder-locutor.generated.json"
+$locutorConfig.build | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $locutorConfigPath -Encoding utf8
 # Separate app ID, user data, installer and updater channel prevent HMD replacement.
-$locutorArgs = @('exec','electron-builder','--','--win','nsis','--x64','--publish','never',
+$locutorArgs = @('exec','electron-builder','--','--config',$locutorConfigPath,'--win','nsis','--x64','--publish','never',
   '-c.appId=br.com.nexobrasil.housemix.locutor','-c.productName=House Mix - Locutor',
   '-c.directories.output=release-locutor','-c.win.artifactName=House-Mix-Locutor-${version}-Setup.${ext}',
   '-c.nsis.shortcutName=House Mix - Locutor','-c.nsis.include=desktop/locutor-installer.nsh',
   '-c.publish.channel=locutor','-c.extraMetadata.name=housemix-locutor')
 if ($hasCertificate) { $locutorArgs += '-c.forceCodeSigning=true' }
-& npm @locutorArgs
-if ($LASTEXITCODE -ne 0) { throw "Locutor packaging failed ($LASTEXITCODE)." }
+try {
+  & npm @locutorArgs
+  if ($LASTEXITCODE -ne 0) { throw "Locutor packaging failed ($LASTEXITCODE)." }
+} finally { Remove-Item -LiteralPath $locutorConfigPath -ErrorAction SilentlyContinue }
+if (Test-Path -LiteralPath "release-locutor/win-unpacked/resources/runtime") { throw "Locutor must not contain HMD native runtimes." }
 $locutor = Get-ChildItem -LiteralPath 'release-locutor' -Filter 'House-Mix-Locutor-*-Setup.exe' -File
 if (-not $locutor) { throw 'Locutor installer missing.' }
+$desktopInstaller = Get-ChildItem -LiteralPath 'release' -Filter 'House-Mix-Desktop-*-Setup.exe' -File | Select-Object -First 1
+if (-not $desktopInstaller -or ($locutor | Select-Object -First 1).Length -ge $desktopInstaller.Length) { throw 'Locutor installer must be smaller than the HMD installer.' }
 if ($hasCertificate) {
   foreach ($file in $locutor) {
     $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName

@@ -27,9 +27,7 @@ internal fun youtubeVideoId(raw:String):String? = runCatching {
 
 internal fun nativeVideoChannels(channels:List<StationChannel>,slug:String):List<StationChannel>{
     val videos=channels.filter{it.type=="video_live"}
-    if(slug !in listOf("positiva","positivafm")||videos.isEmpty()||videos.any{it.name.contains("cast",true)||it.name.contains("podcast",true)})return videos
-    // Same source already approved and used by src/pages/Player.tsx for this station.
-    return videos+StationChannel("nexo-positiva-twitch","Positiva Cast","video_live","https://youtu.be/uPeZ68nIPUY")
+    return videos
 }
 
 @Composable internal fun NativeYoutubeEmbed(videoId:String,modifier:Modifier,requested:Boolean,muted:Boolean,onPlaying:(Boolean)->Unit,onError:(String?)->Unit){
@@ -43,7 +41,8 @@ internal fun nativeVideoChannels(channels:List<StationChannel>,slug:String):List
             val origin="https://"+context.packageName
             WebView(context).apply{
                 setBackgroundColor(android.graphics.Color.BLACK)
-                setLayerType(android.view.View.LAYER_TYPE_HARDWARE,null)
+                // Let WebView use its default compositor rather than forcing an offscreen hardware layer.
+                setLayerType(android.view.View.LAYER_TYPE_NONE,null)
                 settings.javaScriptEnabled=true
                 settings.domStorageEnabled=true
                 settings.allowFileAccess=false

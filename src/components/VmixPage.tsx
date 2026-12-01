@@ -2602,6 +2602,11 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     );
   };
 
+  const operationLabel = selectedConnectionId ? (remoteMode ? remote.available ? `Operando remoto · ${remote.studioName || studioName}` : "Operando remoto · aguardando estúdio" : connecting || lanStatus === "checking" ? "Verificando acesso ao estúdio…" : "Operação local") : "";
+  useEffect(() => {
+    if (!isAutomationRoute) return;
+    window.dispatchEvent(new CustomEvent("vmix-operation-status", { detail: { label: operationLabel, remote: remoteMode, message: remoteMode && !remote.available ? remote.error : remoteAction } }));
+  }, [isAutomationRoute, operationLabel, remoteMode, remote.available, remote.error, remoteAction]);
   const operationStatus = selectedConnectionId ? (
     <div role="status" className={`mx-auto mb-4 flex w-fit max-w-full flex-wrap items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold ${remoteMode ? "border-amber-300/35 bg-amber-400/10 text-amber-100" : "border-blue-300/25 bg-blue-500/10 text-blue-100"}`}>
       {remoteMode ? <Network size={15} /> : <Wifi size={15} />}
@@ -2839,7 +2844,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
 
   return (
     <>
-    {operationStatus}
+    {!isAutomationRoute && operationStatus}
     <SwitcherUI
       inputs={inputs}
       activeInput={activeInput}
@@ -4247,7 +4252,8 @@ function SwitcherUI({
 
   return (
     <div className="w-full max-w-none mx-0 space-y-4 pb-20" style={{ color: "#e7e7e7" }}>
-      <div className="rounded-2xl overflow-hidden border border-white/10 shadow-2xl" style={{ backgroundColor: "#151517", display: isButtonDevicePreview ? "none" : undefined }}>
+      <div className={isAutomationRoute && !isButtonDevicePreview ? "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]" : ""}>
+      <div className="min-w-0 rounded-2xl overflow-hidden border border-white/10 shadow-2xl" style={{ backgroundColor: "#151517", display: isButtonDevicePreview ? "none" : undefined }}>
         <div role="region" aria-label="Programação do estúdio" className="grid min-h-[120px] grid-cols-1 gap-2 p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)] sm:gap-0 sm:p-0">
           <div className="group/previous relative flex min-w-0 flex-col justify-center overflow-hidden px-4 py-2 sm:px-6">
             {previousProgram?.apresentador_foto && <img src={previousProgram.apresentador_foto} alt="" aria-hidden="true" className="pointer-events-none absolute right-[78px] bottom-0 z-0 h-full max-h-[120px] w-[120px] object-contain object-bottom opacity-85 transition-opacity duration-200 group-hover/previous:opacity-100" />}
@@ -4301,6 +4307,11 @@ function SwitcherUI({
             <ArrowRight size={20} strokeWidth={1.2} className="absolute left-3 top-1/2 z-10 -translate-y-1/2 text-white/75 transition-transform duration-200 group-hover/next:translate-x-1" />
           </div>
         </div>
+      </div>
+
+      {isAutomationRoute && !isButtonDevicePreview && (
+        <StudioPreview connectionId={selectedConnectionId} remote={remoteOperator === true} inputs={inputs} baseUrl={savedUrl || vmixUrl} targetSelector="#custom-buttons-panel" onRefreshSources={reloadInputsAndSources} />
+      )}
       </div>
 
         <Dialog open={!!capturingShortcut} onOpenChange={(open) => !open && setCapturingShortcut(null)}>
@@ -5917,9 +5928,7 @@ function SwitcherUI({
         />
       )}
 
-      {isAutomationRoute && !isButtonDevicePreview && (
-        <StudioPreview connectionId={selectedConnectionId} remote={remoteOperator === true} inputs={inputs} baseUrl={savedUrl || vmixUrl} targetSelector="#custom-buttons-panel" onRefreshSources={reloadInputsAndSources} />
-      )}
+
 
       {/* ── Command Log Panel (hidden in device previews) ── */}
       {!isButtonDevicePreview && (
