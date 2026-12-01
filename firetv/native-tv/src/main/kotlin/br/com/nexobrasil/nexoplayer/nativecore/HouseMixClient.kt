@@ -40,8 +40,28 @@ class HouseMixClient(supabaseOrigin: String, internal val publishableKey: String
 
     suspend fun weather(ownerId: String,location:JSONObject?=null): JSONObject {
         val body=JSONObject().put("action","forecast").put("forecast_days",8)
-        if(location!=null) body.put("lat",location.optDouble("lat")).put("lon",location.optDouble("lon")) else body.put("user_id",ownerId)
-        return function("fetch-weather",body=body)
+        val lat=location?.optDouble("lat",Double.NaN)?:Double.NaN
+        val lon=location?.optDouble("lon",Double.NaN)?:Double.NaN
+        body.put("user_id",ownerId)
+        if(lat.isFinite()&&lon.isFinite()&&lat in -90.0..90.0&&lon in -180.0..180.0) body.put("lat",lat).put("lon",lon)
+        suspend fun requestWeather(b:JSONObject):JSONObject=try{function("fetch-weather",body=b)}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){android.util.Log.w("NexoWeather","forecast request failed",e);JSONObject()}
+        fun valid(r:JSONObject)=r.optBoolean("ok")&&r.optJSONObject("data")?.optJSONObject("current")!=null&&r.optJSONObject("data")?.optJSONObject("daily")!=null
+        val first=requestWeather(body)
+        if(valid(first))return first
+        if(lat.isFinite()&&lon.isFinite()&&lat in -90.0..90.0&&lon in -180.0..180.0){
+            try {
+                val direct=withContext(Dispatchers.IO){
+                    val url=URL("https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,relative_humidity_2m,weather_code,apparent_temperature,wind_speed_10m,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,weather_code,relative_humidity_2m_max,wind_speed_10m_max&timezone=auto&forecast_days=7")
+                    val c=url.openConnection() as HttpURLConnection
+                    try{c.connectTimeout=8000;c.readTimeout=10000;check(c.responseCode in 200..299);JSONObject(c.inputStream.bufferedReader().use{it.readText()})}finally{c.disconnect()}
+                }
+                val response=JSONObject().put("ok",true).put("data",direct)
+                if(valid(response))return response
+            }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){android.util.Log.w("NexoWeather","direct fallback failed",e)}
+        }
+        val station=requestWeather(JSONObject().put("action","forecast").put("forecast_days",7).put("user_id",ownerId))
+        android.util.Log.w("NexoWeather", "station forecast valid="+valid(station)+" error="+station.str("error"))
+        return station
     }
     suspend fun lyrics(title:String,artist:String,duration:Int=0):String {
         val body=JSONObject().put("title",title).put("artist",artist)

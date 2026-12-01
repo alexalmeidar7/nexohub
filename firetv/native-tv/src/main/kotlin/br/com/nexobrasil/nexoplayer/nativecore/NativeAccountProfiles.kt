@@ -1,6 +1,12 @@
 package br.com.nexobrasil.nexoplayer.nativecore
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.zIndex
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,7 +72,7 @@ internal fun nativeProfileAvatar(url:String):Any{
         }
     }
 }
-@Composable internal fun NativeAuthenticatedProfiles(u:TvUnits,logo:String?,accent:Color,focus:FocusRequester,mainName:String,mainAvatar:Any,profile:JSONObject?,owner:String?,account:JSONObject,services:NativeServices,onProfile:(JSONObject)->Unit,onSelect:(String)->Unit,onContinue:()->Unit,onLogout:()->Unit,leaving:Boolean=false){
+@Composable internal fun NativeAuthenticatedProfiles(u:TvUnits,logo:String?,accent:Color,focus:FocusRequester,mainName:String,mainAvatar:Any,profile:JSONObject?,owner:String?,account:JSONObject,services:NativeServices,onProfile:(JSONObject)->Unit,onSelect:(String)->Unit,onContinue:()->Unit,onLogout:()->Unit,leaving:Boolean=false,initialArea:Boolean=false,initialAreaId:String=""){
     var mode by remember{mutableStateOf("select")}
     var editId by remember{mutableStateOf("")}
     var name by remember{mutableStateOf("")}
@@ -74,20 +80,21 @@ internal fun nativeProfileAvatar(url:String):Any{
     var busy by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
     var mobileQr by remember{mutableStateOf(false)}
-    val mobileFocus=remember{FocusRequester()}
+    // NEXO_MINHA_POSITIVA_V1
     var confirmLogout by remember{mutableStateOf(false)}
     var confirmDelete by remember{mutableStateOf(false)}
     var showLikes by remember{mutableStateOf(false)}
     var accountTab by remember{mutableStateOf("Início")}
     var avatarPicker by remember{mutableStateOf(false)}
     var accountLikes by remember{mutableStateOf<List<JSONObject>>(emptyList())}
-    var likesStatus by remember{mutableStateOf("")}
+    var likesStatus by remember{mutableStateOf("Carregando…")}
     LaunchedEffect(showLikes,mode,owner,account.str("id")){if(showLikes&&mode=="main"&&owner!=null){likesStatus="Carregando…";while(true){try{accountLikes=services.listAccountLikes(owner,account.str("id"));likesStatus=if(accountLikes.isEmpty())"Nenhuma música curtida." else ""}catch(e:CancellationException){throw e}catch(_:Exception){likesStatus="Não foi possível consultar as curtidas."};kotlinx.coroutines.delay(5000)}}}
     val scope=rememberCoroutineScope();val editFocus=remember{FocusRequester()};val cancelFocus=remember{FocusRequester()}
     val user=account.str("id");val subs=profile.rows("sub_profiles")
     val myStation=when(BuildConfig.STATION_SLUG){"positivafm"->"Minha Positiva";"interativafm"->"Minha Interativa";else->"Minha "+BuildConfig.STATION_NAME}
     val enabled=owner!=null&&user.isNotBlank()
-    fun openEditor(target:JSONObject?=null,add:Boolean=false){showLikes=false;accountTab="Início";avatarPicker=false;accountLikes=emptyList();editId=target.str("id");name=if(add)"" else target.str("name").ifBlank{mainName};avatar=(if(target==null&&!add)profile.str("avatar_url").ifBlank{nativeGooglePhoto(account)}else target.str("avatar_url")).ifBlank{"/avatars/usr-default.png"};mode=if(add)"add" else if(target==null)"main" else "sub";message=""}
+    fun openEditor(target:JSONObject?=null,add:Boolean=false){mobileQr=false;showLikes=false;accountTab="Início";avatarPicker=false;accountLikes=emptyList();likesStatus="Carregando…";editId=target.str("id");name=if(add)"" else target.str("name").ifBlank{mainName};avatar=(if(target==null&&!add)profile.str("avatar_url").ifBlank{nativeGooglePhoto(account)}else target.str("avatar_url")).ifBlank{"/avatars/usr-default.png"};mode=if(add)"add" else if(target==null)"main" else "sub";message=""}
+    LaunchedEffect(initialArea,initialAreaId){if(initialArea){val target=initialAreaId.takeIf{it.isNotBlank()}?.let{id->subs.firstOrNull{it.str("id")==id}};openEditor(target)}}
     fun mutate(remove:Boolean=false){
         if(!enabled||busy||(!remove&&name.isBlank()))return
         val radio=owner?:return;val clean=name.trim();val currentMode=mode;val id=editId;val chosen=avatar
@@ -114,10 +121,10 @@ internal fun nativeProfileAvatar(url:String):Any{
     val enter=remember{Animatable(0f)};LaunchedEffect(mode){enter.snapTo(0f);enter.animateTo(1f,tween(420))}
     Box(Modifier.fillMaxSize().background(Brush.linearGradient(if(BuildConfig.STATION_SLUG=="positivafm")listOf(Color(0xFFDF1B22),Color(0xFF8D1E23),Color(0xFF111114))else listOf(accent,androidx.compose.ui.graphics.lerp(accent,Color.Black,.43f),Color(0xFF111114))))){
         Artwork(logo?:if(BuildConfig.STATION_SLUG=="positivafm")R.drawable.splash_positiva else R.drawable.splash_interativa,u.at(100,64,100,90))
-        Copy(if(mode=="select")"Escolha seu perfil ou crie um novo" else if(mode=="add")"Criar novo perfil" else myStation,u,30,300,u.at(245,94,1450,60))
+        Copy(if(mode=="select")"Escolha seu perfil ou crie um novo" else if(mode=="add")"Criar novo perfil" else myStation,u,30,300,u.at(220,94,1450,60))
         if(mode=="select"){
-            CompositionLocalProvider(LocalControlsEnabled provides (!confirmLogout&&!confirmDelete&&!mobileQr)){
-                Column(u.at(180,275,1100,705).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(u.space(20))){
+            CompositionLocalProvider(LocalControlsEnabled provides (!confirmLogout&&!confirmDelete)){
+                Column(u.at(180,275,1560,705).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(u.space(20))){
                     Row(profileEntrance(u,0,leaving),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(24))){
                         AccountCircle(u,mainAvatar,"Entrar no perfil $mainName",Modifier.focusRequester(focus)){onSelect("");onContinue()}
                         Column(verticalArrangement=Arrangement.spacedBy(u.space(8))){
@@ -125,7 +132,7 @@ internal fun nativeProfileAvatar(url:String):Any{
                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(12))){
                                 Box(Modifier.background(Color.White.copy(alpha=.15f),CircleShape).padding(horizontal=u.space(14),vertical=u.space(5))){Copy("Conta Google",u,18)}
                                 GlassButton(u,"★  "+myStation,Modifier.height(u.space(44)),enabled=enabled){openEditor()}
-                                GlassButton(u,"Acessar no celular",Modifier.height(u.space(44)),enabled=enabled){mobileQr=true}
+                                GlassButton(u,"Acessar no celular",Modifier.height(u.space(44)),enabled=enabled){mobileQr=!mobileQr}
                                 // Logout is inside Minha Rádio.
                             }
                         }
@@ -162,16 +169,13 @@ internal fun nativeProfileAvatar(url:String):Any{
             }
             NativeAvatarImage(nativeProfileAvatar(avatar),u.at(1340,285,280,280).clip(CircleShape))
         }else{
+            Box(Modifier.fillMaxSize().graphicsLayer{alpha=((enter.value-.25f)/.75f).coerceIn(0f,1f)}){
             NativeMyStation(u,mode=="main",name,avatar,profile,account,accountTab,{accountTab=it;showLikes=it=="Músicas curtidas"&&mode=="main"},avatarPicker,{avatarPicker=it},busy,message,editFocus,{chosen->avatar=chosen;scope.launch{try{val radio=owner?:return@launch;busy=true;val updated=services.updateListenerProfile(radio,user){before->if(mode=="main")JSONObject().put("avatar_url",chosen)else JSONObject().put("sub_profiles",JSONArray(before.rows("sub_profiles").map{if(it.str("id")==editId)JSONObject(it.toString()).put("avatar_url",chosen)else it}))};onProfile(updated);avatarPicker=false;message=""}catch(e:CancellationException){throw e}catch(_:Exception){message="Não foi possível salvar o avatar."}finally{busy=false}}},{confirmLogout=true},{confirmDelete=true},{mode="select"},accountLikes,likesStatus,NativeAccountActions(services,owner,user),{song->scope.launch{try{val radio=owner?:return@launch;services.removeAccountLike(radio,user,song.str("id"));accountLikes=accountLikes.filterNot{it.str("id")==song.str("id")};likesStatus=if(accountLikes.isEmpty())"Nenhuma música curtida." else ""}catch(e:CancellationException){throw e}catch(_:Exception){likesStatus="Não foi possível remover a curtida."}}})
-        }
-        if(mobileQr)Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.64f)),contentAlignment=Alignment.Center){
-            LaunchedEffect(Unit){withFrameNanos{};runCatching{mobileFocus.requestFocus()}}
-            Column(Modifier.width(u.space(510)).background(interactionGlass,u.round(28)).padding(u.space(24)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(20))){
-                Copy("Acessar no celular",u,30,600)
-                NativeQr("https://housemix.nexobrasil.net/"+BuildConfig.STATION_SLUG+"/pair?resume=1",Modifier.size(u.space(300)))
-                Copy("Escaneie e entre com sua conta Google se necessário.",u,22,400,lines=3,align=androidx.compose.ui.text.style.TextAlign.Center)
-                GlassButton(u,"Fechar",Modifier.height(u.space(52)).focusRequester(mobileFocus)){mobileQr=false;runCatching{focus.requestFocus()}}
             }
+            if(enter.value<.25f)NexoMyStationSkeleton(u,mode=="main")
+        }
+        AnimatedVisibility(visible=mobileQr&&mode=="select",modifier=u.at(1090,244,245,245),enter=slideInHorizontally(tween(320,easing=FastOutSlowInEasing)){-it/5}+fadeIn(tween(320)),exit=slideOutHorizontally(tween(240)){-it/5}+fadeOut(tween(240))){
+            NativeQr("https://housemix.nexobrasil.net/"+BuildConfig.STATION_SLUG+"/pair?resume=1",Modifier.fillMaxSize().clip(u.round(16)))
         }
         if(confirmLogout||confirmDelete)Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.64f)),contentAlignment=Alignment.Center){
             Column(Modifier.width(u.space(580)).background(interactionGlass,u.round(28)).padding(u.space(35)),verticalArrangement=Arrangement.spacedBy(u.space(20))){
@@ -180,7 +184,7 @@ internal fun nativeProfileAvatar(url:String):Any{
                 Row(horizontalArrangement=Arrangement.spacedBy(u.space(18))){GlassButton(u,"Cancelar",Modifier.height(u.space(54)).focusRequester(cancelFocus),enabled=!busy){confirmLogout=false;confirmDelete=false};GlassButton(u,if(confirmLogout)"Sair" else "Excluir",Modifier.height(u.space(54)),enabled=!busy){if(confirmLogout){confirmLogout=false;onLogout()}else mutate(true)}}
             }
         }
-        Copy("Nexo TV v"+BuildConfig.VERSION_NAME,u,18,400,u.at(100,1030,800,30),color=Color.White.copy(alpha=.6f))
+        Copy("V - "+BuildConfig.VERSION_NAME.substringBefore("-"),u,18,400,u.at(100,1030,800,30),color=Color.White.copy(alpha=.6f))
     }
 }
 
@@ -189,9 +193,11 @@ internal fun nativeProfileAvatar(url:String):Any{
         Column(Modifier.fillMaxSize().padding(u.space(10)),verticalArrangement=Arrangement.spacedBy(u.space(24))){
             Row(Modifier.padding(u.space(8)),horizontalArrangement=Arrangement.spacedBy(u.space(18)),verticalAlignment=Alignment.CenterVertically){
                 GlassButton(u,"Voltar",Modifier.height(u.space(58)),icon="left",onClick=onBack)
-                listOf("Início","Amigos","Músicas curtidas").forEachIndexed{i,t->GlassButton(u,t,Modifier.height(u.space(58)).then(if(i==0)Modifier.focusRequester(focus)else Modifier),outline=tab==t){onTab(t)}}
+                listOf("Início","Amigos","Músicas curtidas").forEachIndexed{i,t->GlassButton(u,t,Modifier.height(u.space(58)).then(if(i==0)Modifier.focusRequester(focus)else Modifier).onFocusChanged{if(it.isFocused&&tab!=t)onTab(t)},outline=tab==t){onTab(t)}}
             }
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(u.space(24))){
+            val tabMotion=remember(tab){Animatable(0f)}
+            LaunchedEffect(tab){tabMotion.animateTo(1f,tween(450,easing=FastOutSlowInEasing))}
+            Column(Modifier.weight(1f).fillMaxWidth().graphicsLayer{alpha=tabMotion.value;translationX=(1f-tabMotion.value)*u.space(28).toPx()}.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(u.space(24))){
             when(tab){
                 "Início"->{
                     Row(horizontalArrangement=Arrangement.spacedBy(u.space(36)),verticalAlignment=Alignment.CenterVertically){
@@ -203,7 +209,13 @@ internal fun nativeProfileAvatar(url:String):Any{
                         }
                         Column(verticalArrangement=Arrangement.spacedBy(u.space(12))){
                             Copy(name,u,36,600)
-                            Copy(LocalNexoRewards.current?.total?.let{nativePointsLabel(it)+" pontos"}?:"Pontuação indisponível",u,23,400)
+                            val rewards=LocalNexoRewards.current;val total=rewards?.total
+                            val counter=remember(name){Animatable(0f)}
+                            LaunchedEffect(name,total){if(total!=null)counter.animateTo(total.toFloat(),tween(1500,easing=FastOutSlowInEasing))}
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(9))){
+                                Copy("★",u,27,600,color=Color(0xFFFFD25A))
+                                if(total==null&&rewards?.initialLoading==true)NexoSkeleton(u,Modifier.size(u.space(150),u.space(26))) else if(total==null)Copy("Pontuação indisponível",u,23,400) else Copy(nativePointsLabel(if(counter.value.toDouble()<total) kotlin.math.floor(counter.value.toDouble()) else total)+" pontos",u,23,400)
+                            }
                             if(main)GlassButton(u,"Sair da conta Google",Modifier.height(u.space(44)),enabled=!busy,onClick=onLogout)
                             else GlassButton(u,"Excluir perfil",Modifier.height(u.space(44)),enabled=!busy,onClick=onDelete)
                         }
@@ -216,7 +228,16 @@ internal fun nativeProfileAvatar(url:String):Any{
                 "Amigos"->NativeFriends(u,actions.services,actions.owner,profile.str("id"))
                 else->{
                     if(!main)Copy("Curtidas individuais deste perfil ainda não estão disponíveis.",u,23,400)
-                    else{if(likesStatus.isNotBlank())Copy(likesStatus,u,23,400);likes.chunked(5).forEach{songs->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(u.space(20))){songs.forEach{song->Column(Modifier.weight(1f)){NativeLikedSongRow(u,song){onUnlike(song)}}};repeat(5-songs.size){Spacer(Modifier.weight(1f))}}}}
+                    else{
+                        val firstCard=remember{FocusRequester()}
+                        val hasLikes=likes.isNotEmpty()
+                        LaunchedEffect(hasLikes){if(hasLikes){withFrameNanos{};runCatching{firstCard.requestFocus()}}}
+                        if(likesStatus=="Carregando…"&&likes.isEmpty())NexoLikesSkeleton(u)
+                        else{
+                            if(likesStatus.isNotBlank())Copy(likesStatus,u,23,400)
+                            likes.chunked(5).forEachIndexed{r,songs->Row(Modifier.fillMaxWidth().padding(horizontal=u.space(26),vertical=u.space(18)),horizontalArrangement=Arrangement.spacedBy(u.space(28))){songs.forEachIndexed{c,song->key(song.str("id")){Column(Modifier.weight(1f).padding(vertical=u.space(16)).zIndex(if(r==0&&c==0)1f else 0f)){NativeLikedSongRow(u,song,if(r==0&&c==0)firstCard else null){onUnlike(song)}}}};repeat(5-songs.size){Spacer(Modifier.weight(1f))}}}
+                        }
+                    }
                 }
             }
             if(message.isNotBlank())Copy(message,u,22,400)
@@ -236,16 +257,28 @@ internal fun nativeProfileAvatar(url:String):Any{
 }
 
 private data class NativeAccountActions(val services:NativeServices,val owner:String?,val user:String)
-@Composable private fun NativeLikedSongRow(u:TvUnits,song:JSONObject,onUnlike:()->Unit){
+@Composable private fun NativeLikedSongRow(u:TvUnits,song:JSONObject,initialFocus:FocusRequester?=null,onUnlike:()->Unit){
     var focused by remember{mutableStateOf(false)}
-    Column(Modifier.fillMaxWidth().onFocusChanged{focused=it.isFocused}.border(u.space(if(focused)3 else 0),Color.White,u.round(20)).padding(u.space(6)).clickable(onClick=onUnlike),verticalArrangement=Arrangement.spacedBy(u.space(10))){
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(u.round(16)),contentAlignment=Alignment.Center){Artwork(safeImage(song.str("capa")),Modifier.fillMaxSize(),scale=ContentScale.Crop);Box(Modifier.size(u.space(54)).background(Color.Black.copy(alpha=.48f),CircleShape),contentAlignment=Alignment.Center){Copy("♥",u,32,700,color=Color(0xFFF20D0F))}}
+    val interaction=remember{MutableInteractionSource()};val hovered by interaction.collectIsHoveredAsState()
+    val active=focused||hovered
+    val zoom by animateFloatAsState(if(active)1.15f else 1f,tween(300,easing=FastOutSlowInEasing),label="likedZoom")
+    val opacity by animateFloatAsState(if(active)1f else .58f,tween(300),label="likedOpacity")
+    Column(Modifier.fillMaxWidth().padding(u.space(6)).zIndex(if(active)1f else 0f).graphicsLayer{scaleX=zoom;scaleY=zoom;alpha=opacity}.then(if(initialFocus!=null)Modifier.focusRequester(initialFocus)else Modifier).onFocusChanged{focused=it.isFocused}.hoverable(interaction).clickable(interactionSource=interaction,indication=null,onClick=onUnlike),verticalArrangement=Arrangement.spacedBy(u.space(10))){
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(u.round(16)),contentAlignment=Alignment.Center){NexoLoadingCover(u,safeImage(song.str("capa")));Copy("♥",u,32,700,color=Color(0xFFF20D0F))}
         Column(Modifier.fillMaxWidth().background(glass,u.round(14)).padding(u.space(10))){Copy(song.str("titulo").ifBlank{song.str("musica")},u,20,600,lines=2);Copy(song.str("artista"),u,17,400,lines=2)}
     }
 }
 
 @Composable private fun profileEntrance(u:TvUnits,index:Int,leaving:Boolean):Modifier {
     val motion=remember{Animatable(0f)}
-    LaunchedEffect(index,leaving){kotlinx.coroutines.delay(index.coerceAtMost(5)*120L);motion.animateTo(if(leaving)0f else 1f,tween(240))}
+    LaunchedEffect(index,leaving){kotlinx.coroutines.delay(index.coerceAtMost(4)*(if(leaving)35L else 65L));motion.animateTo(if(leaving)0f else 1f,tween(if(leaving)220 else 300,easing=FastOutSlowInEasing))}
     return Modifier.graphicsLayer{alpha=motion.value;translationX=(1f-motion.value)*-u.space(30).toPx()}
 }
+
+// NEXO_PROFILE_SKELETON_V2
+
+// NEXO_PERFIS_TRANSICAO_P1
+
+// NEXO_HOME_P2_V1
+
+// NEXO_V5_VISUAL

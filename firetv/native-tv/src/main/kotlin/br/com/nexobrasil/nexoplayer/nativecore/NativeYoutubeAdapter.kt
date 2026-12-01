@@ -58,7 +58,7 @@ internal fun nativeVideoChannels(channels:List<StationChannel>,slug:String):List
                   <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body,#player,iframe{margin:0;width:100%;height:100%;background:#000;overflow:hidden;display:block}</style></head>
                   <body><div id="player"></div><script>
                   var player=null, ready=false, status=-1, fault=0, wants=false, silent=false, retryAt=0;
-                  function applyIntent(){if(!ready)return;if(silent)player.mute();else player.unMute();if(wants&&(status!==1&&status!==3))player.playVideo();else if(!wants&&(status===1||status===3))player.pauseVideo();}
+                  function applyIntent(){if(!ready||fault===101||fault===150)return;if(silent)player.mute();else player.unMute();if(wants&&(status!==1&&status!==3))player.playVideo();else if(!wants&&(status===1||status===3))player.pauseVideo();}
                   function setIntent(p,m){var changed=wants!==p||silent!==m;wants=p;silent=m;if(changed)applyIntent();else if(ready&&wants&&(status===0||status===2||status===5||status===-1)&&fault===0&&Date.now()-retryAt>5000){retryAt=Date.now();applyIntent();}}
                   function onYouTubeIframeAPIReady(){player=new YT.Player('player',{videoId:'$videoId',width:'100%',height:'100%',playerVars:{autoplay:0,controls:1,playsinline:1,origin:'$origin',rel:0},events:{onReady:function(){ready=true;applyIntent();},onStateChange:function(e){status=e.data;},onError:function(e){fault=e.data;},onAutoplayBlocked:function(){fault=1000;}}});}
                   function snapshot(){return JSON.stringify({status:status,fault:fault,ready:ready});}
@@ -82,7 +82,7 @@ internal fun nativeVideoChannels(channels:List<StationChannel>,slug:String):List
                     val isPlaying=obj.optInt("status")==1
                     if(last!=isPlaying){last=isPlaying;latestPlaying(isPlaying)}
                     val fault=obj.optInt("fault")
-                    if(fault!=lastFault){lastFault=fault;latestError(if(fault==0)null else "YouTube: reprodução indisponível ("+fault+").")}
+                    if(fault!=lastFault){lastFault=fault;latestError(if(fault==0)null else if(fault==101||fault==150)"YouTube: transmissão não permite reprodução incorporada." else "YouTube: reprodução indisponível ("+fault+").")}
                     if(++ticks==20&&!obj.optBoolean("ready"))latestError("YouTube: aguardando conexão com o player.")
                 }
             }

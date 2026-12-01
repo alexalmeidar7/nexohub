@@ -96,10 +96,10 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
     history.forEach{add(SearchHit("Música tocada",it.str("musica"),it.str("artista"),it.str("capa_url"),Screen.HISTORY))}
 }.filter{it.title.isNotBlank()}.distinctBy{it.kind+"|"+it.title+"|"+it.sub}
 
-@Composable internal fun InteractionCards(u:TvUnits,onPanel:(String)->Unit,onClose:()->Unit,sparkFocus:FocusRequester,home:Boolean) {
+@Composable internal fun InteractionCards(u:TvUnits,onPanel:(String)->Unit,onClose:()->Unit,sparkFocus:FocusRequester,home:Boolean,audio:Boolean=false) {
     val focus=remember{FocusRequester()}
     val labels=listOf(Triple("lyrics","letra da música","mic"),Triple("chat","chat","chat"),Triple("poll","enquete","poll"),Triple("weather","previsão do tempo","sun"),Triple("history","músicas tocadas","history"),Triple("battle","batalha musical","battle"))
-    Row(u.at(285,862,1415,152),horizontalArrangement=Arrangement.spacedBy(u.space(23)),verticalAlignment=Alignment.Bottom){
+    Row(u.at(285,896,1415,152),horizontalArrangement=Arrangement.spacedBy(u.space(23)),verticalAlignment=Alignment.Bottom){
         labels.forEachIndexed{i,item->
             var focused by remember{mutableStateOf(false)}
             val shape=u.round(28)
@@ -109,8 +109,8 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
             }
         }
     }
-    GlassButton(u,"",(if(home)u.at(1744,874,76,76)else u.at(1744,922,64,64)).focusRequester(sparkFocus),icon="spark",onClick=onClose)
-    LaunchedEffect(Unit){focus.requestFocus()}
+    if(!home) GlassButton(u,"",u.at(1737,934,76,76).focusRequester(sparkFocus),icon="spark",onClick=onClose)
+    LaunchedEffect(Unit){withFrameNanos{};withFrameNanos{};runCatching{focus.requestFocus()}}
 }
 @Composable private fun InputBox(u:TvUnits,value:String,onChange:(String)->Unit,placeholder:String,modifier:Modifier=Modifier,numeric:Boolean=false) {
     BasicTextField(value,onChange,modifier.clip(u.round(18)).background(Color(0xFF303030)).padding(u.space(16)),singleLine=true,textStyle=u.referenceText(23).copy(color=Color.White),cursorBrush=SolidColor(Color.White),keyboardOptions=KeyboardOptions(keyboardType=if(numeric)KeyboardType.Number else KeyboardType.Text),decorationBox={inner->Box{if(value.isEmpty())Copy(placeholder,u,23,400,color=Color.White.copy(alpha=.55f));inner()}})
@@ -220,27 +220,29 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
     Box(u.at(1350,150,470,panelBottom-150)){
         Column(Modifier.fillMaxSize().clip(u.round(28)).background(interactionGlass).padding(u.space(20)),horizontalAlignment=Alignment.CenterHorizontally){
             val pinFocus=remember{FocusRequester()}
-            NativeInteractionHeader(u,panel,track,history.isEmpty(),forecast?.optJSONObject("daily")?.optJSONArray("time")==null,pinned,onPin,preview,focus,onClose,pinFocus)
+            var chatHelp by remember(panel){mutableIntStateOf(0)}
+            NativeInteractionHeader(u,panel,track,history.isEmpty(),forecast?.optJSONObject("daily")?.optJSONArray("time")==null,pinned,onPin,preview,focus,onClose,pinFocus,{chatHelp++})
             Column(Modifier.weight(1f,fill=true).fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){
                 when(panel){
                     "history" -> NativeHistoryContent(u,history,track,loading,error,historyAd,services,account,owner,focus)
                     "weather" -> NativeWeatherContent(u,forecast,preview,focus)
                     "lyrics" -> NativeLyricsContent(u,lyrics,focus,pinFocus)
-                    else -> if(owner!=null)NativeCommunity(u,panel,owner,services,account,chatAds,accent,focus) else Copy("Emissora indisponível.",u,23)
+                    else -> if(owner!=null)NativeCommunity(u,panel,owner,services,account,chatAds,accent,focus,chatHelp) else Copy("Emissora indisponível.",u,23)
                 }
             }
-            if(panel!="history"&&panel!="chat"&&safeImage(panelAd.str("url"))!=null){Spacer(Modifier.height(u.space(8)));NativeInteractionBanner(u,panelAd,interactive=!preview,alignBottom=true)}
+            if(panel!="history"&&panel!="chat"&&safeImage(panelAd.str("url"))!=null){Spacer(Modifier.height(u.space(8)));NativeInteractionBanner(u,panelAd,interactive=!preview,alignBottom=true,fitBanner=panel=="weather")}
         }
     }
 }
 
-@Composable private fun NativeInteractionHeader(u:TvUnits,panel:String,track:JSONObject?,historyEmpty:Boolean,forecastEmpty:Boolean,pinned:Boolean,onPin:()->Unit,preview:Boolean,focus:FocusRequester,onClose:()->Unit,pinFocus:FocusRequester){
+@Composable private fun NativeInteractionHeader(u:TvUnits,panel:String,track:JSONObject?,historyEmpty:Boolean,forecastEmpty:Boolean,pinned:Boolean,onPin:()->Unit,preview:Boolean,focus:FocusRequester,onClose:()->Unit,pinFocus:FocusRequester,onChatHelp:()->Unit){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(8))){
         Column(Modifier.weight(1f)){
             Copy(when(panel){"lyrics"->track.str("titulo").ifBlank{"Letra da música"};"chat"->"Chat";"poll"->"Enquete";"battle"->"Batalha musical";"weather"->"Previsão do tempo";"history"->"Músicas tocadas";else->panel},u,23,500,lines=2)
             if(panel=="lyrics")Copy(track.str("artista"),u,18,300,lines=2)
         }
         if(!preview||panel=="weather"){
+            if(panel=="chat")GlassButton(u,"",Modifier.size(u.space(42)),icon="help",onClick=onChatHelp)
             GlassButton(u,if(pinned)"Desafixar" else "Fixar",Modifier.height(u.space(42)).focusRequester(pinFocus).focusProperties{down=focus},onClick=onPin)
             GlassButton(u,"",Modifier.size(u.space(42)).then(if(panel=="poll"||panel=="battle"||(panel=="history"&&historyEmpty)||(panel=="weather"&&forecastEmpty))Modifier.focusRequester(focus)else Modifier),icon="left",onClick=onClose)
         }
@@ -265,7 +267,7 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
             val artSize=(maxHeight-u.space(140)).coerceAtMost(maxWidth-u.space(24)).coerceAtLeast(u.space(48))
             Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(24))){
                 GlassButton(u,"",Modifier.size(u.space(40)),icon="up"){move(-1)}
-                Box(Modifier.size(artSize).clip(u.round(18)).background(Color.White.copy(alpha=.06f)),contentAlignment=Alignment.Center){
+                Box(Modifier.size(artSize).clip(u.round(52)),contentAlignment=Alignment.Center){
                     if(adStep)Artwork(safeImage(historyAd.str("url")),Modifier.fillMaxSize(),scale=ContentScale.Fit)
                     else NativeLike(u,services,account,owner.orEmpty(),song.str("musica"),song.str("artista"),image,Modifier.fillMaxSize())
                 }
@@ -277,33 +279,27 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
 }
 
 @Composable private fun ColumnScope.NativeWeatherContent(u:TvUnits,forecast:JSONObject?,preview:Boolean,focus:FocusRequester){
-    val d=forecast?.optJSONObject("daily");val dates=d?.optJSONArray("time")
-    val temp=forecast?.optJSONObject("current")?.optDouble("temperature_2m")
-    val current=forecast?.optJSONObject("current")
-    val humid=current?.optDouble("relative_humidity_2m");val rain=d?.optJSONArray("precipitation_probability_max")?.optDouble(0)
-    Row(Modifier.fillMaxWidth().padding(top=u.space(4),bottom=u.space(14)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(8))){
-        Column(Modifier.weight(1.25f),horizontalAlignment=Alignment.CenterHorizontally){
-            Copy("Tempo agora",u,17,500)
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(4))){NativeWeatherIcon(current?.optInt("weather_code",-1)?:-1,Modifier.size(u.space(44)),isDay=current?.optInt("is_day",1)!=0);Copy(temp?.takeIf{it.isFinite()}?.let{it.toInt().toString()+"°"}?:"--°",u,33,600)}
-        }
-        Column(Modifier.weight(1f).background(Color.White.copy(alpha=.07f),u.round(12)).padding(vertical=u.space(9)),horizontalAlignment=Alignment.CenterHorizontally){Copy("Chuva",u,17,400);Copy(rain?.takeIf{it.isFinite()}?.toInt()?.toString()?.plus("%")?:"—",u,24,600)}
-        Column(Modifier.weight(1f).background(Color.White.copy(alpha=.07f),u.round(12)).padding(vertical=u.space(9)),horizontalAlignment=Alignment.CenterHorizontally){Copy("Umidade",u,17,400);Copy(humid?.takeIf{it.isFinite()}?.toInt()?.toString()?.plus("%")?:"—",u,24,600)}
+    val d=forecast?.optJSONObject("daily");val dates=d?.optJSONArray("time");val current=forecast?.optJSONObject("current")
+    fun daily(key:String,i:Int):Double?=d?.optJSONArray(key)?.optDouble(i)?.takeIf{it.isFinite()}
+    fun metric(v:Double?,suffix:String):String=v?.let{if(suffix==" mm")String.format(Locale("pt","BR"),"%.1f",it)+suffix else kotlin.math.round(it).toInt().toString()+suffix}?:"—"
+    fun description(code:Int):String=when(code){0->"Céu limpo";1->"Predomínio de sol";2->"Parcialmente nublado";3->"Céu encoberto";45,48->"Neblina";51,53,55,56,57->"Garoa";61,63,65,66,67->"Chuva";80,81,82->"Pancadas de chuva";95,96,99->"Possibilidade de temporais";71,73,75,77,85,86->"Neve";else->"Condição não informada"}
+    var expanded by remember{mutableIntStateOf(-1)}
+    Row(Modifier.fillMaxWidth().padding(top=u.space(12),bottom=u.space(18)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(9))){
+        Column(Modifier.weight(1.35f),horizontalAlignment=Alignment.CenterHorizontally){Copy("Tempo agora",u,19,500);Row(verticalAlignment=Alignment.CenterVertically){NativeWeatherIcon(current?.optInt("weather_code",-1)?:-1,Modifier.size(u.space(53)),isDay=current?.optInt("is_day",1)!=0);Copy(metric(current?.optDouble("temperature_2m")?.takeIf{it.isFinite()},"°"),u,42,600)}}
+        Column(Modifier.weight(1f).background(Color.White.copy(alpha=.07f),u.round(12)).padding(vertical=u.space(14)),horizontalAlignment=Alignment.CenterHorizontally){Copy("Chuva",u,18);Copy(metric(daily("precipitation_probability_max",0),"%"),u,30,600)}
     }
-    if(dates==null){Copy("Previsão indisponível.",u,22)}
-    else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
-      val dayHeight=((maxHeight-u.space(30))/7).coerceIn(u.space(38),u.space(55))
-      LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(u.space(5))){
-        items(minOf(7,dates.length())){i->
-            val code=d?.optJSONArray("weather_code")?.optInt(i)?:0
-            val min=d?.optJSONArray("temperature_2m_min")?.optDouble(i);val max=d?.optJSONArray("temperature_2m_max")?.optDouble(i)
-            var focused by remember{mutableStateOf(false)}
-            val date=forecastDayLabel(dates.optString(i))
-            val shape=u.round(15)
-            Row((if(i==0&&!preview)Modifier.focusRequester(focus)else Modifier).fillMaxWidth().height(dayHeight).onFocusChanged{focused=it.isFocused}.clip(shape).background(Color.White.copy(alpha=.08f)).border(u.space(if(focused)2.5f else 0f),if(focused)Color.White else Color.Transparent,shape).focusable(enabled=!preview).padding(horizontal=u.space(9)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(7))){
-                Row(Modifier.width(u.space(108)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(5))){NativeWeatherIcon(code,Modifier.size(u.space(36)));Copy(date.first,u,18,500)}
-                Box(Modifier.weight(1f),contentAlignment=Alignment.Center){Box(Modifier.background(Color.Black.copy(alpha=.28f),androidx.compose.foundation.shape.CircleShape).padding(horizontal=u.space(10),vertical=u.space(6))){Copy(date.second,u,16,300,align=TextAlign.Center)}}
-                Copy((min?.takeIf{it.isFinite()}?.toInt()?.toString()?:"--")+"° / "+(max?.takeIf{it.isFinite()}?.toInt()?.toString()?:"--")+"°",u,18,500,Modifier.width(u.space(100)),align=TextAlign.End)
+    if(dates==null)Copy("Previsão indisponível.",u,22) else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
+      // NEXO_POS_WEATHER_SPACE_FIXED
+      val n=minOf(7,dates.length()); val dayHeight=((maxHeight-u.space(8+8*(n-1).coerceAtLeast(0)))/n.coerceAtLeast(1)).coerceAtLeast(u.space(45))
+      LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(u.space(8)),contentPadding=PaddingValues(vertical=u.space(4))){
+        items(n){i->
+          val code=d?.optJSONArray("weather_code")?.optInt(i,-1)?:-1;val date=forecastDayLabel(dates.optString(i));var focused by remember{mutableStateOf(false)};val shape=u.round(14)
+          Column(Modifier.fillMaxWidth()){
+            Row((if(i==0&&!preview)Modifier.focusRequester(focus)else Modifier).fillMaxWidth().height(dayHeight).onFocusChanged{focused=it.isFocused}.then(Modifier.border(u.space(if(focused)2 else 0),if(focused)Color.White else Color.Transparent,shape)).clip(shape).background(Color.White.copy(alpha=.06f)).clickable(enabled=!preview){expanded=if(expanded==i)-1 else i}.padding(horizontal=u.space(10)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(9))){
+              NativeWeatherIcon(code,Modifier.size(u.space(36)));Column(Modifier.weight(1f)){Copy(date.second,u,19,500);Copy(date.first,u,15,300)};Copy(metric(daily("temperature_2m_min",i),"°")+" / "+metric(daily("temperature_2m_max",i),"°"),u,21,500);Symbol(if(expanded==i)"up" else "down",Modifier.size(u.space(18)))
             }
+            androidx.compose.animation.AnimatedVisibility(expanded==i){Column(Modifier.fillMaxWidth().padding(horizontal=u.space(10),vertical=u.space(10)),verticalArrangement=Arrangement.spacedBy(u.space(5))){Copy(description(code),u,20,600);Copy("Chuva: "+metric(daily("precipitation_probability_max",i),"%")+"  ·  "+metric(daily("precipitation_sum",i)," mm"),u,18)}}
+          }
         }
       }
     }
@@ -358,7 +354,7 @@ internal suspend fun resolveHistoryCover(context:android.content.Context,song:JS
 
 internal fun forecastDayLabel(raw:String):Pair<String,String> = runCatching{val day=java.time.LocalDate.parse(raw);val locale=Locale("pt","BR");day.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM",locale)) to day.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL,locale)}.getOrDefault(raw to "")
 
-@Composable internal fun NativeInteractionBanner(u:TvUnits,media:JSONObject?,interactive:Boolean=true,alignBottom:Boolean=false){
+@Composable internal fun NativeInteractionBanner(u:TvUnits,media:JSONObject?,interactive:Boolean=true,alignBottom:Boolean=false,fitBanner:Boolean=false){
     val url=safeImage(media.str("url"))?:return
     val link=safeImage(media.str("link")).takeIf{interactive&&media?.optBoolean("clickable")==true}
     var focused by remember(url){mutableStateOf(false)}
@@ -366,8 +362,30 @@ internal fun forecastDayLabel(raw:String):Pair<String,String> = runCatching{val 
     val shape=u.round(10)
     val controls=if(link!=null)Modifier.onFocusChanged{focused=it.isFocused;if(!focused)qr=false}.border(u.space(if(focused)3 else 0),Color.White,shape).clickable{qr=!qr}else Modifier
     BackHandler(qr){qr=false}
-    Box(Modifier.fillMaxWidth().aspectRatio(2.5f).then(controls).clip(shape),contentAlignment=Alignment.Center){
-        coil.compose.AsyncImage(url,"Banner publicitário",Modifier.fillMaxSize().clip(shape),contentScale=ContentScale.Fit,alignment=if(alignBottom)Alignment.BottomCenter else Alignment.Center)
+    var bannerRatio by remember(url,fitBanner){mutableStateOf(if(fitBanner)6.5f else 2.5f)}
+    Box(Modifier.fillMaxWidth().aspectRatio(bannerRatio).then(controls).clip(shape),contentAlignment=Alignment.Center){
+        coil.compose.AsyncImage(url,"Banner publicitário",Modifier.fillMaxSize().clip(shape),contentScale=ContentScale.Fit,alignment=if(alignBottom)Alignment.BottomCenter else Alignment.Center,onSuccess={state->if(fitBanner){val image=state.result.drawable;val w=image.intrinsicWidth;val h=image.intrinsicHeight;if(w>0&&h>0)bannerRatio=(w.toFloat()/h).coerceIn(1f,12f)}})
         if(qr&&link!=null)Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.82f)),contentAlignment=Alignment.Center){NativeQr(link,Modifier.size(u.space(142)).clip(u.round(4)),compact=true)}
     }
 }
+
+// NEXO_HOME_P2_V1
+
+private val nexoArtistPhotos=mutableMapOf<String,Pair<String,Long>>()
+internal suspend fun nexoFindCurrentCover(title:String,artist:String):String = coverFor(title,artist)
+internal suspend fun nexoFindArtistPhoto(artist:String):String {
+    val key=coverKey(artist);if(key.isBlank())return ""
+    nexoArtistPhotos[key]?.takeIf{it.second>System.currentTimeMillis()}?.let{return it.first}
+    val url=try{
+        val data=getJson("https://api.deezer.com/search/artist?q="+URLEncoder.encode(artist,"UTF-8"))
+        val match=data.rows("data").firstOrNull{coverKey(it.str("name"))==key}
+        match.str("picture_xl").ifBlank{match.str("picture_big")}
+    }catch(e:CancellationException){throw e}catch(_:Exception){""}
+    if(nexoArtistPhotos.size>=100)nexoArtistPhotos.clear()
+    nexoArtistPhotos[key]=url to (System.currentTimeMillis()+if(url.isBlank())300_000L else 86_400_000L)
+    return url
+}
+
+// NEXO_SPLASH_HOME_V1
+
+// NEXO_HOME_SCHEDULE_V2
