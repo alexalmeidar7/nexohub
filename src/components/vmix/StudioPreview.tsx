@@ -84,7 +84,7 @@ export default function StudioPreview({ connectionId, remote, ...previewProps }:
   </div> : undefined;
 
   if (!remote) return <FloatingNdiPreview {...previewProps} controls={controls} settings={sourceSettings} onSources={setSources} onImage={setImage} onPreviewHidden={() => setEnabled(false)} />;
-  return <aside aria-label="Retorno remoto de vídeo e áudio" className="fixed bottom-16 right-4 z-[60] w-[min(340px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[#314766] bg-[#111b2d] text-white shadow-2xl">
+  return <aside aria-label="Retorno remoto de vídeo e áudio" className="relative w-full min-w-0 overflow-hidden rounded-xl border border-[#314766] bg-[#111b2d] text-white shadow-2xl">
     <header className="flex items-center gap-2 border-b border-[#314766] bg-[#17243d] px-3 py-2">
       <span className={`h-2 w-2 rounded-full ${stream ? "bg-lime-400" : "bg-slate-500"}`} />
       <span className="flex-1 text-[10px] font-black uppercase">Retorno remoto</span>

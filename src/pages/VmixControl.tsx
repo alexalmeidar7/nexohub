@@ -1,7 +1,7 @@
 import React, { useState, useEffect, Suspense } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
-import { LogOut, Loader2, Layout, Cpu, ChevronLeft, Clock, Wifi, WifiOff } from "lucide-react";
+import { LogOut, Loader2, Layout, Cpu, ChevronLeft, Clock, Wifi, WifiOff, Maximize2, Minimize2 } from "lucide-react";
 const VmixPage = React.lazy(() => import("@/components/VmixPage"));
 import { useAuth, clearSignOutFlag } from "@/hooks/useAuth";
 import vmixControlLogo from "@/assets/logo-mixcontrol.png";
@@ -27,6 +27,20 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
   const [signing, setSigning] = useState(false);
   const [headerTime, setHeaderTime] = useState(() => new Date());
   const [vmixOnline, setVmixOnline] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [operation, setOperation] = useState<{label:string; remote:boolean; message?:string}>({label:"",remote:false});
+  useEffect(() => {
+    const refresh = () => { if (window.houseMixDesktop) void window.houseMixDesktop.getWindowState().then(s => setFullscreen(s.fullscreen)).catch(() => {}); else setFullscreen(Boolean(document.fullscreenElement)); };
+    const status = (e: Event) => setOperation((e as CustomEvent).detail);
+    window.addEventListener("vmix-operation-status", status);
+    document.addEventListener("fullscreenchange", refresh);
+    refresh();
+    const timer = window.setInterval(refresh, 1000);
+    return () => { window.clearInterval(timer); window.removeEventListener("vmix-operation-status", status); document.removeEventListener("fullscreenchange", refresh); };
+  }, []);
+  const toggleFullscreen = async () => {
+    try { if (window.houseMixDesktop) setFullscreen(await window.houseMixDesktop.toggleFullscreen()); else if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { /* native/browser may deny fullscreen */ }
+  };
   const [headerStudioName, setHeaderStudioName] = useState("");
   const [showBridgePairing, setShowBridgePairing] = useState(false);
   const [bridgePairingCode, setBridgePairingCode] = useState("");
@@ -197,6 +211,7 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
                 <ChevronLeft size={13} /> Voltar
               </button>
             )}
+            {automationMode && !isButtonDevicePreview && <button type="button" onClick={() => void toggleFullscreen()} aria-label={fullscreen ? "Sair da tela cheia" : "Tela cheia"} title={fullscreen ? "Sair da tela cheia" : "Tela cheia"} className="inline-flex shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-white hover:bg-white/20">{fullscreen ? <Minimize2 size={13}/> : <Maximize2 size={13}/>}</button>}
             <img src={cleanVmixControlLogo} alt="Nexo vMix Control" className="pointer-events-none block h-auto max-h-[14px] w-auto min-w-0 object-contain object-left" />
           </div>
           {user && automationMode && !isButtonDevicePreview && (
@@ -207,6 +222,7 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
               </div>
 ) : null
           )}
+          {automationMode && operation.label && !isButtonDevicePreview && <div role="status" title={operation.message || operation.label} className={`mx-3 min-w-0 truncate text-[10px] font-bold uppercase ${operation.remote ? "text-amber-300" : "text-blue-200"}`}>{operation.label}</div>}
           {user && (
             <div className="ml-auto flex shrink-0 items-center gap-1.5" title={vmixOnline ? "vMix conectado" : "vMix desconectado"}>
               {vmixOnline ? <Wifi size={13} className="text-emerald-400" /> : <WifiOff size={13} className="text-red-400" />}
