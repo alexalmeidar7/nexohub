@@ -2356,7 +2356,6 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
   const ndiInputs = useMemo(() => inputs.filter(isNdiInput), [inputs]);
   const regularInputs = useMemo(() => inputs.filter(i => !isNdiInput(i)), [inputs]);
 
-  if (loading) return <ModulePageSkeleton />;
 
   const hasLocalHttpUrl = savedUrl && isPrivateIp(savedUrl) && isInsecureHttpUrl(savedUrl);
   const showNewTabBanner = isEmbeddedPreview && hasLocalHttpUrl && window.isSecureContext && !demoMode;
@@ -2615,6 +2614,8 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
       {remoteAction && !remoteMode && <span className="font-normal">Última ação remota: {remoteAction}</span>}
     </div>
   ) : null;
+
+  if (loading) return <ModulePageSkeleton />;
 
   // ── Not connected ──
   if (!effectiveConnected) {
