@@ -114,7 +114,7 @@ internal fun mosaicDirectStream(url:String):Boolean = url.startsWith("https://",
                 val visibility by animateFloatAsState(if(full<0||full==i)1f else 0f,tween(400),label="mosaicOther$i")
                 val showTile=full<0&&!blocked
                 var focused by remember{mutableStateOf(false)}
-                // O mesmo AndroidView/WebView permanece nesta mesma chave durante a expansao.
+                // A mesma instancia da superficie de reproducao permanece nesta chave durante a expansao.
                 Box(u.at(x*(1f-expansion),y*(1f-expansion),width+(1920f-width)*expansion,height+(1080f-height)*expansion)
                     .zIndex(if(full==i)3f else 1f).graphicsLayer{alpha=visibility}
                     .clip(u.round(18f*(1f-expansion))).background(Color.Black),contentAlignment=Alignment.Center){
