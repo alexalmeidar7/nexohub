@@ -531,7 +531,14 @@ function configureDesktopStartup() {
 }
 
 // All scheduled times use the WINDOWS COMPUTER'S LOCAL TIMEZONE.
-const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+const UPDATE_CHECK_INTERVAL_MS = 60 * 1000;
+// Keep only the latest updater diagnostic; never write credentials or URLs.
+function recordUpdateDiagnostic(event, error) {
+  try {
+    const code = typeof error?.code === "string" ? error.code.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80) : undefined;
+    fs.writeFileSync(path.join(app.getPath("userData"), "update-diagnostic.json"), JSON.stringify({ event, code, installedVersion: app.getVersion(), at: new Date().toISOString() }));
+  } catch { /* diagnostics must not interrupt studio operation */ }
+}
 function isTrustedDesktopRenderer(event) {
   const url = event?.sender?.getURL?.() || "";
   return url === "housemix://desktop/" || url.startsWith("housemix://desktop/");
@@ -626,7 +633,8 @@ function configureAutoUpdater() {
       percent: Math.max(0, Math.min(100, Math.round(progress.percent || 0)))
     }));
     desktopAutoUpdater.on("update-not-available", () => publishStatus({ status: "idle" }));
-    desktopAutoUpdater.on("error", () => {
+    desktopAutoUpdater.on("error", (error) => {
+      recordUpdateDiagnostic("updater-error", error);
       if (latestUpdateStatus.status !== "downloaded") publishStatus({ status: "idle" });
     });
     desktopAutoUpdater.on("update-downloaded", (info) => {
@@ -645,7 +653,8 @@ async function checkForDesktopUpdate() {
   updateCheckInFlight = true;
   try {
     await desktopAutoUpdater.checkForUpdates();
-  } catch {
+  } catch (error) {
+    recordUpdateDiagnostic("check-failed", error);
     // Offline startup and local data access must continue when updates fail.
   } finally {
     updateCheckInFlight = false;
