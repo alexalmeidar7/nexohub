@@ -21,7 +21,7 @@ import org.json.JSONObject
     suspend fun refresh(){rows=services.friends(owner,profile);nudges=services.receivedNudges(owner,profile)}
     LaunchedEffect(owner,profile){try{refresh()}catch(e:CancellationException){throw e}catch(_:Exception){message="Não foi possível carregar os amigos."}finally{loading=false}}
     fun act(action:suspend ()->Unit,success:String){if(busy)return;busy=true;scope.launch{try{action();refresh();message=success}catch(e:CancellationException){throw e}catch(_:Exception){message="Não foi possível concluir. Tente novamente."}finally{busy=false}}}
-    if(loading)Copy("Carregando amigos…",u,24)else if(rows.isEmpty())Copy("Nenhum amigo ainda. Adicione ouvintes pelo chat no celular.",u,24)
+    if(loading)NexoFriendsSkeleton(u)else if(rows.isEmpty())Copy("Nenhum amigo ainda. Adicione ouvintes pelo chat no celular.",u,24)
     rows.forEach{row->
         val incoming=row.str("recipient_id")==profile
         val other=if(incoming)row.str("requester_id")else row.str("recipient_id")
@@ -39,3 +39,5 @@ import org.json.JSONObject
     }
     if(message.isNotBlank())Copy(message,u,20)
 }
+
+// NEXO_PROFILE_SKELETON_V2

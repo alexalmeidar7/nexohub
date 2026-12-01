@@ -1,4 +1,5 @@
 package br.com.nexobrasil.nexoplayer.nativecore
+import androidx.compose.ui.draw.drawBehind
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
@@ -43,6 +44,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -80,6 +82,11 @@ import org.json.JSONObject
     var remaining by remember(media,smartSerial){mutableIntStateOf(-1)}
     var done by remember(media,smartSerial){mutableStateOf(false)}
     var played by remember(media,smartSerial){mutableStateOf(false)}
+    val navV5AdIntro=remember(media,smartSerial){androidx.compose.animation.core.Animatable(0f)}
+    val navV5QrIntro=remember(media,smartSerial){androidx.compose.animation.core.Animatable(0f)}
+    val navV5End=androidx.compose.animation.core.animateFloatAsState(if(!smart&&remaining in 0..1)0f else 1f,androidx.compose.animation.core.tween(650),label="navV5End")
+
+    LaunchedEffect(media,smartSerial,smart,played){if(!smart&&played){withFrameNanos{};delay(1500L);navV5QrIntro.animateTo(1f,androidx.compose.animation.core.tween(1200,easing=androidx.compose.animation.core.FastOutSlowInEasing))}}
 
     var info by remember{mutableStateOf(false)};var contact by remember{mutableStateOf(false)}
     val infoFocus=remember{FocusRequester()};val closeFocus=remember{FocusRequester()};val announceFocus=remember{FocusRequester()};val qrFocus=remember{FocusRequester()}
@@ -154,14 +161,16 @@ import org.json.JSONObject
                 // Identity includes the playback sequence so identical links animate on every creative change.
                 val target=smartSerial to if(smartActive)smartCreativeDetails(media)else null
                 Box(Modifier.align(Alignment.BottomEnd).padding(end=u.space(105),bottom=u.space(75)).focusRequester(qrFocus).onFocusChanged{qrFocused=it.isFocused}.focusProperties{canFocus=qrEnabled;up=infoFocus;left=infoFocus}.semantics{contentDescription="Saiba mais, QR Code da publicidade"}.hoverable(qrInteraction,enabled=qrEnabled).clickable(enabled=qrEnabled){openProduct()}){
-                    AnimatedContent(targetState=target,contentAlignment=Alignment.BottomEnd,transitionSpec={
-                        ((slideInHorizontally(tween(700,delayMillis=550,easing=FastOutSlowInEasing)){it+(120*u.pixelsPerUnit).toInt()}+fadeIn(tween(700,delayMillis=550))) togetherWith (slideOutHorizontally(tween(550,easing=FastOutSlowInEasing)){it+(120*u.pixelsPerUnit).toInt()}+fadeOut(tween(550)))).using(SizeTransform(clip=false))
-                    },label="smartCreativeQr"){entry->
-                        entry.second?.let{details->if(details.hasContent)SmartMusicCard(u,details,(qrFocused||qrHovered)&&qrEnabled&&entry==target,productOpen,productSaved)else if(details.link.isNotBlank())CreativeQr(u,details.link,focused=(qrFocused||qrHovered)&&qrEnabled&&entry==target,smart=true)}
+                    androidx.compose.runtime.key(target){
+                        val reveal=remember{androidx.compose.animation.core.Animatable(0f)}
+                        LaunchedEffect(Unit){reveal.animateTo(1f,tween(550,easing=FastOutSlowInEasing))}
+                        Box(Modifier.graphicsLayer{alpha=reveal.value;translationX=(1f-reveal.value)*u.space(40).toPx()}){
+                            target.second?.let{details->if(details.hasContent)SmartMusicCard(u,details,(qrFocused||qrHovered)&&qrEnabled,productOpen,productSaved)else if(details.link.isNotBlank())CreativeQr(u,details.link,focused=(qrFocused||qrHovered)&&qrEnabled,smart=true)}
+                        }
                     }
                 }
             }else if(showLink){
-                Box(Modifier.align(Alignment.BottomEnd).padding(end=u.space(105),bottom=u.space(75))){if(media.str("productDescription").isNotBlank())Box(Modifier.clickable{openProduct()}){SmartMusicCard(u,smartCreativeDetails(media),false,productOpen,productSaved)}else CreativeQr(u,media.str("link"))}
+                Box(Modifier.align(Alignment.BottomEnd).padding(end=u.space(105),bottom=u.space(75)).graphicsLayer{alpha=navV5QrIntro.value*navV5End.value;translationX=(1f-navV5QrIntro.value*navV5End.value)*u.space(100).toPx()}){if(media.str("productDescription").isNotBlank())Box(Modifier.clickable{openProduct()}){SmartMusicCard(u,smartCreativeDetails(media),false,productOpen,productSaved)}else CreativeQr(u,media.str("link"))}
             }
             if(smart){
                 val ring=animateFloatAsState(progress,tween(250,easing=LinearEasing),label="breakProgress")
@@ -217,15 +226,14 @@ internal data class SmartCreativeDetails(val music:Boolean,val song:String,val a
     val hasMusic:Boolean get()=song.isNotBlank()||artist.isNotBlank()||image.isNotBlank()
     val hasContent:Boolean get()=hasMusic||description.isNotBlank()||price.isNotBlank()||cta.isNotBlank()
 }
-internal fun smartCreativeDetails(media:JSONObject):SmartCreativeDetails=SmartCreativeDetails(media.str("categoryKind")=="music",media.str("song"),media.str("artist"),safeImage(media.str("productImage").ifBlank{media.str("artistImage")}).orEmpty(),safeImage(media.str("link")).orEmpty(),media.str("productDescription"),media.str("productPrice"),media.str("buttonLabel"))
+internal fun smartCreativeDetails(media:JSONObject):SmartCreativeDetails=SmartCreativeDetails(media.str("categoryKind")=="music",media.str("song"),media.str("artist"),nexoV7CreativeImage(media),safeImage(media.str("link")).orEmpty(),media.str("productDescription"),media.str("productPrice"),media.str("buttonLabel"))
 @Composable private fun SmartMusicCard(u:TvUnits,details:SmartCreativeDetails,focused:Boolean,productOpen:Boolean=false,productSaved:Boolean=false){
     val shape=u.round(24)
     val ring by animateFloatAsState(if(focused)1f else 0f,tween(180),label="musicRing")
-    Box(Modifier.border(u.space(3),Color.White.copy(alpha=ring),u.round(33)).padding(u.space(9))){
     val product=!details.music&&details.description.isNotBlank()
-    val width by animateDpAsState(u.space(if(details.link.isNotBlank()&&(!product||productOpen))760 else 530),tween(300),label="productWidth")
-    Row(Modifier.width(width).clip(shape).background(interactionGlass).border(u.space(1),Color.White.copy(alpha=.22f),shape).padding(u.space(22)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(20))){
-        if(details.image.isNotBlank())Artwork(details.image,Modifier.size(u.space(174)).clip(u.round(18)),"Foto do artista",scale=ContentScale.Crop)
+    val width by animateDpAsState(u.space(if(product){if(details.link.isNotBlank()&&productOpen)890 else 680}else if(details.link.isNotBlank())760 else 530),tween(300),label="productWidth")
+    Row(Modifier.width(width).drawBehind{if(ring>0f){val g=u.space(6).toPx();drawRoundRect(Color.White.copy(alpha=ring),androidx.compose.ui.geometry.Offset(-g,-g),androidx.compose.ui.geometry.Size(size.width+2*g,size.height+2*g),androidx.compose.ui.geometry.CornerRadius(u.space(30).toPx()),style=androidx.compose.ui.graphics.drawscope.Stroke(u.space(3).toPx()))}}.clip(shape).background(if(product)glass else interactionGlass).padding(u.space(22)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(20))){
+        if(product||details.image.isNotBlank())Box(Modifier.size(u.space(174)).clip(u.round(18)).background(Color.White.copy(alpha=.14f)),contentAlignment=Alignment.Center){if(details.image.isNotBlank())Artwork(details.image,Modifier.fillMaxSize(),if(product)"Foto do produto" else "Foto do artista",scale=ContentScale.Crop)}
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(u.space(10))){
             if(details.music)Copy("Tocando agora",u,19,500,color=Color.White.copy(alpha=.72f)) else if(product)Copy("oferta especial",u,19,400,color=Color.White.copy(alpha=.72f))
             if(details.description.isNotBlank())Copy(details.description,u,27,700,lines=3)
@@ -235,5 +243,17 @@ internal fun smartCreativeDetails(media:JSONObject):SmartCreativeDetails=SmartCr
             if(details.artist.isNotBlank())Copy(details.artist,u,22,500,lines=2)
         }
         if(details.link.isNotBlank()&&(!product||productOpen))Column(Modifier.width(u.space(218)),verticalArrangement=Arrangement.spacedBy(u.space(8))){NativeQr(details.link,Modifier.size(u.space(218)).clip(u.round(8)),compact=true);if(product&&productSaved)Copy("Adicionado no seu carrinho",u,16,600,lines=2)}
-    }}
+    }
 }
+
+// NEXO_NAV_COMPACT_V4
+
+// NEXO_V5_VISUAL
+
+private fun nexoV7CreativeImage(media:JSONObject):String {
+    val product=media.optJSONObject("product")
+    val values=if(media.str("categoryKind")=="music")listOf(media.str("artistImage"),media.str("productImage")) else listOf(media.str("productImage"),media.str("product_image"),media.str("productImageUrl"),media.str("product_image_url"),media.str("imageUrl"),product.str("image"),product.str("image_url"),product.str("imageUrl"),product.str("foto"))
+    return values.firstNotNullOfOrNull{safeImage(it)}.orEmpty()
+}
+
+// NEXO_V7_FOUR

@@ -23,6 +23,7 @@ internal val LocalNexoRewards=compositionLocalOf<NativeRewardState?>{null}
 internal fun nativePointsLabel(value:Double)=if(value%1.0==0.0)value.toLong().toString()else String.format(java.util.Locale("pt","BR"),"%.1f",value)
 internal class NativeRewardState(private val services:NativeServices,private val owner:String,private val profile:String){
     var total by mutableStateOf<Double?>(null);private set
+    var initialLoading by mutableStateOf(true);private set
     var serial by mutableIntStateOf(0);private set
     var source by mutableStateOf(Offset(1580f,490f));private set
     var gained by mutableDoubleStateOf(0.0);private set
@@ -38,7 +39,7 @@ internal class NativeRewardState(private val services:NativeServices,private val
         try{val before=total?:read();val after=services.historyReward(owner,batch,profile);total=after;historyItems.removeAll(batch.toSet());if(before!=null&&after>before){gained=after-before;source=Offset(1580f,490f);serial++}}catch(e:CancellationException){throw e}catch(_:Exception){}finally{historyBusy=false}
     }
     suspend fun read():Double?{
-        return try{services.pointsTotal(owner,profile).also{total=it}}catch(e:CancellationException){throw e}catch(_:Exception){null}
+        return try{services.pointsTotal(owner,profile).also{total=it}}catch(e:CancellationException){throw e}catch(_:Exception){null}finally{initialLoading=false}
     }
     suspend fun confirm(before:Double?,x:Float,y:Float){
         val after=read()
@@ -48,34 +49,34 @@ internal class NativeRewardState(private val services:NativeServices,private val
 @Composable internal fun NativeRewardOverlay(u:TvUnits,state:NativeRewardState?,screen:Screen,accent:Color){
     if(state==null)return
     val serial=state.serial
-    val motion=remember{Animatable(0f)}
-    var active by remember{mutableStateOf(false)}
-    var badge by remember{mutableStateOf(false)}
-    LaunchedEffect(serial){
+    var badge by remember(state){mutableStateOf(false)}
+    var earned by remember(state){mutableDoubleStateOf(0.0)}
+    var previous by remember(state){mutableDoubleStateOf(0.0)}
+    var finalTotal by remember(state){mutableDoubleStateOf(0.0)}
+    val count=remember(state){Animatable(0f)}
+    LaunchedEffect(state,serial){
         if(serial==0)return@LaunchedEffect
-        active=true;badge=true;motion.snapTo(0f)
-        kotlinx.coroutines.coroutineScope{launch{launchChime()};motion.animateTo(1f,tween(1100,easing=FastOutSlowInEasing))}
-        active=false;delay(2600);badge=false
+        val total=state.total?:return@LaunchedEffect
+        earned=state.gained;previous=(total-earned).coerceAtLeast(0.0);finalTotal=total
+        count.snapTo(0f);badge=true
+        launch{launchChime()}
+        delay(850)
+        count.animateTo(1f,tween(1100,easing=FastOutSlowInEasing))
+        delay(2050);badge=false
     }
-    val target=if(screen==Screen.HOME)Offset(146f,650f)else Offset(1775f,108f)
-    if(active)Canvas(Modifier.fillMaxSize()){
-        val xScale=size.width/1920f;val yScale=size.height/1080f
-        for(i in 0..4){
-            val t=((motion.value-i*.055f)/.78f).coerceIn(0f,1f)
-            val px=(state.source.x+(target.x-state.source.x)*t+(i-2)*28f*sin(t*PI).toFloat())*xScale
-            val py=(state.source.y+(target.y-state.source.y)*t-85f*sin(t*PI).toFloat())*yScale
-            val radius=(11f+9f*sin(t*PI).toFloat())*xScale
-            if(t>0f&&t<1f){
-                val path=Path()
-                for(j in 0..9){val angle=-PI/2+j*PI/5;val r=if(j%2==0)radius else radius*.45f;val x=px+cos(angle).toFloat()*r;val y=py+sin(angle).toFloat()*r;if(j==0)path.moveTo(x,y)else path.lineTo(x,y)}
-                path.close();drawPath(path,accent)
+    if(screen!=Screen.PROFILE){
+        androidx.compose.animation.AnimatedVisibility(visible=badge,modifier=if(screen==Screen.HOME)u.at(96,700,282,62)else u.at(1540,155,288,62),enter=androidx.compose.animation.slideInVertically(tween(320,easing=FastOutSlowInEasing)){-it/2}+androidx.compose.animation.fadeIn(tween(320)),exit=androidx.compose.animation.slideOutVertically(tween(300)){-it/2}+androidx.compose.animation.fadeOut(tween(300))){
+            Row(Modifier.fillMaxSize().background(accent,u.round(31)).padding(horizontal=u.space(16)),horizontalArrangement=Arrangement.spacedBy(u.space(12)),verticalAlignment=Alignment.CenterVertically){
+                Copy("★",u,29,700,color=Color(0xFFFFD66B))
+                Copy("+"+nativePointsLabel(earned),u,26,700)
+                val current=previous+(finalTotal-previous)*count.value
+                val displayed=if(count.value>=1f)finalTotal else if(previous%1.0==0.0&&finalTotal%1.0==0.0)kotlin.math.floor(current) else current
+                Copy(nativePointsLabel(displayed)+" pts",u,19,500)
             }
         }
     }
-    if(badge&&state.total!=null&&screen!=Screen.PROFILE){
-        Box(u.at(if(screen==Screen.HOME)90 else 1640,if(screen==Screen.HOME)565 else 27,200,42).background(accent,u.round(22)),contentAlignment=Alignment.Center){Copy("+"+nativePointsLabel(state.gained)+"  •  "+nativePointsLabel(state.total!!)+" pts",u,17,600,color=if(BuildConfig.STATION_SLUG=="interativafm")Color.Black else Color.White)}
-    }
 }
+
 private suspend fun launchChime()=withContext(Dispatchers.IO){
     runCatching{
         val rate=22050;val samples=ShortArray((rate*.34).toInt())
@@ -92,3 +93,9 @@ private suspend fun launchChime()=withContext(Dispatchers.IO){
     LaunchedEffect(state,screen==Screen.PROFILE){state?.read()}
     CompositionLocalProvider(LocalNexoRewards provides state,content=content)
 }
+
+// NEXO_PROFILE_SKELETON_V2
+
+// NEXO_V5_VISUAL
+
+// NEXO_V7_FOUR
