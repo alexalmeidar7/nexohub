@@ -141,7 +141,7 @@ export default function OttWatch(p:Props){
 
  const likeSong = async () => {
   if(p.guest){setGuestNotice(true);return;}
-  if (likeSelected) return;
+  if (likeSelected || [p.musicTitle,p.musicArtist].some(value=>/^break$/i.test(value?.trim()||""))) return;
   if (await p.onLike() !== true) {
    return;
   }
@@ -196,6 +196,8 @@ export default function OttWatch(p:Props){
  const activeVideo=p.videoChannels?.find(c=>c.id===p.channelKey);
  const channelLabel=p.mosaic?"Mosaico":p.video ? (/podcast|cast/i.test(activeVideo?.label||"")||p.channelKey==="nexo-positiva-twitch"?"Vídeo - Podcast":"Vídeo") : "Áudio";
  const offlineVideo=p.video&&!p.mosaic&&!!p.unavailable;
+ const isPodcast=channelLabel==="Vídeo - Podcast";
+ const isBreak=[p.musicTitle,p.musicArtist].some(value=>/^break$/i.test(value?.trim()||""));
  const waiting=!!p.buffering&&!p.unavailable&&!p.playbackBlocked&&!p.commercialPlayback;
  useEffect(()=>{if(p.video){setVisible(true);setVideoTrayFocused(true);setActivity(x=>x+1);}},[p.video,p.channelKey,p.mosaic]);
  useEffect(()=>{if(!p.video||!videoTrayFocused||modal||panel||shortcutsOpen||guestNotice||p.commercialPlayback)return;const timer=window.setTimeout(()=>{setVideoTrayFocused(false);setVideoTrayHovered(false);const active=document.activeElement;if(active?.closest(".ott-positiva-channel-tray"))root.current?.querySelector<HTMLButtonElement>(".ott-play")?.focus({preventScroll:true});},3000);return()=>clearTimeout(timer);},[p.video,p.channelKey,p.mosaic,videoTrayFocused,activity,modal,panel,shortcutsOpen,guestNotice,p.commercialPlayback]);
@@ -242,7 +244,7 @@ export default function OttWatch(p:Props){
   }
  }, [modal,offlineOpen,guestNotice]);
  useEffect(()=>{let last=0;const wake=()=>{if(!p.video)return;const now=performance.now();if(now-last<250)return;last=now;setVisible(true);setActivity(v=>v+1);};const el=overlay.current;el?.addEventListener("pointermove",wake);return()=>el?.removeEventListener("pointermove",wake);},[p.video]);
- const adIdle=!panel&&!shortcutsOpen&&!modal&&!offlineOpen&&!p.commercialPlayback;
+ const adIdle=!panel&&!shortcutsOpen&&!modal&&!offlineOpen&&!guestNotice&&!p.commercialPlayback;
  const pauseAd=usePauseAd(adIdle&&hasPlayed.current&&!p.playing&&!p.buffering&&!p.unavailable&&!p.playbackBlocked);
  const splashAd=useSplashAd(!p.commercialPlayback&&!hasPlayed.current&&p.buffering&&!p.playing,p.channelKey||"");
  const visualAd=useTvVisualAds(p.radioUserId,p.currentProgram?.id,adIdle&&!p.video&&p.playing&&!p.buffering&&!pauseAd&&!splashAd,p.channelKey||"");
@@ -288,8 +290,8 @@ export default function OttWatch(p:Props){
    <OttCommercialSlot radioId={p.radioUserId} programId={p.currentProgram?.id} placement="pause_ads" visible={pauseAd} />
    <OttCommercialSlot radioId={p.radioUserId} programId={p.currentProgram?.id} placement="splash_sponsor" visible={splashAd&&!pauseAd} />
    <div className="ott-watch-chrome" data-controls-phase={controlsPhase} aria-hidden={!showChrome} data-video-tray-open={videoTrayFocused||videoTrayHovered} style={{visibility:controlsPhase === "hidden" ? "hidden":"visible",pointerEvents:showChrome&&!leaving ? "auto":"none"}}>
-    {p.video && !p.mosaic && !shortcutsOpen && !panel && p.channelKey !== "nexo-positiva-twitch" && p.musicTitle && <div className="ott-video-now-playing"><OttArtwork className="ott-video-now-cover" sources={[cover]} programSeal={p.programSeal}/><section><span className="ott-eyebrow ott-playing-label">tocando</span><h2>{songTitle}</h2><p>{songArtist}</p></section></div>}
-    <header className="ott-watch-header">{p.logo ? <NexoLoadingImage src={p.logo} alt={p.radioName||"Emissora"}/>:<OttBrand/>}<span>{p.radioName}</span><span className="ott-channel-type nexo-parity-channel-label"><span key={channelLabel}>{channelLabel}</span></span><span className="ott-live-label"><i/> {offlineVideo?"OFFLINE":"AO VIVO"}</span><NexoTvClimateHeader radioUserId={p.radioUserId} onRestricted={p.guest?()=>setGuestNotice(true):undefined} />{(p.onProfile || p.renderProfile) && <button ref={profileButtonRef} className="ott-account" onClick={() => {
+    {p.video && !p.mosaic && !shortcutsOpen && !panel && !isPodcast && !offlineVideo && p.musicTitle && <button type="button" className="ott-video-now-playing nexo-video-like" disabled={isBreak||track.phase!=="idle"} aria-label="Curtir música" aria-pressed={likeSelected} onClick={()=>void likeSong()}><OttArtwork className="ott-video-now-cover" sources={[track.displayed.cover]} programSeal={p.programSeal}/><section data-mini-phase={track.phase}><span className="ott-eyebrow ott-playing-label">tocando</span><h2>{isBreak?"INTERVALO":track.displayed.title}</h2><p>{isBreak?p.currentProgram?.nome:track.displayed.subtitle}</p></section>{!isBreak&&<Heart aria-hidden="true" fill={likeSelected?"currentColor":"none"}/>}</button>}
+    <header className="ott-watch-header">{p.logo ? <NexoLoadingImage src={p.logo} alt={p.radioName||"Emissora"}/>:<OttBrand/>}<span>{p.radioName}</span><span className="ott-channel-type nexo-parity-channel-label" style={{"--nexo-badge-width":`calc(${channelLabel.length>10?210:channelLabel==="Mosaico"?120:92} * var(--ott-u))`} as CSSProperties}><span key={channelLabel}>{channelLabel}</span></span><span className="ott-live-label"><i/> {offlineVideo?"OFFLINE":"AO VIVO"}</span><NexoTvClimateHeader radioUserId={p.radioUserId} onRestricted={p.guest?()=>setGuestNotice(true):undefined} />{(p.onProfile || p.renderProfile) && <button ref={profileButtonRef} className="ott-account" onClick={() => {
      // All TV screens must open the same profile page, not an inline popup.
      if(!p.guest&&p.onMyRadio)p.onMyRadio();else p.onProfile?.();
     }} aria-label="Perfil"><OttAvatar src={p.avatar}/></button>}</header>
@@ -339,7 +341,7 @@ export default function OttWatch(p:Props){
         onClick={() => {if(channel.available) p.onSelectVideoChannel?.(channel.id);else setMissingChannel(true);}}>
         <NexoLoadingImage src={channel.cover} alt="" loading="eager"/>
         <span className="ott-positiva-channel-title" aria-hidden="true">{channel.label}</span>
-        <span className="nexo-v16-live-status" data-live={channel.liveStatus === "live"} aria-hidden="true">{channel.liveStatus === "live" && !p.mosaic && p.channelKey===channel.id ? "no ar" : !channel.available || channel.liveStatus === "offline" ? "offline" : ""}</span>
+        <span className="nexo-v16-live-status" data-live={!p.mosaic&&p.channelKey===channel.id&&!p.unavailable&&!!p.videoProgressing} aria-hidden="true">{!p.mosaic && p.channelKey===channel.id && !p.unavailable && p.videoProgressing ? "no ar" : !channel.available || channel.liveStatus === "offline" ? "offline" : ""}</span>
        </button>
       ))}
       {p.videoChannels.length>1&&<button type="button" className="ott-positiva-channel-card nexo-mosaic-card" aria-pressed={!!p.mosaic} aria-label="Mosaico" onClick={()=>{if(p.guest)setGuestNotice(true);else p.onMosaic?.();}}><span><Grid2X2 aria-hidden="true"/>Mosaico</span>{p.mosaic&&<span className="nexo-v16-live-status" data-live="true">no ar</span>}</button>}
@@ -347,7 +349,7 @@ export default function OttWatch(p:Props){
      </nav>
     )}
     {panel && <OttInteractionPanel key={panel} {...{panel,panelClosing,setPanel,panelBackRef,closePanel}} owner={p.radioUserId} programId={p.currentProgram?.id} title={p.musicTitle||p.title} artist={p.musicArtist||p.subtitle} canVote={!p.guest} loadHistoryCover={p.loadHistoryCover}/>}
-    <button className="ott-channel-up" onClick={()=>{(root.current?.querySelector<HTMLButtonElement>(p.video?".ott-account":".ott-album-like"))?.focus({preventScroll:true});}} aria-label="Navegar para cima"><ChevronUp/></button>
+    <button className="ott-channel-up" onClick={()=>{(root.current?.querySelector<HTMLButtonElement>(p.video?".nexo-video-like,.ott-account":".ott-album-like"))?.focus({preventScroll:true});}} aria-label="Navegar para cima"><ChevronUp/></button>
     <button className="ott-open-schedule" onClick={()=>{if(!p.video){p.onChannel(1);return;}setVideoTrayFocused(true);setActivity(x=>x+1);requestAnimationFrame(()=>root.current?.querySelector<HTMLButtonElement>(".ott-positiva-channel-card[aria-pressed=true],.ott-positiva-channel-card")?.focus({preventScroll:true}));}} aria-label={p.video?"Selecionar canal de vídeo":"Abrir canal de vídeo"}><ChevronDown/></button>
    </div>
   </div>

@@ -126,3 +126,6 @@ Mosaico incorporado à tela de vídeo OTT: a instância principal permanece mont
 ### 02/12/2026 — Player Web (PR #351)
 
 Referência consolidada: TV nativa 0.1.37 / PR #350. A Web deve acompanhar as evoluções da TV mantendo as adaptações para navegador. Migração reunida na mesma PR: Minha Rádio, abas por foco, amigos/solicitações reais, curtidas da conta, pontuação por perfil via RPC existente, histórico de oito músicas, produtos Smart Break com QR e imagem, budgets separados de pré-roll, bloqueios de catálogo por sessão e ajustes de foco. Sem mudança de schema, APK ou desktop. Build da rodada anterior (79b4a9e) aprovado; alterações seguintes requerem CI e validação funcional/visual em navegador antes do merge. Não se presume paridade integral por inspeção estática.
+
+### Complemento de paridade Home e canais
+Background Ads da Home segue o intervalo de 180s e duração de 10s da TV, com imagem preparada, contador e ocultação dos elementos sobrepostos; mini player indica intervalo, programa, play/pause e troca animada; indicador de buffering também na Home. Curtida no vídeo principal, selo de canal com largura animada e identificação de canal ativo por progresso. Sem alterações de APK, banco ou produção. Validação dos checks e do comportamento real necessária.
