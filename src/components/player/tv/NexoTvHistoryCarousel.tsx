@@ -7,6 +7,7 @@ import { ChevronDown, ChevronUp, Music2, Heart } from "lucide-react";
 import { playerSupabase } from "@/integrations/supabase/playerClient";
 import "./NexoTvHistoryCarousel.css";
 import {emitProfileChanged} from "@/lib/profileSync";
+import {useNexoHistoryReward} from "./OttNativeRewards";
 
 type Track = {
   musica: string;
@@ -92,6 +93,7 @@ export default function NexoTvHistoryCarousel({ owner, loadCover }: Props) {
   const current = tracks[index];
   const ad=useCommercialMedia(owner,"history_ads");
   const [adStep,setAdStep]=useState(false);
+  useNexoHistoryReward(owner,current&&!adStep?[current.dia||"",current.horario,current.musica,current.artista].join("|"):null);
   useEffect(()=>{setAdStep(false)},[owner,ad?.url]);
   const [liked,setLiked]=useState(false),[saving,setSaving]=useState(false),[likeMessage,setLikeMessage]=useState("");
   const likeRef=useRef(0);

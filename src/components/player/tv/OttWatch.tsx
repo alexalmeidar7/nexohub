@@ -20,6 +20,7 @@ import OttWatchArtistCycle from "./OttWatchArtistCycle";
 import OttProgramSponsors from "./OttProgramSponsors";
 import "./OttVideoV16.css";
 import { ProgramReminderToast } from "./TvProgramReminders";
+import {OttRewardBadge} from "./OttNativeRewards";
 import { useOttSoftSwap } from "./useOttSoftSwap";
 import OttAvatar from "./OttAvatar";
 import OttInteractivity from "./OttInteractivity";
@@ -43,7 +44,7 @@ interface Props {
  videoChannels?: Array<{id:string;label:string;cover:string;url:string;available:boolean;liveStatus?:"live"|"offline"|"unknown"}>;
  mosaic?:boolean; onMosaic?:()=>void;
  onSelectVideoChannel?:(id:string)=>void; onOfflineConfirm?:()=>void;
- onProfile?:()=>void; renderProfile?:(onClose:()=>void)=>ReactNode }
+ onProfile?:()=>void; onMyRadio?:()=>void; renderProfile?:(onClose:()=>void)=>ReactNode }
 function programHours({ horario_inicio, horario_fim }: WatchProgram) {
  return [horario_inicio?.slice(0, 5), horario_fim?.slice(0, 5)].filter(Boolean).join(" – ");
 }
@@ -277,7 +278,7 @@ export default function OttWatch(p:Props){
    </button></div><section><span className="ott-eyebrow ott-playing-label">tocando</span><h1>{track.displayed.title}</h1><p>{track.displayed.subtitle}</p>{!p.video && <OttAudioSpectrum media={p.audioMedia} variant="ribbon" />}</section></div>
  );
  return <OttFrame root={root} className={`ott-watch-controls ${p.video ? "ott-video":"ott-audio ott-home-gradient"}${p.video && p.videoChannels?.length ? " ott-positiva-multivideo" : ""}${p.mosaic?" nexo-mosaic-watch":""}${panel ? " ott-presenter-centered" : ""}${panel === "weather" ? " ott-weather-open" : ""}`} loading={!p.video&&!p.cover&&!p.musicTitle&&!p.currentProgram&&!p.playing&&!p.buffering&&!p.unavailable} skeletonVariant="watch">
- <ProgramReminderToast/>
+ <ProgramReminderToast/><OttRewardBadge owner={p.radioUserId} authenticated={!p.guest}/>
   {!p.video && <OttCommercialSlot radioId={p.radioUserId} programId={p.currentProgram?.id} placement="background_ads" visible={visualAd==="background_ads"} fallback={<OttWatchArtistCycle artist={/^(break|hora certa)$/i.test(songTitle?.trim() || "") ? null : songArtist} />} />}
   {!p.video && <OttPresenterBackdrop key={p.programKey} photos={p.presenterPhotos?.length ? p.presenterPhotos : p.presenterPhoto ? [p.presenterPhoto] : []} />}
   <div ref={overlay} className="ott-watch-surface" onPointerDown={()=>{if(!visible){setVisible(true);setActivity(v=>v+1);}}}>
@@ -290,7 +291,7 @@ export default function OttWatch(p:Props){
     {p.video && !p.mosaic && !shortcutsOpen && !panel && p.channelKey !== "nexo-positiva-twitch" && p.musicTitle && <div className="ott-video-now-playing"><OttArtwork className="ott-video-now-cover" sources={[cover]} programSeal={p.programSeal}/><section><span className="ott-eyebrow ott-playing-label">tocando</span><h2>{songTitle}</h2><p>{songArtist}</p></section></div>}
     <header className="ott-watch-header">{p.logo ? <NexoLoadingImage src={p.logo} alt={p.radioName||"Emissora"}/>:<OttBrand/>}<span>{p.radioName}</span><span className="ott-channel-type nexo-parity-channel-label"><span key={channelLabel}>{channelLabel}</span></span><span className="ott-live-label"><i/> {offlineVideo?"OFFLINE":"AO VIVO"}</span><NexoTvClimateHeader radioUserId={p.radioUserId} onRestricted={p.guest?()=>setGuestNotice(true):undefined} />{(p.onProfile || p.renderProfile) && <button ref={profileButtonRef} className="ott-account" onClick={() => {
      // All TV screens must open the same profile page, not an inline popup.
-     p.onProfile?.();
+     if(!p.guest&&p.onMyRadio)p.onMyRadio();else p.onProfile?.();
     }} aria-label="Perfil"><OttAvatar src={p.avatar}/></button>}</header>
 
     <div className="nexo-lote12-watch-sponsor" hidden={shortcutsOpen || !!panel}>{!p.video && <OttCommercialSlot radioId={p.radioUserId} programId={p.currentProgram?.id} placement="naming_rights" visible={visualAd==="naming_rights"} fallback={<OttProgramSponsors radioUserId={p.radioUserId} programId={p.currentProgram?.id} variant="audio" />} />}{p.video && <OttProgramSponsors radioUserId={p.radioUserId} programId={p.currentProgram?.id} variant="audio" />}</div>

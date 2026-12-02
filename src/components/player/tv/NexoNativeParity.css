@@ -52,3 +52,34 @@
 .nexo-tv .nexo-home-stable-artist>img{animation:nexo-v73-image-motion 21s ease-in-out infinite alternate}
 .nexo-tv .ott-home-artist-cycle:not(.is-visible) .nexo-home-stable-artist>img,.nexo-tv .ott-watch-artist-cycle:not(.is-visible) .ott-artist-crossfade>img{animation-play-state:paused}
 @media(prefers-reduced-motion:reduce){.nexo-mosaic-primary,.nexo-mosaic-secondary,.nexo-tv .nexo-audio-compact,.nexo-tv .ott-audio-stage{transition:none!important;animation:none!important}.nexo-parity-preroll .nexo-preroll-audio-qr,.nexo-tv .nexo-home-stable-artist>img,.nexo-tv .nexo-audio-compact[data-track-phase="enter"]>*{animation:none!important}}
+
+.nexo-tv .nexo-home-switch-profile{position:absolute;bottom:0;right:0;z-index:4;width:calc(40 * var(--ott-u));height:calc(40 * var(--ott-u));border-radius:50%;display:grid;place-items:center;background:#222d;color:white}
+.nexo-tv .nexo-reward-badge{position:absolute;top:15%;right:5.2%;z-index:92;display:flex;align-items:center;gap:calc(13 * var(--ott-u));padding:calc(12 * var(--ott-u)) calc(20 * var(--ott-u));background:var(--ott-accent);border-radius:999px;color:white;animation:nexo-reward-life 4s ease both;pointer-events:none;font-variant-numeric:tabular-nums}
+.nexo-tv.ott-home .nexo-reward-badge{top:auto;right:auto;left:5.2%;bottom:25%}
+.nexo-reward-badge>span,.nexo-my-radio-points>span:first-child{color:#ffd66b}.nexo-reward-badge b{font-size:calc(27 * var(--ott-u))}.nexo-reward-badge small{font-size:calc(20 * var(--ott-u))}
+@keyframes nexo-reward-life{0%{opacity:0;transform:translateY(-18px)}8%,92%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(-18px)}}
+.nexo-my-radio{position:absolute;inset:18% 7.5% 8%;display:flex;flex-direction:column;gap:calc(30 * var(--ott-u));color:white}
+.nexo-my-radio nav{display:flex;gap:calc(18 * var(--ott-u));flex-wrap:wrap}
+.nexo-my-radio button{color:white}.nexo-my-radio nav button,.nexo-my-radio-person button:not(.nexo-my-radio-avatar),.nexo-my-radio-mobile button,.nexo-my-radio-friends button{background:#1e1e2266;border-radius:999px;padding:calc(11 * var(--ott-u)) calc(20 * var(--ott-u));display:inline-flex;align-items:center;gap:calc(8 * var(--ott-u));font-size:calc(22 * var(--ott-u))}
+.nexo-my-radio nav button[aria-pressed=true]{outline:2px solid #fff;outline-offset:3px}
+.nexo-my-radio-tab{min-height:0;flex:1;overflow:auto;padding:calc(12 * var(--ott-u));animation:nexo-parity-tab .45s ease both}
+.nexo-my-radio-person{display:flex;align-items:center;gap:calc(36 * var(--ott-u));margin-bottom:calc(24 * var(--ott-u))}
+.nexo-my-radio-avatar{width:calc(185 * var(--ott-u));height:calc(185 * var(--ott-u));border-radius:50%;overflow:hidden;flex:none}
+.nexo-my-radio-avatar>.ott-artwork{width:100%;height:100%;border-radius:50%}
+.nexo-my-radio-person h2{font-size:calc(36 * var(--ott-u));font-weight:600}.nexo-my-radio-points{display:flex;align-items:center;gap:8px;margin:calc(10 * var(--ott-u)) 0;font-size:calc(23 * var(--ott-u))}
+.nexo-my-radio h3{font-size:calc(29 * var(--ott-u));font-weight:600;margin-bottom:calc(18 * var(--ott-u))}
+.nexo-my-radio-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:calc(24 * var(--ott-u))}
+.nexo-my-radio-fields>div{border:1px solid #ffffff65;border-radius:calc(14 * var(--ott-u));padding:calc(14 * var(--ott-u));display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
+.nexo-my-radio-fields small{font-size:calc(18 * var(--ott-u))}.nexo-my-radio-fields strong{font-weight:500;font-size:calc(23 * var(--ott-u))}
+.nexo-my-radio-mobile{display:flex;align-items:center;gap:calc(22 * var(--ott-u));margin-top:calc(22 * var(--ott-u))}.nexo-my-radio-mobile>svg{border-radius:8px}
+.nexo-my-radio-likes{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:calc(30 * var(--ott-u));padding:calc(16 * var(--ott-u))}
+.nexo-my-radio-likes button{position:relative;display:flex;flex-direction:column;align-items:flex-start;min-width:0;text-align:left;gap:5px;opacity:.65;transition:transform .25s,opacity .25s}
+.nexo-my-radio-likes button:is(:hover,:focus-visible){opacity:1;transform:scale(1.08);outline-offset:5px}
+.nexo-my-radio-likes .ott-artwork{width:100%;aspect-ratio:1;border-radius:calc(18 * var(--ott-u))}
+.nexo-my-radio-likes button>svg{position:absolute;right:12px;top:12px;color:var(--ott-accent)}
+.nexo-my-radio-likes button>span:not(.ott-artwork),.nexo-my-radio-likes small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:calc(20 * var(--ott-u))}
+.nexo-my-radio-friends{display:flex;flex-direction:column;gap:calc(16 * var(--ott-u))}.nexo-my-radio-friends article{display:flex;align-items:center;gap:calc(22 * var(--ott-u));border-radius:calc(16 * var(--ott-u));background:#ffffff12;padding:calc(20 * var(--ott-u))}.nexo-my-radio-friends article>div{flex:1;display:flex;flex-direction:column;gap:5px}
+.nexo-my-radio-points .nexo-lote14-bone{width:120px;height:20px}
+@keyframes nexo-parity-tab{from{opacity:0;transform:translateX(25px)}to{opacity:1;transform:translateX(0)}}
+@media(max-width:700px) and (orientation:portrait){.nexo-my-radio{inset:19% 4% 5%}.nexo-my-radio-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.nexo-my-radio-likes{grid-template-columns:repeat(2,minmax(0,1fr))}.nexo-my-radio nav{gap:8px}}
+@media(prefers-reduced-motion:reduce){.nexo-my-radio-tab,.nexo-reward-badge{animation:none}.nexo-my-radio-likes button{transition:none}}

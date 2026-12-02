@@ -312,6 +312,7 @@ export default function PlayerHub() {
   }, [tvStartup ? null : user?.id, userSlug, tvStartup]);
 
 
+  const [welcomeAreaOnMount,setWelcomeAreaOnMount]=useState(searchParams.get("area")==="1");
   const [welcomeEditOnMount, setWelcomeEditOnMount] = useState(
     searchParams.get("edit") === "1"
   );
@@ -375,7 +376,9 @@ export default function PlayerHub() {
     }
     const next = new URLSearchParams(searchParams);
     if (tvStartup && !user) next.set("tvGuest", "1");
-    if (next.get("step") !== "home") {
+    next.delete("area");
+    setWelcomeAreaOnMount(false);
+    if (next.get("step") !== "home" || searchParams.has("area")) {
       next.set("step", "home");
       setSearchParams(next, { replace: true });
     }
@@ -500,7 +503,7 @@ export default function PlayerHub() {
             setSearchParams(next, { replace: true });
             transitionTo("login");
           }}
-          initialEditOpen={welcomeEditOnMount}
+          initialEditOpen={welcomeEditOnMount} initialAreaOpen={welcomeAreaOnMount}
           userSlug={userSlug && userSlug !== ":userSlug" ? userSlug : null}
           publicUserId={publicUserId}
           guestMode={tvGuestMode}
@@ -516,7 +519,8 @@ export default function PlayerHub() {
       <PlayerHome
         tvGuestMode={tvGuestMode}
         tvProfile={tvProfile}
-        onBackToAccess={(openEdit?: boolean) => {
+        onBackToAccess={(openEdit?: boolean,openArea?:boolean) => {
+          setWelcomeAreaOnMount(!!openArea);
           setWelcomeEditOnMount(!!openEdit);
           // "Trocar de perfil": limpa a persistência de step=home.
           try { window.localStorage.removeItem(storageKey); } catch {}

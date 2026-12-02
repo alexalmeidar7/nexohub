@@ -514,7 +514,7 @@ export default function PlayerPage() {
     emitProfileChanged({ reason: "edit" });
     navigate(`${playerWelcomePath}?edit=1`);
   }, [clearHomeSkipFlag, navigate, playerWelcomePath]);
-  const tvProfileNavigation = useRef<() => void>(()=>{});
+  const tvProfileNavigation = useRef<(area?:boolean) => void>(()=>{});
   const handleSwitchProfile = useCallback(() => {
     clearHomeSkipFlag();
     emitProfileChanged({ reason: "switch" });
@@ -824,7 +824,7 @@ export default function PlayerPage() {
     setTimeout(() => navigate(playerHomePath), 400);
   }, [playerHomePath, navigate, isAudio, canal?.url, profileRadioUserId, empresaNome]);
 
-  tvProfileNavigation.current = () => handleHomeClick(`${playerWelcomePath}?${isPlayerTvApp() ? "tv=1&" : ""}step=profiles${searchParams.get("tvGuest") === "1" ? "&tvGuest=1" : ""}`);
+  tvProfileNavigation.current = (area=false) => handleHomeClick(`${playerWelcomePath}?${isPlayerTvApp() ? "tv=1&" : ""}step=profiles${area&&user?"&area=1":""}${searchParams.get("tvGuest") === "1" ? "&tvGuest=1" : ""}`);
 
   // Record watch history when channel changes
   const watchHistoryRecordedRef = useRef<string | null>(null);
@@ -3675,6 +3675,7 @@ export default function PlayerPage() {
           onBackHome={handleHomeClick}
           onEditProfile={handleEditProfile}
           onSwitchProfile={handleSwitchProfile}
+          onMyRadio={()=>tvProfileNavigation.current(true)}
           radioUserId={profileRadioUserId}
           onAvatarChange={(url) => { setProfileAvatar(url); emitProfileChanged({ userId: user?.id ?? null, radioUserId: profileRadioUserId, avatar_url: url, reason: "avatar" }); }}
           isVideoChannel={isVideo}
