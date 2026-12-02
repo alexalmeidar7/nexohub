@@ -208,7 +208,7 @@ export default function OttWatch(p:Props){
  useLayoutEffect(()=>{
   const key=(e:KeyboardEvent)=>{
    const v=videoNavRef.current;
-   if(v.modal||v.panel||v.shortcutsOpen||v.offlineOpen||document.querySelector('.nexo-tv-cep-overlay,.nexo-tv-commercial-playback'))return;
+   if(v.modal||v.panel||v.shortcutsOpen||v.offlineOpen||document.querySelector('.nexo-tv-cep-overlay,.nexo-tv-commercial-playback,.nexo-parity-dialog-overlay'))return;
    if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))return;
    if(v.video&&!v.showChrome){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat){setVisible(true);setActivity(x=>x+1);}return;}
    const active=document.activeElement as HTMLElement|null;

@@ -480,7 +480,7 @@ export default function OttHome(p: Props) {
       <OttCommercialHomeBanner radioId={p.radioUserId} programId={p.currentProgramId} visible={!shortcutsOpen && !panel && !historyDetail} interactive={!scheduleOpen && !homeSearchOpen && !shortcutsOpen && !panel && !historyDetail} />
       <aside className="ott-now nexo-lote7-program">
         <span className="ott-now-live-label"><span>{p.loading ? "CARREGANDO" : "NO AR"}</span></span>
-        <h2>{p.program || p.radioName || "Positiva FM"}</h2>
+        <h2>{p.program || p.radioName || "Rádio ao vivo"}</h2>
         {p.presenter && <p className="ott-now-presenter"><Mic aria-hidden="true" />{p.presenter}</p>}
         
         

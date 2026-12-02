@@ -122,3 +122,7 @@ Referência funcional e visual: Nexo TV 0.1.37, PR #350, base 505cd9072da75e0b2e
 ### Segunda rodada consolidada — 02/12/2026
 
 Mosaico incorporado à tela de vídeo OTT: a instância principal permanece montada, a secundária mantém sua instância ao expandir, limite de duas fontes, áudio escolhido, mensagens offline e selo de canal. Modo compacto com capa e troca animada; ajustes de navegação, pre-roll, splash estático, pareamento, placeholder de produto e backoff do vídeo. Implementação compartilhada, sem alteração de banco ou APK. Build e testes de navegador ainda não executados nesta rodada; paridade integral de Minha Rádio, recompensas por perfil e produtos Smart Break pendente de integração e evidência real.
+
+### 02/12/2026 — Player Web (PR #351)
+
+Referência consolidada: TV nativa 0.1.37 / PR #350. A Web deve acompanhar as evoluções da TV mantendo as adaptações para navegador. Migração reunida na mesma PR: Minha Rádio, abas por foco, amigos/solicitações reais, curtidas da conta, pontuação por perfil via RPC existente, histórico de oito músicas, produtos Smart Break com QR e imagem, budgets separados de pré-roll, bloqueios de catálogo por sessão e ajustes de foco. Sem mudança de schema, APK ou desktop. Build da rodada anterior (79b4a9e) aprovado; alterações seguintes requerem CI e validação funcional/visual em navegador antes do merge. Não se presume paridade integral por inspeção estática.
