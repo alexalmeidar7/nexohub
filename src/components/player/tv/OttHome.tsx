@@ -5,7 +5,7 @@ import { Headphones as NexoListenRadioIcon } from "lucide-react";
 import OttCommercialHomeBanner from "./OttCommercialHomeBanner";
 import {markTvCommercialHome} from "./TvCommercialPlayback";
 import {ProgramReminderToast} from "./TvProgramReminders";
-import { OttInteractionCards, OttInteractionPanel, OttInteractionToggle, type Shortcut } from "./OttInteractionShared";
+import { OttInteractionCards, OttInteractionPanel, OttInteractionToggle, type Shortcut, OttGuestNotice, isGuestRestrictedPanel } from "./OttInteractionShared";
 import { useOttActivePoll } from "./useOttActivePoll";
 // NEXO_V7_13_CONTINUOUS_AUDIO
 /* NEXO_V7_11_SKELETON_SEM_SOBREPOSICAO: nao cobrir conteudo real da Home durante atualizacoes. */
@@ -194,6 +194,11 @@ export default function OttHome(p: Props) {
   // NEXO_V7_2_HOME_CLASS: cor da marca disponivel desde o primeiro quadro da TV.
   const isPositivaTv = /\/positivafm\//i.test(typeof window !== "undefined" ? window.location.pathname : "") || /positiva/i.test(p.radioName || "");
   const [page, setPage] = useState<"home" | "live" | "catalog">("home");
+  const [guestNotice,setGuestNotice]=useState(false);
+  const [exitNotice,setExitNotice]=useState(false);
+  const backAt=useRef(0);
+  const stayRef=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{if(exitNotice)stayRef.current?.focus({preventScroll:true});},[exitNotice]);
   useEffect(()=>{markTvCommercialHome(p.radioUserId)},[p.radioUserId]);
   const audio = useTvAudio();
   const [compactLogo, setCompactLogo] = useState<{ source: string; url: string } | null>(null);
@@ -306,12 +311,13 @@ export default function OttHome(p: Props) {
     },window.matchMedia('(prefers-reduced-motion: reduce)').matches?0:180);
   };
   const root = useOttRemote(() => {
+    if (guestNotice) {setGuestNotice(false);return;} if(exitNotice){setExitNotice(false);return;}
     if (activePanel) { closePanel(); } else if (shortcutsOpen) { closeShortcuts(); }
     else if (scheduleOpen) { closeSchedule(); }
     else if (historyDetail) setHistoryDetail(null);
     else if (homeSearchOpen) closeHomeSearch();
     else if (page !== "home") setPage("home");
-    else p.onProfile();
+    else {const now=Date.now();if(backAt.current&&now-backAt.current<=1800){backAt.current=0;setExitNotice(true);}else backAt.current=now;}
   }, `${page}:${homeSearchOpen}:${scheduleOpen}:${!!historyDetail}:${!!p.loading}`);
   useEffect(() => {
     try {
@@ -415,6 +421,7 @@ export default function OttHome(p: Props) {
     rememberHomeSearch(homeQuery || result.title);
     setHomeSearchOpen(false);
     setHomeQuery("");
+    if(!p.authenticated && (result.catalogName || result.track || (result.channelId && p.channels.some(c=>c.id===result.channelId && !["audio_live","video_live","audio","video"].includes(c.type))))){setGuestNotice(true);return;}
     if (result.channelId) p.onPlay(result.channelId);
     else if (result.catalogName) p.onCatalog(result.catalogName);
     else if (result.track) setHistoryDetail(result.track);
@@ -441,7 +448,7 @@ export default function OttHome(p: Props) {
         <div className={`ott-home-search-wrap nexo-lote5-search${homeSearchOpen ? " is-open" : ""}`} ref={homeSearchRef}>
         <button ref={homeSearchButtonRef} type="button" className="ott-search" onClick={() => homeSearchOpen ? closeHomeSearch() : setHomeSearchOpen(true)} aria-expanded={homeSearchOpen} aria-controls="ott-home-search-content" aria-label="Buscar conteúdos"><Search aria-hidden="true" /></button>
         </div>
-        <NexoTvClimateHeader radioUserId={p.radioUserId} />
+        <NexoTvClimateHeader radioUserId={p.radioUserId} onRestricted={!p.authenticated ? ()=>setGuestNotice(true) : undefined} />
         {/* nexo-lote16-shared-header: perfil permanece no menu lateral da Home. */}
       </div>
     </header>
@@ -451,7 +458,7 @@ export default function OttHome(p: Props) {
         <div className="ott-home-rail-actions">
           {[{ title:"Ouvir", icon:NexoListenRadioIcon, action:()=>play("audio_live") },
             { title:"Assistir", icon:Tv, action:()=>play("video_live") },
-            { title:"On Demand", icon:Clapperboard, action:()=>setPage("catalog") },
+            { title:"On Demand", icon:Clapperboard, action:()=>p.authenticated?setPage("catalog"):setGuestNotice(true) },
             { title:"Grade de programação", icon:List, action:()=>{ scheduleWasOpenedFromRail.current = true; setScheduleOpen(true); } }].map((entry) =>
             <button type="button" key={entry.title} className="ott-home-rail-button" aria-label={entry.title}
               ref={entry.title === "Grade de programação" ? railScheduleRef : undefined}
@@ -474,9 +481,7 @@ export default function OttHome(p: Props) {
         <span className="ott-now-live-label"><span>{p.loading ? "CARREGANDO" : "NO AR"}</span></span>
         <h2>{p.program || p.radioName || "Positiva FM"}</h2>
         {p.presenter && <p className="ott-now-presenter"><Mic aria-hidden="true" />{p.presenter}</p>}
-        <button ref={scheduleButtonRef} type="button" className="ott-now-grade nexo-lote5-grade" aria-label="Abrir grade de programação" onClick={() => { scheduleWasOpenedFromRail.current = false; setScheduleOpen(true); }}>
-          <Plus aria-hidden="true" /><span className="nexo-lote5-grade-text">programação</span>
-        </button>
+        
         
       </aside>
       </div>
@@ -507,7 +512,9 @@ export default function OttHome(p: Props) {
     </>}
     {/* Rodapé idêntico em Home e Programas, alinhado no canto inferior direito. */}
     <footer className={`ott-footer${page !== "home" ? " ott-footer-subpage" : ""}`}>{page !== "home" && <button type="button" data-ott-initial className="ott-subpage-bottom-back" onClick={() => setPage("home")}><Undo2 aria-hidden="true"/> Voltar</button>}</footer>
-    {page === "home" && <><div className="ott-home-interaction-tools ott-tools nexo-lote6-tools">{/* nexo-lote13-version-moved */}<OttInteractionToggle {...{toggleRef,shortcutsOpen,closeShortcuts,hasActivePoll}} openShortcuts={()=>setShortcutsOpen(true)}/></div><div className="ott-home-interaction-rail"><OttInteractionCards {...{shortcutsOpen,activePanel,firstShortcutRef,selectedRef,closePanel,setPanelClosing,setPanel,closeShortcuts,hasActivePoll}} /></div>{panel && <OttInteractionPanel key={panel} {...{panel,panelClosing,setPanel,panelBackRef,closePanel}} owner={p.radioUserId} programId={p.currentProgramId} title={p.nowPlaying?.musica||""} artist={p.nowPlaying?.artista} canVote={!!p.authenticated}/>}</>}
+    {page === "home" && <><div className="ott-home-interaction-tools ott-tools nexo-lote6-tools">{/* nexo-lote13-version-moved */}<OttInteractionToggle {...{toggleRef,shortcutsOpen,closeShortcuts,hasActivePoll}} openShortcuts={()=>setShortcutsOpen(true)}/></div><div className="ott-home-interaction-rail"><OttInteractionCards {...{shortcutsOpen,activePanel,firstShortcutRef,selectedRef,closePanel,setPanelClosing,closeShortcuts,hasActivePoll}} setPanel={next=>{if(!p.authenticated&&isGuestRestrictedPanel(next)){setGuestNotice(true);return;}setPanel(next);}} /></div>{panel && <OttInteractionPanel key={panel} {...{panel,panelClosing,setPanel,panelBackRef,closePanel}} owner={p.radioUserId} programId={p.currentProgramId} title={p.nowPlaying?.musica||""} artist={p.nowPlaying?.artista} canVote={!!p.authenticated}/>}</>}
+    {guestNotice && <OttGuestNotice onClose={()=>setGuestNotice(false)} onLogin={()=>{setGuestNotice(false);p.onProfile();}}/>}
+    {exitNotice && <div className="nexo-parity-dialog-overlay"><section className="nexo-parity-dialog" role="dialog" aria-modal="true" aria-label="Confirmar saída"><h2>Deseja sair do {p.radioName} Play?</h2><div><button type="button" onClick={()=>{audio.active&&audio.playing&&audio.toggle();setExitNotice(false);p.onProfile();}}>Sim</button><button type="button" ref={stayRef} onClick={()=>setExitNotice(false)}>Vou continuar</button></div></section></div>}
     {scheduleOpen && <div className="ott-modal-scrim" data-nexo-schedule="true" data-phase={scheduleClosing?"exit":"enter"} onClick={event => { if (event.target === event.currentTarget) closeSchedule(); }}>
       <NexoTvScheduleGridPortraits loading={!!p.loading&&!p.loadError} programs={p.programs || []} presenters={p.presenters || []} currentProgramId={p.currentProgramId} onClose={closeSchedule} />
     </div>}
