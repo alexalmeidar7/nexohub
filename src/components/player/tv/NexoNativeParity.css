@@ -1,0 +1,16 @@
+/* Nexo TV 0.1.37 parity: only OTT routes. */
+.nexo-tv .nexo-parity-dialog-overlay{position:absolute;inset:0;z-index:150;display:grid;place-items:center;background:#0005}
+.nexo-tv .nexo-parity-dialog{width:min(90%,calc(780 * var(--ott-u)));padding:calc(36 * var(--ott-u));border-radius:calc(28 * var(--ott-u));background:#26262aeb;color:white;text-align:center;animation:nexo-parity-enter .3s ease both}
+.nexo-tv .nexo-parity-dialog h2{font-size:calc(30 * var(--ott-u));font-weight:600}
+.nexo-tv .nexo-parity-dialog>div{display:flex;justify-content:center;flex-wrap:wrap;gap:calc(18 * var(--ott-u));margin-top:calc(32 * var(--ott-u))}
+.nexo-tv .nexo-parity-dialog button{border-radius:999px;background:#ffffff24;padding:calc(14 * var(--ott-u)) calc(24 * var(--ott-u));font-size:calc(22 * var(--ott-u));color:white}
+.nexo-tv .nexo-parity-dialog button:focus-visible{outline:2px solid white;outline-offset:3px}
+.nexo-tv .nexo-parity-offline{position:absolute;inset:0;display:grid;place-items:center;background-color:#111117;background-size:cover;background-position:center;pointer-events:none}
+.nexo-tv .nexo-parity-offline>span{background:rgba(38,38,42,.1);border-radius:calc(20 * var(--ott-u));padding:calc(16 * var(--ott-u)) calc(24 * var(--ott-u));font-size:calc(36 * var(--ott-u));font-weight:600;color:white;text-align:center}
+.nexo-tv .nexo-parity-stream-loading{position:absolute;left:calc(24 * var(--ott-u));bottom:calc(26 * var(--ott-u));z-index:90;pointer-events:none;color:white}
+.nexo-tv .nexo-parity-stream-loading svg{width:calc(54 * var(--ott-u));height:calc(54 * var(--ott-u));animation:ott-spin .85s linear infinite}
+.nexo-tv .nexo-parity-channel-label{overflow:hidden;display:inline-grid!important;align-items:center}
+.nexo-tv .nexo-parity-channel-label>span{animation:nexo-parity-badge .45s cubic-bezier(.16,1,.3,1) both}
+@keyframes nexo-parity-badge{from{transform:translateY(100%);opacity:0}to{transform:translateY(0);opacity:1}}
+@keyframes nexo-parity-enter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@media(prefers-reduced-motion:reduce){.nexo-tv .nexo-parity-channel-label>span,.nexo-tv .nexo-parity-dialog{animation:none}}
