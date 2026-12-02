@@ -1,3 +1,4 @@
+import SmartBreakReport from './SmartBreakReport';
 import { DateInput } from "@/components/ui/date-input";
 import { useEffect, useMemo, useState } from "react";
 import jsPDF from "jspdf";
@@ -464,6 +465,7 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
                   </div>;
                 })()}
 
+                {active === "comercial" && userId && <SmartBreakReport radioId={userId} />}
                 {active === "comercial" && (() => {
                   const today = todayISO();
                   const allPromos = filtered(promos, ["nome", "texto", "oferecimento"]).slice().sort((a, b) => String(b.data_inicio || "").localeCompare(String(a.data_inicio || "")));
