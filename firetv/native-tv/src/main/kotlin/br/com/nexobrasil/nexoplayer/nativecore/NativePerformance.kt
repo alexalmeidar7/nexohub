@@ -16,7 +16,7 @@ import kotlinx.coroutines.delay
 internal fun nativeNetworkAvailable(context:Context):Boolean=runCatching{(context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).activeNetwork!=null}.getOrDefault(true)
 internal fun nativeLoadControl(context:Context,mosaic:Boolean=false):DefaultLoadControl{
     val low=runCatching{val m=context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager;m.isLowRamDevice||m.memoryClass<192}.getOrDefault(true)
-    return DefaultLoadControl.Builder().setBufferDurationsMs(if(mosaic)8000 else 15000,if(mosaic)16000 else if(low)30000 else 45000,if(mosaic)1200 else 1500,if(mosaic)3500 else 5000).setPrioritizeTimeOverSizeThresholds(true).build()
+    return DefaultLoadControl.Builder().setBufferDurationsMs(if(mosaic)8000 else 15000,if(mosaic)16000 else if(low)30000 else 45000,if(mosaic)1200 else 1500,if(mosaic)3500 else 5000).setTargetBufferBytes(if(mosaic)24*1024*1024 else if(low)32*1024*1024 else 64*1024*1024).setPrioritizeTimeOverSizeThresholds(false).build()
 }
 
 @Composable internal fun NativePerformanceOverlay(player:ExoPlayer,mode:String,reads:Int,events:Int,recoveries:Int,lastResponse:Long,rtt:Long,sync:SyncStatus,forcePolling:Boolean,onTogglePolling:()->Unit){
@@ -44,3 +44,5 @@ internal fun nativeLoadControl(context:Context,mosaic:Boolean=false):DefaultLoad
 }
 
 // NEXO_V9_STABILITY
+
+// NEXO_LOCAL_V17_20261202

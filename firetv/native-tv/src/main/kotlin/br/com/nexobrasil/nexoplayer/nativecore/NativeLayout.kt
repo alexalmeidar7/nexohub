@@ -37,6 +37,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -96,6 +97,27 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
 @Composable internal fun Copy(text:String,u:TvUnits,size:Int,weight:Int=400,modifier:Modifier=Modifier,lines:Int=1,color:Color=Color.White,align:TextAlign=TextAlign.Start) {
     Text(text,modifier=modifier,color=color,style=u.referenceText(size,weight).copy(lineHeight=u.text(size*1.16f)),maxLines=lines,overflow=TextOverflow.Ellipsis,textAlign=align)
 }
+// Keep the previous successful image until its replacement has been decoded.
+@Composable private fun readyVisualUrl(url:String?,width:Int,height:Int):String {
+    val context=androidx.compose.ui.platform.LocalContext.current
+    var ready by remember { mutableStateOf("") }
+    LaunchedEffect(url,width,height){
+        if(url.isNullOrBlank()){ready="";return@LaunchedEffect}
+        val valid=safeImage(url)?:return@LaunchedEffect
+        try{
+            val request=coil.request.ImageRequest.Builder(context).data(valid).size(width,height).build()
+            if(coil.Coil.imageLoader(context).execute(request) is coil.request.SuccessResult)ready=valid
+        }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){}
+    }
+    return ready
+}
+@Composable private fun PlainVisual(url:String,modifier:Modifier,width:Int,height:Int,bottom:Boolean=false){
+    val context=androidx.compose.ui.platform.LocalContext.current
+    if(url.isNotBlank()){
+        val model=remember(context,url,width,height){coil.request.ImageRequest.Builder(context).data(url).size(width,height).build()}
+        AsyncImage(model,null,modifier,contentScale=ContentScale.Fit,alignment=if(bottom)Alignment.BottomCenter else Alignment.Center)
+    }
+}
 @Composable internal fun Artwork(model:Any?,modifier:Modifier,desc:String?=null,scale:ContentScale=ContentScale.Fit,filter:ColorFilter?=null) {
     if(model!=null&&model!=""){
         var imageLoading by remember(model){mutableStateOf(true)}
@@ -109,7 +131,7 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
     Row(modifier.drawBehind{if(focused){val gap=u.space(5).toPx();drawRoundRect(Color.White,Offset(-gap,-gap),Size(size.width+2*gap,size.height+2*gap),CornerRadius((size.height+2*gap)/2),style=Stroke(u.space(2).toPx()))}}.clip(shape).onFocusChanged { focused=it.isFocused }.focusProperties { canFocus=active }
         .background(if(outline) Brush.linearGradient(listOf(Color.Transparent,Color.Transparent)) else if(accent!=null && !accentRing) accentGlass(accent) else glass,shape)
         .border(u.space(if(accentRing) 3 else if(outline) 2 else 1),if(outline) Color.White else if(accentRing) accent ?: Color.White else Color.White.copy(alpha=.16f),shape)
-        .clickable(enabled=active,onClick=onClick).semantics { contentDescription=label.ifEmpty{when(icon){"play"->"Reproduzir";"pause"->"Pausar";"left"->"Voltar";"up"->"Navegar para cima";"down"->"Navegar para baixo";"search"->"Buscar";"spark"->"Interatividade";else->"Controle"}} }
+        .clickable(interactionSource=remember{androidx.compose.foundation.interaction.MutableInteractionSource()},indication=null,enabled=active,onClick=onClick).semantics { contentDescription=label.ifEmpty{when(icon){"play"->"Reproduzir";"pause"->"Pausar";"left"->"Voltar";"up"->"Navegar para cima";"down"->"Navegar para baixo";"search"->"Buscar";"spark"->"Interatividade";else->"Controle"}} }
         .padding(horizontal=u.space(if(icon!=null && label.isEmpty()) 0 else 20)),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center) {
         if(loading) NativeSpinner(u,Modifier.size(u.space(29))) else if(icon!=null&&!iconAfter) Symbol(icon,Modifier.size(u.space(if(icon=="help")18 else 29)))
@@ -130,7 +152,10 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
         when(kind) {
             "play" -> { val s=Path().apply{moveTo(w*.34f,h*.20f);lineTo(w*.80f,h*.50f);lineTo(w*.34f,h*.80f);close()};drawPath(s,tint) }
             "pause" -> { line(p(.37f,.24f),p(.37f,.76f));line(p(.63f,.24f),p(.63f,.76f)) }
-            "left" -> path(.62f to .20f,.32f to .50f,.62f to .80f)
+            "left" -> {
+                val back=Path().apply{moveTo(w*.32f,h*.77f);lineTo(w*.62f,h*.77f);cubicTo(w*.98f,h*.77f,w*.98f,h*.25f,w*.62f,h*.25f);lineTo(w*.18f,h*.25f);moveTo(w*.40f,h*.06f);lineTo(w*.18f,h*.25f);lineTo(w*.40f,h*.44f)}
+                drawPath(back,tint,style=Stroke(w*.055f,cap=StrokeCap.Round,join=androidx.compose.ui.graphics.StrokeJoin.Round))
+            }
             "right" -> path(.32f to .20f,.62f to .50f,.32f to .80f)
             "up" -> path(.20f to .62f,.50f to .32f,.80f to .62f)
             "down" -> path(.20f to .38f,.50f to .68f,.80f to .38f)
@@ -147,7 +172,11 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
             "mic" -> {drawRoundRect(tint,p(.36f,.07f),Size(w*.28f,h*.54f),androidx.compose.ui.geometry.CornerRadius(w*.14f),style=Stroke(sw));drawArc(tint,0f,180f,false,p(.20f,.25f),Size(w*.60f,h*.52f),style=Stroke(sw));line(p(.50f,.77f),p(.50f,.92f));line(p(.33f,.92f),p(.67f,.92f))}
             "rain" -> {drawRoundRect(tint,p(.10f,.28f),Size(w*.80f,h*.35f),androidx.compose.ui.geometry.CornerRadius(w*.16f),style=Stroke(sw));repeat(3){i->val x=.28f+i*.22f;line(p(x,.72f),p(x-.06f,.90f))}}
             "chat" -> {drawRoundRect(tint,p(.12f,.12f),Size(w*.76f,h*.58f),androidx.compose.ui.geometry.CornerRadius(w*.13f),style=Stroke(sw));path(.30f to .70f,.30f to .88f,.52f to .70f)}
-            "history" -> {drawArc(tint,-100f,290f,false,p(.12f,.12f),Size(w*.76f,h*.76f),style=Stroke(sw));path(.12f to .18f,.12f to .44f,.37f to .44f);line(p(.50f,.50f),p(.50f,.26f));line(p(.50f,.50f),p(.68f,.62f))}
+            "history" -> {
+                line(p(.12f,.20f),p(.66f,.20f));line(p(.12f,.40f),p(.58f,.40f));line(p(.12f,.60f),p(.41f,.60f))
+                line(p(.72f,.35f),p(.72f,.76f));line(p(.72f,.35f),p(.91f,.43f))
+                drawOval(tint,p(.48f,.68f),Size(w*.26f,h*.20f),style=Stroke(sw))
+            }
             "poll" -> {repeat(3){i->val y=.23f+i*.25f;path(.10f to y,.19f to (y+.08f),.32f to (y-.07f));line(p(.45f,y),p(.9f,y))}}
             "battle" -> {line(p(.16f,.16f),p(.83f,.83f));line(p(.83f,.16f),p(.16f,.83f));line(p(.11f,.70f),p(.30f,.89f));line(p(.70f,.89f),p(.89f,.70f))}
             "music" -> { line(p(.53f,.12f),p(.53f,.70f));line(p(.53f,.12f),p(.82f,.28f));drawOval(tint,p(.20f,.65f),Size(w*.33f,h*.22f),style=Stroke(sw)) }
@@ -187,7 +216,7 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
     onRetry:()->Unit,onToggle:()->Unit,onBack:()->Unit,onOpen:(Screen)->Unit,onChannel:(Int)->Unit,onVideo:(StationChannel)->Unit,onMosaic:()->Unit,
     onInteraction:()->Unit,onMyArea:()->Unit={},directMyArea:Boolean=false,directAreaProfileId:String="",onNotice:(String?)->Unit,leavingScreen:Boolean,onVideoTrayFocus:(Boolean)->Unit,
     profileLoading:Boolean=false,entryPending:Boolean,guestName:String,guestAvatar:Int,displayAvatar:Any,mainProfileName:String,mainAvatar:Any,listenerProfile:JSONObject?,onListenerProfile:(JSONObject)->Unit,onSelectProfile:(String)->Unit,onGuestSave:(String,Int)->Unit,onProfileContinue:()->Unit,
-    spectrum:PcmSpectrum,panel:String?,panelPinned:Boolean,onPin:()->Unit,forecast:JSONObject?,lyrics:String?,cep:String,api:HouseMixClient,services:NativeServices,account:JSONObject?,onAccount:(JSONObject)->Unit,onLogout:()->Unit,onPanel:(String?)->Unit,onCepSaved:(String,JSONObject)->Unit,scheduleOpening:Boolean,interactionReturn:Int,channelOpening:Screen?,syncStatus:SyncStatus, mosaicContent:(@Composable ()->Unit)?=null
+    spectrum:PcmSpectrum,panel:String?,panelPinned:Boolean,onPin:()->Unit,forecast:JSONObject?,lyrics:String?,cep:String,api:HouseMixClient,services:NativeServices,account:JSONObject?,onAccount:(JSONObject)->Unit,onLogout:()->Unit,onPanel:(String?)->Unit,onCepSaved:(String,JSONObject)->Unit,scheduleOpening:Boolean,interactionReturn:Int,channelOpening:Screen?,syncStatus:SyncStatus, mosaicContent:(@Composable ()->Unit)?=null,adOverlay:Boolean=false,pauseAdOpen:Boolean=false,adEnding:Boolean=false,catalogProfile:String="",catalogPlaying:Boolean=false,onCatalogEpisode:(JSONObject)->Unit={},onExitApp:()->Unit={}
 ) {
     val accent = remember(payload) {
         val colors=payload?.optJSONObject("playerColors")
@@ -198,7 +227,10 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
     }
     val currentWeather=forecast?.optJSONObject("current") ?: weather
     val focus=remember(screen){FocusRequester()}
-    val screenMotion=remember(screen){Animatable(0f)}
+    val catalogBackFocus=remember{FocusRequester()}
+    var catalogFocusReady by remember(screen){mutableStateOf(screen!=Screen.CATALOG)}
+    val homeSurface=screen==Screen.HOME||screen==Screen.CATALOG
+    val screenMotion=remember(if(homeSurface)Screen.HOME else screen){Animatable(0f)}
     LaunchedEffect(screen,leavingScreen){screenMotion.animateTo(if(leavingScreen&&screen!=Screen.PROFILE)0f else 1f,tween(if(leavingScreen)220 else 300))}
     val trayFocus=remember{FocusRequester()}
     var trayOpen by remember(screen){mutableStateOf(false)}
@@ -217,7 +249,7 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
     val bannerFocus=remember{FocusRequester()}
     val likeFocus=remember{FocusRequester()}
     var nexoV7CoverFocused by remember(screen){mutableStateOf(false)}
-    val modal=(panel!=null&&!panelPinned)||notice!=null||interaction
+    val modal=(panel!=null&&!panelPinned)||notice!=null||interaction||adOverlay||pauseAdOpen
     val panelAllowsNavigation=panel==null||panelPinned||panel=="schedule"
     val interactionBox=panel in listOf("lyrics","chat","poll","weather","history","battle")
     val scheduleOverlay=panel=="schedule"
@@ -226,17 +258,28 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
     LaunchedEffect(screen,banner,bannerLink,panel,interaction,notice){onBannerQr(false)}
     val homeBackgroundAd=screen==Screen.HOME&&backgroundAd.isNotBlank()
     val focusManager=LocalFocusManager.current
+    val audioCompact=screen==Screen.AUDIO&&!controls&&panel==null&&!interaction&&notice==null
+    // The compact track exits in 350 ms; keep the transport hidden until it is gone.
+    var audioFooterReady by remember(screen){mutableStateOf(screen!=Screen.AUDIO||controls)}
+    LaunchedEffect(screen,controls){
+        if(screen!=Screen.AUDIO)audioFooterReady=true
+        else if(!controls)audioFooterReady=false
+        else if(!audioFooterReady){delay(500L);audioFooterReady=true}
+    }
+    LaunchedEffect(audioCompact,adOverlay){if(audioCompact||adOverlay)focusManager.clearFocus(force=true)}
     var homeFocusSuppressed by remember{mutableStateOf(false)}
     var adInput by remember{mutableIntStateOf(inputSerial)}
     LaunchedEffect(homeBackgroundAd){if(homeBackgroundAd){homeFocusSuppressed=true;focusManager.clearFocus(force=true);adInput=inputSerial}else if(homeFocusSuppressed){focusManager.clearFocus(force=true);adInput=inputSerial}}
     LaunchedEffect(inputSerial,screen,homeBackgroundAd){if(screen!=Screen.HOME)homeFocusSuppressed=false else if(!homeBackgroundAd&&homeFocusSuppressed&&inputSerial!=adInput){homeFocusSuppressed=false;withFrameNanos{};runCatching{focus.requestFocus()}}}
     val watchScreen=screen==Screen.AUDIO||screen==Screen.VIDEO
-    val encourage by rememberInteractivePrompt(watchScreen&&(screen==Screen.AUDIO||controls)&&panel==null&&!interaction&&notice==null&&!leavingScreen&&channelOpening==null,inputSerial)
-    LaunchedEffect(encourage,videoPrompt,interaction,panel){if((encourage||videoPrompt)&&!interaction&&panel==null&&!nexoV7CoverFocused){withFrameNanos{};runCatching{sparkFocus.requestFocus()}}}
+    val v21Podcast=screen==Screen.VIDEO&&(youtubeVideoId(selected?.url.orEmpty())!=null||selected?.name?.let{it.contains("cast",true)||it.contains("podcast",true)}==true)
+    val encourage by rememberInteractivePrompt(!v21Podcast&&watchScreen&&controls&&panel==null&&!interaction&&notice==null&&!leavingScreen&&channelOpening==null,inputSerial)
+    LaunchedEffect(encourage,videoPrompt,interaction,panel,v21Podcast){if(!v21Podcast&&((encourage&&screen!=Screen.VIDEO||videoPrompt&&!controls)&&!audioCompact&&!adOverlay&&!interaction&&panel==null&&!nexoV7CoverFocused)){withFrameNanos{};runCatching{sparkFocus.requestFocus()}}}
     val ready=station!=null||failure!=null
     var restoredInteraction by remember { mutableIntStateOf(interactionReturn) }
-    LaunchedEffect(screen,ready,modal,if(watchScreen)controls else true,interactionReturn) {
-        if(ready&&!modal&&!homeBackgroundAd&&!homeFocusSuppressed&&(!watchScreen||controls)){withFrameNanos{};val restore=interactionReturn!=restoredInteraction;if(restore)restoredInteraction=interactionReturn;runCatching{(if(restore&&(screen==Screen.HOME||watchScreen))sparkFocus else focus).requestFocus()}}
+    LaunchedEffect(screen,ready,modal,if(watchScreen)controls else true,interactionReturn,audioFooterReady) {
+        if(screen==Screen.CATALOG)return@LaunchedEffect
+        if(ready&&!modal&&!homeBackgroundAd&&!homeFocusSuppressed&&(!watchScreen||controls)&&(screen!=Screen.AUDIO||audioFooterReady)){withFrameNanos{};val restore=interactionReturn!=restoredInteraction;if(restore)restoredInteraction=interactionReturn;runCatching{(if(restore&&!v21Podcast&&(screen==Screen.HOME||watchScreen))sparkFocus else focus).requestFocus()}}
     }
     val homeBannerVisible=screen==Screen.HOME&&!homeBackgroundAd&&!interaction&&safeImage(banner)!=null
     val bannerMotion=animateFloatAsState(if(homeBannerVisible)1f else 0f,tween(if(homeBannerVisible)550 else 350),label="homeBannerMotion")
@@ -247,7 +290,7 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
     val scheduleKey=remember(programRows){programRows.map{it.toString()}}
     val scheduleGrid by produceState<List<List<Segment>>?>(null,scheduleKey,scheduleDate){value=null;value=withContext(Dispatchers.Default){(0..6).map{d->programRows.flatMap{segments(it,scheduleDate.plusDays(d.toLong()))}}}}
     LaunchedEffect(scheduleOpening){if(scheduleOpening){withFrameNanos{};onPanel("schedule")}}
-    val displayTrack=track ?: incomingDisplayTrack
+    val displayTrack=track?.takeIf{it.str("titulo").isNotBlank()} ?: incomingDisplayTrack?.takeIf{it.str("titulo").isNotBlank()} ?: if(homeSurface)nativeDisplayMetadata(payload) else null
     val unconfirmedDisplay=displayTrack!=null && (track==null || !syncStatus.metadataConfirmed)
     val rawNexoCover =if(isNativeBreak(displayTrack)) "" else displayTrack.str("capa").takeUnless{url->payload.rows("apresentadores").any{it.str("foto").isNotBlank()&&it.str("foto").substringBefore("?")==url.substringBefore("?")}}.orEmpty()
     val title=if(isNativeBreak(displayTrack)) "Intervalo comercial" else displayTrack.str("titulo").ifBlank{"Ao vivo"}
@@ -256,10 +299,11 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
     val people=remember(payload){payload.rows("apresentadores").associateBy{it.str("id")}}
     val presenters=remember(program,people,presenter){program.strings("apresentadores_ids").ifEmpty{listOf(program.str("apresentador_id"))}.mapNotNull{people[it]}.ifEmpty{listOfNotNull(presenter)}}
     val nexoMusicArtist=artist.substringBefore(" · Dados da rádio").substringBefore(" - Dados da rádio").trim()
-    val nexoMusicValid=title.isNotBlank()&&nexoMusicArtist.isNotBlank()&&!isNativeBreak(track)&&!title.contains("intervalo",true)&&!title.equals("Ao vivo",true)
+    val nexoMusicValid=title.isNotBlank()&&nexoMusicArtist.isNotBlank()&&!isNativeBreak(displayTrack)&&!title.contains("intervalo",true)&&!title.equals("Ao vivo",true)
     val nexoInvalidImages=(presenters.map{it.str("foto")}+listOf(station?.logoUrl.orEmpty(),payload?.optJSONObject("empresa").str("logo"),payload?.optJSONObject("empresa").str("logo_url"))).map{it.substringBefore("?")}.filter{it.isNotBlank()}.toSet()
     val nexoCoverCandidate=rawNexoCover.takeUnless{it.substringBefore("?") in nexoInvalidImages}.orEmpty()
-    val cover=nexoResolvedImage(title,nexoMusicArtist,nexoCoverCandidate,nexoMusicValid,nexoInvalidImages,false)
+    val resolvedCover=nexoResolvedImage(title,nexoMusicArtist,nexoCoverCandidate,nexoMusicValid,nexoInvalidImages,false)
+    val cover=resolvedCover.ifBlank{safeImage(nexoCoverCandidate).orEmpty()}
     val nexoPayloadMusic=payload?.optJSONObject("musicData")
     val nexoPayloadArtist=payload.str("musicDeezerArtistImg").takeIf{nexoPayloadMusic.str("titulo").equals(title,true)&&nexoPayloadMusic.str("artista").equals(nexoMusicArtist,true)}.orEmpty()
     val nexoArtistCandidate=listOf(artistArtwork,nexoPayloadArtist).firstOrNull{safeImage(it)!=null&&it.substringBefore("?") !in nexoInvalidImages&&it.substringBefore("?")!=nexoCoverCandidate.substringBefore("?")} .orEmpty()
@@ -282,28 +326,30 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
             val watch=screen==Screen.VIDEO||screen==Screen.AUDIO
             if(mosaicContent==null && screen!=Screen.VIDEO) {
                 Box(Modifier.fillMaxSize().background(Brush.linearGradient(if(BuildConfig.STATION_SLUG=="positivafm") listOf(Color(0xFFDF1B22),Color(0xFF8D1E23),Color(0xFF111114)) else listOf(accent,Color(red=accent.red*.56f,green=accent.green*.56f,blue=accent.blue*.56f),Color(0xFF111114)))))
-                if(screen==Screen.HOME||screen==Screen.AUDIO||screen==Screen.SCHEDULE) {
-                    var showArtist by remember(artistPhoto){mutableStateOf(true)}
-                     LaunchedEffect(artistPhoto){showArtist=true;while(artistPhoto.isNotBlank()){delay(if(showArtist)20_000L else 10_000L);showArtist=!showArtist}}
+                if(homeSurface||screen==Screen.AUDIO||screen==Screen.SCHEDULE) {
+                    var showArtist by remember(artistPhoto,audioCompact){mutableStateOf(true)}
+                     LaunchedEffect(artistPhoto,audioCompact){showArtist=true;while(artistPhoto.isNotBlank()){delay(if(showArtist)20_000L else 10_000L);showArtist=!showArtist}}
                      val artistFade=animateFloatAsState(if(showArtist&&artistPhoto.isNotBlank())1f else 0f,tween(2000,easing=FastOutSlowInEasing),label="artistFade")
                      val artistMotion=remember(artistPhoto){Animatable(0f)}
-                     LaunchedEffect(artistPhoto,showArtist){if(showArtist&&artistPhoto.isNotBlank()){artistMotion.snapTo(0f);artistMotion.animateTo(1f,tween(20000,easing=LinearEasing))}}
+                     LaunchedEffect(artistPhoto,showArtist,pauseAdOpen,adOverlay){if(showArtist&&artistPhoto.isNotBlank()&&!pauseAdOpen&&!adOverlay){artistMotion.snapTo(0f);artistMotion.animateTo(1f,tween(20000,easing=LinearEasing))}}
                      if(artistPhoto.isNotBlank()) Crossfade(artistPhoto,animationSpec=tween(800),label="artistChange"){url->Artwork(safeImage(url),Modifier.fillMaxSize().graphicsLayer{val p=artistMotion.value;alpha=artistFade.value;scaleX=1f+.10f*p;scaleY=scaleX;translationX=size.width*.025f*p},scale=ContentScale.Crop)}
                      Box(Modifier.fillMaxSize().graphicsLayer{alpha=artistFade.value}.background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha=.60f),Color.Black.copy(alpha=.30f)))))
-                     if(screen==Screen.HOME) Crossfade(backgroundAd,animationSpec=tween(700),label="backgroundAd"){url->if(url.isNotBlank())Artwork(safeImage(url),Modifier.fillMaxSize(),scale=ContentScale.Crop)}
-                    if(screen==Screen.HOME||screen==Screen.SCHEDULE||screen==Screen.AUDIO) AnimatedVisibility(screen!=Screen.HOME||backgroundAd.isBlank(),modifier=if(BuildConfig.STATION_SLUG=="interativafm"&&screen in listOf(Screen.HOME,Screen.AUDIO))u.at(998,34,922,1166)else u.at(1152,108,768,972),enter=fadeIn(tween(650))+slideInHorizontally(tween(650)){it/10},exit=fadeOut(tween(500))){AnimatedPresenter(u,activePresenter.str("foto"),Modifier.fillMaxSize().then(if(screen==Screen.AUDIO)loteAudioMotion(u,200,leavingScreen,1) else Modifier),bottomAligned=BuildConfig.STATION_SLUG=="interativafm"&&screen in listOf(Screen.HOME,Screen.AUDIO),homeMotion=screen==Screen.HOME)}
+                     if(homeSurface) Crossfade(backgroundAd,animationSpec=tween(700),label="backgroundAd"){url->if(url.isNotBlank()){
+                         val zoom=remember(url){Animatable(1f)}
+                         LaunchedEffect(url){zoom.snapTo(1f);zoom.animateTo(1.04f,tween(15000,easing=LinearEasing))}
+                         Artwork(safeImage(url),Modifier.fillMaxSize().graphicsLayer{scaleX=zoom.value;scaleY=zoom.value},scale=ContentScale.Crop)
+                     }}
+                    val presenterX by animateFloatAsState(if(audioCompact&&BuildConfig.STATION_SLUG=="positivafm")576f else 1152f,tween(650,easing=FastOutSlowInEasing),label="compactPresenterX")
+                    val interativaPresenterX by animateFloatAsState(if(audioCompact)499f else 998f,tween(650,easing=FastOutSlowInEasing),label="interativaCompactPresenterX")
+                    if(screen==Screen.HOME||screen==Screen.SCHEDULE||screen==Screen.AUDIO) AnimatedVisibility(!homeSurface||backgroundAd.isBlank(),modifier=if(BuildConfig.STATION_SLUG=="interativafm"&&screen in listOf(Screen.HOME,Screen.AUDIO))u.at(interativaPresenterX,34,922,1166).graphicsLayer{alpha=if(audioCompact)1f-artistFade.value else 1f}else u.at(presenterX,108,768,972).graphicsLayer{alpha=if(audioCompact)1f-artistFade.value else 1f},enter=fadeIn(tween(650))+slideInHorizontally(tween(650)){it/10},exit=fadeOut(tween(500))){AnimatedPresenter(u,activePresenter.str("foto"),Modifier.fillMaxSize().then(nexoV19PresenterDrift(u,screen==Screen.HOME||screen==Screen.AUDIO)).then(if(screen==Screen.AUDIO)loteAudioMotion(u,200,leavingScreen,1) else Modifier),bottomAligned=BuildConfig.STATION_SLUG=="interativafm"&&screen in listOf(Screen.HOME,Screen.AUDIO),homeMotion=homeSurface)}
                     Box(Modifier.fillMaxSize().graphicsLayer{alpha=if(screen==Screen.HOME)homeChrome.value else 1f}.background(Brush.verticalGradient(listOf(Color.Transparent,Color.Transparent,Color.Black.copy(alpha=.78f)))))
                 }
             }
-            if(mosaicContent==null && screen==Screen.VIDEO) {
+            if(mosaicContent==null && screen==Screen.VIDEO && (!adOverlay||adEnding)) {
                 if(youtubeId!=null){
-                    val embeddedBounds=when{
-                        panel!=null||interaction->u.at(100,150,1200,670)
-                        controls||chrome>.01f->u.at(100,150,1720,690)
-                        videoPrompt->u.at(100,0,1720,900)
-                        else->Modifier.fillMaxSize()
-                    }
+                    val embeddedBounds=Modifier.fillMaxSize()
                     NativeYoutubeEmbed(youtubeId,embeddedBounds,youtubeRequested,false,onYoutubePlaying,onYoutubeError)
+                    Box(Modifier.fillMaxSize().alpha(chrome).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha=.64f),Color.Transparent,Color.Transparent,Color.Black.copy(alpha=.78f)))))
                 }else{
                 AndroidView(factory={ctx->PlayerView(ctx).apply{useController=false;this.player=player;isFocusable=false;isFocusableInTouchMode=false;descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS}},modifier=Modifier.fillMaxSize(),onReset={it.player=null},onRelease={it.player=null},update={it.player=player})
                 Box(Modifier.fillMaxSize().alpha(chrome).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha=.7f),Color.Transparent,Color.Transparent,Color.Black.copy(alpha=.85f)))))
@@ -318,9 +364,9 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
             } else {
                 if(mosaicContent!=null) {
                     CompositionLocalProvider(LocalNexoV8GuestLogin provides {onNotice(NEXO_V8_LOGIN)},LocalControlsEnabled provides (!modal&&!leavingScreen)){mosaicContent()}
-                } else CompositionLocalProvider(LocalControlsEnabled provides (!modal&&!leavingScreen&&!homeBackgroundAd&&!homeFocusSuppressed)) {
+                } else CompositionLocalProvider(LocalControlsEnabled provides (!modal&&!leavingScreen&&!homeBackgroundAd&&!homeFocusSuppressed&&!audioCompact)) {
                 Box(Modifier.fillMaxSize().graphicsLayer{alpha=if(watch)1f else screenMotion.value;translationY=if(watch)0f else (1f-screenMotion.value)*u.space(18).toPx()}){
-                if(!watch && screen!=Screen.PROFILE && (screen!=Screen.HOME||payload!=null)) Header(u,logo,if(screen==Screen.HOME&&nexoIsInterval(track ?: incomingDisplayTrack))"INTERVALO" else title,if(screen==Screen.HOME&&nexoIsInterval(track ?: incomingDisplayTrack))program.str("nome") else artist,cover,playing,accent,screen,currentWeather,if(screen==Screen.HOME) Modifier.focusRequester(focus).focusProperties{down=rail[0];right=searchFocus} else Modifier,spectrum,onToggle,{onOpen(Screen.SEARCH)},{onPanel("cep")},Modifier.focusRequester(searchFocus).focusProperties{if(screen==Screen.HOME)left=focus;right=clockFocus},Modifier.focusRequester(clockFocus).focusProperties{left=searchFocus;down=if(homeBackgroundAd)rail[0] else sparkFocus},onClockPeek={})
+                if(!watch && screen!=Screen.PROFILE && (screen!=Screen.HOME||payload!=null)) CompositionLocalProvider(LocalControlsEnabled provides (LocalControlsEnabled.current&&catalogFocusReady)){Header(u,logo,if(homeSurface&&nexoIsInterval(track ?: incomingDisplayTrack))"INTERVALO" else title,if(homeSurface&&nexoIsInterval(track ?: incomingDisplayTrack))program.str("nome") else artist,cover,playing,accent,screen,currentWeather,if(screen==Screen.HOME) Modifier.focusRequester(focus).focusProperties{down=rail[0];right=searchFocus} else Modifier,spectrum,onToggle,{onOpen(Screen.SEARCH)},{onPanel("cep")},Modifier.focusRequester(searchFocus).focusProperties{if(screen==Screen.HOME)left=focus;right=clockFocus},Modifier.focusRequester(clockFocus).focusProperties{left=searchFocus;down=if(homeBackgroundAd)rail[0] else sparkFocus},onClockPeek={})}
                 if(screen==Screen.HOME && payload==null){NexoHomeLoading(u)} else if(screen==Screen.HOME) {
                      val programLeft = 265f
                     Box(u.at(96,254,102,432).background(glass,CircleShape).border(u.space(1),Color.White.copy(alpha=.16f),CircleShape))
@@ -362,25 +408,25 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
                             .clickable(enabled=!modal&&homeBannerVisible){if(safeImage(bannerLink)!=null)onBannerQr(!bannerQr)}){
                             if(model!=null)AsyncImage(model,"Banner publicitário",Modifier.fillMaxSize().clip(u.round(14)),contentScale=ContentScale.Fit,onSuccess={result->val image=result.result.drawable;if(image.intrinsicWidth>0&&image.intrinsicHeight>0)bannerAspect=(image.intrinsicWidth.toFloat()/image.intrinsicHeight).coerceIn(1f,28f);android.util.Log.i("NexoAds","HOME_BANNER_VISIBLE")},onError={android.util.Log.w("NexoAds","HOME_BANNER_LOAD_FAILED",it.result.throwable)})
                         }
-                        AnimatedVisibility(bannerQr&&safeImage(bannerLink)!=null,modifier=u.at(184,810,198,204).zIndex(3f),enter=fadeIn(tween(220)),exit=fadeOut(tween(180))){
-                            Box(Modifier.fillMaxSize().background(glass,u.round(20)).padding(u.space(10)),contentAlignment=Alignment.Center){
-                                if(bannerLink.isNotBlank())NativeQr(bannerLink,Modifier.size(u.space(178)).clip(u.round(5)),compact=true)
+                        AnimatedVisibility(bannerQr&&safeImage(bannerLink)!=null,modifier=u.at(((1920f-bannerWidth)/2f-bannerHeight-18f).coerceAtLeast(12f),972f-bannerHeight/2f,bannerHeight,bannerHeight).zIndex(3f),enter=fadeIn(tween(220)),exit=fadeOut(tween(180))){
+                            Box(Modifier.fillMaxSize().background(glass,u.round(12)).padding(u.space(4)),contentAlignment=Alignment.Center){
+                                if(bannerLink.isNotBlank())NativeQr(bannerLink,Modifier.fillMaxSize().clip(u.round(4)),compact=true)
                             }
                         }
                         if(bannerQr)BackHandler{onBannerQr(false)}
                     }
                     if(homeBackgroundAd&&backgroundAdEndsAt>0L)HomeBackgroundCountdown(u,backgroundAdEndsAt,u.at(634,78,60,60))
-                    Copy("V - "+BuildConfig.VERSION_NAME.substringBefore("-"),u,15,400,u.at(100,1050,800,24),color=Color.White.copy(alpha=.55f))
+                    // Version is displayed only on the profile screen.
                 }
                 if(watch) {
 
                     if(payload==null) NexoV8ChannelLoading(u,screen==Screen.AUDIO)
                     if(screen==Screen.AUDIO) {
                         var compactReady by remember{mutableStateOf(false)}
-                        LaunchedEffect(controls){compactReady=false;if(!controls){delay(500L);compactReady=true}}
-                        AnimatedVisibility(visible=controls,modifier=Modifier.fillMaxSize(),enter=slideInHorizontally(tween(450,easing=FastOutSlowInEasing)){-it/3}+fadeIn(tween(450)),exit=slideOutHorizontally(tween(450,easing=FastOutSlowInEasing)){-it}+fadeOut(tween(400))){Box(Modifier.fillMaxSize()){
+                        LaunchedEffect(controls){compactReady=false;if(!controls){delay(650L);compactReady=true}}
+                        AnimatedVisibility(visible=controls,modifier=Modifier.fillMaxSize(),enter=slideInHorizontally(tween(850,easing=FastOutSlowInEasing)){-it/12}+fadeIn(tween(850)),exit=slideOutHorizontally(tween(850,easing=FastOutSlowInEasing)){-it/12}+fadeOut(tween(850))){Box(Modifier.fillMaxSize()){
  
-                        NativeLike(u,services,account,if(unconfirmedDisplay)"" else station?.ownerId.orEmpty(),title,displayTrack.str("artista"),cover,u.at(100,296,440,440).then(loteAudioMotion(u,0,leavingScreen,-1)),Modifier.focusRequester(likeFocus).onFocusChanged{nexoV7CoverFocused=it.hasFocus;onVideoTrayFocus(it.hasFocus)}.focusProperties{down=channelUp;right=sparkFocus;up=clockFocus},enabled=controls)
+                        NativeLike(u,services,account,station?.ownerId.orEmpty(),title,displayTrack.str("artista"),cover,u.at(100,296,440,440).then(loteAudioMotion(u,0,leavingScreen,-1)),Modifier.focusRequester(likeFocus).onFocusChanged{nexoV7CoverFocused=it.hasFocus;onVideoTrayFocus(it.hasFocus)}.focusProperties{down=if(controls&&audioFooterReady&&(panelAllowsNavigation||interactionBox))channelUp else FocusRequester.Cancel;right=if(controls&&audioFooterReady&&!interaction&&(panelAllowsNavigation||interactionBox))sparkFocus else FocusRequester.Cancel;up=clockFocus},enabled=controls)
                         Column(u.at(582,376,625,330).then(loteAudioMotion(u,0,leavingScreen,-1)),verticalArrangement=Arrangement.spacedBy(u.space(18))) {
                             Copy("tocando",u,20,700,Modifier)
                             if(track==null&&payload==null)NexoV8TrackLoading(u) else NativeTrackText(u,title.uppercase(),artist.uppercase(),50,27,u.space(4),2)
@@ -388,7 +434,7 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
                             
                         }
                     }}
-                        AnimatedVisibility(visible=compactReady&&!controls,modifier=u.at(100,916,730,112),enter=slideInHorizontally(tween(550,easing=FastOutSlowInEasing)){-it}+fadeIn(tween(550)),exit=slideOutHorizontally(tween(350)){-it}+fadeOut(tween(300))){
+                        AnimatedVisibility(visible=compactReady&&!controls,modifier=u.at(100,916,730,112),enter=slideInHorizontally(tween(900,easing=FastOutSlowInEasing)){-it/10}+fadeIn(tween(900)),exit=slideOutHorizontally(tween(750,easing=FastOutSlowInEasing)){-it/10}+fadeOut(tween(750))){
                             AnimatedContent(targetState=Triple(title,artist,cover),contentKey={it.first to it.second},transitionSpec={
                                 (slideInHorizontally(tween(600,delayMillis=800,easing=FastOutSlowInEasing)){-it}+fadeIn(tween(600,delayMillis=800))) togetherWith (slideOutHorizontally(tween(600,easing=FastOutSlowInEasing)){-it}+fadeOut(tween(600)))
                             },label="compactTrackChange"){item->
@@ -399,34 +445,49 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
                             }
                         }
                     }
+                    // NEXO_FOCUS_V17_4: never link D-pad to a conditional node which is absent.
+                    var videoMusicReady by remember(screen,selected?.id){mutableStateOf(false)}
+                    LaunchedEffect(screen,selected?.id,playing){if(screen==Screen.VIDEO&&playing&&!videoMusicReady){delay(2000L);videoMusicReady=true}}
+                    val videoMusicMotion by animateFloatAsState(if(videoMusicReady)1f else 0f,tween(480,easing=FastOutSlowInEasing),label="v20VideoMusic")
+                    val watchLikeAvailable=controls&&(screen==Screen.AUDIO||(screen==Screen.VIDEO&&videoMusicReady&&chrome>.01f&&youtubeId==null&&title!="Ao vivo"&&!unconfirmedDisplay))
+                    val watchFooterAvailable=controls&&(if(screen==Screen.AUDIO)audioFooterReady else chrome>.01f)&&(panelAllowsNavigation||interactionBox)
+                    val watchClockAvailable=(screen==Screen.AUDIO||controls||chrome>.01f||playerError!=null)
                     val nexoV8Offline=screen==Screen.VIDEO&&playerError!=null&&(selected?.name?.let{it.contains("cast",true)||it.contains("podcast",true)}==true||youtubeId!=null)
-                    if(nexoV8Offline) Box(Modifier.fillMaxSize().background(Color.Black),contentAlignment=Alignment.Center){Artwork(if(BuildConfig.STATION_SLUG=="positivafm")R.drawable.positiva_channel_two else safeImage(selected?.coverUrl.orEmpty()),Modifier.fillMaxSize(),scale=ContentScale.Crop);Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.45f)));NexoV8OfflineMessage(u,36)}
+                    if(nexoV8Offline) Box(Modifier.fillMaxSize().background(Color.Black),contentAlignment=Alignment.Center){Artwork(R.drawable.positiva_channel_two,Modifier.fillMaxSize(),scale=ContentScale.Crop);Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.45f)));NexoV8OfflineMessage(u,36)}
                     if(nexoV8Offline||screen==Screen.AUDIO||controls||chrome>.01f) {
-                        WatchHeader(u,logo,stationName,screen,accent,currentWeather,if(screen==Screen.VIDEO&&!nexoV8Offline) chrome else 1f,controls||screen==Screen.AUDIO,displayAvatar,{onOpen(Screen.PROFILE)},{onPanel("cep")},Modifier.focusRequester(clockFocus).focusProperties{down=likeFocus;left=likeFocus},onClockPeek={},channelLabel=if(screen==Screen.VIDEO&&(selected?.name?.let{it.contains("cast",true)||it.contains("podcast",true)}==true||youtubeId!=null))"Vídeo - Podcast" else "",offline=nexoV8Offline)
+                        WatchHeader(u,logo,stationName,screen,accent,currentWeather,if(screen==Screen.VIDEO&&!nexoV8Offline) chrome else 1f,controls,displayAvatar,{onOpen(Screen.PROFILE)},{onPanel("cep")},Modifier.focusRequester(clockFocus).focusProperties{down=if(watchLikeAvailable)likeFocus else if(watchFooterAvailable)focus else FocusRequester.Cancel;left=if(watchLikeAvailable)likeFocus else if(watchFooterAvailable)focus else FocusRequester.Cancel},onClockPeek={},channelLabel=if(screen==Screen.VIDEO&&(selected?.name?.let{it.contains("cast",true)||it.contains("podcast",true)}==true||youtubeId!=null))"Vídeo - Podcast" else "",offline=nexoV8Offline)
                     }
                     if (screen == Screen.VIDEO && chrome > .01f) {
-                        if (youtubeId == null && title != "Ao vivo" && !unconfirmedDisplay) {
-                            NativeLike(u,services,account,station?.ownerId.orEmpty(),title,track.str("artista"),cover,u.at(134,455,850,165).alpha(chrome),Modifier.focusRequester(likeFocus).focusProperties{down=focus;right=clockFocus},videoStyle=true,enabled=controls)
+                        if (videoMusicReady && youtubeId == null && title != "Ao vivo" && !unconfirmedDisplay) {
+                            NativeLike(u,services,account,station?.ownerId.orEmpty(),title,track.str("artista"),cover,u.at(134,455,850,165).alpha(chrome).graphicsLayer{alpha=videoMusicMotion;translationX=(1f-videoMusicMotion)*-u.space(75).toPx()},Modifier.focusRequester(likeFocus).focusProperties{down=focus;right=clockFocus},videoStyle=true,enabled=controls)
                         }
                         if (playing && !syncStatus.metadataConfirmed) {
                             android.util.Log.d("NexoSync", "Metadata not confirmed")
                         }
                     }
-                    if(screen==Screen.AUDIO && !interaction && panelAllowsNavigation) Crossfade(sponsor,modifier=u.at(1537,636,283,283).then(loteAudioMotion(u,400,leavingScreen,0)),animationSpec=tween(350),label="audioSponsor"){url->if(url!=null)Artwork(url,Modifier.fillMaxSize(),scale=ContentScale.Fit)}
+                    if(screen==Screen.AUDIO && !interaction && panelAllowsNavigation){
+                        val readySponsor=readyVisualUrl(sponsor,300,300)
+                        val sponsorX by animateFloatAsState(if(audioCompact)1655f else 1567f,tween(650,easing=FastOutSlowInEasing),label="compactSponsorX")
+                        val sponsorY by animateFloatAsState(if(audioCompact)858f else 636f,tween(650,easing=FastOutSlowInEasing),label="compactSponsorY")
+                        val sponsorSize by animateFloatAsState(if(audioCompact)228f else 283f,tween(650,easing=FastOutSlowInEasing),label="compactSponsorSize")
+                        Crossfade(readySponsor,modifier=u.at(sponsorX,sponsorY,sponsorSize,sponsorSize).then(loteAudioMotion(u,400,leavingScreen,0)),animationSpec=tween(350),label="audioSponsor"){url->PlainVisual(url,Modifier.fillMaxSize(),300,300)}
+                    }
                     val hasTray=screen==Screen.VIDEO&&(video.size>1||BuildConfig.STATION_SLUG=="positivafm")
                     val lift by animateDpAsState(u.space(if(hasTray&&trayOpen)145 else 0),tween(340),label="trayLift")
                     val trayY by animateDpAsState(u.space(if(trayOpen)875 else 1038),tween(340),label="trayY")
                     val programX by animateDpAsState(u.space(280),tween(350),label="programX")
-                    if((screen!=Screen.AUDIO||controls)&&(!interaction && (panelAllowsNavigation||interactionBox) && (screen==Screen.AUDIO || chrome>.01f))) Row(u.nexoV7AgoraAt().offset(y=-lift).alpha(if(screen==Screen.VIDEO)chrome else 1f),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(15))) {
+                    val audioFooterAlpha by animateFloatAsState(if(controls&&audioFooterReady)1f else 0f,tween(260,easing=FastOutSlowInEasing),label="audioFooterAlpha")
+                    val footerAlpha=if(screen==Screen.AUDIO)audioFooterAlpha else chrome
+                    if((screen!=Screen.AUDIO||controls&&audioFooterReady)&&(!interaction && (panelAllowsNavigation||interactionBox) && (screen==Screen.AUDIO || chrome>.01f))) Row(u.nexoV7AgoraAt().offset(y=-lift).alpha(footerAlpha),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(15))) {
                         Badge(u,"Agora",accent)
                         Column { Copy(program.str("nome"),u,26,700);Copy(program.str("horario_inicio").take(5)+" – "+program.str("horario_fim").take(5)+"   "+activePresenter.str("nome"),u,18) }
                     }
-                    if((screen==Screen.AUDIO||chrome>.01f) && (panelAllowsNavigation||interactionBox)) {
-                        NexoV7ChannelButton(u,"back",Modifier.offset(y=-lift).alpha(chrome).focusRequester(backFocus).focusProperties{right=focus;up=channelUp;down=channelDown},icon="left",enabled=controls){onBack()}
-                        NexoV7ChannelButton(u,"play",Modifier.offset(y=-lift).alpha(chrome).focusRequester(focus).focusProperties{left=backFocus;up=channelUp;down=channelDown;right=programFocus},icon=if(playing)"pause" else "play",enabled=controls,loading=buffering){onToggle()}
-                        NexoV7ChannelButton(u,"up",Modifier.offset(y=-lift).alpha(chrome).focusRequester(channelUp).focusProperties{down=focus;up=if(screen==Screen.AUDIO||title!="Ao vivo"&&youtubeId==null)likeFocus else clockFocus;left=backFocus;right=programFocus},icon="up",enabled=controls){if(screen==Screen.AUDIO||title!="Ao vivo"&&youtubeId==null)runCatching{likeFocus.requestFocus()}else runCatching{clockFocus.requestFocus()}}
-                        NexoV7ChannelButton(u,"down",Modifier.offset(y=-lift).alpha(chrome).focusRequester(channelDown).focusProperties{up=focus;left=backFocus;right=if(hasTray)trayFocus else FocusRequester.Cancel;down=if(hasTray)trayFocus else FocusRequester.Cancel},icon="down",enabled=controls){if(hasTray){trayOpen=true;runCatching{trayFocus.requestFocus()}}else if(screen==Screen.AUDIO)onOpen(Screen.VIDEO)}
-                        if(!interaction) NexoV7ChannelButton(u,"schedule",Modifier.alpha(chrome).focusRequester(programFocus).focusProperties{left=focus;right=sparkFocus;up=clockFocus;down=if(hasTray)trayFocus else FocusRequester.Cancel},icon="calendar",enabled=controls,loading=scheduleOpening){onOpen(Screen.SCHEDULE)}
+                    if((if(screen==Screen.AUDIO)controls&&audioFooterReady else chrome>.01f) && (panelAllowsNavigation||interactionBox)) {
+                        NexoV7ChannelButton(u,"back",Modifier.offset(y=-lift).alpha(footerAlpha).focusRequester(backFocus).focusProperties{right=focus;up=channelUp;down=channelDown},icon="left",enabled=controls){onBack()}
+                        NexoV7ChannelButton(u,"play",Modifier.offset(y=-lift).alpha(footerAlpha).focusRequester(focus).focusProperties{left=backFocus;up=channelUp;down=channelDown;right=programFocus},icon=if(playing)"pause" else "play",enabled=controls,loading=buffering){onToggle()}
+                        NexoV7ChannelButton(u,"up",Modifier.offset(y=-lift).alpha(footerAlpha).focusRequester(channelUp).focusProperties{down=focus;up=if(watchLikeAvailable)likeFocus else if(watchClockAvailable)clockFocus else FocusRequester.Cancel;left=backFocus;right=if(!interaction)programFocus else FocusRequester.Cancel},icon="up",enabled=controls){onChannel(1)}
+                        NexoV7ChannelButton(u,"down",Modifier.offset(y=-lift).alpha(footerAlpha).focusRequester(channelDown).focusProperties{up=focus;left=backFocus;right=if(!interaction)programFocus else FocusRequester.Cancel;down=if(hasTray&&watchFooterAvailable&&!interaction&&!interactionBox)trayFocus else FocusRequester.Cancel},icon="down",enabled=controls){onChannel(-1)}
+                        if(!interaction) NexoV7ChannelButton(u,"schedule",Modifier.alpha(footerAlpha).focusRequester(programFocus).focusProperties{left=focus;right=if(v21Podcast)FocusRequester.Cancel else sparkFocus;up=clockFocus;down=if(hasTray&&watchFooterAvailable&&!interaction&&!interactionBox)trayFocus else FocusRequester.Cancel},icon="calendar",enabled=controls,loading=scheduleOpening){onOpen(Screen.SCHEDULE)}
                         if(hasTray&&!interaction&&!interactionBox){
                             val main=video.firstOrNull{!it.name.contains("cast",true)&&!it.name.contains("podcast",true)}?:video.firstOrNull()
                             val cast=video.firstOrNull{it.name.contains("cast",true)||it.name.contains("podcast",true)}
@@ -442,25 +503,20 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
                             }
                         }
                     }
-                    if((panelAllowsNavigation||interactionBox) && !interaction) {
-                        val sparkVisible=screen==Screen.AUDIO||controls||videoPrompt
+                    if((panelAllowsNavigation||interactionBox) && !interaction&&!v21Podcast) {
+                        val sparkVisible=if(screen==Screen.AUDIO)controls&&audioFooterReady else controls||videoPrompt
                         val sparkAlpha by animateFloatAsState(if(sparkVisible)1f else 0f,tween(400),label="sparkVisibility")
                         if(sparkAlpha>.01f||sparkVisible||videoPrompt){
-                            NativeInteractionInvitation(u,if(BuildConfig.STATION_SLUG=="positivafm")Color(0xFFF20D0F) else accent,u.at(1693,890,164,164).offset(y=-lift),encourage||videoPrompt)
-                            NexoV7ChannelButton(u,"spark",Modifier.alpha(sparkAlpha).focusRequester(sparkFocus).focusProperties{left=programFocus;up=clockFocus;down=if(hasTray)trayFocus else FocusRequester.Cancel},icon="spark",enabled=sparkVisible){onInteraction()}
+                            NativeInteractionInvitation(u,if(BuildConfig.STATION_SLUG=="positivafm")Color(0xFFF20D0F) else accent,u.at(1693,890,164,164).offset(y=-lift),(encourage||videoPrompt)&&!audioCompact&&audioFooterReady)
+                            NexoV7ChannelButton(u,"spark",Modifier.alpha(sparkAlpha).focusRequester(sparkFocus).focusProperties{left=if(watchFooterAvailable&&!interaction)programFocus else FocusRequester.Cancel;up=if(watchClockAvailable)clockFocus else FocusRequester.Cancel;down=if(hasTray&&watchFooterAvailable&&!interaction&&!interactionBox)trayFocus else FocusRequester.Cancel},icon="spark",enabled=sparkVisible&&!audioCompact){onInteraction()}
                         }
                     }
                     
                 }
                 if(screen==Screen.SCHEDULE) Schedule(u,payload,program,accent,focus,onBack,account.str("id").ifBlank{guestName},scheduleGrid)
                 if(screen==Screen.CATALOG) {
-                    Copy("On Demand",u,38,600,u.at(115,248,1200,70))
-                    val entries=payload.rows("channels").filter{it.str("type")!="audio_live"&&it.str("type")!="video_live"}
-                    if(entries.isEmpty()) Box(u.at(115,320,560,110).background(glass,u.round(22)).padding(u.space(25))) { Copy("Ainda não há conteúdos On Demand disponíveis nesta rádio.",u,23,400,lines=3) }
-                    else Column(u.at(115,320,1600,550).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(u.space(20))) {
-                        entries.forEach{ch-> GlassButton(u,ch.str("catalog_name").ifBlank{ch.str("name")},Modifier.height(u.space(70))){onNotice("A reprodução do catálogo ainda está em migração.")} }
-                    }
-                    GlassButton(u,"Voltar",u.at(100,950,155,56).focusRequester(focus),icon="left",onClick=onBack)
+                    NexoV18Catalog(u,payload,api,services,station?.ownerId,account,catalogProfile,accent,!catalogPlaying&&notice==null&&panel==null,onBack,onCatalogEpisode)
+                    LaunchedEffect(Unit){catalogFocusReady=true}
                 }
                 if(screen==Screen.PROFILE) {
                     if(profileLoading) NexoProfileSkeleton(u,account!=null)
@@ -471,8 +527,8 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
                 }
                 }
                 // NEXO_POS_HOME_SPARK_FIXED
-                if(screen==Screen.HOME&&(!homeBackgroundAd||homeChrome.value>.01f)) GlassButton(u,"",u.at(1737,934,76,76).graphicsLayer{alpha=homeChrome.value}.focusRequester(sparkFocus).focusProperties{left=if(homeBannerVisible)bannerFocus else programFocus;up=clockFocus},icon="spark",accent=accent,accentRing=true,enabled=!homeBackgroundAd&&notice==null&&(panel==null||panelPinned)){onInteraction()}
-                if(interaction && (panel==null||panelPinned)&&!homeBackgroundAd) InteractionCards(u, {onPanel(it)}, onInteraction,sparkFocus,screen==Screen.HOME,screen==Screen.AUDIO)
+                if(screen==Screen.HOME&&(!homeBackgroundAd||homeChrome.value>.01f)) GlassButton(u,"",u.at(1737,934,76,76).graphicsLayer{alpha=homeChrome.value}.focusRequester(sparkFocus).focusProperties{left=if(homeBannerVisible)bannerFocus else programFocus;up=clockFocus},icon="spark",accent=accent,accentRing=true,enabled=!adOverlay&&!homeBackgroundAd&&notice==null&&(panel==null||panelPinned)){onInteraction()}
+                if(!v21Podcast&&interaction && (panel==null||panelPinned)&&!homeBackgroundAd) InteractionCards(u, {onPanel(it)}, onInteraction,sparkFocus,screen==Screen.HOME,screen==Screen.AUDIO)
                 if(scheduleOverlay){Box(Modifier.fillMaxSize()){Schedule(u,payload,program,accent,scheduleFocus,{onPanel(null)},account.str("id").ifBlank{guestName},scheduleGrid)}} else if(panel!=null) NativePanel(u,panel,payload,track,history,historyLoading,historyError,forecast,lyrics,cep,api,station?.ownerId,accent,{onPanel(null)},onCepSaved,onOpen,services,account,onAccount,historyAd,panelAd,chatAds,pinned=panelPinned,onPin=onPin,panelBottom=if(screen==Screen.VIDEO&&trayOpen)760 else 850)
 
 
@@ -480,13 +536,13 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
             if(screen==Screen.AUDIO||screen==Screen.VIDEO){
                 val waitingNative=NexoV9PlayerWaiting(if(youtubeId==null)player else null)
                 val waitingYoutube=screen==Screen.VIDEO&&youtubeId!=null&&youtubeRequested&&!playing&&playerError==null
-                NexoV9StreamingIndicator(u,waitingNative||waitingYoutube,u.at(24,1000,54,54).zIndex(8f))
+                if(mosaicContent==null&&!(buffering&&(if(screen==Screen.AUDIO)controls&&audioFooterReady else chrome>.01f)&&(panelAllowsNavigation||interactionBox)))NexoV9StreamingIndicator(u,waitingNative||waitingYoutube,u.at(172,924,64,64).zIndex(8f))
             }
             NativeRewardOverlay(u,LocalNexoRewards.current,screen,accent)
             if(reminderText.isNotBlank()) Box(u.at(580,170,760,72).background(glass,u.round(24)).padding(u.space(15)),contentAlignment=Alignment.Center){Copy(reminderText,u,24,600)}
             if(notice==NEXO_V8_LOGIN||notice?.startsWith("Deseja sair do ")==true){
                 val nexoV8Context=androidx.compose.ui.platform.LocalContext.current
-                NexoV8Confirm(u,notice.orEmpty(),notice==NEXO_V8_LOGIN,{onNotice(null);if(notice==NEXO_V8_LOGIN)onPanel("pair")else (nexoV8Context as? android.app.Activity)?.finish()},{onNotice(null)})
+                NexoV8Confirm(u,notice.orEmpty(),notice==NEXO_V8_LOGIN,{onNotice(null);if(notice==NEXO_V8_LOGIN)onPanel("pair")else onExitApp()},{onNotice(null)})
             }else if(notice!=null) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.60f)),contentAlignment=Alignment.Center) {
                 val close=remember{FocusRequester()};LaunchedEffect(notice){close.requestFocus()}
                 Column(Modifier.width(u.space(620)).background(glass,u.round(28)).padding(u.space(38)),verticalArrangement=Arrangement.spacedBy(u.space(28))) {
@@ -535,7 +591,16 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
         }
         Spacer(Modifier.width(u.space(10)))
         Box(Modifier.size(u.space(46)).clip(CircleShape).background(Color.Black.copy(alpha=.30f)),contentAlignment=Alignment.Center){
-            Canvas(Modifier.size(u.space(30))){val w=size.width;val h=size.height;if(playing){drawRoundRect(Color.White,Offset(w*.20f,h*.15f),Size(w*.22f,h*.70f),CornerRadius(w*.07f));drawRoundRect(Color.White,Offset(w*.58f,h*.15f),Size(w*.22f,h*.70f),CornerRadius(w*.07f))}else{val triangle=Path().apply{moveTo(w*.30f,h*.12f);lineTo(w*.87f,h*.50f);lineTo(w*.30f,h*.88f);close()};drawPath(triangle,Color.White)}}
+            Canvas(Modifier.size(u.space(30))){
+                val w=size.width;val h=size.height;val sw=w*.085f
+                if(playing){
+                    drawLine(Color.White,Offset(w*.36f,h*.23f),Offset(w*.36f,h*.77f),sw,StrokeCap.Round)
+                    drawLine(Color.White,Offset(w*.64f,h*.23f),Offset(w*.64f,h*.77f),sw,StrokeCap.Round)
+                }else{
+                    val triangle=Path().apply{moveTo(w*.34f,h*.20f);lineTo(w*.78f,h*.50f);lineTo(w*.34f,h*.80f);close()}
+                    drawPath(triangle,Color.White,style=Stroke(sw,join=androidx.compose.ui.graphics.StrokeJoin.Round))
+                }
+            }
         }
     }
     GlassButton(u,"",u.at(1512,76,56,56).then(searchModifier),icon="search",onClick=onSearch)
@@ -591,7 +656,7 @@ private fun segments(p:JSONObject,date:LocalDate):List<Segment>{
     var focusedSegment by remember{mutableStateOf("")}
     LaunchedEffect(prepared,current.str("id")){withFrameNanos{};runCatching{focus.requestFocus()};if(prepared!=null){scroll.scrollTo(with(density){initial.roundToPx()});withFrameNanos{};runCatching{liveFocus.requestFocus()}}}
     GlassButton(u,"",u.at(1768,148,52,52).focusRequester(focus),icon="left",onClick=onBack)
-    Column(u.at(100,216,1720,654).background(Color(0xF5101113),u.round(30)).padding(u.space(14))) {
+    Column(u.at(100,216,1720,654).background(Color(0xDF101113),u.round(30)).padding(u.space(14))) {
         Row(horizontalArrangement=Arrangement.spacedBy(u.space(12))) {
             Box(Modifier.width(u.space(120)).height(u.space(74)).background(Color(0xFF303136),u.round(23)),contentAlignment=Alignment.Center){Copy("Horário",u,20,600)}
             repeat(7){d-> val date=today.plusDays(d.toLong())
@@ -635,16 +700,22 @@ private fun segments(p:JSONObject,date:LocalDate):List<Segment>{
     details?.let{p->
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.55f)),contentAlignment=Alignment.Center) {
             val back=remember{FocusRequester()};LaunchedEffect(p){back.requestFocus()}
-            Row(Modifier.size(u.space(1200),u.space(560)).clip(u.round(32)).background(Color(0xFF242529)).padding(start=u.space(40),end=u.space(40)),horizontalArrangement=Arrangement.spacedBy(u.space(35))) {
+            val popupHeight=(420+((p.str("descricao").length-180).coerceIn(0,180)/3)).coerceAtMost(480)
+            val popupMotion=remember(p.str("id")){Animatable(0f)}
+            LaunchedEffect(p.str("id")){popupMotion.animateTo(1f,tween(280,easing=FastOutSlowInEasing))}
+            Row(Modifier.size(u.space(1120),u.space(popupHeight)).graphicsLayer{alpha=popupMotion.value;scaleX=.97f+.03f*popupMotion.value;scaleY=scaleX}.clip(u.round(28)).background(Color(0xFF242529)).padding(start=u.space(24),end=u.space(28)),horizontalArrangement=Arrangement.spacedBy(u.space(25))) {
                 val ids=p.strings("apresentadores_ids").ifEmpty{listOf(p.str("apresentador_id"))}
                 var index by remember(p.str("id")){mutableIntStateOf(0)}
                 LaunchedEffect(ids){if(ids.size>1)while(true){delay(4000);index=(index+1)%ids.size}}
-                NexoHomeImage(u,safeImage(people[ids.getOrNull(index)].str("foto")),Modifier.width(u.space(400)).fillMaxHeight().padding(top=u.space(40)),16,ContentScale.Fit)
-                Column(Modifier.weight(1f).padding(vertical=u.space(40)),verticalArrangement=Arrangement.spacedBy(u.space(18))) {
-                    Copy(p.str("nome"),u,40,700,lines=2)
-                    Copy(p.str("horario_inicio").take(5)+" – "+p.str("horario_fim").take(5),u,25)
-                    Copy(p.str("descricao").ifBlank{"Descrição não cadastrada."},u,23,400,lines=6)
-                    Spacer(Modifier.weight(1f))
+                val readyPhoto=readyVisualUrl(people[ids.getOrNull(index)].str("foto"),400,480)
+                Crossfade(readyPhoto,modifier=Modifier.width(u.space(325)).fillMaxHeight().padding(top=u.space(14)),animationSpec=tween(300),label="programPortrait"){image->PlainVisual(image,Modifier.fillMaxSize(),400,480,true)}
+                Column(Modifier.weight(1f).padding(vertical=u.space(26)),verticalArrangement=Arrangement.spacedBy(u.space(10))) {
+                    Copy(p.str("nome"),u,36,700,lines=2)
+                    Copy(p.str("horario_inicio").take(5)+" – "+p.str("horario_fim").take(5),u,23)
+                    val descriptionScroll=rememberScrollState()
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(descriptionScroll)){
+                        androidx.tv.material3.Text(p.str("descricao").ifBlank{"Descrição não cadastrada."},style=u.referenceText(22,400),color=Color.White)
+                    }
                     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(u.space(18),Alignment.End),verticalAlignment=Alignment.CenterVertically){ReminderButton(u,prefs,profile,p);GlassButton(u,"",Modifier.size(u.space(56)).focusRequester(back),icon="left"){details=null}}
                 }
             }
@@ -710,7 +781,7 @@ private fun segments(p:JSONObject,date:LocalDate):List<Segment>{
             }
             Artwork(avatar,u.at(1340,285,280,280).clip(CircleShape),scale=ContentScale.Crop)
         }
-        Copy("V - "+BuildConfig.VERSION_NAME.substringBefore("-"),u,18,400,u.at(100,1030,800,30),color=Color.White.copy(alpha=.6f))
+        Copy("V - "+BuildConfig.VERSION_NAME.substringBefore("-"),u,18,400,u.at(1200,1008,620,30),color=Color.White.copy(alpha=.6f),align=androidx.compose.ui.text.style.TextAlign.End)
     }
 }
 
@@ -730,10 +801,11 @@ private fun segments(p:JSONObject,date:LocalDate):List<Segment>{
 
 @Composable private fun AnimatedPresenter(u:TvUnits,url:String,modifier:Modifier,bottomAligned:Boolean=false,homeMotion:Boolean=false){
     var visible by remember{mutableStateOf(false)}
+    val readyPortrait=readyVisualUrl(url,768,972)
     LaunchedEffect(Unit){visible=true}
     Box(modifier){
         AnimatedVisibility(visible,enter=fadeIn(tween(650,delayMillis=if(homeMotion)200 else 0))+slideInHorizontally(tween(700,delayMillis=if(homeMotion)200 else 0,easing=FastOutSlowInEasing)){it/12},exit=fadeOut(tween(300))+slideOutHorizontally(tween(300)){it/12}){
-            AnimatedContent(targetState=url,transitionSpec={if(homeMotion){(fadeIn(tween(700,delayMillis=200))+slideInHorizontally(tween(700,delayMillis=200,easing=FastOutSlowInEasing)){it/12}) togetherWith (fadeOut(tween(300))+slideOutHorizontally(tween(300)){it/12})}else fadeIn(tween(500)) togetherWith fadeOut(tween(500))},label="presenterRotation"){image->if(bottomAligned)AsyncImage(safeImage(image),null,Modifier.fillMaxSize(),contentScale=ContentScale.Fit,alignment=Alignment.BottomCenter)else Artwork(safeImage(image),Modifier.fillMaxSize(),scale=ContentScale.Fit)}
+            AnimatedContent(targetState=readyPortrait,transitionSpec={if(homeMotion){(fadeIn(tween(700,delayMillis=200))+slideInHorizontally(tween(700,delayMillis=200,easing=FastOutSlowInEasing)){it/12}) togetherWith (fadeOut(tween(300))+slideOutHorizontally(tween(300)){it/12})}else fadeIn(tween(500)) togetherWith fadeOut(tween(500))},label="presenterRotation"){image->PlainVisual(image,Modifier.fillMaxSize(),768,972,bottomAligned)}
         }
     }
 }
@@ -766,8 +838,8 @@ private fun segments(p:JSONObject,date:LocalDate):List<Segment>{
     val active=enabled&&LocalControlsEnabled.current
     val shape=u.round(18)
     val interactions=remember{MutableInteractionSource()};val hovered by interactions.collectIsHoveredAsState()
-    Box(modifier.size(u.space(310),u.space(175)).onFocusChanged{focused=it.isFocused}.focusProperties{canFocus=active}.hoverable(interactions).border(u.space(if(focused||hovered)4 else 0),if(focused||hovered)Color.White else Color.Transparent,shape).clip(shape).background(glass).clickable(enabled=active,onClick=onClick).semantics{contentDescription=label},contentAlignment=Alignment.Center){
-        if(image!=null)Artwork(image,Modifier.fillMaxSize(),scale=ContentScale.Fit)else if(label=="Mosaico") Row(Modifier.background(Color(0xFF26262A),u.round(18)).padding(u.space(18)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(14))){Canvas(Modifier.size(u.space(48))){val gap=size.width*.12f;val side=(size.width-gap)/2;for(y in 0..1)for(x in 0..1)drawRoundRect(if(BuildConfig.STATION_SLUG=="positivafm")Color(0xFFF20D0F)else Color.White,Offset(x*(side+gap),y*(side+gap)),Size(side,side),CornerRadius(side*.18f))};Copy(label,u,26,700)}else Copy(label,u,24,600,align=TextAlign.Center)
+    Box(modifier.size(u.space(310),u.space(175)).onFocusChanged{focused=it.isFocused}.focusProperties{canFocus=active}.hoverable(interactions).drawBehind{if(label=="Mosaico"&&(focused||hovered)){val g=u.space(5).toPx();drawRoundRect(Color.White,Offset(-g,-g),Size(size.width+2*g,size.height+2*g),CornerRadius(u.space(23).toPx()),style=Stroke(u.space(2.5f).toPx()))}}.border(u.space(if(label!="Mosaico"&&(focused||hovered))4 else 0),if(label!="Mosaico"&&(focused||hovered))Color.White else Color.Transparent,shape).clip(shape).background(glass).clickable(enabled=active,onClick=onClick).semantics{contentDescription=label},contentAlignment=Alignment.Center){
+        if(image!=null)Artwork(image,Modifier.fillMaxSize(),scale=ContentScale.Fit)else if(label=="Mosaico") NativeMosaicCardFace(u,focused||hovered)else Copy(label,u,24,600,align=TextAlign.Center)
         if(selected)Box(Modifier.align(Alignment.TopEnd).padding(u.space(24)).background(Color(0xFFF20D0F),u.round(9)).padding(horizontal=u.space(10),vertical=u.space(4))){Copy("no ar",u,18,700)}
     }
 }
@@ -780,16 +852,11 @@ private data class HomeProgramSnapshot(val id:String,val name:String,val time:St
     var entered by remember{mutableStateOf(false)}
     LaunchedEffect(Unit){entered=true}
     AnimatedVisibility(entered,enter=fadeIn(tween(700))+slideInHorizontally(tween(700,easing=FastOutSlowInEasing)){-it/8},exit=fadeOut(tween(300))+slideOutHorizontally(tween(300)){-it/8}){
-        AnimatedContent(targetState=snapshot,transitionSpec={
-            (fadeIn(tween(700))+slideInHorizontally(tween(700,easing=FastOutSlowInEasing)){-it/8}) togetherWith
-            (fadeOut(tween(300))+slideOutHorizontally(tween(300)){-it/8})
-        },label="homeProgramChange"){item->
-            Column(verticalArrangement=Arrangement.spacedBy(u.space(9))){
-                Badge(u,"NO AR",accent,compact=true)
-                Copy(item.name,u,35,700,lines=2)
-                if(item.time.isNotBlank())Copy(item.time,u,22,500)
-                if(item.presenter.isNotBlank())Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(10))){Symbol("mic",Modifier.size(u.space(24)));Copy(item.presenter,u,24,400,lines=2)}
-            }
+        Column(verticalArrangement=Arrangement.spacedBy(u.space(9))){
+            Badge(u,"NO AR",accent,compact=true)
+            Copy(snapshot.name,u,35,700,lines=2)
+            if(snapshot.time.isNotBlank())Copy(snapshot.time,u,22,500)
+            if(snapshot.presenter.isNotBlank())Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(10))){Symbol("mic",Modifier.size(u.space(24)));Copy(snapshot.presenter,u,24,400,lines=2)}
         }
     }
 }
@@ -862,3 +929,323 @@ internal fun TvUnits.nexoV7AgoraAt()=at(280,914,900,85)
 // NEXO_V8_GUEST_CHANNELS
 
 // NEXO_V9_STABILITY
+
+// NEXO_LOCAL_V10_20261202
+
+// NEXO_LOCAL_V11_20261202
+
+// NEXO_LOCAL_V12_20261202
+
+// NEXO_LOCAL_V13_20261202
+
+// NEXO_LOCAL_V14_20261202
+
+// Pause Ads uses the campaign creative, not the yellow mockup.
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable internal fun NativePauseAds(visible:Boolean,image:String?,program:JSONObject?,presenter:JSONObject?,payload:JSONObject?,onResume:()->Unit){
+    val resume by rememberUpdatedState(onResume)
+    val focus=remember{FocusRequester()}
+    var retainedImage by remember{mutableStateOf<String?>(null)}
+    LaunchedEffect(image){if(image!=null)retainedImage=image}
+    val creative=image?:retainedImage
+    BackHandler(enabled=visible){resume()}
+    AnimatedVisibility(visible=visible&&creative!=null,modifier=Modifier.fillMaxSize().zIndex(30f),enter=fadeIn(tween(450)),exit=fadeOut(tween(250))){
+        TvViewport(Modifier.background(Color.Black)){u->
+            val colors=payload?.optJSONObject("playerColors")
+            val raw=colors.str("dominantColor").ifBlank{colors.str("homeAccent")}.ifBlank{colors.str("primary")}.ifBlank{colors.str("accent")}
+            val accent=runCatching{Color(android.graphics.Color.parseColor(raw))}.getOrElse{Color(0xFFF20D0F)}
+            Box(Modifier.fillMaxSize().background(Color.Black)){
+                NativePauseCreative(creative.orEmpty(),visible)
+                val cardMotion=remember{Animatable(0f)}
+                LaunchedEffect(visible){if(visible){cardMotion.snapTo(0f);cardMotion.animateTo(1f,tween(1250,easing=FastOutSlowInEasing))}else cardMotion.animateTo(0f,tween(240))}
+                Box(u.at(94,190,455,700).graphicsLayer{alpha=cardMotion.value;translationX=(cardMotion.value-1f)*u.space(490).toPx()}.clip(u.round(40)).background(Brush.linearGradient(listOf(Color.Black,androidx.compose.ui.graphics.lerp(Color.Black,accent,.38f),accent)))){
+                    AsyncImage(safeImage(presenter.str("foto")),null,Modifier.fillMaxSize().padding(top=u.space(75)),contentScale=ContentScale.Fit,alignment=Alignment.BottomCenter)
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Transparent,Color.Black.copy(alpha=.16f)))))
+                    Copy("AGORA NO AR",u,22,600,Modifier.align(Alignment.TopStart).padding(start=u.space(44),top=u.space(34)))
+                    val seal=safeImage(program.str("selo"))
+                    if(seal!=null)AsyncImage(seal,"Selo do programa no ar",Modifier.align(Alignment.BottomCenter).padding(bottom=u.space(56)).size(u.space(380),u.space(235)),contentScale=ContentScale.Fit)
+                    else Copy(program.str("nome"),u,31,700,Modifier.align(Alignment.BottomCenter).padding(horizontal=u.space(24),vertical=u.space(70)),lines=3,align=TextAlign.Center)
+                }
+                CompositionLocalProvider(LocalControlsEnabled provides visible){
+                    GlassButton(u,"",u.at(1754,90,48,48).focusRequester(focus).focusProperties{up=FocusRequester.Cancel;down=FocusRequester.Cancel;left=FocusRequester.Cancel;right=FocusRequester.Cancel},icon="left",enabled=visible,onClick={resume()})
+                }
+                LaunchedEffect(visible){if(visible){withFrameNanos{};runCatching{focus.requestFocus()}}}
+            }
+        }
+    }
+}
+
+// NEXO_LOCAL_V15_20261202
+
+
+@Composable internal fun NativeMosaicCardFace(u:TvUnits,focused:Boolean){
+    val scale by animateFloatAsState(if(focused)1.055f else 1f,tween(260,easing=FastOutSlowInEasing),label="mosaicFaceScale")
+    Column(Modifier.fillMaxSize().background(Color(0xC8262629)).graphicsLayer{scaleX=scale;scaleY=scale},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
+        Canvas(Modifier.size(u.space(76),u.space(54))){
+            val g=size.width*.10f;val w=(size.width-g)/2;val h=(size.height-g)/2
+            val stroke=Stroke(u.space(2.4f).toPx())
+            drawRoundRect(Color.White,Offset(0f,0f),Size(w,size.height),CornerRadius(u.space(5).toPx()),style=stroke)
+            drawRoundRect(Color.White,Offset(w+g,0f),Size(w,h),CornerRadius(u.space(5).toPx()),style=stroke)
+            drawRoundRect(Color.White,Offset(w+g,h+g),Size(w,h),CornerRadius(u.space(5).toPx()),style=stroke)
+        }
+        Spacer(Modifier.height(u.space(10)));Copy("Mosaico",u,25,500)
+    }
+}
+
+internal fun nativePauseIsVideo(url:String):Boolean=url.substringBefore('?').substringBefore('#').lowercase().let{it.endsWith(".mp4")||it.endsWith(".webm")||it.endsWith(".m3u8")||it.endsWith(".mov")||it.endsWith(".m4v")}
+@Composable private fun NativePauseCreative(url:String,visible:Boolean){
+    val isVideo=remember(url){nativePauseIsVideo(url)}
+    if(isVideo&&visible){
+        val context=androidx.compose.ui.platform.LocalContext.current
+        val player=remember(url){ExoPlayer.Builder(context,LevelingRenderers(context)).setLoadControl(nativeLoadControl(context,true)).build().apply{
+            volume=0f;repeatMode=androidx.media3.common.Player.REPEAT_MODE_ONE
+            setMediaItem(androidx.media3.common.MediaItem.fromUri(url));prepare();playWhenReady=true
+        }}
+        DisposableEffect(player){onDispose{player.release()}}
+        AndroidView(factory={ctx->(android.view.LayoutInflater.from(ctx).inflate(R.layout.smart_break_player,null) as PlayerView).apply{useController=false;this.player=player;isFocusable=false;isFocusableInTouchMode=false;descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS}},modifier=Modifier.fillMaxSize(),onRelease={it.player=null},update={it.player=player})
+    }else if(!isVideo){
+        val zoom=remember{Animatable(1f)}
+        LaunchedEffect(url,visible){if(visible){zoom.snapTo(1f);while(true){zoom.animateTo(1.05f,tween(10000,easing=FastOutSlowInEasing));zoom.animateTo(1f,tween(10000,easing=FastOutSlowInEasing))}}}
+        AsyncImage(url,"Publicidade em pausa",Modifier.fillMaxSize().graphicsLayer{scaleX=zoom.value;scaleY=zoom.value},contentScale=ContentScale.Crop)
+    }
+}
+
+// NEXO_LOCAL_V16_20261202
+
+// NEXO_LOCAL_V16_INTERATIVA_20261202
+
+// NEXO_LOCAL_V17_20261202
+
+// NEXO_CATALOG_V18 — public catalog rows; no invented media URLs.
+internal data class NexoCatalogGroup(val name:String,val rows:List<JSONObject>,val top:Boolean=false)
+internal fun nexoCatalogGroups(data:JSONObject?):List<NexoCatalogGroup> = listOf(NexoCatalogGroup("Seu Top10",emptyList(),true)) + data.rows("channels").filter{it.str("type")=="catalog"}.groupBy{it.str("catalog_name").ifBlank{it.str("name").ifBlank{"Catálogo"}}}.map{NexoCatalogGroup(it.key,it.value)}
+internal fun nexoCatalogPlaylist(url:String):String? {
+    // Query parameter names may be uppercased by the editor. The ID itself is case-sensitive.
+    val value=Regex("(?:[?&])list=([^&#]+)",RegexOption.IGNORE_CASE).find(url.trim().replace("&amp;","&",ignoreCase=true))?.groupValues?.get(1) ?: return null
+    return android.net.Uri.decode(value).takeIf{it.matches(Regex("[A-Za-z0-9_-]{8,120}"))}
+}
+// House Mix mapping: background_url = catalog logo; logo_url = horizontal thumb.
+private fun nexoV19CatalogLogo(row:JSONObject?):String? = safeImage(row.str("background_url")).takeUnless{it==safeImage(row.str("cover_url"))||it==safeImage(row.str("logo_url"))}
+
+private suspend fun nexoV19Playlist(api:HouseMixClient,id:String):List<JSONObject> {
+    // Existing House Mix function remains the preferred source.
+    try {
+        val result=api.function("youtube-playlist",body=JSONObject().put("playlistId",id))
+        val videos=result.rows("videos")
+        if(videos.isNotEmpty()&&!result.has("error"))return videos
+    }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){android.util.Log.w("NexoCatalog","House Mix playlist: "+e.message)}
+    // Public YouTube RSS fallback: no credentials sent outside House Mix.
+    return withContext(Dispatchers.IO){
+        val uri=android.net.Uri.parse("https://www.youtube.com/feeds/videos.xml").buildUpon().appendQueryParameter("playlist_id",id).build()
+        val c=java.net.URL(uri.toString()).openConnection() as java.net.HttpURLConnection
+        try {
+            c.connectTimeout=8000;c.readTimeout=10000;c.instanceFollowRedirects=false
+            c.setRequestProperty("Accept","application/atom+xml, application/xml, text/xml")
+            c.setRequestProperty("User-Agent","Mozilla/5.0")
+            val code=c.responseCode
+            check(code in 200..299){"YouTube playlist HTTP $code"}
+            val items=mutableListOf<JSONObject>()
+            c.inputStream.use{stream->
+                val parser=android.util.Xml.newPullParser()
+                parser.setFeature(org.xmlpull.v1.XmlPullParser.FEATURE_PROCESS_NAMESPACES,true)
+                parser.setInput(stream,"UTF-8")
+                var entry:JSONObject?=null
+                var event=parser.eventType
+                while(event!=org.xmlpull.v1.XmlPullParser.END_DOCUMENT){
+                    if(event==org.xmlpull.v1.XmlPullParser.START_TAG){
+                        when(parser.name){
+                            "entry"->entry=JSONObject()
+                            "videoId"->entry?.let{it.put("videoId",parser.nextText())}
+                            "title"->if(parser.namespace=="http://www.w3.org/2005/Atom")entry?.let{it.put("title",parser.nextText())}
+                            "published"->entry?.let{it.put("published",parser.nextText())}
+                        }
+                    }else if(event==org.xmlpull.v1.XmlPullParser.END_TAG&&parser.name=="entry"){
+                        entry?.let{row->val video=row.str("videoId");if(video.matches(Regex("[A-Za-z0-9_-]{11}")))items.add(row.put("thumbnail","https://i.ytimg.com/vi/$video/mqdefault.jpg"))}
+                        entry=null
+                    }
+                    event=parser.next()
+                }
+            }
+            items
+        }finally{c.disconnect()}
+    }
+}
+
+@Composable private fun NexoV18Card(u:TvUnits,modifier:Modifier,selected:Boolean=false,enabled:Boolean=true,coverCard:Boolean=false,onClick:()->Unit,content:@Composable BoxScope.()->Unit){
+    var focused by remember{mutableStateOf(false)}
+    val scale by animateFloatAsState(if(focused&&enabled)1.035f else 1f,tween(180),label="catalogFocus")
+    val interaction=remember{androidx.compose.foundation.interaction.MutableInteractionSource()}
+    Box(modifier.onFocusChanged{focused=it.isFocused}.focusProperties{canFocus=enabled}.graphicsLayer{scaleX=scale;scaleY=scale}.then(if(focused&&enabled)Modifier.border(u.space(2),Color.White,u.round(if(coverCard)31 else 19)).padding(u.space(6))else Modifier.padding(u.space(6))).clip(u.round(if(coverCard)25 else 13)).background(Color(0xFF242529)).clickable(interactionSource=interaction,indication=null,enabled=enabled,onClick=onClick),content=content)
+}
+
+@Composable internal fun NexoV18Catalog(u:TvUnits,data:JSONObject?,api:HouseMixClient,services:NativeServices,owner:String?,account:JSONObject?,profile:String,accent:Color,active:Boolean,onBack:()->Unit,onEpisode:(JSONObject)->Unit){
+    val groups=remember(data){nexoCatalogGroups(data)}
+    var picked by remember{mutableStateOf<String?>(null)}
+    var lastGroup by remember{mutableStateOf("Seu Top10")}
+    var lastEpisode by remember{mutableStateOf("")}
+    val group=groups.firstOrNull{it.name==picked}
+    var episodes by remember(picked){mutableStateOf<List<JSONObject>>(emptyList())}
+    var status by remember(picked){mutableStateOf("")}
+    var reload by remember{mutableIntStateOf(0)}
+    val back=remember{FocusRequester()}
+    val first=remember(picked){FocusRequester()}
+    val catalogScroll=rememberScrollState()
+    val episodeScroll=remember(picked){androidx.compose.foundation.ScrollState(0)}
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val progressPrefs=remember{context.getSharedPreferences("nexo_v18_vod",0)}
+    fun returnToCatalog(){picked=null;lastEpisode=""}
+    LaunchedEffect(picked,owner,account.str("id"),profile,reload){
+        val g=group?:return@LaunchedEffect
+        status="Carregando…";episodes=emptyList()
+        try{
+            if(g.top){
+                if(owner.isNullOrBlank()||account.str("id").isBlank()){status="Entre com sua conta para ver suas músicas curtidas.";return@LaunchedEffect}
+                if(profile.isNotBlank()){status="As curtidas deste perfil ainda não estão disponíveis separadamente.";return@LaunchedEffect}
+                episodes=services.listAccountLikes(owner,account.str("id")).take(10)
+                status=if(episodes.isEmpty())"Você ainda não curtiu músicas." else ""
+            }else{
+                val items=mutableListOf<JSONObject>();var failed=false
+                for(ch in g.rows){
+                    val url=ch.str("url");val playlist=nexoCatalogPlaylist(url)
+                    if(playlist!=null){
+                        try{items.addAll(nexoV19Playlist(api,playlist))}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){failed=true;android.util.Log.w("NexoCatalog","Playlist indisponível: "+e.message)}
+                    }else {val videoId=youtubeVideoId(url);if(videoId!=null)items.add(JSONObject().put("videoId",videoId).put("title",ch.str("name")).put("thumbnail",ch.str("cover_url")))else failed=true}
+                }
+                episodes=items.filter{it.str("videoId").matches(Regex("[A-Za-z0-9_-]{11}"))}.distinctBy{it.str("videoId")}.sortedByDescending{it.str("published")}
+                status=if(episodes.isEmpty()){if(failed)"Não foi possível consultar os episódios. Tente novamente." else "Nenhum episódio disponível."}else if(failed)"Algumas playlists não puderam ser carregadas." else ""
+            }
+        }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){status="Não foi possível carregar o conteúdo. Tente novamente."}
+    }
+    BackHandler(enabled=active&&group!=null){returnToCatalog()}
+    LaunchedEffect(active,picked,episodes.size){if(active){withFrameNanos{};if(!runCatching{first.requestFocus()}.isSuccess)runCatching{back.requestFocus()}}}
+    Box(Modifier.fillMaxSize()){
+        if(group==null){
+            Copy("On Demand",u,38,600,u.at(115,248,1600,70))
+            Row(u.at(105,325,1710,560).then(Modifier.horizontalScroll(catalogScroll)).padding(u.space(10)),horizontalArrangement=Arrangement.spacedBy(u.space(22))){
+                groups.forEach{g->key(g.name){
+                    val row=g.rows.firstOrNull();val cover=safeImage(row.str("cover_url"));val logo=nexoV19CatalogLogo(row)
+                    val fm=if(g.name==lastGroup)Modifier.focusRequester(first)else Modifier
+                    NexoV18Card(u,Modifier.size(u.space(275),u.space(415)).then(fm),enabled=active,coverCard=true,onClick={lastGroup=g.name;picked=g.name}){
+                        if(g.top){Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(accent,androidx.compose.ui.graphics.lerp(accent,Color.Black,.55f),Color(0xFF111114)))))
+                            // Approved typographic option 02, fully rendered in Compose.
+                            Copy("10",u,210,900,Modifier.align(Alignment.Center),color=Color.White.copy(alpha=.10f),align=TextAlign.Center)
+                            Column(Modifier.fillMaxSize().padding(top=u.space(76),bottom=u.space(24)),horizontalAlignment=Alignment.CenterHorizontally){
+                                Copy("S E U",u,31,500)
+                                Copy("TOP",u,76,800)
+                                Copy("10",u,119,900)
+                                Spacer(Modifier.weight(1f));Copy("Suas músicas curtidas",u,16,400)
+                            }
+                        }else{
+                            Artwork(cover,Modifier.fillMaxSize(),scale=ContentScale.Crop)
+                            Box(Modifier.fillMaxWidth().height(u.space(145)).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(alpha=.85f)))))
+                            if(logo!=null)Artwork(logo,Modifier.align(Alignment.BottomCenter).padding(u.space(20)).fillMaxWidth().height(u.space(105)))else Copy(g.name,u,30,700,Modifier.align(Alignment.BottomCenter).padding(u.space(20)),lines=3,align=TextAlign.Center)
+                        }
+                    }
+                }}
+            }
+        }else{
+            val row=group.rows.firstOrNull();val logo=nexoV19CatalogLogo(row);
+            if(group.top)Copy("♥  Seu Top10",u,42,700,u.at(115,235,1500,80))else{
+                if(logo!=null)Artwork(logo,u.at(115,225,190,105),scale=ContentScale.Fit)
+                Copy(group.name,u,40,700,u.at(if(logo!=null)330 else 115,240,1300,60))
+                Copy(row.str("descricao"),u,21,400,u.at(if(logo!=null)330 else 115,307,1300,70),lines=2)
+            }
+            Copy(if(group.top)"Suas últimas músicas curtidas" else "Episódios",u,26,600,u.at(115,388,1600,45))
+            if(status.isNotBlank())Copy(status,u,23,400,u.at(115,435,1600,55),lines=2)
+            if(episodes.isNotEmpty())Row(u.at(105,505,1710,390).horizontalScroll(episodeScroll).padding(u.space(10)),horizontalArrangement=Arrangement.spacedBy(u.space(20))){
+                episodes.forEachIndexed{i,item->key(if(group.top)item.str("id") else item.str("videoId")){
+                    val id=item.str("videoId");val focusId=if(lastEpisode.isNotBlank())lastEpisode else episodes.firstOrNull().str("videoId")
+                    val fm=if(if(group.top)i==0 else id==focusId)Modifier.focusRequester(first)else Modifier
+                    val w=if(group.top)250 else 370
+                    val title=if(group.top)item.str("titulo").ifBlank{item.str("musica")} else item.str("title")
+                    NexoV18Card(u,Modifier.size(u.space(w),u.space(350)).then(fm),enabled=active,onClick={if(!group.top){lastEpisode=id;onEpisode(JSONObject(item.toString()).put("catalog",group.name))}}){
+                        Column(Modifier.fillMaxSize().padding(u.space(10)),verticalArrangement=Arrangement.spacedBy(u.space(10))){
+                            Artwork(safeImage(if(group.top)item.str("capa") else item.str("thumbnail")),Modifier.fillMaxWidth().height(u.space(if(group.top)220 else 190)).clip(u.round(10)),scale=ContentScale.Crop)
+                            Copy(title,u,23,600,lines=3)
+                            Copy(if(group.top)item.str("artista") else item.str("published").take(10).split("-").reversed().joinToString("/"),u,18,400,lines=2)
+                            if(!group.top){val seconds=progressPrefs.getFloat(nexoVodKey(owner,account.str("id"),profile,id),0f);if(seconds>3f)Copy("Continuar de ${nexoVodTime(seconds.toDouble())}",u,18,400,color=Color(0xFFCCCCCC))}
+                        }
+                    }
+                }}
+            }
+            if(episodes.isEmpty()&&status.startsWith("Não foi"))GlassButton(u,"Tentar novamente",u.at(115,530,300,60),enabled=active){reload++}
+        }
+        GlassButton(u,"Voltar",u.at(100,950,155,56).focusRequester(back),icon="left",enabled=active){if(group!=null)returnToCatalog()else onBack()}
+    }
+}
+internal fun nexoVodKey(owner:String?,user:String,profile:String,id:String)="${owner.orEmpty()}|$user|$profile|$id"
+internal fun nexoVodTime(value:Double):String{val s=value.takeIf{it.isFinite()&&it>=0}?.toLong()?:0L;return if(s>=3600)String.format(java.util.Locale.ROOT,"%d:%02d:%02d",s/3600,s/60%60,s%60)else String.format(java.util.Locale.ROOT,"%02d:%02d",s/60,s%60)}
+
+@Composable internal fun NexoV18VodPlayer(episode:JSONObject,owner:String?,user:String,profile:String,logo:String?,stationName:String,avatar:Any,weather:JSONObject?,payload:JSONObject?,program:JSONObject?,presenter:JSONObject?,pauseImage:String?,foreground:Boolean,inputSerial:Int,onClose:()->Unit){
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val prefs=remember{context.getSharedPreferences("nexo_v18_vod",0)}
+    val id=episode.str("videoId")
+    val progressKey=nexoVodKey(owner,user,profile,id)
+    val initial=remember(progressKey){prefs.getFloat(progressKey,0f).toDouble().coerceAtLeast(0.0)}
+    var position by remember(progressKey){mutableStateOf(initial)}
+    var duration by remember(progressKey){mutableStateOf(0.0)}
+    var requested by remember(id){mutableStateOf(true)}
+    var playing by remember(id){mutableStateOf(false)}
+    var ended by remember(id){mutableStateOf(false)}
+    var error by remember(id){mutableStateOf<String?>(null)}
+    var pauseAds by remember(id){mutableStateOf(false)}
+    var controls by remember(id){mutableStateOf(true)}
+    var seek by remember(id){mutableStateOf<Pair<Int,Double>?>(null)}
+    var serial by remember(id){mutableIntStateOf(0)}
+    val playFocus=remember{FocusRequester()}
+    val focusManager=LocalFocusManager.current
+    val currentPosition by rememberUpdatedState(position)
+    val currentEnded by rememberUpdatedState(ended)
+    fun save(){prefs.edit().putFloat(progressKey,if(currentEnded)0f else currentPosition.toFloat().coerceAtLeast(0f)).apply()}
+    fun close(){save();onClose()}
+    fun move(delta:Double){if(duration>0){seek=(++serial) to (position+delta).coerceIn(0.0,(duration-1).coerceAtLeast(0.0));ended=false}}
+    fun toggle(){if(requested){requested=false;pauseAds=pauseImage!=null;save()}else{if(ended){seek=(++serial) to 0.0;ended=false};pauseAds=false;requested=true;controls=true}}
+    DisposableEffect(progressKey){onDispose{save()}}
+    LaunchedEffect(progressKey){while(true){delay(5000);save()}}
+    LaunchedEffect(inputSerial,requested,error,pauseAds){if(!pauseAds){controls=true;if(requested&&error==null){delay(8000);controls=false;focusManager.clearFocus(force=true)}}}
+    LaunchedEffect(controls,pauseAds){if(controls&&!pauseAds){withFrameNanos{};runCatching{playFocus.requestFocus()}}}
+    BackHandler{if(pauseAds){pauseAds=false;requested=true;controls=true}else if(!controls){controls=true}else close()}
+    Box(Modifier.fillMaxSize().background(Color.Black).zIndex(40f)){
+        NativeYoutubeEmbed(id,Modifier.fillMaxSize(),requested&&foreground&&!pauseAds,false,{playing=it},{error=it},vod=true,startAt=initial,seek=seek,onTimeline={p,d,finished->if(p.isFinite()&&p>=0)position=p;if(d.isFinite()&&d>0)duration=d;if(finished){ended=true;requested=false;controls=true}})
+        TvViewport(Modifier.fillMaxSize()){u->
+            if(controls||error!=null){
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha=.75f),Color.Transparent,Color.Transparent,Color.Black.copy(alpha=.87f)))))
+                Artwork(logo,u.at(100,65,90,75))
+                Copy(stationName,u,23,500,u.at(210,83,500,45))
+                Copy("On Demand",u,23,600,u.at(610,83,350,45))
+                Copy(java.time.ZonedDateTime.now(brasilia).format(DateTimeFormatter.ofPattern("HH:mm")),u,25,500,u.at(1535,83,180,50))
+                NativeAvatarImage(avatar,u.at(1750,65,65,65).clip(CircleShape))
+                Copy(episode.str("catalog"),u,23,400,u.at(105,760,1500,45))
+                Copy(episode.str("title"),u,37,700,u.at(105,810,1550,65),lines=2)
+                Box(u.at(105,893,1710,9).background(Color.White.copy(alpha=.30f),u.round(5))){Box(Modifier.fillMaxHeight().fillMaxWidth(if(duration>0)(position/duration).toFloat().coerceIn(0f,1f)else 0f).background(Color(0xFFF20D0F),u.round(5)))}
+                Copy(nexoVodTime(position),u,20,400,u.at(105,912,230,35));Copy(nexoVodTime(duration),u,20,400,u.at(1560,912,255,35),align=TextAlign.End)
+                CompositionLocalProvider(LocalControlsEnabled provides !pauseAds){
+                    Row(u.at(105,960,1350,66),horizontalArrangement=Arrangement.spacedBy(u.space(15)),verticalAlignment=Alignment.CenterVertically){
+                        GlassButton(u,"Voltar",Modifier.height(u.space(58)),icon="left"){close()}
+                        GlassButton(u,"−10s",Modifier.height(u.space(58)),enabled=duration>0){move(-10.0)}
+                        GlassButton(u,"",Modifier.size(u.space(65)).focusRequester(playFocus),icon=if(requested)"pause"else "play",loading=requested&&!playing&&error==null){if(error==null)toggle()else close()}
+                        GlassButton(u,"+10s",Modifier.height(u.space(58)),enabled=duration>0){move(10.0)}
+                    }
+                }
+            }
+            if(error!=null)Box(Modifier.align(Alignment.Center).background(Color(0xFF242529),u.round(24)).padding(u.space(30))){Copy(error.orEmpty(),u,26,400,lines=3,align=TextAlign.Center)}
+        }
+        NativePauseAds(pauseAds&&pauseImage!=null,pauseImage,program,presenter,payload){pauseAds=false;requested=true;controls=true}
+    }
+}
+
+// NEXO_LOCAL_V18_20261202
+
+@Composable private fun nexoV19PresenterDrift(u:TvUnits,enabled:Boolean):Modifier {
+    val drift=remember{Animatable(0f)}
+    LaunchedEffect(enabled){
+        if(!enabled){drift.snapTo(0f);return@LaunchedEffect}
+        while(true){drift.animateTo(1f,tween(8000,easing=FastOutSlowInEasing));drift.animateTo(0f,tween(8000,easing=FastOutSlowInEasing))}
+    }
+    return Modifier.graphicsLayer{translationX=-u.space(70).toPx()*drift.value}
+}
+// NEXO_LOCAL_V19_20261202
+
+// NEXO_LOCAL_V20_20261202
+
+// NEXO_LOCAL_V21_20261202

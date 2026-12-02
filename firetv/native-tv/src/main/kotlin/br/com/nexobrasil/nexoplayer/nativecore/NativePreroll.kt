@@ -62,23 +62,31 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Dispatchers
+import coil.imageLoader
+import coil.request.ImageRequest
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-@Composable internal fun NativePreroll(media:JSONObject,audio:Boolean,onStarted:()->Unit,onFinish:()->Unit,smart:Boolean=false,breakTiming:()->Pair<Float,Long>?={null},onPlayed:()->Unit={},onBack:()->Unit={},commercialPhone:String="",smartSerial:Int=0,smartActive:Boolean=true,onSaveProduct:suspend (JSONObject)->Boolean={false},productAvatar:Any?=null){
+@Composable internal fun NativePreroll(media:JSONObject,audio:Boolean,onStarted:()->Unit,onFinish:()->Unit,smart:Boolean=false,breakTiming:()->Pair<Float,Long>?={null},onPlayed:()->Unit={},onBack:()->Unit={},commercialPhone:String="",smartSerial:Int=0,smartActive:Boolean=true,onSaveProduct:suspend (JSONObject)->Boolean={false},productAvatar:Any?=null,onEnding:()->Unit={},cartOwnerKey:String="",onCheckProduct:suspend (JSONObject)->Boolean={false},liveSeekPosition:()->Long?={null},onAnalytics:(String,String,Long,Long)->Unit={_,_,_,_->}){
     val context=LocalContext.current
     val finish by rememberUpdatedState(onFinish)
+    val ending by rememberUpdatedState(onEnding)
     val started by rememberUpdatedState(onStarted)
     val playedCallback by rememberUpdatedState(onPlayed)
+    val liveSeek by rememberUpdatedState(liveSeekPosition)
     val skipFocus=remember{FocusRequester()}
     var progress by remember{mutableFloatStateOf(0f)}
     var breakRemaining by remember{mutableLongStateOf(-1L)}
     val currentBreakTiming by rememberUpdatedState(breakTiming)
-    val player=remember(media,smartSerial){
+    val player=remember(media.str("url"),smartSerial){
         val http=DefaultHttpDataSource.Factory().setUserAgent("NexoTV/"+BuildConfig.VERSION_NAME).setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         ExoPlayer.Builder(context,LevelingRenderers(context)).setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(DefaultDataSource.Factory(context,http))).build().apply{setAudioAttributes(AudioAttributes.DEFAULT,false);volume=0f}
     }
 
+    val exposure=remember(player){NexoV20Exposure(onAnalytics)}
     var remaining by remember(media,smartSerial){mutableIntStateOf(-1)}
     var done by remember(media,smartSerial){mutableStateOf(false)}
     var played by remember(media,smartSerial){mutableStateOf(false)}
@@ -93,16 +101,30 @@ import org.json.JSONObject
     val phone=commercialPhone.filter{it.isDigit()}.let{if(it.length in 10..11)"55"+it else it}
     val contactUrl=if(phone.length in 12..15)"https://wa.me/"+phone else ""
     val showLink=safeImage(media.str("link"))!=null
-    val qrEnabled=smart&&showLink&&smartActive&&!info
+    var creativeReady by remember(media,smartSerial){mutableStateOf(!smart)}
+    LaunchedEffect(media,smartSerial,smart,smartActive){if(smart&&smartActive){
+        val details=smartCreativeDetails(media)
+        withTimeoutOrNull(900L){
+            if(details.link.isNotBlank())withContext(Dispatchers.Default){runCatching{nativeQrBitmap(details.link,true)}}
+            if(details.image.isNotBlank())context.imageLoader.execute(ImageRequest.Builder(context).data(details.image).size(440).build())
+        }
+        creativeReady=true
+    }}
+    val qrEnabled=smart&&showLink&&smartActive&&!info&&creativeReady
     var productOpen by remember(media,smartSerial){mutableStateOf(false)}
-    var productSaved by remember(media,smartSerial){mutableStateOf(false)}
+    var productSaved by remember(media,smartSerial,cartOwnerKey){mutableStateOf(false)}
+    var cartPresent by remember(media.str("link"),cartOwnerKey){mutableStateOf(false)}
+    val checkProduct by rememberUpdatedState(onCheckProduct)
+    LaunchedEffect(media.str("link"),media.str("productDescription"),cartOwnerKey,smartActive){if(media.str("productDescription").isNotBlank()&&media.str("link").isNotBlank()&&smartActive){while(true){try{val present=checkProduct(media);cartPresent=present;if(!present)productSaved=false}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){};delay(5000)}}}
     var productBusy by remember(media,smartSerial){mutableStateOf(false)}
     val productScope=rememberCoroutineScope()
     val cartFlight=remember(media,smartSerial){Animatable(0f)}
     var flying by remember(media,smartSerial){mutableStateOf(false)}
     LaunchedEffect(productSaved){if(productSaved){flying=true;cartFlight.snapTo(0f);cartFlight.animateTo(1f,tween(700));delay(900);flying=false}}
-    fun openProduct(){productOpen=true;if(!productBusy&&!productSaved&&media.str("productDescription").isNotBlank()){productBusy=true;productScope.launch{try{productSaved=onSaveProduct(media)}finally{productBusy=false}}}}
-    var qrFocused by remember{mutableStateOf(false)}
+    fun openProduct(){if(smart&&smartActive&&media.str("productDescription").isNotBlank())exposure.click();productOpen=true;if(!productBusy&&!productSaved&&!cartPresent&&media.str("productDescription").isNotBlank()){productBusy=true;productScope.launch{try{productSaved=onSaveProduct(media);if(productSaved){cartPresent=true;if(smart)exposure.cart()}}finally{productBusy=false}}}}
+    var qrFocused by remember(smartSerial){mutableStateOf(false)}
+    var initialQrRing by remember(smartSerial){mutableStateOf(true)}
+    var revealComplete by remember(smartSerial){mutableStateOf(false)}
     val qrInteraction=remember{MutableInteractionSource()}
     val qrHovered by qrInteraction.collectIsHoveredAsState()
     val active by rememberUpdatedState(smartActive)
@@ -112,40 +134,53 @@ import org.json.JSONObject
     val focusManager=LocalFocusManager.current
     var neutral by remember(smartSerial){mutableStateOf(true)}
     val neutralFocus=remember{FocusRequester()}
-    LaunchedEffect(info,buttonsEntered,smartActive,smartSerial){if(smart&&smartActive&&buttonsEntered){withFrameNanos{};neutral=!info&&!showLink;if(neutral)runCatching{neutralFocus.requestFocus()}else runCatching{(if(info&&contactUrl.isNotBlank())announceFocus else if(info)closeFocus else qrFocus).requestFocus()}}}
-    fun complete(){if(!done){done=true;player.stop();if(!smart||active)finish()}}
+    LaunchedEffect(info,buttonsEntered,smartActive,smartSerial,creativeReady){if(smart&&smartActive&&buttonsEntered&&creativeReady){withFrameNanos{};neutral=!info&&!showLink;if(neutral)runCatching{neutralFocus.requestFocus()}else runCatching{(if(info&&contactUrl.isNotBlank())announceFocus else if(info)closeFocus else qrFocus).requestFocus()}}}
+    fun complete(){if(!done){done=true
+        if(smart){player.stop();if(active)finish()}
+        else if(!played){player.stop();ending();finish()}
+        else productScope.launch{
+            ending()
+            navV5AdIntro.animateTo(0f,tween(500,easing=FastOutSlowInEasing))
+            player.stop();finish()
+        }
+    }}
     DisposableEffect(player){
         val listener=object:Player.Listener{
-            override fun onIsPlayingChanged(isPlaying:Boolean){if(isPlaying&&!played){played=true;started();playedCallback()}}
-            override fun onPlaybackStateChanged(playbackState:Int){if(playbackState==Player.STATE_ENDED)complete()}
+            override fun onIsPlayingChanged(isPlaying:Boolean){if(isPlaying&&!played){played=true;started();playedCallback()}
+                if(smart&&isPlaying)exposure.start(player.currentPosition,player.duration)}
+            override fun onPlaybackStateChanged(playbackState:Int){if(playbackState==Player.STATE_ENDED)complete();if(smart&&playbackState==Player.STATE_READY){val target=liveSeek();if(target!=null&&kotlin.math.abs(player.currentPosition-target)>1000L&&player.duration>target)player.seekTo(target)}}
             override fun onPlayerError(error:PlaybackException){android.util.Log.w("NexoPlayback",(if(smart)"SMART_BREAK_" else if(audio)"PREROLL_AUDIO_" else "PREROLL_VIDEO_")+error.errorCodeName,error);complete()}
         }
         player.addListener(listener);try{
             val url=media.str("url").trim();val item=MediaItem.Builder().setUri(url)
             if(url.contains(".m3u8",true))item.setMimeType(MimeTypes.APPLICATION_M3U8)
-            player.setMediaItem(item.build());player.prepare();player.play()
+            player.setMediaItem(item.build(),if(smart)liveSeek()?.coerceAtLeast(0L)?:0L else 0L);player.prepare();player.play()
         }catch(_:Exception){complete()}
-        onDispose{player.removeListener(listener);player.release()}
+        onDispose{if(smart)exposure.finish();player.removeListener(listener);player.release()}
     }
     LaunchedEffect(player,smartActive){if(smart&&!smartActive){player.volume=0f;player.pause()}}
     LaunchedEffect(player,played,smartActive){if(played&&(!smart||smartActive)){for(i in 1..12){player.volume=i/12f;delay(50)}}}
+    LaunchedEffect(played,done,smart){if(!smart&&played&&!done)navV5AdIntro.animateTo(1f,tween(650,easing=FastOutSlowInEasing))}
+    LaunchedEffect(smart,smartActive,smartSerial){if(smart&&smartActive){while(true){val timing=currentBreakTiming();progress=timing?.first?:0f;breakRemaining=timing?.second?:-1L;delay(250L)}}}
     LaunchedEffect(player){
-        var stall=0;var position=-1L;val deadline=android.os.SystemClock.elapsedRealtime()+180000L
+        var stall=0;var position=-1L;var wasPlaying=false;val deadline=android.os.SystemClock.elapsedRealtime()+180000L;val startupDeadline=android.os.SystemClock.elapsedRealtime()+30000L
         while(!done){
             val d=player.duration
-            remaining=if(d>0)((d-player.currentPosition+999)/1000).toInt().coerceAtLeast(0)else -1
+            if(smart&&active){exposure.sample(player.isPlaying,player.currentPosition,d);val target=liveSeek();if(target!=null&&player.isPlaying&&kotlin.math.abs(player.currentPosition-target)>2000L&&d>target&&exposure.canCorrect())player.seekTo(target)}
+            remaining=if(played&&d>0)((d-player.currentPosition+999)/1000).toInt().coerceAtLeast(0)else -1
             if(position==player.currentPosition)stall++ else stall=0
             position=player.currentPosition
-            if(stall>=48||android.os.SystemClock.elapsedRealtime()>=deadline){complete();break}
-            if(smart){val timing=currentBreakTiming();progress=timing?.first?:0f;breakRemaining=timing?.second?:-1L}
+            val now=android.os.SystemClock.elapsedRealtime()
+            if(played&&!wasPlaying){wasPlaying=true;stall=0}
+            if(if(smart){if(!played)now>=startupDeadline else stall>=100}else stall>=48||now>=deadline){complete();break}
             delay(250)
         }
     }
-    TvViewport(Modifier.background(Color.Black)){u->
+    TvViewport(Modifier.graphicsLayer{alpha=if(smart)1f else navV5AdIntro.value}.background(Color.Black)){u->
         Box(Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent{event->if(smart&&neutral&&!info&&event.type==KeyEventType.KeyDown&&(event.key==Key.DirectionUp||event.key==Key.DirectionDown)){neutral=false;runCatching{infoFocus.requestFocus()};true}else false}){
             if(smart&&neutral)Box(Modifier.size(u.space(1)).focusRequester(neutralFocus).focusable())
             if(audio){val image=safeImage(media.str("backgroundUrl"));if(image!=null)Artwork(image,Modifier.fillMaxSize(),scale=ContentScale.Fit)else if(smart)Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(20))){Symbol("music",Modifier.size(u.space(80)));Copy("Intervalo comercial",u,36,600);Copy("A programação volta em instantes",u,24)}}
-            else key(player){AndroidView(factory={ctx->(if(smart)LayoutInflater.from(ctx).inflate(R.layout.smart_break_player,null) as PlayerView else PlayerView(ctx)).apply{useController=false;this.player=player;isFocusable=false;isFocusableInTouchMode=false;descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS}},modifier=Modifier.fillMaxSize(),onRelease={it.player=null},update={it.player=player})}
+            else key(player){AndroidView(factory={ctx->(LayoutInflater.from(ctx).inflate(R.layout.smart_break_player,null) as PlayerView).apply{useController=false;this.player=player;isFocusable=false;isFocusableInTouchMode=false;descendantFocusability=android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS}},modifier=Modifier.fillMaxSize(),onRelease={it.player=null},update={it.player=player})}
             if(smart){
                 AnimatedVisibility(buttonsEntered,modifier=Modifier.align(Alignment.TopStart).padding(top=u.space(75),start=u.space(100)),enter=slideInHorizontally(tween(400)){-it/3}+fadeIn(tween(400)),exit=slideOutHorizontally(tween(400)){-it/3}+fadeOut(tween(400))){
                     Row(horizontalArrangement=Arrangement.spacedBy(u.space(14)),verticalAlignment=Alignment.CenterVertically){
@@ -160,17 +195,17 @@ import org.json.JSONObject
             if(smart){
                 // Identity includes the playback sequence so identical links animate on every creative change.
                 val target=smartSerial to if(smartActive)smartCreativeDetails(media)else null
-                Box(Modifier.align(Alignment.BottomEnd).padding(end=u.space(105),bottom=u.space(75)).focusRequester(qrFocus).onFocusChanged{qrFocused=it.isFocused}.focusProperties{canFocus=qrEnabled;up=infoFocus;left=infoFocus}.semantics{contentDescription="Saiba mais, QR Code da publicidade"}.hoverable(qrInteraction,enabled=qrEnabled).clickable(enabled=qrEnabled){openProduct()}){
+                Box(Modifier.align(Alignment.BottomEnd).padding(end=u.space(105),bottom=u.space(75)).focusRequester(qrFocus).onFocusChanged{qrFocused=it.isFocused;if(it.isFocused)initialQrRing=false}.focusProperties{canFocus=qrEnabled;up=infoFocus;left=infoFocus}.semantics{contentDescription="Saiba mais, QR Code da publicidade"}.hoverable(qrInteraction,enabled=qrEnabled).clickable(interactionSource=qrInteraction,indication=null,enabled=qrEnabled){openProduct()}){
                     androidx.compose.runtime.key(target){
                         val reveal=remember{androidx.compose.animation.core.Animatable(0f)}
-                        LaunchedEffect(Unit){reveal.animateTo(1f,tween(550,easing=FastOutSlowInEasing))}
+                        LaunchedEffect(creativeReady,buttonsEntered){if(creativeReady&&buttonsEntered){withFrameNanos{};if(qrEnabled&&!info){runCatching{qrFocus.requestFocus()}};withFrameNanos{};reveal.animateTo(1f,tween(580,easing=FastOutSlowInEasing));revealComplete=true;initialQrRing=false}}
                         Box(Modifier.graphicsLayer{alpha=reveal.value;translationX=(1f-reveal.value)*u.space(40).toPx()}){
-                            target.second?.let{details->if(details.hasContent)SmartMusicCard(u,details,(qrFocused||qrHovered)&&qrEnabled,productOpen,productSaved)else if(details.link.isNotBlank())CreativeQr(u,details.link,focused=(qrFocused||qrHovered)&&qrEnabled,smart=true)}
+                            if(creativeReady)target.second?.let{details->if(details.hasContent)SmartMusicCard(u,details,smartActive&&showLink&&!info&&(qrFocused||qrHovered||initialQrRing),productOpen,cartPresent)else if(details.link.isNotBlank())CreativeQr(u,details.link,focused=smartActive&&showLink&&!info&&(qrFocused||qrHovered||initialQrRing),smart=true)}
                         }
                     }
                 }
             }else if(showLink){
-                Box(Modifier.align(Alignment.BottomEnd).padding(end=u.space(105),bottom=u.space(75)).graphicsLayer{alpha=navV5QrIntro.value*navV5End.value;translationX=(1f-navV5QrIntro.value*navV5End.value)*u.space(100).toPx()}){if(media.str("productDescription").isNotBlank())Box(Modifier.clickable{openProduct()}){SmartMusicCard(u,smartCreativeDetails(media),false,productOpen,productSaved)}else CreativeQr(u,media.str("link"))}
+                Box(Modifier.align(Alignment.BottomEnd).padding(end=u.space(105),bottom=u.space(75)).graphicsLayer{alpha=navV5QrIntro.value*navV5End.value;translationX=(1f-navV5QrIntro.value*navV5End.value)*u.space(100).toPx()}){if(media.str("productDescription").isNotBlank())Box(Modifier.clickable{openProduct()}){SmartMusicCard(u,smartCreativeDetails(media),false,productOpen,cartPresent)}else CreativeQr(u,media.str("link"))}
             }
             if(smart){
                 val ring=animateFloatAsState(progress,tween(250,easing=LinearEasing),label="breakProgress")
@@ -215,7 +250,7 @@ internal fun smartBreakTiming(start:Long,duration:Double,now:Long):Pair<Float,Lo
 internal fun formatSmartBreakTime(seconds:Long):String=String.format(java.util.Locale.ROOT,"%02d:%02d",seconds/60,seconds%60)
 
 @Composable private fun CreativeQr(u:TvUnits,url:String,focused:Boolean=false,smart:Boolean=false){
-    val ring by animateFloatAsState(if(focused)1f else 0f,tween(180),label="creativeRing")
+    val ring=if(focused)1f else 0f
     Box(if(smart)Modifier.border(u.space(3),Color.White.copy(alpha=ring),u.round(31)).padding(u.space(9))else Modifier){Column(Modifier.width(u.space(if(smart)268 else 246)).clip(u.round(22)).background(glass).border(u.space(1),Color.White.copy(alpha=.34f),u.round(22)).padding(u.space(18)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(10))){
         if(!smart)Copy("Saiba mais +",u,19,600)
         NativeQr(url,Modifier.size(u.space(if(smart)232 else 210)).clip(u.round(8)),compact=true)
@@ -229,16 +264,16 @@ internal data class SmartCreativeDetails(val music:Boolean,val song:String,val a
 internal fun smartCreativeDetails(media:JSONObject):SmartCreativeDetails=SmartCreativeDetails(media.str("categoryKind")=="music",media.str("song"),media.str("artist"),nexoV7CreativeImage(media),safeImage(media.str("link")).orEmpty(),media.str("productDescription"),media.str("productPrice"),media.str("buttonLabel"))
 @Composable private fun SmartMusicCard(u:TvUnits,details:SmartCreativeDetails,focused:Boolean,productOpen:Boolean=false,productSaved:Boolean=false){
     val shape=u.round(24)
-    val ring by animateFloatAsState(if(focused)1f else 0f,tween(180),label="musicRing")
+    val ring=if(focused)1f else 0f
     val product=!details.music&&details.description.isNotBlank()
     val width by animateDpAsState(u.space(if(product){if(details.link.isNotBlank()&&productOpen)890 else 680}else if(details.link.isNotBlank())760 else 530),tween(300),label="productWidth")
-    Row(Modifier.width(width).drawBehind{if(ring>0f){val g=u.space(6).toPx();drawRoundRect(Color.White.copy(alpha=ring),androidx.compose.ui.geometry.Offset(-g,-g),androidx.compose.ui.geometry.Size(size.width+2*g,size.height+2*g),androidx.compose.ui.geometry.CornerRadius(u.space(30).toPx()),style=androidx.compose.ui.graphics.drawscope.Stroke(u.space(3).toPx()))}}.clip(shape).background(if(product)glass else interactionGlass).padding(u.space(22)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(20))){
+    Row(Modifier.width(width).clip(shape).background(if(product)glass else interactionGlass).border(u.space(2.5f),Color.White.copy(alpha=ring),shape).padding(u.space(22)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(20))){
         if(product||details.image.isNotBlank())Box(Modifier.size(u.space(174)).clip(u.round(18)).background(Color.White.copy(alpha=.14f)),contentAlignment=Alignment.Center){if(details.image.isNotBlank())Artwork(details.image,Modifier.fillMaxSize(),if(product)"Foto do produto" else "Foto do artista",scale=ContentScale.Crop)}
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(u.space(10))){
             if(details.music)Copy("Tocando agora",u,19,500,color=Color.White.copy(alpha=.72f)) else if(product)Copy("oferta especial",u,19,400,color=Color.White.copy(alpha=.72f))
             if(details.description.isNotBlank())Copy(details.description,u,27,700,lines=3)
             if(details.price.isNotBlank())Copy("▸ R$ "+details.price.removePrefix("R$").trim(),u,30,400)
-            if(product)Box(Modifier.background(Color.White.copy(alpha=.28f),CircleShape).padding(horizontal=u.space(18),vertical=u.space(8))){Copy("comprar  🛒",u,22,700)}else if(details.cta.isNotBlank())Copy(details.cta,u,21,500,lines=2)
+            if(product)Box(Modifier.background(if(productSaved)Color(0xFF184C35)else Color.White.copy(alpha=.28f),CircleShape).padding(horizontal=u.space(18),vertical=u.space(8))){Copy(if(productSaved)"Este produto já está no seu carrinho" else "comprar  🛒",u,if(productSaved)17 else 22,if(productSaved)500 else 700,lines=2,color=if(productSaved)Color(0xFF9FE8B8)else Color.White)}else if(details.cta.isNotBlank())Copy(details.cta,u,21,500,lines=2)
             if(details.song.isNotBlank())Copy(details.song,u,27,700,lines=3)
             if(details.artist.isNotBlank())Copy(details.artist,u,22,500,lines=2)
         }
@@ -257,3 +292,17 @@ private fun nexoV7CreativeImage(media:JSONObject):String {
 }
 
 // NEXO_V7_FOUR
+
+// NEXO_LOCAL_V10_20261202
+
+// NEXO_LOCAL_V11_20261202
+
+// NEXO_LOCAL_V12_20261202
+
+// NEXO_LOCAL_V13_20261202
+
+// NEXO_LOCAL_V14_20261202
+
+// NEXO_LOCAL_V18_20261202
+
+// NEXO_LOCAL_V20_20261202

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src http: https:; img-src 'self' data: https:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self' file: http: https:; img-src 'self' data: https:;">
   <title>Nexo Preview</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -11,7 +11,7 @@
   <div class="app-shell">
     <header class="topbar">
       <div class="brand"><div class="brand-mark">N</div><div><strong>NEXO<span> PREVIEW</span></strong><small>DEVICE LAB</small></div></div>
-      <div class="top-status"><i></i> AMBIENTE LOCAL <span class="divider"></span><span id="clock">PRONTO PARA TESTAR</span></div>
+      <div class="mode-tabs" role="tablist" aria-label="Modo de visualização"><button id="mode-web" role="tab" aria-selected="true" class="active">WebView</button><button id="mode-lab" role="tab" aria-selected="false">APK / SDK</button></div><div class="top-status"><i></i> AMBIENTE LOCAL <span class="divider"></span><span id="clock">PRONTO PARA TESTAR</span></div>
     </header>
     <main class="workspace">
       <aside class="sidebar">
@@ -41,7 +41,7 @@
         <div class="sidebar-footer"><span class="live-dot"></span> PRÉ-VISUALIZAÇÃO ATIVA</div>
       </aside>
       <section class="preview-area">
-        <div class="preview-toolbar"><div><span class="eyebrow">VISUALIZAÇÃO</span><strong id="preview-title">Android TV · Full HD</strong></div><div class="toolbar-actions"><button id="refresh" class="icon-button" title="Atualizar">⟳</button><button id="fit" class="icon-button" title="Ajustar à janela">⛶</button></div></div>
+        <div class="preview-toolbar"><div><span class="eyebrow">VISUALIZAÇÃO</span><strong id="preview-title">Android TV · Full HD</strong></div><div class="toolbar-actions"><!-- APK / SDK na barra superior --><button id="refresh" class="icon-button" title="Atualizar">⟳</button><button id="fit" class="icon-button" title="Ajustar à janela">⛶</button></div></div>
         <div class="stage" id="stage">
           <div class="device tv-device" id="device">
             <div class="screen"><iframe id="app-frame" title="Prévia do aplicativo" src="http://localhost:8080"></iframe></div>
@@ -52,7 +52,9 @@
         <div class="stage-footer"><span id="stage-size">ÁREA DE EXIBIÇÃO · 1920 × 1080</span><span>ESCALA AUTOMÁTICA <b id="scale-value">AJUSTADA</b></span></div>
       </section>
     </main>
+    <iframe id="lab-frame" title="APK / SDK" sandbox="allow-scripts allow-downloads" hidden></iframe>
   </div>
   <script src="./renderer.js"></script>
+  <script src="./lab/tabs.js"></script>
 </body>
 </html>

@@ -36,42 +36,60 @@ internal class NativeRewardState(private val services:NativeServices,private val
         if(historyItems.size<8||historyBusy)return
         historyBusy=true
         val batch=historyItems.take(8)
-        try{val before=total?:read();val after=services.historyReward(owner,batch,profile);total=after;historyItems.removeAll(batch.toSet());if(before!=null&&after>before){gained=after-before;source=Offset(1580f,490f);serial++}}catch(e:CancellationException){throw e}catch(_:Exception){}finally{historyBusy=false}
+        try{val before=total?:read();services.historyReward(owner,batch,profile);historyItems.removeAll(batch.toSet());val after=read();if(before!=null&&after!=null&&after>before){gained=after-before;source=Offset(1580f,490f);serial++}}catch(e:CancellationException){throw e}catch(_:Exception){}finally{historyBusy=false}
     }
     suspend fun read():Double?{
         return try{services.pointsTotal(owner,profile).also{total=it}}catch(e:CancellationException){throw e}catch(_:Exception){null}finally{initialLoading=false}
     }
     suspend fun confirm(before:Double?,x:Float,y:Float){
         val after=read()
-        if(before!=null&&after!=null&&after>before){gained=after-before;source=Offset(x,y);serial++}
+        if(before!=null&&after!=null&&after!=before){gained=after-before;source=Offset(x,y);serial++}
     }
 }
 @Composable internal fun NativeRewardOverlay(u:TvUnits,state:NativeRewardState?,screen:Screen,accent:Color){
     if(state==null)return
     val serial=state.serial
     var badge by remember(state){mutableStateOf(false)}
+    var revealTotal by remember(state){mutableStateOf(false)}
     var earned by remember(state){mutableDoubleStateOf(0.0)}
     var previous by remember(state){mutableDoubleStateOf(0.0)}
     var finalTotal by remember(state){mutableDoubleStateOf(0.0)}
     val count=remember(state){Animatable(0f)}
+    val flight=remember(state){Animatable(0f)}
+    var flying by remember(state){mutableStateOf(false)}
     LaunchedEffect(state,serial){
         if(serial==0)return@LaunchedEffect
         val total=state.total?:return@LaunchedEffect
         earned=state.gained;previous=(total-earned).coerceAtLeast(0.0);finalTotal=total
-        count.snapTo(0f);badge=true
-        launch{launchChime()}
-        delay(850)
+        count.snapTo(0f);revealTotal=false;badge=true
+        flight.snapTo(0f);flying=earned!=0.0&&screen!=Screen.PROFILE;badge=false
+        if(earned>0)launch{launchChime()}
+        if(flying){flight.animateTo(1f,tween(800,easing=FastOutSlowInEasing));flying=false;badge=true}else {badge=true;delay(850)}
+        revealTotal=true
+        delay(280L)
         count.animateTo(1f,tween(1100,easing=FastOutSlowInEasing))
         delay(2050);badge=false
     }
+    if(flying&&earned!=0.0){
+        val profilePoint=Offset(if(screen==Screen.HOME)148f else 1791f,if(screen==Screen.HOME)635f else 107f)
+        val start=if(earned>0.0)state.source else profilePoint;val target=if(earned>0.0)profilePoint else state.source
+        val p=flight.value;val x=start.x+(target.x-start.x)*p;val y=start.y+(target.y-start.y)*p-120f*sin(PI.toFloat()*p)
+        Box(u.at(x-27f,y-27f,54,54).graphicsLayer{alpha=if(p>.86f)((1f-p)/.14f).coerceIn(0f,1f)else 1f;rotationY=360f*p}.background(Color(0xFFFFD66B),androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center){Copy("★",u,30,700,color=Color(0xFF9A5C00))}
+    }
     if(screen!=Screen.PROFILE){
-        androidx.compose.animation.AnimatedVisibility(visible=badge,modifier=if(screen==Screen.HOME)u.at(96,700,282,62)else u.at(1540,155,288,62),enter=androidx.compose.animation.slideInVertically(tween(320,easing=FastOutSlowInEasing)){-it/2}+androidx.compose.animation.fadeIn(tween(320)),exit=androidx.compose.animation.slideOutVertically(tween(300)){-it/2}+androidx.compose.animation.fadeOut(tween(300))){
-            Row(Modifier.fillMaxSize().background(accent,u.round(31)).padding(horizontal=u.space(16)),horizontalArrangement=Arrangement.spacedBy(u.space(12)),verticalAlignment=Alignment.CenterVertically){
-                Copy("★",u,29,700,color=Color(0xFFFFD66B))
-                Copy("+"+nativePointsLabel(earned),u,26,700)
-                val current=previous+(finalTotal-previous)*count.value
-                val displayed=if(count.value>=1f)finalTotal else if(previous%1.0==0.0&&finalTotal%1.0==0.0)kotlin.math.floor(current) else current
-                Copy(nativePointsLabel(displayed)+" pts",u,19,500)
+        Box(if(screen==Screen.HOME)u.at(96,700,500,72)else u.at(1320,155,508,72),contentAlignment=if(screen==Screen.HOME)Alignment.CenterStart else Alignment.CenterEnd){
+            androidx.compose.animation.AnimatedVisibility(visible=badge,enter=androidx.compose.animation.slideInVertically(tween(320,easing=FastOutSlowInEasing)){-it/2}+androidx.compose.animation.fadeIn(tween(320)),exit=androidx.compose.animation.slideOutVertically(tween(300)){-it/2}+androidx.compose.animation.fadeOut(tween(300))){
+                Row(Modifier.height(u.space(62)).background(accent,u.round(31)).padding(start=u.space(17),end=u.space(if(revealTotal)6 else 17)),horizontalArrangement=Arrangement.spacedBy(u.space(9)),verticalAlignment=Alignment.CenterVertically){
+                    Copy("★",u,29,700,color=Color(0xFFFFD66B))
+                    Copy((if(earned>0)"+" else "−")+nativePointsLabel(kotlin.math.abs(earned)),u,26,700)
+                    androidx.compose.animation.AnimatedVisibility(revealTotal,enter=androidx.compose.animation.expandHorizontally(tween(320,easing=FastOutSlowInEasing),expandFrom=Alignment.End)+androidx.compose.animation.fadeIn(tween(250)),exit=androidx.compose.animation.shrinkHorizontally(tween(200),shrinkTowards=Alignment.End)+androidx.compose.animation.fadeOut(tween(180))){
+                        val current=previous+(finalTotal-previous)*count.value
+                        val displayed=if(count.value>=1f)finalTotal else if(previous%1.0==0.0&&finalTotal%1.0==0.0){if(earned<0)kotlin.math.ceil(current)else kotlin.math.floor(current)}else current
+                        Box(Modifier.background(Color.Black.copy(alpha=.28f),u.round(27)).padding(horizontal=u.space(18),vertical=u.space(8)),contentAlignment=Alignment.Center){
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(7))){Copy(nativePointsLabel(displayed),u,30,650);Copy("pts",u,18,400)}
+                        }
+                    }
+                }
             }
         }
     }
@@ -99,3 +117,9 @@ private suspend fun launchChime()=withContext(Dispatchers.IO){
 // NEXO_V5_VISUAL
 
 // NEXO_V7_FOUR
+
+// NEXO_LOCAL_V13_20261202
+
+// NEXO_LOCAL_V14_20261202
+
+// NEXO_LOCAL_V20_20261202
