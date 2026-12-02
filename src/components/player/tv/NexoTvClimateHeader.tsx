@@ -40,7 +40,7 @@ function formatCep(value: string) {
   return digits.length > 5 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits;
 }
 
-export default function NexoTvClimateHeader({ radioUserId }: { radioUserId?: string | null }) {
+export default function NexoTvClimateHeader({ radioUserId, onRestricted }: { radioUserId?: string | null; onRestricted?:()=>void }) {
   const [now, setNow] = useState(() => new Date());
   const [weather, setWeather] = useState<Weather | null>(null);
   const [nexoWeatherPending,setNexoWeatherPending]=useState(true);
@@ -173,7 +173,7 @@ export default function NexoTvClimateHeader({ radioUserId }: { radioUserId?: str
       <button ref={trigger} className="nexo-tv-climate-trigger" type="button"
         aria-label="Configurar previsão do tempo pelo CEP"
         aria-haspopup="dialog" aria-expanded={open}
-        onClick={() => { const saved=storedCep();setCep(saved);setEditingCep(codeDigits(saved).length!==8);setMessage("");setOpen(true); }}>
+        onClick={() => { if(onRestricted){onRestricted();return;} const saved=storedCep();setCep(saved);setEditingCep(codeDigits(saved).length!==8);setMessage("");setOpen(true); }}>
         <span className="nexo-tv-climate-glyph nexo-lote5-weather">{!weather || weather.code === null ? <span aria-label="Clima indisponível">—</span> : <NexoRoundedWeather code={weather.code} night={weather.isDay === false || (weather.isDay === null && (now.getHours() < 6 || now.getHours() >= 18))} />}</span>
         <span className="nexo-tv-climate-degree">{weather ? `${weather.temp}°` : nexoWeatherPending ? <span className="nexo-lote14-bone nexo-lote14-weather-bone" role="status" aria-label="Carregando temperatura"/> : "--°"}</span>
         <span className="nexo-tv-climate-settings" aria-hidden="true"><Settings2 strokeWidth={1.65}/></span>
