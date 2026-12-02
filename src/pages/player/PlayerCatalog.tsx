@@ -8,6 +8,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import PlayerSidebar from "@/components/player/PlayerSidebar";
 import { usePublicHead } from "@/hooks/usePageTitle";
 import { playerSignOut } from "@/lib/playerSignOut";
+import {getPlayerSessionUserId} from "@/lib/playerSession";
+import {OttFrame} from "@/components/player/tv/OttFrame";
+import {OttGuestNotice} from "@/components/player/tv/OttInteractionShared";
 
 interface Channel {
   id: string;
@@ -27,7 +30,12 @@ interface PlaylistVideo {
   published: string;
 }
 
-export default function PlayerCatalog() {
+export default function PlayerCatalog(){
+ const {user,loading}=usePlayerAuth();const {userSlug}=useParams();const navigate=useNavigate();const [query]=useSearchParams();
+ if(userSlug&&userSlug!==":userSlug"){const dest=`/${encodeURIComponent(userSlug)}/player`;if(loading)return <OttFrame loading skeletonVariant="catalog"><span className="sr-only">Carregando</span></OttFrame>;if(!user||user.is_anonymous||user.id!==getPlayerSessionUserId()||query.get("tvGuest")==="1")return <OttFrame className="ott-home-gradient"><OttGuestNotice onClose={()=>navigate(dest)} onLogin={()=>navigate(dest+"?step=profiles",{state:{tvInternal:true}})}/></OttFrame>;}
+ return <PlayerCatalogContent/>;
+}
+function PlayerCatalogContent() {
   const { user } = usePlayerAuth();
   const navigate = useNavigate();
   const { userSlug } = useParams();

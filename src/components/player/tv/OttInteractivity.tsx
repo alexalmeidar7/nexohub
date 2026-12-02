@@ -120,6 +120,7 @@ export default function OttInteractivity({ page, owner, title, artist, canVote =
    setSavedAnswer(recordedIndex);
    setEditingVote(false);
    setText("Voto registrado.");
+   window.dispatchEvent(new Event("nexo:reward-refresh"));
    void (playerSupabase as any).rpc("get_player_poll_results", { p_poll_id: poll.id }).then(({data,error}: {data:any,error:any}) => {
     if (!error && Array.isArray(data?.counts) && data.counts.length === 4)
      setVoteCounts(data.counts.map((value:unknown) => Math.max(0, Number(value) || 0)));

@@ -75,6 +75,7 @@ interface WelcomeScreenProps {
   onLoginSuccess?: () => void;
   onSignedOut?: () => void;
   initialEditOpen?: boolean;
+  initialAreaOpen?:boolean;
   userSlug?: string | null;
   publicUserId?: string | null;
   guestMode?: boolean;
@@ -105,6 +106,7 @@ export default function WelcomeScreen({
   onLoginSuccess,
   onSignedOut,
   initialEditOpen = false,
+  initialAreaOpen = false,
   userSlug = null,
   publicUserId = null,
   guestMode = false,
@@ -790,7 +792,7 @@ export default function WelcomeScreen({
   const displayName = profile.nome || userName;
   const displayAvatar = profile.avatar_url || "/avatars/usr-default.png";
 
-  if (isPlayerOtt() && user && !guestMode && !ottProfileReady) return <OttFrame className="ott-black" loading={!ottProfileError} skeletonVariant="profiles">{ottProfileError ? <div className="ott-profile-load-error" role="alert"><p>Não foi possível carregar seu perfil.</p><button onClick={()=>window.location.reload()}>Tentar novamente</button><button onClick={onContinue}>Voltar ao player</button></div>:<span className="sr-only" role="status" aria-label="Carregando perfis" />}</OttFrame>;
+  if (isPlayerOtt() && user && !guestMode && !ottProfileReady) return <OttFrame className="ott-profiles" loading={!ottProfileError} skeletonVariant="profiles">{ottProfileError ? <div className="ott-profile-load-error" role="alert"><p>Não foi possível carregar seu perfil.</p><button onClick={()=>window.location.reload()}>Tentar novamente</button><button onClick={onContinue}>Voltar ao player</button></div>:<span className="sr-only" role="status" aria-label="Carregando perfis" />}</OttFrame>;
 
   const tvGooglePhoto = user?.identities?.find(i=>i.provider==="google")?.identity_data?.avatar_url || user?.identities?.find(i=>i.provider==="google")?.identity_data?.picture || user?.user_metadata?.avatar_url || user?.user_metadata?.picture;
   const tvMainProfile = {...profile, avatar_url: typeof tvGooglePhoto === "string" && tvGooglePhoto ? tvGooglePhoto : profile.avatar_url};
@@ -798,7 +800,7 @@ export default function WelcomeScreen({
     profile={guestMode ? { ...profile, nome: "Visitante", avatar_url: "/avatars/usr-default.png" } : tvMainProfile}
     authenticated={!!user && !guestMode} logo={logoUrl} radioName={channelName} background={showArtistBg && artistImg ? artistImg : null} accent={avatarAccent}
     presentationOnly={!!user && readLinkedTv()?.userId === user.id}
-    initialEdit={initialEditOpen} profiles={guestMode ? [] : subProfiles} avatars={AVATARS}
+    initialEdit={initialEditOpen} initialArea={initialAreaOpen} userId={user?.id} onResume={()=>{unlockTvRadio();onContinue();}} profiles={guestMode ? [] : subProfiles} avatars={AVATARS}
     onContinue={()=>{selectReminderProfile("main");if (user && !guestMode) onSelectTvProfile?.({ name: profile.nome, avatar: tvMainProfile.avatar_url });unlockTvRadio();onContinue();}}
     onSwitch={sp=>{selectReminderProfile(sp.id);if (user && !guestMode) onSelectTvProfile?.({ name: sp.name, avatar: sp.avatar_url });setProfile(p=>({...p,nome:sp.name,avatar_url:sp.avatar_url}));emitProfileChanged({userId:user?.id ?? null,radioUserId,nome:sp.name,avatar_url:sp.avatar_url,reason:"switch"});unlockTvRadio();onContinue();}}
     onSave={async draft=>!!(await handleSave(draft))}

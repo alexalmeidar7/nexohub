@@ -114,3 +114,18 @@ HLS com Program Date Time e posição relativa ao período fornece época de rep
 Os 15 testes JVM isolados do motor, relógio e Smart Break passaram. A checagem Deno e os dois testes do now_playing com PostgREST simulado passaram, incluindo a contagem de uma leitura de configurações. Gradle 8.9 com JDK 17 compilou os APKs debug Positiva e Interativa e executou 37 testes por flavor, todos aprovados. Os identificadores dos APKs foram conferidos com aapt. A validação física foi autorizada para depois da abertura da PR. A rede do ambiente retornou HTTP 403 ao tentar acessar o endpoint público real. A validação em Fire TV e Android TV físicas, nos dois sinais reais e com medição de precisão e fluidez, segue pendente.
 
 Após o merge da PR #345, a branch foi atualizada sobre a main em `ebcb974d0`. O conflito neste registro foi resolvido preservando as duas entradas. Os dois APKs debug foram recompilados e verificados com aapt. Passaram 38 testes por flavor, os dois testes Deno do endpoint simulado e a verificação TypeScript. A validação física ficou para depois da abertura da PR.
+
+## 02/12/2026 — Início da paridade Nexo TV → Player Web
+
+Referência funcional e visual: Nexo TV 0.1.37, PR #350, base 505cd9072da75e0b2ea0cd3e3f95597fd437e2da. Primeira rodada em branch isolada: restrições de visitante nos controles OTT e busca, convite de login, confirmação de retorno à tela de perfis (navegador não pode encerrar aba aberta pelo usuário), indicador circular de buffering, apresentação offline, selo de canal, remoção do botão + redundante. Não houve acesso à pasta Windows; nenhuma modificação de banco, APK ou publicação. Paridade completa, rotas diretas, Mosaico independente, animações e validação de navegador ainda não certificados. CI pendente.
+
+### Segunda rodada consolidada — 02/12/2026
+
+Mosaico incorporado à tela de vídeo OTT: a instância principal permanece montada, a secundária mantém sua instância ao expandir, limite de duas fontes, áudio escolhido, mensagens offline e selo de canal. Modo compacto com capa e troca animada; ajustes de navegação, pre-roll, splash estático, pareamento, placeholder de produto e backoff do vídeo. Implementação compartilhada, sem alteração de banco ou APK. Build e testes de navegador ainda não executados nesta rodada; paridade integral de Minha Rádio, recompensas por perfil e produtos Smart Break pendente de integração e evidência real.
+
+### 02/12/2026 — Player Web (PR #351)
+
+Referência consolidada: TV nativa 0.1.37 / PR #350. A Web deve acompanhar as evoluções da TV mantendo as adaptações para navegador. Migração reunida na mesma PR: Minha Rádio, abas por foco, amigos/solicitações reais, curtidas da conta, pontuação por perfil via RPC existente, histórico de oito músicas, produtos Smart Break com QR e imagem, budgets separados de pré-roll, bloqueios de catálogo por sessão e ajustes de foco. Sem mudança de schema, APK ou desktop. Build da rodada anterior (79b4a9e) aprovado; alterações seguintes requerem CI e validação funcional/visual em navegador antes do merge. Não se presume paridade integral por inspeção estática.
+
+### Complemento de paridade Home e canais
+Background Ads da Home segue o intervalo de 180s e duração de 10s da TV, com imagem preparada, contador e ocultação dos elementos sobrepostos; mini player indica intervalo, programa, play/pause e troca animada; indicador de buffering também na Home. Curtida no vídeo principal, selo de canal com largura animada e identificação de canal ativo por progresso. Sem alterações de APK, banco ou produção. Validação dos checks e do comportamento real necessária.

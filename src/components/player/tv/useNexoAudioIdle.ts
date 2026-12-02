@@ -1,6 +1,6 @@
 import {useLayoutEffect,useRef} from 'react';
 
-const hiddenControls='.ott-watch-back,.ott-transport,.ott-channel-up,.ott-open-schedule,.ott-channel-down,.ott-watch-schedule-button';
+const hiddenControls='.ott-watch-back,.ott-transport,.ott-channel-up,.ott-open-schedule,.ott-channel-down,.ott-watch-schedule-button,.ott-album-like';
 const externalDialogs='.nexo-tv-cep-overlay,.nexo-tv-commercial-playback,.nexo-home-commercial-qr,[role="dialog"][aria-modal="true"]';
 const IDLE_MS=5000;
 
@@ -35,7 +35,7 @@ export function useNexoAudioIdle(getRoot:()=>HTMLDivElement|null,enabled:boolean
    if(hasDialog()){wasBlocked=true;if(idle)show();arm(500);return;}
    if(wasBlocked){wasBlocked=false;last=performance.now();arm();return;}
    const remaining=IDLE_MS-(performance.now()-last);if(remaining>0){arm(Math.ceil(remaining));return;}
-   if(!measure(root)){arm(500);return;}
+   measure(root);
    const focused=document.activeElement;
    previousFocus=focused instanceof HTMLElement&&root.contains(focused)&&focused.closest(hiddenControls)?focused:null;
    idle=true;activeRoot=root;root.setAttribute('data-nexo-lote15-audio-idle','true');

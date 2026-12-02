@@ -1,4 +1,6 @@
 import "./NexoLote16.css";
+import OttMyRadio from "./OttMyRadio";
+import {activeNexoProfile} from "./OttNativeRewards";
 import NexoLoadingImage from "./NexoLoadingImage";
 import { OTT_BUILD_VERSION } from "./nexoOttBuildVersion";
 import { ReminderList } from "./TvProgramReminders";
@@ -18,7 +20,7 @@ import "./OttProfileEntryV21.css";
 
 export interface OttProfileData { nome: string; email: string; cpf: string; whatsapp: string; sexo: string; estado: string; cidade: string; setor: string; data_nascimento: string; avatar_url: string }
 interface SubProfile { id: string; name: string; avatar_url: string }
-interface Props { radioUserId?: string | null;  logo?: string | null; radioName?: string; profile: OttProfileData; authenticated: boolean; presentationOnly?: boolean; background?: string | null; accent?: string; initialEdit?: boolean; profiles: SubProfile[]; avatars: string[]; onContinue: () => void; onSwitch: (p: SubProfile) => void; onSave: (p: OttProfileData) => Promise<boolean>; onAdd: (name: string, avatar: string) => Promise<void | "local">; onUpdateSub: (profile: SubProfile) => Promise<void>; onDeleteSub: (profile: SubProfile) => Promise<void>; onLogin: () => void; onLogout: () => Promise<void>; userSlug?: string | null; nowPlaying?: {titulo: string; artista: string; capa?: string} | null; onPairSuccess?: () => void; onRegistrationRefresh?: () => void | Promise<void> }
+interface Props { initialArea?:boolean; userId?:string; onResume?:()=>void; radioUserId?: string | null;  logo?: string | null; radioName?: string; profile: OttProfileData; authenticated: boolean; presentationOnly?: boolean; background?: string | null; accent?: string; initialEdit?: boolean; profiles: SubProfile[]; avatars: string[]; onContinue: () => void; onSwitch: (p: SubProfile) => void; onSave: (p: OttProfileData) => Promise<boolean>; onAdd: (name: string, avatar: string) => Promise<void | "local">; onUpdateSub: (profile: SubProfile) => Promise<void>; onDeleteSub: (profile: SubProfile) => Promise<void>; onLogin: () => void; onLogout: () => Promise<void>; userSlug?: string | null; nowPlaying?: {titulo: string; artista: string; capa?: string} | null; onPairSuccess?: () => void; onRegistrationRefresh?: () => void | Promise<void> }
 
 function ProfileCircle({ avatar, name }: { avatar: string; name: string }) {
   const [failed, setFailed] = useState(false);
@@ -98,7 +100,7 @@ function PairInProfile({ slug, onClose, onSuccess }: { slug: string; onClose: ()
   return <div className="ott-inline-pair-scrim" role="presentation" onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
     <section className="ott-inline-pair" role="dialog" aria-modal="true" aria-label="Conectar minha conta Google">
       <button className="ott-inline-pair-close ott-standard-back" type="button" aria-label="Voltar" onClick={onClose}><Undo2 strokeWidth={2.5}/></button>
-      <h2>Conectar minha conta</h2>
+      <h2>Entre com sua conta</h2>
       <div className={`ott-inline-pair-qr${code ? "" : " ott-skeleton-qr-loading"}`}>{code ? <QRCodeSVG value={pairingPath(slug,code)} size={274} level="M" includeMargin/> : <span className="ott-skeleton-qr-bone" role="status" aria-label="Gerando QR code" />}</div>
       <p>Escaneie com seu celular e entre com Google.</p>
       <div className="ott-inline-pair-code-label">Código de pareamento</div>
@@ -106,7 +108,7 @@ function PairInProfile({ slug, onClose, onSuccess }: { slug: string; onClose: ()
       {code && !error && !busy && <small role="status">{reconnecting ? "Reconectando automaticamente" : "Aguardando login no celular"} · {remaining}</small>}
       {busy && <small role="status">Validando sua conta na TV...</small>}
       {error && <p className="ott-inline-pair-error" role="alert">{error}</p>}
-      {!busy && (error || (code && seconds === 0)) && <button type="button" className="ott-inline-pair-retry" onClick={()=>setGeneration(n=>n+1)}><RefreshCw/> Gerar outro código</button>}
+      {!busy && <button type="button" className="ott-inline-pair-retry" onClick={()=>setGeneration(n=>n+1)}><RefreshCw/> Gerar outro código</button>}
     </section>
   </div>;
 }
@@ -125,7 +127,7 @@ export default function OttProfiles(p: Props) {
     return {name:"Visitante",avatar:"/avatars/usr-default.png"};
   });
   const [entryReady,setEntryReady]=useState(false);
-  const [mode,setMode]=useState<"select"|"edit"|"avatar"|"add"|"subedit"|"subavatar">(p.initialEdit && p.authenticated?"edit":"select");
+  const [mode,setMode]=useState<"select"|"edit"|"avatar"|"add"|"subedit"|"subavatar"|"area">(p.initialArea&&p.authenticated?"area":p.initialEdit && p.authenticated?"edit":"select");
   const [draft,setDraft]=useState<OttProfileData>(p.profile);
   const [error,setError]=useState("");
   const [saving,setSaving]=useState(false);
@@ -155,7 +157,7 @@ export default function OttProfiles(p: Props) {
     return `${origin}/${slug}/pair?mode=profile`;
   })();
   const openEdit=()=>{setDraft(p.authenticated?p.profile:{...p.profile,nome:guestDraft.name,avatar_url:guestDraft.avatar});setMode("edit");};
-  const close=()=>{if(registrationOpen){setRegistrationOpen(false);void p.onRegistrationRefresh?.();return;}if(pairOpen){setPairOpen(false);return;}if(confirmLogout){setConfirmLogout(false);return;}if(confirmDeleteSub){setConfirmDeleteSub(false);return;}if(mode==="subavatar"){setMode("subedit");return;}if(mode==="avatar"){setMode("edit");return;}if(mode==="add" && newProfileAvatarOpen){setNewProfileAvatarOpen(false);return;}if(mode!=="select"){setMode("select");return;}p.onContinue();};
+  const close=()=>{if(mode==="area"&&!confirmLogout){(p.onResume||p.onContinue)();return;}if(registrationOpen){setRegistrationOpen(false);void p.onRegistrationRefresh?.();return;}if(pairOpen){setPairOpen(false);return;}if(confirmLogout){setConfirmLogout(false);return;}if(confirmDeleteSub){setConfirmDeleteSub(false);return;}if(mode==="subavatar"){setMode("subedit");return;}if(mode==="avatar"){setMode("edit");return;}if(mode==="add" && newProfileAvatarOpen){setNewProfileAvatarOpen(false);return;}if(mode!=="select"){setMode("select");return;}p.onContinue();};
   useEffect(()=>{ if(mode!=="select"){setEntryReady(false);return;} let second=0;const first=requestAnimationFrame(()=>{second=requestAnimationFrame(()=>setEntryReady(true));});return()=>{cancelAnimationFrame(first);cancelAnimationFrame(second);};},[mode]);
   const root=useOttRemote(close,`${mode}:${pairOpen}:${registrationOpen}:${confirmLogout}:${confirmDeleteSub}`);
   const onSave=async()=>{setError("");setSaving(true);try{
@@ -167,10 +169,12 @@ export default function OttProfiles(p: Props) {
   const success=()=>{setPairOpen(false);if(p.onPairSuccess){p.onPairSuccess();return;}const url=new URL(window.location.href);url.pathname=`/${encodeURIComponent(nexoPairSlug)}/player`;url.search="?tv=1&step=profiles";window.location.replace(url.toString());};
   const createNewProfile=async()=>{if(!p.authenticated || saving || !newProfileName.trim())return;setError("");setSaving(true);try{const location=await p.onAdd(newProfileName.trim(),newProfileAvatar);setSaveNotice(location === "local" ? "Perfil criado nesta TV. Sincronização com a nuvem pendente." : "");setNewProfileName("");setNewProfileAvatar("/avatars/usr-default.png");setNewProfileAvatarOpen(false);setMode("select");}catch(e){setError(e instanceof Error?e.message:"Nao foi possivel criar o perfil.");}finally{setSaving(false);}};
   const now=p.nowPlaying;
+  const areaSub=p.profiles.find(sp=>sp.id===activeNexoProfile());
+  const areaProfile=areaSub?{...p.profile,nome:areaSub.name,avatar_url:areaSub.avatar_url}:p.profile;
   return <OttFrame root={root} className={`ott-profiles ott-profiles-refined ${mode==="edit"||mode==="subedit" ? "ott-profile-edit-page" : ""} ${!p.authenticated?"ott-guest-profiles":""}`} accent={p.accent}>
     <OttBackdrop image={p.background}/>
-    <header className="ott-header"><OttClientBrand logo={p.logo} name={p.radioName}/>{mode==="select" && <h1 className="ott-profile-heading">{p.authenticated ? "Escolha seu perfil ou crie um novo" : "Entre com sua conta Google para uma melhor experiência"}</h1>}</header>
-    {mode==="select" ? <section className="ott-profile-select" data-entry-ready={entryReady} data-ott-scroll>
+    <header className="ott-header"><OttClientBrand logo={p.logo} name={p.radioName}/>{mode==="area"&&<h1 className="ott-profile-heading">Minha {p.radioName}</h1>}{mode==="select" && <h1 className="ott-profile-heading">{p.authenticated ? "Escolha seu perfil ou crie um novo" : "Entre com sua conta Google para uma melhor experiência"}</h1>}</header>
+    {mode==="area"&&p.authenticated&&p.userId?<OttMyRadio owner={p.radioUserId} userId={p.userId} radioName={p.radioName} profile={areaProfile} profileId={areaSub?.id||""} mobileUrl={registrationUrl} onClose={close} onProfiles={()=>setMode("select")} onEdit={()=>areaSub?startSubEdit(areaSub):openEdit()} onLogout={()=>setConfirmLogout(true)}/> : mode==="select" ? <section className="ott-profile-select" data-entry-ready={entryReady} data-ott-scroll>
       <div className="ott-profile-row">
         <button className="ott-profile-entry ott-profile-main" data-ott-initial aria-label={`Continuar como ${displayName}`} onClick={p.onContinue}>
           <ProfileCircle avatar={displayAvatar} name={displayName}/>
@@ -195,7 +199,7 @@ export default function OttProfiles(p: Props) {
           <span className="ott-profile-new-label">Novo perfil</span>
         </div>
       </div>}
-      {!p.authenticated && <button className="ott-profile-entry ott-subprofile ott-profile-connect" onClick={()=>setPairOpen(true)}><span className="ott-avatar ott-add"><GoogleWhiteIcon/></span><span>Conectar minha conta</span></button>}
+      {!p.authenticated && <button className="ott-profile-entry ott-subprofile ott-profile-connect" onClick={()=>setPairOpen(true)}><span className="ott-avatar ott-add"><GoogleWhiteIcon/></span><span>Conectar minha conta Google</span></button>}
     </section> : mode==="add" ? <section className="ott-profile-create" data-ott-scroll>
       <header><button type="button" className="ott-profile-create-back ott-standard-back" aria-label="Voltar" onClick={close}><Undo2 aria-hidden="true"/></button><h2>Criar novo perfil</h2></header>
       <label>Nome do perfil<input data-ott-initial maxLength={60} placeholder="Digite o nome do perfil" value={newProfileName} onChange={e=>setNewProfileName(e.target.value)}/></label>
@@ -225,7 +229,7 @@ export default function OttProfiles(p: Props) {
       </section><aside className="ott-avatar-preview"><ProfileCircle avatar={draft.avatar_url} name={draft.nome}/><h2>{draft.nome}</h2></aside></main>
       {error && <p className="ott-error" role="alert">{error}</p>}
     </>}
-    {mode==="select" && <small className="nexo-lote13-profile-version">Nexo Brasil Soluções Visuais - OTT Player - {OTT_BUILD_VERSION}</small>}
+    {(mode==="select"||mode==="area") && <small className="nexo-lote13-profile-version">V - {OTT_BUILD_VERSION}</small>}
     {saveNotice && mode==="select" && <p className="ott-profile-save-notice" role="status">{saveNotice}</p>}
     {now && (now.titulo||now.artista) && <div className="ott-profiles-now"><OttArtwork sources={[now.capa]}/><div><small>tocando agora</small><strong>{now.titulo}</strong><span>{now.artista}</span></div></div>}
     {registrationOpen && p.authenticated && <div className="ott-inline-pair-scrim" role="presentation" onClick={event=>{if(event.target===event.currentTarget){setRegistrationOpen(false);void p.onRegistrationRefresh?.();}}}>

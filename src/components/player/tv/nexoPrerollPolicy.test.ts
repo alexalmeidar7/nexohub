@@ -1,0 +1,3 @@
+import {describe,it,expect} from "vitest";
+import {eligiblePrerollBudget as eligible} from "./nexoPrerollPolicy";
+describe("TV preroll budget",()=>{const lastAdAt=1000;const budget={lastAdAt,lastChannel:"one",fromHome:false};it("allows first ad per medium",()=>expect(eligible({...budget,lastAdAt:0,fromHome:true},"one",1000)).toBe(true));it("requires different channel and fifteen minutes",()=>{expect(eligible(budget,"two",900999)).toBe(false);expect(eligible(budget,"two",901000)).toBe(true);expect(eligible(budget,"one",1000000)).toBe(false)});it("does not repeat when returning home",()=>expect(eligible({...budget,fromHome:true},"two",1000000)).toBe(false));});

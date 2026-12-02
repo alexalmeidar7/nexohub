@@ -23,6 +23,9 @@ export interface CampaignMedia {
   artist?: string;
   productName?: string;
   productDescription?: string;
+  categoryKind?: string;
+  productImage?: string;
+  artistImage?: string;
   productPrice?: string;
   buttonLabel?: string;
   linkLine1?: string;

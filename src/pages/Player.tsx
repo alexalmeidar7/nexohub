@@ -4,6 +4,7 @@ import { useTvNowPlaying, registerTvSyncClock, readTvHlsClock } from "@/componen
 import { createLiveMediaRecovery } from "@/lib/liveMediaRecovery";
 import { isPlayerOtt, isPlayerTvApp } from "@/lib/playerTvApp";
 import { OttFrame } from "@/components/player/tv/OttFrame";
+import {OttGuestNotice} from "@/components/player/tv/OttInteractionShared";
 import { stopTvAudio, getTvAudioMedia, retainTvAudio, tvRadioVolume, setTvRadioStandby } from "@/components/player/tv/tvAudio";
 import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo, Suspense } from "react";
 import { lazyRetry } from "@/lib/lazyRetry";
@@ -514,7 +515,7 @@ export default function PlayerPage() {
     emitProfileChanged({ reason: "edit" });
     navigate(`${playerWelcomePath}?edit=1`);
   }, [clearHomeSkipFlag, navigate, playerWelcomePath]);
-  const tvProfileNavigation = useRef<() => void>(()=>{});
+  const tvProfileNavigation = useRef<(area?:boolean) => void>(()=>{});
   const handleSwitchProfile = useCallback(() => {
     clearHomeSkipFlag();
     emitProfileChanged({ reason: "switch" });
@@ -824,7 +825,7 @@ export default function PlayerPage() {
     setTimeout(() => navigate(playerHomePath), 400);
   }, [playerHomePath, navigate, isAudio, canal?.url, profileRadioUserId, empresaNome]);
 
-  tvProfileNavigation.current = () => handleHomeClick(`${playerWelcomePath}?${isPlayerTvApp() ? "tv=1&" : ""}step=profiles${searchParams.get("tvGuest") === "1" ? "&tvGuest=1" : ""}`);
+  tvProfileNavigation.current = (area=false) => handleHomeClick(`${playerWelcomePath}?${isPlayerTvApp() ? "tv=1&" : ""}step=profiles${area&&user?"&area=1":""}${searchParams.get("tvGuest") === "1" ? "&tvGuest=1" : ""}`);
 
   // Record watch history when channel changes
   const watchHistoryRecordedRef = useRef<string | null>(null);
@@ -2719,8 +2720,8 @@ export default function PlayerPage() {
           return;
         }
         healthySince = 0;
-        const backoff = Math.min(2000 * 2 ** Math.min(attempts, 4), 30000);
-        if ((!fatal && now - lastProgress < 12000) || now - lastRetry < backoff) return;
+        const backoff = Math.min(4000 * 2 ** Math.min(attempts, 4), 60000);
+        if ((!fatal && now - lastProgress < 20000) || now - lastRetry < backoff) return;
         lastRetry = now; lastProgress = now; attempts++;
         setStreamStalled(true); setBuffering(true);
         void tvReconnectRef.current(canal.url, canal.type, true).catch(() => {});
@@ -3610,7 +3611,8 @@ export default function PlayerPage() {
       </div>
     </OttFrame>
   );
-  if (loading) return isPlayerOtt() ? tvConnectionView : <PlayerSyncLoader />;
+  if (loading || (isPlayerOtt()&&authLoading)) return isPlayerOtt() ? tvConnectionView : <PlayerSyncLoader />;
+  if(isPlayerOtt()&&!user&&(isCatalog||isTop10Mode))return <OttFrame className="ott-home-gradient"><OttGuestNotice onClose={()=>handleHomeClick()} onLogin={()=>tvProfileNavigation.current()}/></OttFrame>;
   if (isPlayerOtt() && !canal && !isTop10Mode) {
     return <OttFrame className="ott-media-connecting">
       <div className="ott-media-connecting-content" role="alert">
@@ -3675,6 +3677,7 @@ export default function PlayerPage() {
           onBackHome={handleHomeClick}
           onEditProfile={handleEditProfile}
           onSwitchProfile={handleSwitchProfile}
+          onMyRadio={()=>tvProfileNavigation.current(true)}
           radioUserId={profileRadioUserId}
           onAvatarChange={(url) => { setProfileAvatar(url); emitProfileChanged({ userId: user?.id ?? null, radioUserId: profileRadioUserId, avatar_url: url, reason: "avatar" }); }}
           isVideoChannel={isVideo}
@@ -3682,7 +3685,7 @@ export default function PlayerPage() {
         />
         </div>
         {tvPrerollGate && !tvCommercial.run && <div role="status" aria-label="Preparando reprodução" style={{position:"fixed",inset:0,background:"#000",zIndex:99,display:"grid",placeItems:"center"}}><span className="h-8 w-8 animate-spin rounded-full border-2 border-white/25 border-t-white" aria-hidden="true" /></div>}
-        {tvCommercial.run && <TvCommercialPlayback key={`${tvCommercial.run.key}:${tvCommercial.run.kind}:${tvCommercial.run.serial}`} run={tvCommercial.run} audio={adsEntryAudio} onStarted={tvCommercial.started} muted={muted} volume={volume} onFinish={tvCommercial.finish} onBack={handleHomeClick} onWarmStream={warmCommercialStream} commercialPhone={commercialPhone} breakDuration={tvTrack?.duracao} breakStartedAt={tvTrack?.startedAt}/>}
+        {tvCommercial.run && <TvCommercialPlayback key={`${tvCommercial.run.key}:${tvCommercial.run.kind}:${tvCommercial.run.serial}`} run={tvCommercial.run} audio={adsEntryAudio} onStarted={tvCommercial.started} muted={muted} volume={volume} onFinish={tvCommercial.finish} onBack={handleHomeClick} onWarmStream={warmCommercialStream} commercialPhone={commercialPhone} radioId={profileRadioUserId} authenticated={!!user} breakDuration={tvTrack?.duracao} breakStartedAt={tvTrack?.startedAt}/>}
         {isPrerollVisible && !tvAdsBlocked && (
           <div className="fixed inset-0 z-[100] bg-black">
             <PreRollOverlay

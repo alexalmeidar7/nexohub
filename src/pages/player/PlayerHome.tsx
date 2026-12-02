@@ -1425,7 +1425,7 @@ function HistoryCard({ item, onClick }: { item: { channel_name: string; channel_
    ═══════════════════════════════════════════════════════ */
 
 interface PlayerHomeProps {
-  onBackToAccess?: (openEdit?: boolean) => void;
+  onBackToAccess?: (openEdit?: boolean,openArea?:boolean) => void;
   tvGuestMode?: boolean;
   tvProfile?: { name: string; avatar: string | null } | null;
 }
@@ -2328,7 +2328,7 @@ export default function PlayerHome({ onBackToAccess, tvGuestMode = false, tvProf
   const { bgColors: top10Colors } = useBgPalette(heroChannel?.logo_url || undefined);
   const top10Gradient = `radial-gradient(ellipse at 20% 20%, ${top10Colors[0]} 0%, transparent 60%), radial-gradient(ellipse at 85% 90%, ${top10Colors[1]} 0%, transparent 65%), linear-gradient(135deg, ${top10Colors[0]} 0%, ${top10Colors[1]} 100%)`;
 
-  if (isPlayerOtt() && visibleSection !== "catalog-detail" && visibleSection !== "top10") return <OttHome authenticated={!!tvUser} radioUserId={ownerUserId} channels={channels} programs={programas} presenters={apresentadores} onDemandVideos={playlistVideos} currentProgramId={currentProgram?.id} radioName={channelName} logo={logoUrl} background={currentProgram?.thumb || currentProgram?.capa || heroChannel?.cover_url || heroChannel?.background_url || currentPresenterFoto} program={currentProgram?.nome} nextProgram={nextProgram} nowPlaying={nowPlaying} presenter={currentPresenterName} presenterPhoto={currentPresenterFoto} loading={!dataLoaded} loadError={loadError} onRetry={()=>setReloadToken(v=>v+1)} profileName={tvDisplayName} avatar={tvAvatar} onProfile={()=>onBackToAccess?.(false)} onPlay={goToPlayer} onCatalog={goToCatalog} onPlayVideo={(channelId,videoId)=>goToPlayer(channelId,videoId)} />;
+  if (isPlayerOtt() && visibleSection !== "catalog-detail" && visibleSection !== "top10") return <OttHome authenticated={!!tvUser} radioUserId={ownerUserId} channels={channels} programs={programas} presenters={apresentadores} onDemandVideos={playlistVideos} currentProgramId={currentProgram?.id} radioName={channelName} logo={logoUrl} background={currentProgram?.thumb || currentProgram?.capa || heroChannel?.cover_url || heroChannel?.background_url || currentPresenterFoto} program={currentProgram?.nome} nextProgram={nextProgram} nowPlaying={nowPlaying} presenter={currentPresenterName} presenterPhoto={currentPresenterFoto} loading={!dataLoaded} loadError={loadError} onRetry={()=>setReloadToken(v=>v+1)} profileName={tvDisplayName} avatar={tvAvatar} onProfile={area=>onBackToAccess?.(false,area)} onPlay={goToPlayer} onCatalog={goToCatalog} onPlayVideo={(channelId,videoId)=>goToPlayer(channelId,videoId)} />;
 
 
   return (

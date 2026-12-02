@@ -17,6 +17,7 @@ let initialFadePending = true;
 let standby = false;
 let recovery: ReturnType<typeof createLiveMediaRecovery> | null = null;
 const listeners = new Set<() => void>();
+const buffering=()=>active&&!standby&&!userPaused&&!!audio&&(audio.readyState<2||!!audio.error)&&!audio.ended;
 const emit = () => { playing = active && !standby && !!audio && !audio.paused && !audio.ended && !userPaused; listeners.forEach(fn => fn()); };
 function cancelFade() { cancelAnimationFrame(fadeFrame); clearTimeout(fadeTimer); }
 function fade(media: HTMLMediaElement, to: number, done?: () => void, duration = 650) {
@@ -28,7 +29,7 @@ function fade(media: HTMLMediaElement, to: number, done?: () => void, duration =
 const observed=new WeakSet<HTMLMediaElement>();
 function observe(media:HTMLMediaElement){
  if(observed.has(media))return;observed.add(media);
- for(const event of ["play","pause","ended"])media.addEventListener(event,emit);
+ for(const event of ["play","playing","pause","ended","waiting","stalled","canplay","error","loadstart"])media.addEventListener(event,()=>{if(audio===media)emit();});
 }
 function createAudio() {
  const media=new Audio();media.crossOrigin="anonymous";
@@ -44,7 +45,7 @@ async function playWithFade(media: HTMLMediaElement) {
 }
 function watchConnection(media:HTMLMediaElement){
  recovery?.stop();
- recovery=createLiveMediaRecovery({startupGraceMs:16000,media:()=>audio===media?media:null,wanted:()=>active&&!userPaused&&audio===media,reconnect:async()=>{
+ recovery=createLiveMediaRecovery({startupGraceMs:20000,stallGraceMs:20000,media:()=>audio===media?media:null,wanted:()=>active&&!userPaused&&audio===media,reconnect:async()=>{
   if(engine){if(media.error)engine.recoverMediaError();else engine.startLoad(-1);}
   else media.load();
   await playWithFade(media);
@@ -116,9 +117,9 @@ function retainTvAudio(media:HTMLMediaElement,hls:Hls|null,pausedByUser:boolean,
   if(!active||(owner.toLowerCase()!==station.toLowerCase()&&routeStation!==station.toLowerCase())||!engine||!audio||audio.paused||audio.ended||audio.seeking||audio.readyState<2)return null;
   try{const epoch=engine.playingDate?.getTime();return typeof epoch==="number"&&Number.isFinite(epoch)&&epoch>0?{source:engine,epoch}:null;}catch{return null;}
  },
-  snapshot:()=>`${active}:${playing}`,
+  snapshot:()=>`${active}:${playing}:${buffering()}`,
   subscribe:(fn:()=>void)=>{listeners.add(fn);return()=>{listeners.delete(fn);};},
-  state:()=>({active,playing}),
+  state:()=>({active,playing,buffering:buffering()}),
   toggle:()=>{
    if(!audio)return;const media=audio;
    if(media.paused||userPaused||media.muted){userPaused=false;media.muted=savedMuted();targetVolume=savedVolume();void playWithFade(media);}

@@ -1,11 +1,11 @@
-import PlayerVideoMosaic from "../PlayerVideoMosaic";
+import { Grid2X2 } from "lucide-react";
 import { useNexoAudioIdle } from "./useNexoAudioIdle";
 import "./NexoAudioIdle.css";
 import NexoLoadingImage from "./NexoLoadingImage";
 import { isPlayerOtt, isPlayerTvApp } from "@/lib/playerTvApp";
 import OttCommercialSlot from "./OttCommercialSlot";
 import {useTvVisualAds,usePauseAd,useSplashAd} from "./useTvVisualAds";
-import { OttInteractionCards, OttInteractionPanel, OttInteractionToggle, type Shortcut } from "./OttInteractionShared";
+import { OttInteractionCards, OttInteractionPanel, OttInteractionToggle, type Shortcut, OttGuestNotice, isGuestRestrictedPanel } from "./OttInteractionShared";
 import { normalizeTvMusicText, resolveTvCatalogTrack } from "@/lib/tvMusicEncoding";
 // NEXO_V718_POSITIVA_NO_AR
 // NEXO_V716_POSITIVA_VIDEO
@@ -20,6 +20,7 @@ import OttWatchArtistCycle from "./OttWatchArtistCycle";
 import OttProgramSponsors from "./OttProgramSponsors";
 import "./OttVideoV16.css";
 import { ProgramReminderToast } from "./TvProgramReminders";
+import {OttRewardBadge} from "./OttNativeRewards";
 import { useOttSoftSwap } from "./useOttSoftSwap";
 import OttAvatar from "./OttAvatar";
 import OttInteractivity from "./OttInteractivity";
@@ -41,8 +42,9 @@ interface Props {
  presenters?: { id?:string; nome?:string; foto?:string|null }[]; studio?:string|null;  musicTitle?:string; musicArtist?:string; avatar?:string|null; channelKey?:string; audioMedia: () => HTMLMediaElement | null; radioUserId?:string|null; video:boolean; playing:boolean; buffering:boolean; muted:boolean; title:string; subtitle?:string; radioName?:string|null; logo?:string|null; cover?:string|null; programSeal?:string|null; presenterPhoto?:string|null; presenterPhotos?:string[]; programKey?:string; currentProgram?:WatchProgram|null; presenterName?:string|null; presenterSocial?:string|null; guest?:boolean; liked:boolean; programs:WatchProgram[]; loadHistoryCover?:(artist:string,title:string)=>Promise<string|undefined>; onPlay:()=>void; onMute:()=>void; onLike:()=>boolean|void|Promise<boolean|void>; onBack:()=>void; onChannel:(dir:1|-1)=>void;
  unavailable?: boolean; playbackBlocked?: boolean; videoProgressing?: boolean; commercialPlayback?:boolean;
  videoChannels?: Array<{id:string;label:string;cover:string;url:string;available:boolean;liveStatus?:"live"|"offline"|"unknown"}>;
+ mosaic?:boolean; onMosaic?:()=>void;
  onSelectVideoChannel?:(id:string)=>void; onOfflineConfirm?:()=>void;
- onProfile?:()=>void; renderProfile?:(onClose:()=>void)=>ReactNode }
+ onProfile?:()=>void; onMyRadio?:()=>void; renderProfile?:(onClose:()=>void)=>ReactNode }
 function programHours({ horario_inicio, horario_fim }: WatchProgram) {
  return [horario_inicio?.slice(0, 5), horario_fim?.slice(0, 5)].filter(Boolean).join(" – ");
 }
@@ -65,14 +67,14 @@ export default function OttWatch(p:Props){
  const songTitle=/�/.test(rawTitle)&&verified?verified.title.toLocaleUpperCase("pt-BR"):rawTitle;
  const songArtist=/�/.test(rawArtist)&&verified?verified.artist.toLocaleUpperCase("pt-BR"):rawArtist;
  const cover=p.cover||verified?.cover||undefined;
- const track = {displayed:{title:songTitle,subtitle:songArtist,cover},phase:"idle"};
+ const track = useOttSoftSwap({title:songTitle,subtitle:songArtist,cover},JSON.stringify([songTitle,songArtist,cover]));
  const [visible,setVisible]=useState(true),[activity,setActivity]=useState(0);
  const [shortcutsOpen, setShortcutsOpen] = useState(false);
  const [videoTrayFocused,setVideoTrayFocused] = useState(false);
  const [videoTrayHovered,setVideoTrayHovered] = useState(false);
  const [offlineDismissed,setOfflineDismissed] = useState(false);
  const [missingChannel,setMissingChannel] = useState(false);
- const offlineOpen = missingChannel || (!!p.unavailable && !offlineDismissed);
+ const offlineOpen = missingChannel || (!!p.unavailable && !p.video && !offlineDismissed);
  const dismissOffline = () => {setMissingChannel(false);setOfflineDismissed(true);if(p.video){setVideoTrayFocused(false);setVideoTrayHovered(false);p.onOfflineConfirm?.();}requestAnimationFrame(()=>root.current?.querySelector<HTMLButtonElement>(".ott-play")?.focus({preventScroll:true}));};
  const offlineOk = useRef<HTMLButtonElement>(null);
  useEffect(()=>{if(!p.unavailable)setOfflineDismissed(false);},[p.unavailable]);
@@ -83,10 +85,10 @@ export default function OttWatch(p:Props){
  const [panel, setPanel] = useState<Shortcut | null>(null);
  const [panelClosing, setPanelClosing] = useState(false);
  useEffect(()=>{if(shortcutsOpen||panel){setVideoTrayFocused(false);setVideoTrayHovered(false);}},[shortcutsOpen,panel]);
- const [guestLikes, setGuestLikes] = useState<Set<string>>(() => new Set());
+ const [guestNotice,setGuestNotice]=useState(false);
  const [burstSong, setBurstSong] = useState<string | null>(null);
  const songKey = JSON.stringify([p.musicTitle, p.musicArtist]);
- const likeSelected = !!p.musicTitle && !!p.musicArtist && (p.guest ? guestLikes.has(songKey) : p.liked);
+ const likeSelected = !!p.musicTitle && !!p.musicArtist && (!p.guest && p.liked);
  useEffect(() => { setBurstSong(null); }, [songKey]);
  const [modal, setModal] = useState<"schedule" | "profile" | null>(null);
  const positivaProgramVisible = true;
@@ -138,11 +140,9 @@ export default function OttWatch(p:Props){
  }, [p.programKey, presenterName, presenterSocial]);
 
  const likeSong = async () => {
-  if (likeSelected) return;
-  if (p.guest) {
-   if (!p.musicTitle || !p.musicArtist) return;
-   setGuestLikes(previous => new Set(previous).add(songKey));
-  } else if (await p.onLike() !== true) {
+  if(p.guest){setGuestNotice(true);return;}
+  if (likeSelected || [p.musicTitle,p.musicArtist].some(value=>/^break$/i.test(value?.trim()||""))) return;
+  if (await p.onLike() !== true) {
    return;
   }
   setBurstSong(songKey);
@@ -192,23 +192,33 @@ export default function OttWatch(p:Props){
  useEffect(()=>()=>clearTimeout(leaveTimer.current),[]);
  const web = isPlayerOtt() && !isPlayerTvApp();
  const videoReady = !!(p.video && p.videoProgressing && p.playing && !p.buffering && !p.unavailable && !p.playbackBlocked);
- const showChrome = web || visible || (p.video && !videoReady);
- useEffect(()=>{if(p.video){setVisible(true);}},[p.video,p.channelKey,videoReady]);
+ const showChrome = web || visible || (p.video && !videoReady) || !!p.unavailable;
+ const activeVideo=p.videoChannels?.find(c=>c.id===p.channelKey);
+ const channelLabel=p.mosaic?"Mosaico":p.video ? (/podcast|cast/i.test(activeVideo?.label||"")||p.channelKey==="nexo-positiva-twitch"?"Vídeo - Podcast":"Vídeo") : "Áudio";
+ const offlineVideo=p.video&&!p.mosaic&&!!p.unavailable;
+ const isPodcast=channelLabel==="Vídeo - Podcast";
+ const isBreak=[p.musicTitle,p.musicArtist].some(value=>/^break$/i.test(value?.trim()||""));
+ const waiting=!!p.buffering&&!p.unavailable&&!p.playbackBlocked&&!p.commercialPlayback;
+ useEffect(()=>{if(p.video){setVisible(true);setVideoTrayFocused(true);setActivity(x=>x+1);}},[p.video,p.channelKey,p.mosaic]);
+ useEffect(()=>{if(!p.video||!videoTrayFocused||modal||panel||shortcutsOpen||guestNotice||p.commercialPlayback)return;const timer=window.setTimeout(()=>{setVideoTrayFocused(false);setVideoTrayHovered(false);const active=document.activeElement;if(active?.closest(".ott-positiva-channel-tray"))root.current?.querySelector<HTMLButtonElement>(".ott-play")?.focus({preventScroll:true});},3000);return()=>clearTimeout(timer);},[p.video,p.channelKey,p.mosaic,videoTrayFocused,activity,modal,panel,shortcutsOpen,guestNotice,p.commercialPlayback]);
  const controlsPhase=useOttControlsMotion(showChrome&&!leaving,p.channelKey);
  const closeModal = () => setModal(null);
  // Lote 15: the hook registers its capture listener before the existing navigation handler.
- useNexoAudioIdle(()=>root.current,!p.video&&!leaving&&!modal&&!panel&&!shortcutsOpen&&!offlineOpen&&!p.commercialPlayback,p.channelKey);
+ useNexoAudioIdle(()=>root.current,!p.video&&!leaving&&!modal&&!panel&&!shortcutsOpen&&!offlineOpen&&!guestNotice&&!p.commercialPlayback,p.channelKey);
  const videoNavRef=useRef({video:p.video,modal,panel,shortcutsOpen,offlineOpen,showChrome,onChannel:p.onChannel});
  videoNavRef.current={video:p.video,modal,panel,shortcutsOpen,offlineOpen,showChrome,onChannel:p.onChannel};
  useLayoutEffect(()=>{
   const key=(e:KeyboardEvent)=>{
-   if (isPlayerOtt() && !isPlayerTvApp()) return;
    const v=videoNavRef.current;
-   if(v.modal||v.panel||v.shortcutsOpen||v.offlineOpen||document.querySelector('.nexo-tv-cep-overlay,.nexo-tv-commercial-playback'))return;
+   if(v.modal||v.panel||v.shortcutsOpen||v.offlineOpen||document.querySelector('.nexo-tv-cep-overlay,.nexo-tv-commercial-playback,.nexo-parity-dialog-overlay'))return;
    if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))return;
    if(v.video&&!v.showChrome){e.preventDefault();e.stopImmediatePropagation();if(!e.repeat){setVisible(true);setActivity(x=>x+1);}return;}
    const active=document.activeElement as HTMLElement|null;
    const direction=e.key;
+   if(active instanceof HTMLElement&&root.current?.contains(active)){
+    const selector=active.matches(".ott-play")?(direction==="ArrowUp"?".ott-channel-up":direction==="ArrowDown"?".ott-open-schedule":null):active.matches(".ott-channel-up")&&direction==="ArrowUp"?".ott-album-like":active.matches(".ott-channel-up")&&direction==="ArrowDown"?".ott-play":active.matches(".ott-open-schedule")&&direction==="ArrowUp"?".ott-play":active.matches(".ott-album-like")&&direction==="ArrowDown"?".ott-play":null;
+    if(selector){const target=root.current?.querySelector<HTMLButtonElement>(selector);if(target){e.preventDefault();e.stopImmediatePropagation();target.focus({preventScroll:true});setActivity(x=>x+1);return;}}
+   }
    const play=root.current?.querySelector<HTMLButtonElement>(".ott-play");
    const schedule=scheduleButtonRef.current;
    const toggle=toggleRef.current;
@@ -222,19 +232,19 @@ export default function OttWatch(p:Props){
   };
   window.addEventListener('keydown',key,true);return()=>window.removeEventListener('keydown',key,true);
  },[]);
- const root=useOttRemote(()=>{if(offlineOpen)dismissOffline();else if(modal)closeModal();else if(activePanel)closePanel();else if(shortcutsOpen)closeShortcuts();else if(!web&&p.video&&showChrome&&videoReady)setVisible(false);else leave();},showChrome,()=>{if(!showChrome){setVisible(true);setActivity(v=>v+1);return true;}setActivity(v=>v+1);return false;});
+ const root=useOttRemote(()=>{if(guestNotice)setGuestNotice(false);else if(offlineOpen)dismissOffline();else if(modal)closeModal();else if(activePanel)closePanel();else if(shortcutsOpen)closeShortcuts();else if(!web&&p.video&&showChrome&&videoReady)setVisible(false);else leave();},showChrome,()=>{if(!showChrome){setVisible(true);setActivity(v=>v+1);return true;}setActivity(v=>v+1);return false;});
  useEffect(()=>{if(web||!videoReady||!visible||shortcutsOpen||panel||modal||offlineOpen)return;const timer=window.setTimeout(()=>setVisible(false),3000);return()=>clearTimeout(timer);},[web,videoReady,visible,shortcutsOpen,panel,modal,activity,offlineOpen,p.channelKey]);
  const overlay=useRef<HTMLDivElement>(null);
  useLayoutEffect(() => {
-  overlay.current?.toggleAttribute("inert", modal !== null || offlineOpen);
+  overlay.current?.toggleAttribute("inert", modal !== null || offlineOpen || guestNotice);
   if (modal === "schedule") scheduleCloseRef.current?.focus({ preventScroll: true });
   if (!modal && modalTrigger.current) {
    modalTrigger.current.focus({ preventScroll: true });
    modalTrigger.current = null;
   }
- }, [modal,offlineOpen]);
+ }, [modal,offlineOpen,guestNotice]);
  useEffect(()=>{let last=0;const wake=()=>{if(!p.video)return;const now=performance.now();if(now-last<250)return;last=now;setVisible(true);setActivity(v=>v+1);};const el=overlay.current;el?.addEventListener("pointermove",wake);return()=>el?.removeEventListener("pointermove",wake);},[p.video]);
- const adIdle=!panel&&!shortcutsOpen&&!modal&&!offlineOpen&&!p.commercialPlayback;
+ const adIdle=!panel&&!shortcutsOpen&&!modal&&!offlineOpen&&!guestNotice&&!p.commercialPlayback;
  const pauseAd=usePauseAd(adIdle&&hasPlayed.current&&!p.playing&&!p.buffering&&!p.unavailable&&!p.playbackBlocked);
  const splashAd=useSplashAd(!p.commercialPlayback&&!hasPlayed.current&&p.buffering&&!p.playing,p.channelKey||"");
  const visualAd=useTvVisualAds(p.radioUserId,p.currentProgram?.id,adIdle&&!p.video&&p.playing&&!p.buffering&&!pauseAd&&!splashAd,p.channelKey||"");
@@ -269,20 +279,21 @@ export default function OttWatch(p:Props){
     </span>}
    </button></div><section><span className="ott-eyebrow ott-playing-label">tocando</span><h1>{track.displayed.title}</h1><p>{track.displayed.subtitle}</p>{!p.video && <OttAudioSpectrum media={p.audioMedia} variant="ribbon" />}</section></div>
  );
- return <OttFrame root={root} className={`ott-watch-controls ${p.video ? "ott-video":"ott-audio ott-home-gradient"}${p.video && p.videoChannels?.length ? " ott-positiva-multivideo" : ""}${panel ? " ott-presenter-centered" : ""}${panel === "weather" ? " ott-weather-open" : ""}`} loading={!p.video && !!p.buffering && !p.playing && !hasPlayed.current && !Boolean(p.cover?.trim() || songTitle?.trim() || p.currentProgram?.nome?.trim())} skeletonVariant="watch">
- <ProgramReminderToast/>
+ return <OttFrame root={root} className={`ott-watch-controls ${p.video ? "ott-video":"ott-audio ott-home-gradient"}${p.video && p.videoChannels?.length ? " ott-positiva-multivideo" : ""}${p.mosaic?" nexo-mosaic-watch":""}${panel ? " ott-presenter-centered" : ""}${panel === "weather" ? " ott-weather-open" : ""}`} loading={!p.video&&!p.cover&&!p.musicTitle&&!p.currentProgram&&!p.playing&&!p.buffering&&!p.unavailable} skeletonVariant="watch">
+ <ProgramReminderToast/><OttRewardBadge owner={p.radioUserId} authenticated={!p.guest}/>
   {!p.video && <OttCommercialSlot radioId={p.radioUserId} programId={p.currentProgram?.id} placement="background_ads" visible={visualAd==="background_ads"} fallback={<OttWatchArtistCycle artist={/^(break|hora certa)$/i.test(songTitle?.trim() || "") ? null : songArtist} />} />}
   {!p.video && <OttPresenterBackdrop key={p.programKey} photos={p.presenterPhotos?.length ? p.presenterPhotos : p.presenterPhoto ? [p.presenterPhoto] : []} />}
   <div ref={overlay} className="ott-watch-surface" onPointerDown={()=>{if(!visible){setVisible(true);setActivity(v=>v+1);}}}>
-   {p.video&&p.buffering&&!p.unavailable&&!p.playbackBlocked&&!p.commercialPlayback&&!hasPlayed.current&&<div className="nexo-lote14-watch-pending" role="status" aria-label="Carregando vídeo"><span className="nexo-lote14-bone"/><span className="nexo-lote14-bone"/></div>}
-   {!p.video && nowPlaying}
+   {offlineVideo && <div className="nexo-parity-offline" style={activeVideo?.cover?{backgroundImage:`linear-gradient(#0007,#0007),url(${JSON.stringify(activeVideo.cover)})`}:undefined}><span>Opa! Esse canal está offline agora. Volte depois!</span></div>}
+   {waiting && <div className="nexo-parity-stream-loading" role="status" aria-label="Carregando streaming"><Loader2 aria-hidden="true"/></div>}
+   {!p.video && <>{nowPlaying}<div className="nexo-audio-compact" aria-hidden="true" data-track-phase={track.phase}><OttArtwork sources={[track.displayed.cover]} programSeal={p.programSeal}/><section><small>tocando</small><strong>{track.displayed.title}</strong><span>{track.displayed.subtitle}</span></section></div></>}
    <OttCommercialSlot radioId={p.radioUserId} programId={p.currentProgram?.id} placement="pause_ads" visible={pauseAd} />
    <OttCommercialSlot radioId={p.radioUserId} programId={p.currentProgram?.id} placement="splash_sponsor" visible={splashAd&&!pauseAd} />
    <div className="ott-watch-chrome" data-controls-phase={controlsPhase} aria-hidden={!showChrome} data-video-tray-open={videoTrayFocused||videoTrayHovered} style={{visibility:controlsPhase === "hidden" ? "hidden":"visible",pointerEvents:showChrome&&!leaving ? "auto":"none"}}>
-    {p.video && !shortcutsOpen && !panel && p.channelKey !== "nexo-positiva-twitch" && p.musicTitle && <div className="ott-video-now-playing"><OttArtwork className="ott-video-now-cover" sources={[cover]} programSeal={p.programSeal}/><section><span className="ott-eyebrow ott-playing-label">tocando</span><h2>{songTitle}</h2><p>{songArtist}</p></section></div>}
-    <header className="ott-watch-header">{p.logo ? <NexoLoadingImage src={p.logo} alt={p.radioName||"Emissora"}/>:<OttBrand/>}<span>{p.radioName}</span><span className="ott-channel-type">{p.video ? "Vídeo" : "Áudio"}</span><span className="ott-live-label"><i/> AO VIVO</span><NexoTvClimateHeader radioUserId={p.radioUserId} />{(p.onProfile || p.renderProfile) && <button ref={profileButtonRef} className="ott-account" onClick={() => {
+    {p.video && !p.mosaic && !shortcutsOpen && !panel && !isPodcast && !offlineVideo && p.musicTitle && <button type="button" className="ott-video-now-playing nexo-video-like" disabled={isBreak||track.phase!=="idle"} aria-label="Curtir música" aria-pressed={likeSelected} onClick={()=>void likeSong()}><OttArtwork className="ott-video-now-cover" sources={[track.displayed.cover]} programSeal={p.programSeal}/><section data-mini-phase={track.phase}><span className="ott-eyebrow ott-playing-label">tocando</span><h2>{isBreak?"INTERVALO":track.displayed.title}</h2><p>{isBreak?p.currentProgram?.nome:track.displayed.subtitle}</p></section>{!isBreak&&<Heart aria-hidden="true" fill={likeSelected?"currentColor":"none"}/>}</button>}
+    <header className="ott-watch-header">{p.logo ? <NexoLoadingImage src={p.logo} alt={p.radioName||"Emissora"}/>:<OttBrand/>}<span>{p.radioName}</span><span className="ott-channel-type nexo-parity-channel-label" style={{"--nexo-badge-width":`calc(${channelLabel.length>10?210:channelLabel==="Mosaico"?120:92} * var(--ott-u))`} as CSSProperties}><span key={channelLabel}>{channelLabel}</span></span><span className="ott-live-label"><i/> {offlineVideo?"OFFLINE":"AO VIVO"}</span><NexoTvClimateHeader radioUserId={p.radioUserId} onRestricted={p.guest?()=>setGuestNotice(true):undefined} />{(p.onProfile || p.renderProfile) && <button ref={profileButtonRef} className="ott-account" onClick={() => {
      // All TV screens must open the same profile page, not an inline popup.
-     p.onProfile?.();
+     if(!p.guest&&p.onMyRadio)p.onMyRadio();else p.onProfile?.();
     }} aria-label="Perfil"><OttAvatar src={p.avatar}/></button>}</header>
 
     <div className="nexo-lote12-watch-sponsor" hidden={shortcutsOpen || !!panel}>{!p.video && <OttCommercialSlot radioId={p.radioUserId} programId={p.currentProgram?.id} placement="naming_rights" visible={visualAd==="naming_rights"} fallback={<OttProgramSponsors radioUserId={p.radioUserId} programId={p.currentProgram?.id} variant="audio" />} />}{p.video && <OttProgramSponsors radioUserId={p.radioUserId} programId={p.currentProgram?.id} variant="audio" />}</div>
@@ -290,8 +301,8 @@ export default function OttWatch(p:Props){
      <button className="ott-watch-back" onClick={leave} aria-label="Voltar ao início">
       <ChevronLeft aria-hidden="true" className="ott-watch-back-icon"/><House aria-hidden="true" className="ott-watch-home-icon"/>
      </button>
-     <OttInteractionCards {...{shortcutsOpen,activePanel,firstShortcutRef,selectedRef,closePanel,setPanelClosing,setPanel,closeShortcuts,hasActivePoll}} />
-     <div className="ott-transport"><button data-ott-initial={!p.video ? true : undefined} className="ott-play" onClick={p.onPlay} aria-label={p.playing ? "Pausar":"Reproduzir"}>{p.buffering && !p.unavailable && !p.playbackBlocked ? <Loader2 className="animate-spin"/>:p.playing ? <Pause/>:<Play/>}</button></div>
+     <OttInteractionCards {...{shortcutsOpen,activePanel,firstShortcutRef,selectedRef,closePanel,setPanelClosing,closeShortcuts,hasActivePoll}} setPanel={next=>{if(p.guest&&isGuestRestrictedPanel(next)){setGuestNotice(true);return;}setPanel(next);}} />
+     <div className="ott-transport"><button data-ott-initial={!p.video ? true : undefined} className="ott-play" onClick={p.onPlay} aria-label={p.playing ? "Pausar":"Reproduzir"}>{p.playing ? <Pause/>:<Play/>}</button></div>
      {<div data-positiva-program-visible={positivaProgramVisible ? "true" : "false"} className="ott-watch-program">
       {p.channelKey === "nexo-positiva-twitch" ? <><span className="ott-channel-type">Agora</span><div className="ott-watch-program-info"><strong>Positiva Cast</strong></div></> : p.currentProgram && <>
        <span className="ott-channel-type">Agora</span>
@@ -325,23 +336,24 @@ export default function OttWatch(p:Props){
        <button type="button" key={channel.id} className="ott-positiva-channel-card"
         aria-disabled={!channel.available}
         aria-label={channel.available ? "Assistir " + channel.label : channel.label + " — transmissão ainda não cadastrada"}
-        aria-pressed={p.channelKey === channel.id}
+        aria-pressed={!p.mosaic&&p.channelKey === channel.id}
         
         onClick={() => {if(channel.available) p.onSelectVideoChannel?.(channel.id);else setMissingChannel(true);}}>
         <NexoLoadingImage src={channel.cover} alt="" loading="eager"/>
         <span className="ott-positiva-channel-title" aria-hidden="true">{channel.label}</span>
-        <span className="nexo-v16-live-status" data-live={channel.liveStatus === "live"} aria-hidden="true">{channel.liveStatus === "live" ? "ao vivo agora" : !channel.available || channel.liveStatus === "offline" ? "sem transmissão no momento" : "status indisponível"}</span>
+        <span className="nexo-v16-live-status" data-live={!p.mosaic&&p.channelKey===channel.id&&!p.unavailable&&!!p.videoProgressing} aria-hidden="true">{!p.mosaic && p.channelKey===channel.id && !p.unavailable && p.videoProgressing ? "no ar" : !channel.available || channel.liveStatus === "offline" ? "offline" : ""}</span>
        </button>
       ))}
-      <PlayerVideoMosaic channels={p.videoChannels} onSelect={id => p.onSelectVideoChannel?.(id)} />
+      {p.videoChannels.length>1&&<button type="button" className="ott-positiva-channel-card nexo-mosaic-card" aria-pressed={!!p.mosaic} aria-label="Mosaico" onClick={()=>{if(p.guest)setGuestNotice(true);else p.onMosaic?.();}}><span><Grid2X2 aria-hidden="true"/>Mosaico</span>{p.mosaic&&<span className="nexo-v16-live-status" data-live="true">no ar</span>}</button>}
       </div>
      </nav>
     )}
     {panel && <OttInteractionPanel key={panel} {...{panel,panelClosing,setPanel,panelBackRef,closePanel}} owner={p.radioUserId} programId={p.currentProgram?.id} title={p.musicTitle||p.title} artist={p.musicArtist||p.subtitle} canVote={!p.guest} loadHistoryCover={p.loadHistoryCover}/>}
-    <button className="ott-channel-up" onClick={()=>p.onChannel(-1)} aria-label="Canal anterior"><ChevronUp/></button>
-    <button className="ott-open-schedule" onClick={()=>p.onChannel(1)} aria-label="Próximo canal"><ChevronDown/></button>
+    <button className="ott-channel-up" onClick={()=>{(root.current?.querySelector<HTMLButtonElement>(p.video?".nexo-video-like,.ott-account":".ott-album-like"))?.focus({preventScroll:true});}} aria-label="Navegar para cima"><ChevronUp/></button>
+    <button className="ott-open-schedule" onClick={()=>{if(!p.video){p.onChannel(1);return;}setVideoTrayFocused(true);setActivity(x=>x+1);requestAnimationFrame(()=>root.current?.querySelector<HTMLButtonElement>(".ott-positiva-channel-card[aria-pressed=true],.ott-positiva-channel-card")?.focus({preventScroll:true}));}} aria-label={p.video?"Selecionar canal de vídeo":"Abrir canal de vídeo"}><ChevronDown/></button>
    </div>
   </div>
+  {guestNotice && <OttGuestNotice onClose={()=>setGuestNotice(false)} onLogin={()=>{setGuestNotice(false);p.onProfile?.();}}/>}
   {offlineOpen && <div className="ott-stream-offline-scrim"><section className="ott-stream-offline" role="dialog" aria-modal="true" aria-labelledby="ott-stream-offline-title"><header><h2 id="ott-stream-offline-title">Canal indisponível</h2></header><p>No momento este canal está indisponível. Volte mais tarde.</p><button type="button" data-ott-initial ref={offlineOk} className="ott-stream-offline-ok" onClick={dismissOffline}>OK</button></section></div>}
   {modal && !offlineOpen && <div className="ott-modal-scrim" data-nexo-schedule={scheduleOpen ? "true" : undefined} onClick={event => {
    if (event.target === event.currentTarget) closeModal();
