@@ -1,4 +1,5 @@
-import { type CSSProperties, type RefObject } from "react";
+import { useEffect, useRef, type CSSProperties, type RefObject } from "react";
+import "./NexoNativeParity.css";
 import OttBattle from "./OttBattle";
 import { Swords, History, ListChecks, MessagesSquare, MicVocal, Sparkles, Sun, Undo2 } from "lucide-react";
 import OttCommercialSlot, { AdsProgramContext } from "./OttCommercialSlot";
@@ -76,3 +77,18 @@ export function OttInteractionPanel({panel,panelClosing,setPanel,panelBackRef,cl
       </>}
      </section></AdsProgramContext.Provider>);}
 export function OttInteractionToggle({toggleRef,shortcutsOpen,closeShortcuts,openShortcuts,hasActivePoll}:{toggleRef:RefObject<HTMLButtonElement>;shortcutsOpen:boolean;closeShortcuts:()=>void;openShortcuts:()=>void;hasActivePoll:boolean}){return <button ref={toggleRef} className="ott-interactivity-button" aria-label="Interatividade" title="Interatividade" aria-expanded={shortcutsOpen} aria-controls="ott-interactivity-shortcuts" onClick={()=>shortcutsOpen?closeShortcuts():openShortcuts()}><Sparkles aria-hidden="true" fill="currentColor" strokeWidth={1.4}/>{hasActivePoll&&<span aria-hidden="true" className="ott-poll-activity-dot"/>}</button>;}
+
+/** Functional parity with Nexo TV 0.1.37; the existing session remains authoritative. */
+export function isGuestRestrictedPanel(panel: Shortcut | null): boolean {
+ return panel !== null && panel !== "lyrics";
+}
+export function OttGuestNotice({onClose,onLogin}:{onClose:()=>void;onLogin:()=>void}) {
+ const button=useRef<HTMLButtonElement>(null);
+ useEffect(()=>{const previous=document.activeElement as HTMLElement|null;button.current?.focus({preventScroll:true});return()=>{if(previous?.isConnected)previous.focus({preventScroll:true});};},[]);
+ return <div className="nexo-parity-dialog-overlay" onPointerDown={event=>{if(event.target===event.currentTarget)onClose();}}>
+  <section className="nexo-parity-dialog" role="dialog" aria-modal="true" aria-label="Faça login para uma melhor experiência" onKeyDown={event=>{if(event.key==="Tab"){event.preventDefault();const buttons=Array.from(event.currentTarget.querySelectorAll("button"));const i=buttons.indexOf(document.activeElement as HTMLButtonElement);buttons[(i+(event.shiftKey?-1:1)+buttons.length)%buttons.length]?.focus();}}}>
+   <h2>Faça login para uma melhor experiência.</h2>
+   <div><button type="button" onClick={onLogin}>Conectar minha conta Google</button><button ref={button} type="button" onClick={onClose}>Continuar como visitante</button></div>
+  </section>
+ </div>;
+}
