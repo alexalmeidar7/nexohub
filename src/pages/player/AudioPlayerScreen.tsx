@@ -32,6 +32,7 @@ import { isPlayerOtt } from "@/lib/playerTvApp";
 import { todayInBrasilia } from "@/lib/brasiliaDate";
 import { useTwitchCast, TwitchCastSurface } from "@/components/player/tv/TwitchCast";
 import OttWatch from "@/components/player/tv/OttWatch";
+import { MosaicSecondary,MosaicOffline,MosaicCaption,type MosaicStatus } from "@/components/player/tv/OttNativeMosaic";
 import OttAudioHost from "@/components/player/tv/OttAudioHost";
 import type Hls from "hls.js";
 
@@ -286,8 +287,24 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
       available: true,
       url: c.url,
     })), [liveChannels]);
+  const [mosaicMode,setMosaicMode]=useState<"single"|"grid"|"secondary">("single");
+  const [mosaicAudio,setMosaicAudio]=useState<"primary"|"secondary">("primary");
+  const [secondaryStatus,setSecondaryStatus]=useState<MosaicStatus>("loading");
+  const secondaryToggle=useRef<()=>void>(()=>{});
+  const primaryChannel=videoChannels.find(c=>c.id===String(canal?.id));
+  const secondaryChannel=videoChannels.find(c=>c.id!==String(canal?.id));
+  const mosaicAllowed=!!user&&isOttWatch&&isVideoChannel&&!!primaryChannel&&!!secondaryChannel&&!props.commercialPlayback;
+  const mosaicGrid=mosaicAllowed&&mosaicMode==="grid";
+  const secondaryFull=mosaicAllowed&&mosaicMode==="secondary";
+  const secondaryMounted=mosaicGrid||secondaryFull;
+  const secondaryAudible=secondaryFull||(mosaicGrid&&mosaicAudio==="secondary");
+  const primaryMuted=muted||secondaryAudible;
+  useEffect(()=>{setMosaicMode("single");setMosaicAudio("primary");setSecondaryStatus("loading");},[canal?.id,isVideoChannel,user?.id]);
+  useEffect(()=>{if(!mosaicAllowed){setMosaicMode("single");setMosaicAudio("primary");}},[mosaicAllowed]);
+  useEffect(()=>{const el=videoRef.current;if(!el||!isOttWatch||!isVideoChannel)return;el.muted=primaryMuted;const protect=()=>{if(secondaryAudible&&!el.muted)el.muted=true;};el.addEventListener("volumechange",protect);return()=>el.removeEventListener("volumechange",protect);},[primaryMuted,secondaryAudible,videoRef,isOttWatch,isVideoChannel]);
+  const selectMosaicChannel=(id:string)=>{if(id===primaryChannel?.id){setMosaicAudio("primary");setMosaicMode("single");return;}if(secondaryMounted&&id===secondaryChannel?.id){setMosaicAudio("secondary");setMosaicMode("secondary");return;}setMosaicMode("single");props.navigateChannel(1,id);};
   const twitchSelected = isOttWatch && isVideoChannel && canal?.id === "nexo-positiva-twitch";
-  const twitch = useTwitchCast(twitchSelected, muted, volume / 100, isOttWatch && videoChannels.some(c => c.id === "nexo-positiva-twitch"));
+  const twitch = useTwitchCast(twitchSelected, primaryMuted, volume / 100, isOttWatch && videoChannels.some(c => c.id === "nexo-positiva-twitch"));
   const getAudioMedia = useCallback(() => audioRef.current, [audioRef]);
   // Estado real do audio que foi transferido da Home (nao reinicia o streaming).
   const [tvMediaPlaying, setTvMediaPlaying] = useState(false);
@@ -1519,12 +1536,17 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
     tv={isOttWatch}
   />;
 
-  if (isOttWatch) return <div className="ott-media-host">
+  if (isOttWatch) return <div className={`ott-media-host${mosaicGrid?" nexo-mosaic-grid":secondaryFull?" nexo-mosaic-secondary-full":""}`}>
     {!props.commercialPlayback && productAd}
     {isVideoChannel ? <audio ref={audioRef} crossOrigin="anonymous" preload="none" className="hidden" /> : <OttAudioHost mediaRef={audioRef} url={canal?.url} onAdopt={onTvAudioAdopt} />}
-    <video ref={videoRef} className={isVideoChannel && !twitchSelected ? "ott-video-element":"hidden"} muted={muted} playsInline preload="auto" />
-    {twitchSelected && <TwitchCastSurface host={twitch.host} status={twitch.status}/>}
-    <OttWatch commercialPlayback={props.commercialPlayback} musicTitle={musicData?.titulo} musicArtist={musicData?.artista} avatar={watchAvatar} channelKey={canal?.id} programKey={currentProg?.id} currentProgram={currentProg} presenterName={ottPresenter?.nome} presenterSocial={ottPresenter?.instagram} guest={!user} presenterPhotos={ottPresenterPhotos} audioMedia={getAudioMedia} radioUserId={radioUserId || effectiveUserId} presenterPhoto={locutorFoto} video={isVideoChannel} playing={twitchSelected ? twitch.status === "playing" : tvMediaPlaying} videoProgressing={twitchSelected ? twitch.status === "playing" : videoProgress?.channel === String(canal?.id || "") && videoProgress.active} unavailable={twitchSelected ? twitch.status === "offline" : tvUnavailable} playbackBlocked={twitchSelected ? twitch.status === "blocked" : props.tvPlaybackBlocked} buffering={twitchSelected ? twitch.status === "loading" : buffering} muted={muted} title={isVideoChannel ? currentProg?.nome || canal?.name || "Ao vivo":musicData?.titulo || currentProg?.nome || canal?.name || "Rádio ao vivo"} subtitle={isVideoChannel ? empresaNome || canal?.name:musicData?.artista || currentProg?.nome || empresaNome} radioName={empresaNome} logo={watchLogo} cover={musicData?.capa} programSeal={currentProg?.selo} liked={liked} programs={programas} presenters={apresentadores} studio={canal?.estudio} loadHistoryCover={fetchCover} onPlay={twitchSelected ? twitch.toggle : onTogglePlay} onMute={()=>onSetMuted(!muted)} onLike={onToggleLike} onBack={onBackHome} onChannel={navigateChannel} videoChannels={channelCards} onSelectVideoChannel={(id: string) => props.navigateChannel(1, id)} onOfflineConfirm={() => { if (!isVideoChannel) return; const audio=liveChannels.find((c:any)=>(c.type === "audio_live" || c.type === "audio") && c.url); if(audio) props.navigateChannel(1,String(audio.id)); else onBackHome(); }} onProfile={onSwitchProfile}
+    <div className={isVideoChannel?"nexo-mosaic-primary":"hidden"}>
+      <video ref={videoRef} className={isVideoChannel && !twitchSelected ? "ott-video-element":"hidden"} muted={primaryMuted} playsInline preload="auto" />
+      {twitchSelected && <TwitchCastSurface host={twitch.host} status={twitch.status} hideError/>}
+      {mosaicGrid&&(twitchSelected?(twitch.status==="offline"||twitch.status==="error"):tvUnavailable)&&<MosaicOffline cover={primaryChannel?.cover}/>}
+      {mosaicGrid&&<><button type="button" className="nexo-mosaic-tile-action" onFocus={()=>setMosaicAudio("primary")} onPointerEnter={()=>setMosaicAudio("primary")} onClick={()=>{setMosaicAudio("primary");setMosaicMode("single");}} aria-label={"Assistir "+(primaryChannel?.label||"Canal 1")}/><MosaicCaption label={primaryChannel?.label||"Canal 1"} audible={!muted&&!secondaryAudible}/></>}
+    </div>
+    {secondaryMounted&&secondaryChannel&&<div className="nexo-mosaic-secondary" key={secondaryChannel.id}><MosaicSecondary channel={secondaryChannel} active muted={muted||!secondaryAudible} volume={volume/100} onStatus={setSecondaryStatus} toggleRef={secondaryToggle}/>{mosaicGrid&&<><button type="button" className="nexo-mosaic-tile-action" onFocus={()=>setMosaicAudio("secondary")} onPointerEnter={()=>setMosaicAudio("secondary")} onClick={()=>{setMosaicAudio("secondary");setMosaicMode("secondary");}} aria-label={"Assistir "+secondaryChannel.label}/><MosaicCaption label={secondaryChannel.label} audible={!muted&&secondaryAudible&&secondaryStatus==="playing"}/></>}</div>}
+    <OttWatch commercialPlayback={props.commercialPlayback} musicTitle={musicData?.titulo} musicArtist={musicData?.artista} avatar={watchAvatar} channelKey={secondaryFull?secondaryChannel?.id:canal?.id} mosaic={mosaicGrid} onMosaic={()=>{if(mosaicAllowed){setMosaicMode("grid");}}} programKey={currentProg?.id} currentProgram={currentProg} presenterName={ottPresenter?.nome} presenterSocial={ottPresenter?.instagram} guest={!user} presenterPhotos={ottPresenterPhotos} audioMedia={getAudioMedia} radioUserId={radioUserId || effectiveUserId} presenterPhoto={locutorFoto} video={isVideoChannel} playing={secondaryAudible?secondaryStatus==="playing":twitchSelected ? twitch.status === "playing" : tvMediaPlaying} videoProgressing={secondaryAudible?secondaryStatus==="playing":twitchSelected ? twitch.status === "playing" : videoProgress?.channel === String(canal?.id || "") && videoProgress.active} unavailable={!mosaicGrid&&(secondaryFull?secondaryStatus==="offline":twitchSelected ? twitch.status === "offline"||twitch.status==="error" : tvUnavailable)} playbackBlocked={secondaryAudible?secondaryStatus==="blocked":twitchSelected ? twitch.status === "blocked" : props.tvPlaybackBlocked} buffering={secondaryAudible?secondaryStatus==="loading":twitchSelected ? twitch.status === "loading" : buffering} muted={muted} title={isVideoChannel ? currentProg?.nome || canal?.name || "Ao vivo":musicData?.titulo || currentProg?.nome || canal?.name || "Rádio ao vivo"} subtitle={isVideoChannel ? empresaNome || canal?.name:musicData?.artista || currentProg?.nome || empresaNome} radioName={empresaNome} logo={watchLogo} cover={musicData?.capa} programSeal={currentProg?.selo} liked={liked} programs={programas} presenters={apresentadores} studio={canal?.estudio} loadHistoryCover={fetchCover} onPlay={secondaryAudible?()=>secondaryToggle.current():twitchSelected ? twitch.toggle : onTogglePlay} onMute={()=>onSetMuted(!muted)} onLike={onToggleLike} onBack={onBackHome} onChannel={dir=>{const next=dir===1?videoChannels[0]:liveChannels.find(c=>["audio_live","audio"].includes(c.type)&&c.url);if(next)props.navigateChannel(dir,String(next.id));}} videoChannels={channelCards} onSelectVideoChannel={selectMosaicChannel} onOfflineConfirm={() => { if (!isVideoChannel) return; const audio=liveChannels.find((c:any)=>(c.type === "audio_live" || c.type === "audio") && c.url); if(audio) props.navigateChannel(1,String(audio.id)); else onBackHome(); }} onProfile={onSwitchProfile}
       renderProfile={user ? close => (
        <Suspense fallback={<p role="status">Carregando perfil...</p>}>
         <WatchProfilePopup embedded userId={user.id} userName={userDisplayName}

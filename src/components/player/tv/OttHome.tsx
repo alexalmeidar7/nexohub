@@ -341,7 +341,7 @@ export default function OttHome(p: Props) {
   // A mesma Edge Function pública utilizada pelo histórico das músicas do /watch.
   // Somente quando a busca é aberta; sem consultar a tabela privada do usuário.
   useEffect(() => {
-    if (!homeSearchOpen || !p.radioUserId) return;
+    if (!homeSearchOpen || !p.radioUserId || !p.authenticated) return;
     let cancelled = false;
     setHistoryLoading(true);
     const params = new URLSearchParams({ user_id: p.radioUserId, limit: "50" });
@@ -354,7 +354,7 @@ export default function OttHome(p: Props) {
       .catch(() => { if (!cancelled) setHistoryTracks([]); })
       .finally(() => { if (!cancelled) setHistoryLoading(false); });
     return () => { cancelled = true; };
-  }, [homeSearchOpen, p.radioUserId]);
+  }, [homeSearchOpen, p.radioUserId,p.authenticated]);
   const live = p.channels.filter(c => c.type === "video_live" || c.type === "audio_live");
   const radioUrl = live.find(c=>c.type === "audio_live")?.url;
   const station = p.radioUserId || p.radioName;

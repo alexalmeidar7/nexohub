@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
+import { Image as ImageIcon } from "lucide-react";
 import { load, type Campaign } from "./tv/OttCommercialHomeBanner";
 
 const stationDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" });
@@ -54,7 +55,7 @@ export default function PlayerProductAd({ stationId, programId, song, artist, tv
   const label = linkMode ? media.linkLine2 : media.productName;
   return (
     <aside aria-label="Publicidade vinculada à música" className="absolute bottom-28 right-4 z-30 flex max-w-xs items-center gap-3 rounded-xl bg-slate-950/90 p-3 text-white">
-      {!linkMode && media.url && <img src={media.url} alt="" className="h-16 w-16 rounded-lg object-cover" />}
+      {!linkMode && (media.url ? <img src={media.url} alt="" className="h-16 w-16 shrink-0 rounded-lg object-cover" onError={e=>{e.currentTarget.style.visibility="hidden";}}/> : <span className="h-16 w-16 shrink-0 grid place-items-center rounded-lg bg-white/10" aria-hidden="true"><ImageIcon size={20}/></span>)}
       <div>
         {linkMode && <p className="text-xs">{media.linkLine1 || "Acesse"}</p>}
         <p className="text-sm font-bold">{label}</p>

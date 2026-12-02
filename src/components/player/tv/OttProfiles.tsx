@@ -98,7 +98,7 @@ function PairInProfile({ slug, onClose, onSuccess }: { slug: string; onClose: ()
   return <div className="ott-inline-pair-scrim" role="presentation" onClick={e=>{if(e.target===e.currentTarget)onClose();}}>
     <section className="ott-inline-pair" role="dialog" aria-modal="true" aria-label="Conectar minha conta Google">
       <button className="ott-inline-pair-close ott-standard-back" type="button" aria-label="Voltar" onClick={onClose}><Undo2 strokeWidth={2.5}/></button>
-      <h2>Conectar minha conta</h2>
+      <h2>Entre com sua conta</h2>
       <div className={`ott-inline-pair-qr${code ? "" : " ott-skeleton-qr-loading"}`}>{code ? <QRCodeSVG value={pairingPath(slug,code)} size={274} level="M" includeMargin/> : <span className="ott-skeleton-qr-bone" role="status" aria-label="Gerando QR code" />}</div>
       <p>Escaneie com seu celular e entre com Google.</p>
       <div className="ott-inline-pair-code-label">Código de pareamento</div>
@@ -106,7 +106,7 @@ function PairInProfile({ slug, onClose, onSuccess }: { slug: string; onClose: ()
       {code && !error && !busy && <small role="status">{reconnecting ? "Reconectando automaticamente" : "Aguardando login no celular"} · {remaining}</small>}
       {busy && <small role="status">Validando sua conta na TV...</small>}
       {error && <p className="ott-inline-pair-error" role="alert">{error}</p>}
-      {!busy && (error || (code && seconds === 0)) && <button type="button" className="ott-inline-pair-retry" onClick={()=>setGeneration(n=>n+1)}><RefreshCw/> Gerar outro código</button>}
+      {!busy && <button type="button" className="ott-inline-pair-retry" onClick={()=>setGeneration(n=>n+1)}><RefreshCw/> Gerar outro código</button>}
     </section>
   </div>;
 }
@@ -195,7 +195,7 @@ export default function OttProfiles(p: Props) {
           <span className="ott-profile-new-label">Novo perfil</span>
         </div>
       </div>}
-      {!p.authenticated && <button className="ott-profile-entry ott-subprofile ott-profile-connect" onClick={()=>setPairOpen(true)}><span className="ott-avatar ott-add"><GoogleWhiteIcon/></span><span>Conectar minha conta</span></button>}
+      {!p.authenticated && <button className="ott-profile-entry ott-subprofile ott-profile-connect" onClick={()=>setPairOpen(true)}><span className="ott-avatar ott-add"><GoogleWhiteIcon/></span><span>Conectar minha conta Google</span></button>}
     </section> : mode==="add" ? <section className="ott-profile-create" data-ott-scroll>
       <header><button type="button" className="ott-profile-create-back ott-standard-back" aria-label="Voltar" onClick={close}><Undo2 aria-hidden="true"/></button><h2>Criar novo perfil</h2></header>
       <label>Nome do perfil<input data-ott-initial maxLength={60} placeholder="Digite o nome do perfil" value={newProfileName} onChange={e=>setNewProfileName(e.target.value)}/></label>

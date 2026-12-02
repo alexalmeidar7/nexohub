@@ -2719,8 +2719,8 @@ export default function PlayerPage() {
           return;
         }
         healthySince = 0;
-        const backoff = Math.min(2000 * 2 ** Math.min(attempts, 4), 30000);
-        if ((!fatal && now - lastProgress < 12000) || now - lastRetry < backoff) return;
+        const backoff = Math.min(4000 * 2 ** Math.min(attempts, 4), 60000);
+        if ((!fatal && now - lastProgress < 20000) || now - lastRetry < backoff) return;
         lastRetry = now; lastProgress = now; attempts++;
         setStreamStalled(true); setBuffering(true);
         void tvReconnectRef.current(canal.url, canal.type, true).catch(() => {});

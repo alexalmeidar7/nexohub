@@ -118,3 +118,7 @@ Após o merge da PR #345, a branch foi atualizada sobre a main em `ebcb974d0`. O
 ## 02/12/2026 — Início da paridade Nexo TV → Player Web
 
 Referência funcional e visual: Nexo TV 0.1.37, PR #350, base 505cd9072da75e0b2ea0cd3e3f95597fd437e2da. Primeira rodada em branch isolada: restrições de visitante nos controles OTT e busca, convite de login, confirmação de retorno à tela de perfis (navegador não pode encerrar aba aberta pelo usuário), indicador circular de buffering, apresentação offline, selo de canal, remoção do botão + redundante. Não houve acesso à pasta Windows; nenhuma modificação de banco, APK ou publicação. Paridade completa, rotas diretas, Mosaico independente, animações e validação de navegador ainda não certificados. CI pendente.
+
+### Segunda rodada consolidada — 02/12/2026
+
+Mosaico incorporado à tela de vídeo OTT: a instância principal permanece montada, a secundária mantém sua instância ao expandir, limite de duas fontes, áudio escolhido, mensagens offline e selo de canal. Modo compacto com capa e troca animada; ajustes de navegação, pre-roll, splash estático, pareamento, placeholder de produto e backoff do vídeo. Implementação compartilhada, sem alteração de banco ou APK. Build e testes de navegador ainda não executados nesta rodada; paridade integral de Minha Rádio, recompensas por perfil e produtos Smart Break pendente de integração e evidência real.

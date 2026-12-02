@@ -13,7 +13,7 @@ function loadPlayer(){
   const start=Date.now();const timer=window.setInterval(()=>{const yt=api();if(yt?.Player){clearInterval(timer);resolve(yt);}else if(Date.now()-start>15000){clearInterval(timer);reject(new Error("YouTube API timeout"));}},100);
  }).catch(e=>{loader=undefined;throw e;});return loader;
 }
-export function useTwitchCast(active:boolean,muted:boolean,volume:number,warm:boolean){
+export function useTwitchCast(active:boolean,muted:boolean,volume:number,warm:boolean,videoId="uPeZ68nIPUY"){
  const host=useRef<HTMLDivElement>(null),player=useRef<YTPlayer|null>(null),ready=useRef(false);
  const [status,setStatus]=useState<Status>("loading"),[attempt,retry]=useState(0);
  const [liveStatus,setLiveStatus]=useState<"live"|"offline"|"unknown">("unknown");
@@ -25,7 +25,7 @@ export function useTwitchCast(active:boolean,muted:boolean,volume:number,warm:bo
   const timeout=window.setTimeout(()=>{if(alive)setStatus(s=>s==="loading"?"error":s);},30000);
   const target=document.createElement("div");el.replaceChildren(target);
   loadPlayer().then(YT=>{if(!alive)return;
-   p=new YT.Player(target,{width:"100%",height:"100%",videoId:"uPeZ68nIPUY",playerVars:{autoplay:1,controls:0,playsinline:1,rel:0,origin:window.location.origin,enablejsapi:1},events:{
+   p=new YT.Player(target,{width:"100%",height:"100%",videoId,playerVars:{autoplay:1,controls:0,playsinline:1,rel:0,origin:window.location.origin,enablejsapi:1},events:{
     onReady:(event:{target:YTPlayer})=>{if(!alive)return;const instance=event.target;player.current=instance;ready.current=true;const frame=instance.getIframe();frame.tabIndex=-1;frame.setAttribute("allow","autoplay; encrypted-media; fullscreen");apply(instance);instance.playVideo();},
     onStateChange:(event:{data:number;target:YTPlayer})=>{if(!alive)return;switch(event.data){case 1:clearTimeout(timeout);lastProgress=Date.now();setStatus("playing");if(event.target.getVideoData?.()?.isLive===true)setLiveStatus("live");break;case 2:setStatus("paused");break;case 3:setStatus("loading");break;case 0:setStatus("paused");setLiveStatus("offline");break;}},
     onAutoplayBlocked:()=>{if(alive){clearTimeout(timeout);setStatus("blocked");}},
@@ -44,11 +44,11 @@ export function useTwitchCast(active:boolean,muted:boolean,volume:number,warm:bo
    }catch{}
   },3000);window.addEventListener("pagehide",stop);document.addEventListener("visibilitychange",visibility);
   return()=>{alive=false;clearInterval(health);clearTimeout(timeout);window.removeEventListener("pagehide",stop);document.removeEventListener("visibilitychange",visibility);stop();try{p?.destroy();}catch{}player.current=null;ready.current=false;el.replaceChildren();};
- },[active,attempt]);
+ },[active,attempt,videoId]);
  useEffect(()=>{if(ready.current&&player.current)try{apply(player.current);}catch{}},[muted,volume]);
  const toggle=()=>{const p=player.current;if(!p||!ready.current||status==="error"||status==="offline"){retry(x=>x+1);return;}try{if(status==="playing"){pausedByUser.current=true;p.pauseVideo();}else {pausedByUser.current=false;apply(p);p.playVideo();}}catch{retry(x=>x+1);}};
  return {host,status,toggle,liveStatus};
 }
-export function TwitchCastSurface({host,status}:{host:RefObject<HTMLDivElement>;status:Status}){
- return <><div ref={host} style={{position:"absolute",inset:0,background:"black",width:"100%",height:"100%",pointerEvents:status==="blocked"||status==="error"?"auto":"none",cursor:"none"}}/>{(status==="error"||status==="offline"||status==="blocked")&&<div style={{position:"absolute",top:"45%",left:"10%",right:"10%",textAlign:"center",color:"white",pointerEvents:"none"}}>{status==="blocked"?"Pressione Play para assistir":"YouTube indisponível. Pressione Play para tentar novamente."}</div>}</>;
+export function TwitchCastSurface({host,status,hideError=false}:{host:RefObject<HTMLDivElement>;status:Status;hideError?:boolean}){
+ return <><div ref={host} style={{position:"absolute",inset:0,background:"black",width:"100%",height:"100%",pointerEvents:status==="blocked"||status==="error"?"auto":"none",cursor:"none"}}/>{!hideError&&(status==="error"||status==="offline"||status==="blocked")&&<div style={{position:"absolute",top:"45%",left:"10%",right:"10%",textAlign:"center",color:"white",pointerEvents:"none"}}>{status==="blocked"?"Pressione Play para assistir":"YouTube indisponível. Pressione Play para tentar novamente."}</div>}</>;
 }
