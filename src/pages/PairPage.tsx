@@ -1,3 +1,4 @@
+import {recordSmartCartClick,flushSmartCartClicks} from '@/lib/smartCartClick';
 import { readPairBrand, pairFallbackLogo, type PairBrand } from "@/lib/pairBrand";
 /* NEXO_PAIR_CHAT_MESCLADO_V6: pareamento completo TV + chat separado */
 /* NEXO_PAIRING_MOBILE_V7 */
@@ -302,9 +303,10 @@ export default function NexoPairPageRoute() {
 
 
 function PairCart({radioId,userId,preview}:{radioId?:string;userId?:string;preview:boolean}){
+  useEffect(()=>{if(preview||!userId)return;void flushSmartCartClicks(userId);const t=window.setInterval(()=>void flushSmartCartClicks(userId),60000);return()=>window.clearInterval(t);},[userId,preview]);
   const [items,setItems]=useState<any[]>([]);const [status,setStatus]=useState("Carregando…");
   useEffect(()=>{let active=true;setItems([]);if(preview||!radioId||!userId){setStatus("Nenhum produto salvo.");return;}const load=async()=>{try{const {data,error}=await (playerSupabase as any).from("nexo_tv_saved_products").select("link,title,price,image").eq("radio_user_id",radioId).eq("user_id",userId).order("created_at",{ascending:false});if(!active)return;if(error)throw error;setItems(data||[]);setStatus(data?.length?"":"Nenhum produto salvo.");}catch{if(active)setStatus("Não foi possível carregar o carrinho.");}};void load();const t=window.setInterval(()=>{if(!document.hidden)void load();},30000);return()=>{active=false;window.clearInterval(t);};},[radioId,userId,preview]);
-  return <div className="pair11-likes">{status&&<p role="status">{status}</p>}{items.map(item=><article key={item.link}>{/^https?:\/\//i.test(item.image||"")&&<img src={item.image} alt="" style={{width:64,height:64,objectFit:"cover",borderRadius:10}}/>}<div><strong>{item.title}</strong><small>{item.price}</small></div>{/^https:\/\//i.test(item.link)&&<a href={item.link} target="_blank" rel="noopener noreferrer">Comprar</a>}</article>)}</div>;
+  return <div className="pair11-likes">{status&&<p role="status">{status}</p>}{items.map(item=><article key={item.link}>{/^https?:\/\//i.test(item.image||"")&&<img src={item.image} alt="" style={{width:64,height:64,objectFit:"cover",borderRadius:10}}/>}<div><strong>{item.title}</strong><small>{item.price}</small></div>{/^https:\/\//i.test(item.link)&&<a href={item.link} target="_blank" rel="noopener noreferrer" onClick={()=>{if(!preview&&radioId&&userId)recordSmartCartClick(radioId,userId,item.link);}}>Comprar</a>}</article>)}</div>;
 }
 
 function PairLiveLikes({radioId,userId}:{radioId?:string;userId?:string}){
