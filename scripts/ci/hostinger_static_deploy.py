@@ -65,30 +65,56 @@ def upload_batch(files, immutable=False):
                 close_ftp(ftp)
 
 
-def verify_public(local):
+def verify_public(local, cache_bust=False):
     rel = local.relative_to(ROOT).as_posix()
-    request = urllib.request.Request(f"{PUBLIC}/{urllib.parse.quote(rel)}", headers={"Cache-Control": "no-cache", "Pragma": "no-cache", "Accept-Encoding": "identity"}, method="GET")
+    url = f"{PUBLIC}/{urllib.parse.quote(rel)}"
+    if cache_bust:
+        url += f"?deploy-check={time.time_ns()}"
+    request = urllib.request.Request(
+        url,
+        headers={"Cache-Control": "no-cache, max-age=0", "Pragma": "no-cache", "Accept-Encoding": "identity"},
+        method="GET",
+    )
     with urllib.request.urlopen(request, timeout=20) as response:
         mime = response.headers.get("Content-Type", "").lower()
-        if response.status != 200 or (local.suffix == ".js" and not any(t in mime for t in ("javascript", "ecmascript"))):
+        if response.status != 200 or (local.suffix in (".js", ".mjs") and not any(t in mime for t in ("javascript", "ecmascript"))):
             raise RuntimeError(f"Public module is not JavaScript: {rel} ({mime})")
         if hashlib.sha256(response.read()).digest() != hashlib.sha256(local.read_bytes()).digest():
             raise RuntimeError(f"Public asset content mismatch: {rel}")
-    print(f"Public asset OK: {rel}", flush=True)
+    if not cache_bust:
+        print(f"Public asset OK: {rel}", flush=True)
 
 
 def verify_or_repair(local):
-    # A successful FTP SIZE does not prove the public virtual host serves the file.
-    for attempt in range(3):
+    # The web server/CDN may temporarily return a cached 404 after FTP SIZE
+    # confirms the upload. Rewriting the same asset repeatedly does not fix that.
+    rel = local.relative_to(ROOT).as_posix()
+    delays = (2, 5, 10, 20, 30, 45)
+    attempts = len(delays) + 1
+    repaired = False
+    for attempt in range(attempts):
         try:
+            # The real URL must pass; a cache-busted probe alone is not sufficient
+            # because the SPA imports the unmodified URL.
             verify_public(local)
             return
         except (RuntimeError, OSError, urllib.error.URLError) as exc:
-            if attempt == 2:
-                raise
-            print(f"Public validation failed ({attempt + 1}/3): {exc}; forcing re-upload", flush=True)
-            upload_batch([local], immutable=False)
-            time.sleep(5 * (attempt + 1))
+            print(f"Public validation failed for {rel} ({attempt + 1}/{attempts}): {exc}", flush=True)
+            if attempt == attempts - 1:
+                raise RuntimeError(f"Public asset unavailable: {rel}; SPA entry point not published") from exc
+
+        try:
+            verify_public(local, cache_bust=True)
+            print(f"Cache-busted probe OK for {rel}; waiting for canonical URL", flush=True)
+        except (RuntimeError, OSError, urllib.error.URLError) as probe_error:
+            print(f"Cache-busted probe failed for {rel}: {probe_error}", flush=True)
+            # Allow propagation before rewriting. At most one repair per asset.
+            if attempt >= 1 and not repaired:
+                print(f"Forcing one re-upload of {rel}", flush=True)
+                upload_batch([local], immutable=False)
+                repaired = True
+
+        time.sleep(delays[attempt])
 
 
 def main():
