@@ -43,7 +43,7 @@ function isReaderActiveOnThisClient(): boolean {
   return false;
 }
 
-const BREAK_LABELS = new Set(["break", "ebs curtas", "intervalo", "commercial break"]);
+const BREAK_LABELS = new Set(["break", "ebs curtas", "intervalo", "intervalo comercial", "commercial break"]);
 
 function isBreakTrack(data: { titulo?: string; artista?: string }) {
   const t = (data.titulo || "").trim().toLowerCase();
