@@ -39,4 +39,8 @@ jobs:
             supabase/functions/serve-xml-quiz/index.ts \
             supabase/functions/serve-xml-enquete/index.ts \
             supabase/functions/serve-xml-tempo/index.ts \
-            supabase/functions/public-player-data/index.ts
+            supabase/functions/public-player-data/index.ts \
+            supabase/functions/youtube-playlist/index.ts \
+            supabase/functions/youtube-search/index.ts
+      - name: Testar contrato now_playing
+        run: DENO_NO_PACKAGE_JSON=1 deno test --node-modules-dir=none --no-lock --allow-env supabase/functions/public-player-data/now_playing_sync_test.ts

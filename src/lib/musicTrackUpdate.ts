@@ -17,7 +17,7 @@
 export interface ApplyTrackChangeOptions {
   userId: string;
   now: number;
-  data: { titulo: string; artista: string; capa: string };
+  data: { titulo: string; artista: string; capa: string; duracao?: number };
   merge: (userId: string, patch: Record<string, unknown>) => Promise<unknown>;
   fetchCuriosity: () => Promise<{ curiosidade?: string; pending?: boolean; skipped?: boolean } | null | undefined>;
   isStillCurrent: () => boolean;
@@ -44,6 +44,9 @@ export async function applyTrackChangeWithCuriosityGuard(opts: ApplyTrackChangeO
     music_start_time: now,
     music_current_title: data.titulo,
     music_current_artist: data.artista,
+    // Seconds from automation; clear stale duration when the new source has none.
+    music_current_duration: Number.isFinite(data.duracao) && Number(data.duracao) > 0 ? Number(data.duracao) : 0,
+    music_current_duracao: Number.isFinite(data.duracao) && Number(data.duracao) > 0 ? Number(data.duracao) : 0,
     music_current_curiosity: "",
     music_current_curiosity_track: sig,
     music_current_curiosity_expires_at: null,

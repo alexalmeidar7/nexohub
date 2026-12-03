@@ -35,7 +35,12 @@ function readMusicFromDashboard(dashboardItems: Record<string, any> | null) {
       titulo: title,
       artista: dashboardItems.music_current_artist || "",
       capa: dashboardItems.music_current_cover || "",
-      duracao: [dashboardItems.music_current_duration, dashboardItems.music_current_duracao].map(Number).find(n => Number.isFinite(n) && n > 0),
+      duracao: (() => {
+        // A canonical zero means the current duration is unknown; never reuse a previous track's legacy value.
+        const raw = dashboardItems.music_current_duration ?? dashboardItems.music_current_duracao;
+        const n = Number(raw);
+        return Number.isFinite(n) && n > 0 ? n : undefined;
+      })(),
     } as MusicPayload,
     musicStartTime: typeof dashboardItems.music_start_time === "number"
       ? dashboardItems.music_start_time

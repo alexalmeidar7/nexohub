@@ -5,13 +5,29 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
 };
 
+type SearchResult={query:string;videoId:string;title:string;thumbnail:string};
+const cache=new Map<string,{expires:number;value:SearchResult}>();
+const pending=new Map<string,Promise<SearchResult|null>>();
+const validId=/^[A-Za-z0-9_-]{11}$/;
+const apiKey=()=>Deno.env.get("YOUTUBE_API_KEY")||Deno.env.get("YOUTUBE_DATA_API_KEY")||"";
+async function verifiedSearch(query:string,excluded:Set<string>):Promise<SearchResult|null>{
+ const key=apiKey();if(!key)return null;
+ const params=new URLSearchParams({part:"snippet",type:"video",videoEmbeddable:"true",videoSyndicated:"true",maxResults:"5",q:query+" official video",key});
+ const res=await fetch("https://www.googleapis.com/youtube/v3/search?"+params,{signal:AbortSignal.timeout(8000)});
+ if(!res.ok)return null;
+ const body=await res.json();
+ const item=(body.items||[]).find((x:any)=>validId.test(x.id?.videoId||"")&&!excluded.has(x.id.videoId));
+ if(!item)return null;
+ return {query,videoId:item.id.videoId,title:item.snippet?.title||query,thumbnail:item.snippet?.thumbnails?.medium?.url||"https://i.ytimg.com/vi/"+item.id.videoId+"/mqdefault.jpg"};
+}
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
 
   try {
-    const { queries } = await req.json() as { queries: string[] };
+    const { queries, invalidVideoIds } = await req.json() as { queries: string[]; invalidVideoIds?: string[] };
+    const excluded=new Set<string>(Array.isArray(invalidVideoIds)?invalidVideoIds.filter(x=>typeof x==="string"&&validId.test(x)).slice(0,20):[]);
 
     if (!queries || !Array.isArray(queries) || queries.length === 0) {
       return new Response(JSON.stringify({ error: "queries array required", results: [] }), {
@@ -21,7 +37,7 @@ serve(async (req) => {
     }
 
     // Limit to 10 searches
-    const limited = queries.slice(0, 10);
+    const limited = queries.filter(q=>typeof q==='string'&&q.trim().length>0&&q.length<=300).slice(0,10);
 
     // Search a single query with an abort timeout so a slow lookup doesn't hold the whole batch.
     const searchOne = async (query: string): Promise<{ query: string; videoId: string; title: string; thumbnail: string } | null> => {
@@ -66,7 +82,22 @@ serve(async (req) => {
     };
 
     // Run all lookups in parallel — dramatically faster than the previous sequential loop.
-    const settled = await Promise.all(limited.map((q) => searchOne(q)));
+    const lookup=async(query:string):Promise<SearchResult|null>=>{
+      const normalized=query.trim().toLowerCase();
+      const hit=cache.get(normalized);
+      if(hit&&hit.expires>Date.now()&&!excluded.has(hit.value.videoId))return {...hit.value,query};
+      const key=normalized+"|"+[...excluded].sort().join(",");
+      const active=pending.get(key);if(active){const value=await active;return value?{...value,query}:null;}
+      const work=(async()=>{
+        let value:SearchResult|null=null;
+        if(apiKey()){try{value=await verifiedSearch(query,excluded)}catch{}}
+        else {value=await searchOne(query);if(value&&excluded.has(value.videoId))value=null;}
+        if(value){if(cache.size>=512)cache.delete(cache.keys().next().value!);cache.set(normalized,{value,expires:Date.now()+(apiKey()?600000:60000)});}
+        return value;
+      })().finally(()=>pending.delete(key));
+      pending.set(key,work);return work;
+    };
+    const settled = await Promise.all(limited.map(lookup));
     const results = settled.filter((r): r is { query: string; videoId: string; title: string; thumbnail: string } => !!r);
 
     return new Response(JSON.stringify({ results }), {

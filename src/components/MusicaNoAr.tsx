@@ -936,7 +936,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       if (source === "pasta" && pendingLocalPublishRef.current) {
         await Promise.all(candidateUserIds.map(uid => mergeUserDashboardItems(uid, {
           music_current_title: data.titulo, music_current_artist: data.artista,
-          music_current_duration: dur, music_start_time: existingStart,
+          music_current_duration: incomingIsBreak ? (data.duracao > 0 ? data.duracao : 0) : dur, music_current_duracao: incomingIsBreak ? (data.duracao > 0 ? data.duracao : 0) : dur, music_start_time: existingStart,
           music_current_cover: data.capa || prev?.capa || "",
         })));
         if (rawXml) void syncToStorage(rawXml);
@@ -1039,7 +1039,8 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       music_current_title: data.titulo,
       music_current_artist: data.artista,
       music_current_cover: data.capa || "",
-      music_current_duration: dur,
+      music_current_duration: incomingIsBreak ? (data.duracao > 0 ? data.duracao : 0) : dur,
+      music_current_duracao: incomingIsBreak ? (data.duracao > 0 ? data.duracao : 0) : dur,
       music_start_time: songStartTime,
       local_reader_device_name: currentDeviceName,
       local_reader_active_at: Date.now(),

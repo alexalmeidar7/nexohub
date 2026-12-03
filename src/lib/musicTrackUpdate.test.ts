@@ -151,3 +151,13 @@ describe("applyTrackChangeWithCuriosityGuard", () => {
     expect(onError).toHaveBeenCalledTimes(3);
   });
 });
+
+
+it("publishes commercial duration in seconds with the original start, and clears unknown duration", async () => {
+ const merge = vi.fn().mockResolvedValue(undefined);
+ const start = 1796300000000;
+ for (const duration of [125, 0]) {
+  await applyTrackChangeWithCuriosityGuard({userId:"station", now:start, data:{titulo:"BREAK", artista:"BREAK", capa:"",duracao:duration},merge,fetchCuriosity:async()=>({skipped:true}),isStillCurrent:()=>true});
+  expect(merge).toHaveBeenLastCalledWith("station",expect.objectContaining({music_start_time:start,music_current_duration:duration,music_current_duracao:duration}));
+ }
+});
