@@ -751,7 +751,7 @@ export default function PlayerPage() {
   const isVideo = canal?.type === "video" || canal?.type === "video_live" || isCatalog;
 
   // Fetch artist background image from Deezer
-  const isBreakTrack = musicData?.titulo?.toLowerCase() === "break" || musicData?.artista?.toLowerCase() === "break" || musicData?.artista?.toLowerCase() === "vinhetas" || musicData?.titulo?.toLowerCase() === "hora certa" || musicData?.artista?.toLowerCase() === "hora certa";
+  const isBreakTrack = isSmartBreak(musicData?.titulo,musicData?.artista) || musicData?.artista?.toLowerCase() === "vinhetas" || musicData?.titulo?.toLowerCase() === "hora certa" || musicData?.artista?.toLowerCase() === "hora certa";
   const [prevArtistBgUrl, setPrevArtistBgUrl] = useState<string | null>(null);
   const [artistBgReady, setArtistBgReady] = useState(false);
   useEffect(() => {
