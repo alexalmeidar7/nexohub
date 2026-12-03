@@ -290,7 +290,9 @@ internal fun TvUnits.round(radius:Number)=RoundedCornerShape(space(radius))
     val scheduleKey=remember(programRows){programRows.map{it.toString()}}
     val scheduleGrid by produceState<List<List<Segment>>?>(null,scheduleKey,scheduleDate){value=null;value=withContext(Dispatchers.Default){(0..6).map{d->programRows.flatMap{segments(it,scheduleDate.plusDays(d.toLong()))}}}}
     LaunchedEffect(scheduleOpening){if(scheduleOpening){withFrameNanos{};onPanel("schedule")}}
-    val displayTrack=track?.takeIf{it.str("titulo").isNotBlank()} ?: incomingDisplayTrack?.takeIf{it.str("titulo").isNotBlank()} ?: if(homeSurface)nativeDisplayMetadata(payload) else null
+    val sourceTrack=incomingDisplayTrack?.takeIf{it.str("titulo").isNotBlank()}
+    val preferSource=homeSurface||isNativeBreak(sourceTrack)||isNativeBreak(track)||!syncStatus.metadataConfirmed
+    val displayTrack=(if(preferSource)sourceTrack else track?.takeIf{it.str("titulo").isNotBlank()}) ?: sourceTrack ?: if(homeSurface)nativeDisplayMetadata(payload) else null
     val unconfirmedDisplay=displayTrack!=null && (track==null || !syncStatus.metadataConfirmed)
     val rawNexoCover =if(isNativeBreak(displayTrack)) "" else displayTrack.str("capa").takeUnless{url->payload.rows("apresentadores").any{it.str("foto").isNotBlank()&&it.str("foto").substringBefore("?")==url.substringBefore("?")}}.orEmpty()
     val title=if(isNativeBreak(displayTrack)) "Intervalo comercial" else displayTrack.str("titulo").ifBlank{"Ao vivo"}
