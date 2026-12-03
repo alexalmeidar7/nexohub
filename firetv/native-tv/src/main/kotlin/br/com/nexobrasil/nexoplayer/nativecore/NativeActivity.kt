@@ -927,7 +927,7 @@ internal fun deduplicateNativeHistory(rows:List<JSONObject>):List<JSONObject>{
     };return out
 }
 
-internal fun isNativeBreak(track:JSONObject?):Boolean=listOf(track.str("titulo"),track.str("artista")).any{it.trim().lowercase(Locale.ROOT) in setOf("break","intervalo","intervalo comercial")}
+internal fun isNativeBreak(track:JSONObject?):Boolean=listOf(track.str("titulo"),track.str("artista")).any{it.trim().lowercase(Locale.ROOT) in setOf("break","intervalo","intervalo comercial","commercial break","ebs curtas")}
 
 /** Both live channels show the dedicated video creative during a Smart Break. */
 internal fun smartBreakVideoMedia(media:List<JSONObject>):List<JSONObject> = media.filter{it.str("placement")=="smart_break_video"&&it.str("url").startsWith("https://")}.sortedBy{it.optInt("order")}
