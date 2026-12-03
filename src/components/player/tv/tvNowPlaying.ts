@@ -106,7 +106,7 @@ function accept(s:Store,data:any,key:string){
  const serverNow=now+(s.clockOffset||0);
  // A missing, future or implausible timestamp never blocks a new track.
  const start=Number.isFinite(value)&&value>0&&value<=serverNow+1000&&serverNow-value<24*60*60*1000?value:null;
- // House Mix is authoritative at both boundaries of a commercial break.
+ // The station's persisted now-playing snapshot is authoritative at both break boundaries.
  // Do not queue these transitions behind a buffered or stopped live stream.
  const sourceBreak=isStationBreak(next.titulo,next.artista);
  const wasSourceBreak=isStationBreak(s.lastRaw?.titulo,s.lastRaw?.artista)||isStationBreak(s.track?.titulo,s.track?.artista);
