@@ -372,7 +372,7 @@ Deno.serve(async (req) => {
       let musicData = dbMusic?.musicData ?? null;
 
       // If the DB snapshot still has no cover, try to enrich it from XML before returning.
-      if ((musicData && (!musicData.capa || damagedMusic(musicData))) || (!musicData && settingsData?.music_xml_url && !dashboardItems?.music_current_excecao)) {
+      if ((musicData && ![musicData.titulo,musicData.artista].some(v=>/^(break|intervalo|intervalo comercial)$/i.test(v.trim())) && (!musicData.capa || damagedMusic(musicData))) || (!musicData && settingsData?.music_xml_url && !dashboardItems?.music_current_excecao)) {
         const xmlMusic = await fetchMusicSource(supabase,userId,settingsData,musicData);
         musicData = mergeMusicPayload(musicData, xmlMusic);
       }
