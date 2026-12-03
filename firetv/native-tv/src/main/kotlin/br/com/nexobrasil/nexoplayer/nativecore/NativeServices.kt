@@ -144,10 +144,16 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
     suspend fun toggleLike(owner:String,user:String,title:String,artist:String,cover:String):Boolean{
         val token=access()?:error("Conecte sua conta Google para curtir.")
         if(liked(owner,user,title,artist))request(listOf("rest","v1","music_likes"),likeQuery(owner,user,title,artist),method="DELETE",token=token)
-        else request(listOf("rest","v1","music_likes"),body=JSONObject().put("radio_user_id",owner).put("user_id",user).put("titulo",title).put("musica",title).put("artista",artist).put("capa",cover.takeIf{it.isNotBlank()}?:JSONObject.NULL),token=token)
+        else rpc("save_player_music_like",JSONObject().put("p_radio_user_id",owner).put("p_titulo",title).put("p_artista",artist).put("p_capa",cover.takeIf{it.isNotBlank()}?:JSONObject.NULL),true)
         return liked(owner,user,title,artist)
     }
 
+    suspend fun hasSavedProduct(owner:String,user:String,link:String):Boolean{
+        if(safeImage(link)==null||user.isBlank())return false
+        val token=access()?:return false
+        val a=request(listOf("rest","v1","nexo_tv_saved_products"),mapOf("radio_user_id" to "eq."+owner,"user_id" to "eq."+user,"link" to "eq."+link,"select" to "link","limit" to "1"),token=token) as? JSONArray
+        return (a?.length()?:0)>0
+    }
     suspend fun saveProduct(owner:String,media:JSONObject){
         rpc("nexo_save_tv_product",JSONObject().put("p_radio",owner).put("p_link",media.str("link")).put("p_title",media.str("productDescription")).put("p_price",media.str("productPrice")).put("p_image",media.str("productImage").ifBlank{media.str("artistImage")}),true)
     }
@@ -157,7 +163,20 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
     }
     suspend fun pointsTotal(owner:String,profile:String=""):Double{
         val v=try{rpc("nexo_profile_points_total",JSONObject().put("p_radio",owner).put("p_profile",profile),true)}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){if(profile.isNotBlank())throw e;rpc("nexo_listener_points_total",JSONObject().put("p_radio",owner),true)}
-        return (v as? Number)?.toDouble()?:v?.toString()?.toDoubleOrNull()?:error("Pontuação indisponível")
+        val total=(v as? Number)?.toDouble()?:v?.toString()?.toDoubleOrNull()?:error("Pontuação indisponível")
+        if(profile.isNotBlank())return total
+        // Local V13: replace permanent historical like awards by the current distinct favorites count.
+        val token=access()?:error("Sessão expirada")
+        var awarded=0.0;var offset=0
+        while(true){
+            val rows=request(listOf("rest","v1","nexo_listener_point_events"),mapOf("radio_user_id" to "eq."+owner,"event_key" to "like.like:*","select" to "points,event_key","order" to "event_key.asc","limit" to "500","offset" to offset.toString()),token=token) as? JSONArray?:error("Pontuação indisponível")
+            for(i in 0 until rows.length())awarded+=rows.optJSONObject(i)?.optDouble("points",0.0)?:0.0
+            if(rows.length()<500)break
+            offset+=rows.length()
+        }
+        val current=rpc("get_player_music_like_points",JSONObject().put("p_radio_user_id",owner),true)
+        val likes=(current as? Number)?.toDouble()?:current?.toString()?.toDoubleOrNull()?:error("Curtidas indisponíveis")
+        return (total-awarded+likes).coerceAtLeast(0.0)
     }
     suspend fun removeAccountLike(owner:String,user:String,id:String){
         val token=access()?:error("Sessão expirada")
@@ -186,3 +205,7 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
         request(listOf("rest","v1","nexo_listener_nudges"),mapOf("id" to "eq."+id,"radio_user_id" to "eq."+owner),JSONObject().put("seen",true),method="PATCH",token=token)
     }
 }
+
+// NEXO_LOCAL_V13_20261202
+
+// NEXO_LOCAL_V18_20261202

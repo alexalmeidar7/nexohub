@@ -18,6 +18,7 @@ function createWindow() {
     }
   });
 
+  win.maximize();
   win.loadFile(path.join(__dirname, "index.html"));
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -34,6 +35,8 @@ ipcMain.on("preview:key", (event, key) => {
   win.webContents.sendInputEvent({ type: "keyDown", keyCode });
   win.webContents.sendInputEvent({ type: "keyUp", keyCode });
 });
+
+require("./lab/main.cjs").register();
 
 app.whenReady().then(() => {
   createWindow();

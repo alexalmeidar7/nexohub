@@ -1,5 +1,9 @@
 package br.com.nexobrasil.nexoplayer.nativecore
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.unit.IntSize
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -15,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,11 +63,19 @@ import java.util.UUID
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 
+private val nativeQrCache=android.util.LruCache<String,android.graphics.Bitmap>(20)
+internal fun nativeQrBitmap(value:String,compact:Boolean):android.graphics.Bitmap{
+    val key=(if(compact)"compact:" else "full:")+value
+    nativeQrCache.get(key)?.let{return it}
+    val matrix=if(compact)QRCodeWriter().encode(value,BarcodeFormat.QR_CODE,1,1,mapOf(com.google.zxing.EncodeHintType.MARGIN to 4,com.google.zxing.EncodeHintType.ERROR_CORRECTION to com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M))else QRCodeWriter().encode(value,BarcodeFormat.QR_CODE,256,256)
+    val pixels=IntArray(matrix.width*matrix.height){i->if(matrix[i%matrix.width,i/matrix.width])android.graphics.Color.BLACK else android.graphics.Color.WHITE}
+    return android.graphics.Bitmap.createBitmap(pixels,matrix.width,matrix.height,android.graphics.Bitmap.Config.ARGB_8888).also{nativeQrCache.put(key,it)}
+}
 @Composable internal fun NativeQr(value:String,modifier:Modifier,compact:Boolean=false){
-    val matrix=remember(value,compact){if(compact)QRCodeWriter().encode(value,BarcodeFormat.QR_CODE,1,1,mapOf(com.google.zxing.EncodeHintType.MARGIN to 4,com.google.zxing.EncodeHintType.ERROR_CORRECTION to com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M))else QRCodeWriter().encode(value,BarcodeFormat.QR_CODE,256,256)}
+    val bitmap=remember(value,compact){nativeQrBitmap(value,compact).asImageBitmap()}
     Canvas(modifier.background(Color.White)){
-        val cell=minOf(size.width,size.height)/matrix.width
-        for(y in 0 until matrix.height)for(x in 0 until matrix.width)if(matrix[x,y])drawRect(Color.Black,Offset(x*cell,y*cell),Size(cell,cell))
+        val edge=minOf(size.width,size.height).toInt().coerceAtLeast(1)
+        drawImage(bitmap,dstSize=IntSize(edge,edge),filterQuality=FilterQuality.None)
     }
 }
 @Composable internal fun NativePairPanel(u:TvUnits,services:NativeServices,onClose:()->Unit,onAccount:(JSONObject)->Unit){
@@ -112,12 +125,13 @@ import com.google.zxing.qrcode.QRCodeWriter
     var busy by remember(user,title,artist){mutableStateOf(false)}
     var msg by remember(user,title,artist){mutableStateOf("")}
     val scope=rememberCoroutineScope()
-    LaunchedEffect(user,title,artist){if(user.isNotBlank())try{liked=services.liked(owner,user,title,artist)}catch(e:CancellationException){throw e}catch(_:Exception){}}
+    LaunchedEffect(owner,user,title,artist){if(owner.isNotBlank()&&user.isNotBlank())try{liked=services.liked(owner,user,title,artist)}catch(e:CancellationException){throw e}catch(_:Exception){}}
     var focused by remember{mutableStateOf(false)}
     val controlsEnabled=LocalControlsEnabled.current
-    val active=controlsEnabled&&enabled&&owner.isNotBlank()&&title!="Ao vivo"&&title.isNotBlank()
+    val active=controlsEnabled&&enabled&&owner.isNotBlank()&&!title.equals("Ao vivo",true)&&title.isNotBlank()&&artist.isNotBlank()&&!title.contains("intervalo",true)
     if(videoStyle){
-        Row(modifier.then(buttonModifier).onFocusChanged{focused=it.isFocused}.focusProperties{canFocus=controlsEnabled&&enabled}.clip(u.round(20)).background(glass).border(u.space(if(focused)3 else 0),if(focused)Color.White else Color.Transparent,u.round(20)).clickable(enabled=active){if(busy)Unit else if(user.isBlank()){if(nexoV8Login!=null)nexoV8Login()else msg=NEXO_V8_LOGIN} else{busy=true;scope.launch{try{val wasLiked=liked;val before=if(!wasLiked)rewards?.read() else null;liked=services.toggleLike(owner,user,title,artist,cover);msg="";if(liked&&!wasLiked)rewards?.confirm(before,if(videoStyle)500f else 320f,520f)}catch(e:CancellationException){throw e}catch(_:Exception){msg="Não foi possível salvar."}finally{busy=false}}}}.padding(u.space(12)),verticalAlignment=Alignment.CenterVertically){
+        val focusZoom by androidx.compose.animation.core.animateFloatAsState(if(focused&&active)1.05f else 1f,tween(300),label="videoMusicZoom")
+        Row(modifier.then(buttonModifier).onFocusChanged{focused=it.isFocused}.focusProperties{canFocus=active}.graphicsLayer{scaleX=focusZoom;scaleY=focusZoom}.drawBehind{if(focused&&active){val g=u.space(8).toPx();drawRoundRect(Color.White,Offset(-g,-g),Size(size.width+2*g,size.height+2*g),androidx.compose.ui.geometry.CornerRadius(u.space(28).toPx()),style=Stroke(u.space(2).toPx()))}}.clip(u.round(20)).background(glass).clickable(enabled=active){if(busy)Unit else if(user.isBlank()){if(nexoV8Login!=null)nexoV8Login()else msg=NEXO_V8_LOGIN} else{busy=true;scope.launch{try{val wasLiked=liked;val before=rewards?.read();liked=services.toggleLike(owner,user,title,artist,cover);msg="";if(liked!=wasLiked)rewards?.confirm(before,if(videoStyle)218f else 320f,if(videoStyle)539f else 516f)}catch(e:CancellationException){throw e}catch(_:Exception){msg="Não foi possível salvar."}finally{busy=false}}}}.padding(u.space(12)),verticalAlignment=Alignment.CenterVertically){
             Artwork(safeImage(cover),Modifier.size(u.space(144)).clip(u.round(22)),scale=ContentScale.Crop)
             Spacer(Modifier.width(u.space(18)));Column(Modifier.weight(1f)){Copy("tocando",u,18,700);NativeTrackText(u,title,artist,40,29,u.space(2));if(msg.isNotBlank())Copy(msg,u,17)};Spacer(Modifier.width(u.space(14)));FlatHeart(liked,Modifier.size(u.space(38)));Spacer(Modifier.width(u.space(14)))
         };return
@@ -127,7 +141,7 @@ import com.google.zxing.qrcode.QRCodeWriter
         .clip(u.round(36)).background(glass)
         .clickable(enabled=active){
             if(busy)Unit else if(user.isBlank()){if(nexoV8Login!=null)nexoV8Login()else msg=NEXO_V8_LOGIN} else {busy=true;scope.launch{
-                try{val wasLiked=liked;val before=if(!wasLiked)rewards?.read() else null;liked=services.toggleLike(owner,user,title,artist,cover);msg="";if(liked&&!wasLiked)rewards?.confirm(before,if(videoStyle)500f else 320f,520f)}catch(e:CancellationException){throw e}catch(_:Exception){msg="Não foi possível salvar."}finally{busy=false}
+                try{val wasLiked=liked;val before=rewards?.read();liked=services.toggleLike(owner,user,title,artist,cover);msg="";if(liked!=wasLiked)rewards?.confirm(before,if(videoStyle)218f else 320f,if(videoStyle)539f else 516f)}catch(e:CancellationException){throw e}catch(_:Exception){msg="Não foi possível salvar."}finally{busy=false}
             }}
         }.semantics{contentDescription=if(liked)"Remover curtida" else "Curtir música"},contentAlignment=Alignment.Center){
         Crossfade(cover,modifier=Modifier.fillMaxSize(),animationSpec=tween(350),label="audioCover"){url->
@@ -145,6 +159,8 @@ import com.google.zxing.qrcode.QRCodeWriter
     var row by remember(panel){mutableStateOf<JSONObject?>(null)}
     var voted by remember(panel){mutableIntStateOf(-1)}
     var editing by remember(panel){mutableStateOf(false)}
+    val changeVoteFocus=remember{FocusRequester()}
+    LaunchedEffect(row?.str("id")){editing=false}
     var busy by remember(panel){mutableStateOf(false)}
     var counts by remember(panel){mutableStateOf<org.json.JSONArray?>(null)}
     var messages by remember(panel){mutableStateOf<List<JSONObject>>(emptyList())}
@@ -159,7 +175,7 @@ import com.google.zxing.qrcode.QRCodeWriter
                         if(p!=null){if(account!=null&&!busy)voted=(services.rpc("get_player_poll_vote",JSONObject().put("p_poll_id",p.str("id")),true) as? Number)?.toInt()?:-1
                             counts=(services.rpc("get_player_poll_results",JSONObject().put("p_poll_id",p.str("id"))) as? JSONObject)?.optJSONArray("counts")}
                         msg=if(p==null)"Opa, a gente não tem nenhuma enquete agora, volte depois." else ""}
-                    "battle"->{val b=services.rpc("nexo_tv_active_battle_v24",JSONObject().put("p_radio_id",owner)) as? JSONObject;row=b?.takeIf{it.str("id").isNotBlank()};if(!busy)voted=row?.optInt("my_vote",-1)?:-1;msg=if(row==null)"Opa, a gente não tem nenhuma batalha musical agora, volte depois." else ""}
+                    "battle"->{val b=services.rpc("nexo_tv_active_battle_v24",JSONObject().put("p_radio_id",owner),account!=null) as? JSONObject;row=b?.takeIf{it.str("id").isNotBlank()};if(!busy)voted=row?.optInt("my_vote",-1)?:-1;msg=if(row==null)"Opa, a gente não tem nenhuma batalha musical agora, volte depois." else if(row?.optBoolean("voting_available",true)==false)"Votação indisponível: resultado anterior sem votos individuais." else ""}
                     "chat"->{messages=services.chat(owner);msg=if(messages.isEmpty())"Aguardando mensagens dos ouvintes." else ""}
                 }
             }catch(e:CancellationException){throw e}catch(_:Exception){msg="Não foi possível carregar. Tentando novamente."}
@@ -202,36 +218,50 @@ import com.google.zxing.qrcode.QRCodeWriter
 
     }else{
         val poll=panel=="poll"
-        Spacer(Modifier.height(u.space(12)))
+        Spacer(Modifier.height(u.space(if(poll)4 else 12)))
         val item=row
         if(item!=null){
-            Column(Modifier.weight(1f,fill=true).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=u.space(6),vertical=u.space(6)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(if(poll)4 else 18))){
-            if(poll){val question=item.str("pergunta");val font=when{question.length>180->20;question.length>110->24;else->27};androidx.tv.material3.Text(question,style=u.referenceText(font,600).copy(lineHeight=u.text(font*1.15f)),color=Color.White,modifier=Modifier.fillMaxWidth())} else Copy("Quem merece ganhar essa batalha?",u,20,500,lines=2,align=TextAlign.Center)
-            Spacer(Modifier.height(u.space(if(poll)8 else 10)))
-            val answers=if(poll)(1..4).map{item.str("resposta"+it)}.filter{it.isNotBlank()} else (1..2).map{item.str("artista"+it+"_musica")+" — "+item.str("artista"+it+"_nome")}
-            fun undo(){if(account==null||busy)return;busy=true;scope.launch{try{val r=services.rpc("nexo_tv_undo_vote",JSONObject().put("p_kind",if(poll)"poll" else "battle").put("p_id",item.str("id")),true) as? JSONObject;check(r?.optBoolean("ok")==true);voted=-1;editing=false;msg="Voto desfeito.";if(poll)counts=(services.rpc("get_player_poll_results",JSONObject().put("p_poll_id",item.str("id"))) as? JSONObject)?.optJSONArray("counts") else row=services.rpc("nexo_tv_active_battle_v24",JSONObject().put("p_radio_id",owner)) as? JSONObject}catch(e:CancellationException){throw e}catch(_:Exception){msg="Não foi possível desfazer o voto."}finally{busy=false}}}
+            val voteScroll=rememberScrollState()
+            LaunchedEffect(item.str("id")){voteScroll.scrollTo(0)}
+            Column(Modifier.weight(1f,fill=true).fillMaxWidth().clipToBounds().verticalScroll(voteScroll).padding(horizontal=u.space(6),vertical=u.space(8)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(if(poll)6 else 18))){
+            if(poll){val question=item.str("pergunta");val font=when{question.length>180->20;question.length>110->24;else->27};androidx.tv.material3.Text(question,style=u.referenceText(font,600).copy(lineHeight=u.text(font*1.15f)),color=Color.White,modifier=Modifier.fillMaxWidth(),maxLines=Int.MAX_VALUE)} else Copy("Quem merece ganhar essa batalha?",u,20,500,lines=2,align=TextAlign.Center)
+            Spacer(Modifier.height(u.space(if(poll)18 else 10)))
+            val answers=if(poll)(1..4).map{item.str("resposta"+it)} else (1..2).map{item.str("artista"+it+"_musica")+" — "+item.str("artista"+it+"_nome")}
+            val votingAvailable=poll||item.optBoolean("voting_available",true)
+            // Changing a vote updates the existing row atomically; never delete it first.
+            val firstAnswer=answers.indexOfFirst{it.isNotBlank()}
             fun submit(choice:Int){
+                        if(busy||!votingAvailable||voted>=0&&!editing)return
                         if(account==null){msg="Conecte sua conta Google para votar."}
                         else{busy=true;scope.launch{
                             try{
                                 val before=rewards?.read()
                                 val args=JSONObject().put(if(poll)"p_poll_id" else "p_battle_id",item.str("id")).put(if(poll)"p_answer_index" else "p_choice",choice)
                                 val r=services.rpc(if(poll)"submit_player_poll_vote" else "nexo_tv_vote_battle_v24",args,true) as? JSONObject
-                                check(r?.optBoolean("ok")==true);if(poll)check(r.optInt("answer_index",-1)==choice)
-                                voted=choice;editing=false;msg="Voto registrado.";rewards?.confirm(before,1580f,490f)
-                                if(poll)counts=(services.rpc("get_player_poll_results",JSONObject().put("p_poll_id",item.str("id"))) as? JSONObject)?.optJSONArray("counts") else if(r.has("p1")&&r.has("p2"))row=JSONObject(item.toString()).put("artista1_porcentagem",r.optDouble("p1")).put("artista2_porcentagem",r.optDouble("p2"))
-                            }catch(e:CancellationException){throw e}catch(_:Exception){msg="Não foi possível registrar o voto."}finally{busy=false}
+                                if(r==null||!r.optBoolean("ok")){
+                                    val reason=r?.optString("reason").orEmpty()
+                                    android.util.Log.w("NexoVote","RPC rejected: "+reason)
+                                    msg=when(reason){"legacy_results_require_migration"->"Votação indisponível: resultado anterior sem votos individuais.";"battle_closed","poll_closed"->"A votação já foi encerrada.";"login_required"->"Conecte sua conta Google para votar.";else->"Não foi possível registrar o voto. Tente novamente."}
+                                    return@launch
+                                }
+                                if(poll)check(r.optInt("answer_index",-1)==choice)
+                                voted=choice;editing=false;msg=""
+                                if(!poll&&r.has("p1")&&r.has("p2"))row=JSONObject(item.toString()).put("my_vote",choice).put("artista1_porcentagem",r.optDouble("p1")).put("artista2_porcentagem",r.optDouble("p2"))
+                                try{if(poll)counts=(services.rpc("get_player_poll_results",JSONObject().put("p_poll_id",item.str("id"))) as? JSONObject)?.optJSONArray("counts");rewards?.confirm(before,1580f,490f)}catch(e:CancellationException){throw e}catch(e:Exception){android.util.Log.w("NexoVote","Voto salvo; atualização de resultados pendente",e)}
+                            }catch(e:CancellationException){throw e}catch(e:Exception){android.util.Log.w("NexoVote","Falha RPC",e);msg="Não foi possível registrar o voto. Tente novamente."}finally{busy=false}
                         }}
             }
             Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(10))){
                 if(poll)answers.forEachIndexed{i,answer->
-                    val result=counts?.optInt(i)?.let{" · "+it+" votos"}.orEmpty()
-                    NativePollAnswer(u,answer+result+(if(voted==i)" · Desfazer voto" else ""),answer,Modifier.fillMaxWidth().height(u.space(54)).then(if(i==voted||i==0&&voted<0)Modifier.focusRequester(focus)else Modifier),enabled=!busy){if(voted!=i)submit(i)else undo()}
+                    if(answer.isNotBlank()){
+                        val result=counts?.optInt(i)?.let{" · "+it+" votos"}.orEmpty()
+                        NativePollAnswer(u,answer+result,answer,Modifier.fillMaxWidth().height(u.space(54)).then(if(i==voted||i==firstAnswer&&voted<0)Modifier.focusRequester(focus)else Modifier),enabled=!busy,selected=voted==i){if(voted<0||editing)submit(i)}
+                    }
                 }else Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(u.space(18))){
                     (1..2).forEach{choice->
                         var focused by remember{mutableStateOf(false)}
                         val enabled=!busy;val shape=u.round(24)
-                        Box(Modifier.fillMaxWidth().height(u.space(155)).then(if((choice==voted||voted<0&&choice==1)&&enabled)Modifier.focusRequester(focus)else Modifier).onFocusChanged{focused=it.isFocused}.focusProperties{canFocus=enabled}.border(u.space(if(focused)4 else if(voted==choice)2 else 0),if(focused||voted==choice)Color.White else Color.Transparent,shape).clip(shape).background(Color(0xFF242529)).clickable(enabled=enabled){if(voted!=choice)submit(choice)else undo()}){
+                        Box(Modifier.fillMaxWidth().height(u.space(155)).then(if((choice==voted||voted<0&&choice==1)&&enabled)Modifier.focusRequester(focus)else Modifier).onFocusChanged{focused=it.isFocused}.focusProperties{canFocus=enabled}.drawBehind{if(focused){val g=u.space(4).toPx();drawRoundRect(Color.White,Offset(-g,-g),Size(size.width+2*g,size.height+2*g),androidx.compose.ui.geometry.CornerRadius(u.space(28).toPx()),style=Stroke(u.space(2).toPx()))}}.border(u.space(if(voted==choice)3 else 0),if(voted==choice)Color(0xFF78D99B) else Color.Transparent,shape).clip(shape).background(Color(0xFF242529)).clickable(interactionSource=remember{MutableInteractionSource()},indication=null,enabled=enabled){if(voted<0||editing)submit(choice)}){
                             Row(Modifier.fillMaxSize().padding(u.space(10)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(14))){
                                 Artwork(safeImage(item.str("artista"+choice+"_imagem")),Modifier.size(u.space(132)).clip(u.round(15)),scale=ContentScale.Crop)
                                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(u.space(6))){
@@ -239,12 +269,18 @@ import com.google.zxing.qrcode.QRCodeWriter
                                     Copy(item.str("artista"+choice+"_nome"),u,19,500,lines=2)
                                     val percent=item.optDouble("artista"+choice+"_porcentagem",Double.NaN)
                                     if(percent.isFinite()){val pct=percent.coerceIn(0.0,100.0);Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(8))){Box(Modifier.weight(1f).height(u.space(6)).clip(CircleShape).background(Color.White.copy(alpha=.16f))){Box(Modifier.fillMaxWidth((pct/100).toFloat()).fillMaxHeight().background(accent))};Copy(pct.toInt().toString()+"%",u,18,600)}}
-                                    if(voted==choice)Copy("✓ Seu voto · desfazer",u,15,500,color=Color(0xFF78D99B))
+                                    if(voted==choice)Copy("✓ Seu voto",u,15,500,color=Color(0xFF78D99B))
                                 }
                             }
                         }
                     }
                 }
+            }
+            if(voted>=0&&votingAvailable){
+                Spacer(Modifier.height(u.space(12)))
+                GlassButton(u,if(editing)"Cancelar alteração" else "Mudar voto",Modifier.height(u.space(50)).focusRequester(changeVoteFocus),enabled=!busy){editing=!editing;msg=""}
+                if(editing)Copy("Escolha outra opção",u,18,400,align=TextAlign.Center)
+                Spacer(Modifier.height(u.space(12)))
             }
             }
         }else if(msg.startsWith("Opa,")){
@@ -253,7 +289,7 @@ import com.google.zxing.qrcode.QRCodeWriter
     }
     if(msg.isNotBlank()&&!msg.startsWith("Opa,")&&!msg.startsWith("Aguardando")&&!(panel!="chat"&&msg.startsWith("Carregando")))Copy(msg,u,19,400,lines=3)
     }
-    LaunchedEffect(row!=null,editing,voted>=0,panel){if(panel!="chat"){withFrameNanos{};runCatching{(if(row==null)emptyFocus else focus).requestFocus()}}}
+    LaunchedEffect(row?.str("id"),editing,voted>=0,panel,busy){if(panel!="chat"&&!busy){withFrameNanos{};runCatching{(if(row==null)emptyFocus else if(voted>=0&&!editing)changeVoteFocus else focus).requestFocus()}}}
 }
 
 @Composable private fun FlatHeart(liked:Boolean,modifier:Modifier){Canvas(modifier){val w=size.width;val h=size.height;val heart=Path().apply{moveTo(w*.50f,h*.86f);cubicTo(w*.41f,h*.79f,w*.10f,h*.57f,w*.10f,h*.34f);cubicTo(w*.10f,h*.10f,w*.36f,h*.06f,w*.50f,h*.27f);cubicTo(w*.64f,h*.06f,w*.90f,h*.10f,w*.90f,h*.34f);cubicTo(w*.90f,h*.57f,w*.59f,h*.79f,w*.50f,h*.86f);close()};if(liked)drawPath(heart,Color(0xFFF20D0F))else drawPath(heart,Color.White,style=Stroke(w*.065f,join=StrokeJoin.Round))}}
@@ -263,12 +299,12 @@ internal fun nativeChatRows(messages:List<JSONObject>,ads:List<JSONObject>):List
     messages.forEachIndexed{index,m->val key=m.str("id").ifBlank{"message-$index"};add(NativeChatRow("message:$key",m,false));if((index+1)%8==0&&ads.isNotEmpty()&&index<messages.lastIndex){val a=ads[((index+1)/8-1)%ads.size];add(NativeChatRow("ad:$key",a,true))}}
 }
 
-@Composable private fun NativePollAnswer(u:TvUnits,label:String,fullAnswer:String,modifier:Modifier,enabled:Boolean,onClick:()->Unit){
+@Composable private fun NativePollAnswer(u:TvUnits,label:String,fullAnswer:String,modifier:Modifier,enabled:Boolean,selected:Boolean=false,onClick:()->Unit){
     val source=remember{MutableInteractionSource()}
     val hovered by source.collectIsHoveredAsState()
     var focused by remember{mutableStateOf(false)}
     var truncated by remember(label){mutableStateOf(false)}
-    Box(modifier.onFocusChanged{focused=it.isFocused}.hoverable(source).border(u.space(if(focused)2 else 1),if(focused)Color.White else Color.White.copy(alpha=.16f),CircleShape).background(glass,CircleShape).clickable(enabled=enabled,onClick=onClick).padding(horizontal=u.space(20)),contentAlignment=Alignment.Center){
+    Box(modifier.onFocusChanged{focused=it.isFocused}.hoverable(source).drawBehind{if(focused){val g=u.space(4).toPx();drawRoundRect(Color.White,Offset(-g,-g),Size(size.width+2*g,size.height+2*g),androidx.compose.ui.geometry.CornerRadius((size.height+2*g)/2),style=Stroke(u.space(2).toPx()))}}.border(u.space(if(selected)3 else 1),if(selected)Color(0xFF78D99B) else Color.White.copy(alpha=.16f),CircleShape).background(glass,CircleShape).clickable(interactionSource=source,indication=null,enabled=enabled,onClick=onClick).padding(horizontal=u.space(20)),contentAlignment=Alignment.Center){
         androidx.tv.material3.Text(label,style=u.referenceText(22,500),color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis,onTextLayout={truncated=it.hasVisualOverflow})
         if(truncated&&(focused||hovered)){
             val gap=with(androidx.compose.ui.platform.LocalDensity.current){u.space(70).roundToPx()}
@@ -282,3 +318,15 @@ internal fun nativeChatRows(messages:List<JSONObject>,ads:List<JSONObject>):List
 // NEXO_V7_FOUR
 
 // NEXO_V8_GUEST_CHANNELS
+
+// NEXO_LOCAL_V10_20261202
+
+// NEXO_LOCAL_V11_20261202
+
+// NEXO_LOCAL_V12_20261202
+
+// NEXO_LOCAL_V13_20261202
+
+// NEXO_LOCAL_V15_20261202
+
+// NEXO_LOCAL_V20_20261202

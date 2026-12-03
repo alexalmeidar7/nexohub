@@ -85,3 +85,4 @@ window.addEventListener("keydown", e => {
 });
 renderProfiles();
 $("empty-state").style.display = "none";
+// APK / SDK integrado pela barra de abas (V5).

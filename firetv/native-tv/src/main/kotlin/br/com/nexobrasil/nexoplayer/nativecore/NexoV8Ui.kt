@@ -32,6 +32,7 @@ import androidx.media3.common.Player
 
 internal const val NEXO_V8_LOGIN="Faça login para uma melhor experiência."
 internal val LocalNexoV8GuestLogin=compositionLocalOf<(() -> Unit)?>{null}
+internal val NexoMessageBackground=Color(0xFF242529)
 
 @Composable internal fun NexoV8Confirm(u:TvUnits,message:String,login:Boolean,onConfirm:()->Unit,onCancel:()->Unit){
     val cancel=remember{FocusRequester()}
@@ -45,11 +46,11 @@ internal val LocalNexoV8GuestLogin=compositionLocalOf<(() -> Unit)?>{null}
     LaunchedEffect(closing){if(closing){motion.animateTo(0f,tween(180));if(accepted)confirmed()else cancelled()}}
     androidx.activity.compose.BackHandler {if(!closing){accepted=false;closing=true}}
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.42f*motion.value)),contentAlignment=Alignment.Center){
-        Column(Modifier.width(u.space(if(login)900 else 780)).graphicsLayer{alpha=motion.value;translationY=(1f-motion.value)*u.space(26).toPx()}.background(interactionGlass,u.round(30)).padding(u.space(40)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(28))){
+        Column(Modifier.width(u.space(if(login)900 else 780)).graphicsLayer{alpha=motion.value;translationY=(1f-motion.value)*u.space(26).toPx()}.background(NexoMessageBackground,u.round(30)).padding(u.space(40)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(28))){
             Copy(message,u,32,600,lines=3,align=TextAlign.Center)
             CompositionLocalProvider(LocalControlsEnabled provides true){
                 Row(horizontalArrangement=Arrangement.spacedBy(u.space(20)),verticalAlignment=Alignment.CenterVertically){
-                    GlassButton(u,if(login)"Conectar minha conta Google" else "Sim",Modifier.height(u.space(62)).focusRequester(confirm).focusProperties{right=cancel},enabled=!closing){accepted=true;closing=true}
+                    GlassButton(u,if(login)"Conectar minha conta Google" else "Sair",Modifier.height(u.space(62)).focusRequester(confirm).focusProperties{right=cancel},enabled=!closing){accepted=true;closing=true}
                     GlassButton(u,if(login)"Continuar como visitante" else "Vou continuar",Modifier.height(u.space(62)).focusRequester(cancel).focusProperties{left=confirm},enabled=!closing){accepted=false;closing=true}
                 }
             }
@@ -58,8 +59,13 @@ internal val LocalNexoV8GuestLogin=compositionLocalOf<(() -> Unit)?>{null}
 }
 
 @Composable internal fun NexoV8OfflineMessage(u:TvUnits,textSize:Int){
-    Box(Modifier.padding(horizontal=u.space(28)).background(Color(0xFF303034).copy(alpha=.10f),u.round(18)).padding(horizontal=u.space(24),vertical=u.space(14)),contentAlignment=Alignment.Center){
-        Copy("Opa! Esse canal está offline agora. Volte depois!",u,textSize,600,lines=3,align=TextAlign.Center)
+    val intro=remember{Animatable(0f)}
+    LaunchedEffect(Unit){intro.animateTo(1f,tween(420,easing=FastOutSlowInEasing))}
+    val size=(textSize*.78f).toInt().coerceAtLeast(15)
+    Column(Modifier.padding(horizontal=u.space(16)).graphicsLayer{alpha=intro.value;scaleX=.93f+.07f*intro.value;scaleY=scaleX}.background(NexoMessageBackground,u.round(if(textSize>=30)24 else 15)).padding(horizontal=u.space(if(textSize>=30)32 else 20),vertical=u.space(if(textSize>=30)24 else 15)),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(5))){
+        Copy("Opa!",u,size,400,align=TextAlign.Center)
+        Copy("Esse canal está offline agora.",u,size,400,lines=2,align=TextAlign.Center)
+        Copy("Volte depois.",u,size,400,align=TextAlign.Center)
     }
 }
 
@@ -81,7 +87,7 @@ internal val LocalNexoV8GuestLogin=compositionLocalOf<(() -> Unit)?>{null}
     }
 }
 @Composable internal fun NexoV8MosaicIcon(u:TvUnits){
-    Canvas(Modifier.size(u.space(48))){val gap=size.width*.12f;val side=(size.width-gap)/2;for(y in 0..1)for(x in 0..1)drawRoundRect(if(BuildConfig.STATION_SLUG=="positivafm")Color(0xFFF20D0F)else Color.White,Offset(x*(side+gap),y*(side+gap)),Size(side,side),CornerRadius(side*.18f))}
+    Canvas(Modifier.size(u.space(48))){val gap=size.width*.12f;val side=(size.width-gap)/2;for(y in 0..1)for(x in 0..1)drawRoundRect(Color(0xFFF20D0F),Offset(x*(side+gap),y*(side+gap)),Size(side,side),CornerRadius(side*.18f))}
 }
 
 @Composable internal fun NexoV8TrackLoading(u:TvUnits){
@@ -113,3 +119,7 @@ internal val LocalNexoV8GuestLogin=compositionLocalOf<(() -> Unit)?>{null}
 // NEXO_V8_GUEST_CHANNELS
 
 // NEXO_V9_STABILITY
+
+// NEXO_LOCAL_V14_20261202
+
+// NEXO_LOCAL_V17_20261202

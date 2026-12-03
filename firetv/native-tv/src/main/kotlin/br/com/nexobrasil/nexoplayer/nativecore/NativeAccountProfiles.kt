@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -90,6 +91,7 @@ internal fun nativeProfileAvatar(url:String):Any{
     var likesStatus by remember{mutableStateOf("Carregando…")}
     LaunchedEffect(showLikes,mode,owner,account.str("id")){if(showLikes&&mode=="main"&&owner!=null){likesStatus="Carregando…";while(true){try{accountLikes=services.listAccountLikes(owner,account.str("id"));likesStatus=if(accountLikes.isEmpty())"Nenhuma música curtida." else ""}catch(e:CancellationException){throw e}catch(_:Exception){likesStatus="Não foi possível consultar as curtidas."};kotlinx.coroutines.delay(5000)}}}
     val scope=rememberCoroutineScope();val editFocus=remember{FocusRequester()};val cancelFocus=remember{FocusRequester()}
+    val accountRewards=LocalNexoRewards.current
     val user=account.str("id");val subs=profile.rows("sub_profiles")
     val myStation=when(BuildConfig.STATION_SLUG){"positivafm"->"Minha Positiva";"interativafm"->"Minha Interativa";else->"Minha "+BuildConfig.STATION_NAME}
     val enabled=owner!=null&&user.isNotBlank()
@@ -170,7 +172,7 @@ internal fun nativeProfileAvatar(url:String):Any{
             NativeAvatarImage(nativeProfileAvatar(avatar),u.at(1340,285,280,280).clip(CircleShape))
         }else{
             Box(Modifier.fillMaxSize().graphicsLayer{alpha=((enter.value-.25f)/.75f).coerceIn(0f,1f)}){
-            NativeMyStation(u,mode=="main",name,avatar,profile,account,accountTab,{accountTab=it;showLikes=it=="Músicas curtidas"&&mode=="main"},avatarPicker,{avatarPicker=it},busy,message,editFocus,{chosen->avatar=chosen;scope.launch{try{val radio=owner?:return@launch;busy=true;val updated=services.updateListenerProfile(radio,user){before->if(mode=="main")JSONObject().put("avatar_url",chosen)else JSONObject().put("sub_profiles",JSONArray(before.rows("sub_profiles").map{if(it.str("id")==editId)JSONObject(it.toString()).put("avatar_url",chosen)else it}))};onProfile(updated);avatarPicker=false;message=""}catch(e:CancellationException){throw e}catch(_:Exception){message="Não foi possível salvar o avatar."}finally{busy=false}}},{confirmLogout=true},{confirmDelete=true},{mode="select"},accountLikes,likesStatus,NativeAccountActions(services,owner,user),{song->scope.launch{try{val radio=owner?:return@launch;services.removeAccountLike(radio,user,song.str("id"));accountLikes=accountLikes.filterNot{it.str("id")==song.str("id")};likesStatus=if(accountLikes.isEmpty())"Nenhuma música curtida." else ""}catch(e:CancellationException){throw e}catch(_:Exception){likesStatus="Não foi possível remover a curtida."}}})
+            NativeMyStation(u,mode=="main",name,avatar,profile,account,accountTab,{accountTab=it;showLikes=it=="Músicas curtidas"&&mode=="main"},avatarPicker,{avatarPicker=it},busy,message,editFocus,{chosen->avatar=chosen;scope.launch{try{val radio=owner?:return@launch;busy=true;val updated=services.updateListenerProfile(radio,user){before->if(mode=="main")JSONObject().put("avatar_url",chosen)else JSONObject().put("sub_profiles",JSONArray(before.rows("sub_profiles").map{if(it.str("id")==editId)JSONObject(it.toString()).put("avatar_url",chosen)else it}))};onProfile(updated);avatarPicker=false;message=""}catch(e:CancellationException){throw e}catch(_:Exception){message="Não foi possível salvar o avatar."}finally{busy=false}}},{confirmLogout=true},{confirmDelete=true},{mode="select"},accountLikes,likesStatus,NativeAccountActions(services,owner,user),{song->scope.launch{try{val radio=owner?:return@launch;val before=accountRewards?.read();services.removeAccountLike(radio,user,song.str("id"));accountRewards?.confirm(before,320f,520f);accountLikes=accountLikes.filterNot{it.str("id")==song.str("id")};likesStatus=if(accountLikes.isEmpty())"Nenhuma música curtida." else ""}catch(e:CancellationException){throw e}catch(_:Exception){likesStatus="Não foi possível remover a curtida."}}})
             }
             if(enter.value<.25f)NexoMyStationSkeleton(u,mode=="main")
         }
@@ -184,10 +186,11 @@ internal fun nativeProfileAvatar(url:String):Any{
                 Row(horizontalArrangement=Arrangement.spacedBy(u.space(18))){GlassButton(u,"Cancelar",Modifier.height(u.space(54)).focusRequester(cancelFocus),enabled=!busy){confirmLogout=false;confirmDelete=false};GlassButton(u,if(confirmLogout)"Sair" else "Excluir",Modifier.height(u.space(54)),enabled=!busy){if(confirmLogout){confirmLogout=false;onLogout()}else mutate(true)}}
             }
         }
-        Copy("V - "+BuildConfig.VERSION_NAME.substringBefore("-"),u,18,400,u.at(100,1030,800,30),color=Color.White.copy(alpha=.6f))
+        Copy("V - "+BuildConfig.VERSION_NAME.substringBefore("-"),u,18,400,u.at(1200,1008,620,30),color=Color.White.copy(alpha=.6f),align=androidx.compose.ui.text.style.TextAlign.End)
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable private fun NativeMyStation(u:TvUnits,main:Boolean,name:String,avatar:String,profile:JSONObject?,account:JSONObject,tab:String,onTab:(String)->Unit,picker:Boolean,onPicker:(Boolean)->Unit,busy:Boolean,message:String,focus:FocusRequester,onAvatar:(String)->Unit,onLogout:()->Unit,onDelete:()->Unit,onBack:()->Unit,likes:List<JSONObject>,likesStatus:String,actions:NativeAccountActions,onUnlike:(JSONObject)->Unit){
     Box(u.at(180,195,1560,800)){
         Column(Modifier.fillMaxSize().padding(u.space(10)),verticalArrangement=Arrangement.spacedBy(u.space(24))){
@@ -197,6 +200,15 @@ internal fun nativeProfileAvatar(url:String):Any{
             }
             val tabMotion=remember(tab){Animatable(0f)}
             LaunchedEffect(tab){tabMotion.animateTo(1f,tween(450,easing=FastOutSlowInEasing))}
+            val stableLikesScroll=remember { object:androidx.compose.foundation.gestures.BringIntoViewSpec {
+                override fun calculateScrollDistance(offset:Float,size:Float,containerSize:Float):Float {
+                    if(offset>=0f&&offset+size<=containerSize)return 0f
+                    if(size>=containerSize&&offset<=0f&&offset+size>=containerSize)return 0f
+                    return if(offset<0f)offset else (offset+size-containerSize).coerceAtLeast(0f)
+                }
+            } }
+            val defaultScrollSpec=androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+            CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides (if(tab=="Músicas curtidas")stableLikesScroll else defaultScrollSpec)) {
             Column(Modifier.weight(1f).fillMaxWidth().graphicsLayer{alpha=tabMotion.value;translationX=(1f-tabMotion.value)*u.space(28).toPx()}.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(u.space(24))){
             when(tab){
                 "Início"->{
@@ -229,18 +241,21 @@ internal fun nativeProfileAvatar(url:String):Any{
                 else->{
                     if(!main)Copy("Curtidas individuais deste perfil ainda não estão disponíveis.",u,23,400)
                     else{
-                        val firstCard=remember{FocusRequester()}
+                        val likeKeys=likes.map{it.str("id")+"|"+it.str("titulo")+"|"+it.str("artista")}
+                        val cardRequesters=remember(likeKeys){List(likes.size){FocusRequester()}}
+                        val firstCard=cardRequesters.firstOrNull()
                         val hasLikes=likes.isNotEmpty()
-                        LaunchedEffect(hasLikes){if(hasLikes){withFrameNanos{};runCatching{firstCard.requestFocus()}}}
+                        LaunchedEffect(hasLikes){if(hasLikes){withFrameNanos{};runCatching{firstCard?.requestFocus()}}}
                         if(likesStatus=="Carregando…"&&likes.isEmpty())NexoLikesSkeleton(u)
                         else{
                             if(likesStatus.isNotBlank())Copy(likesStatus,u,23,400)
-                            likes.chunked(5).forEachIndexed{r,songs->Row(Modifier.fillMaxWidth().padding(horizontal=u.space(26),vertical=u.space(18)),horizontalArrangement=Arrangement.spacedBy(u.space(28))){songs.forEachIndexed{c,song->key(song.str("id")){Column(Modifier.weight(1f).padding(vertical=u.space(16)).zIndex(if(r==0&&c==0)1f else 0f)){NativeLikedSongRow(u,song,if(r==0&&c==0)firstCard else null){onUnlike(song)}}}};repeat(5-songs.size){Spacer(Modifier.weight(1f))}}}
+                            likes.chunked(5).forEachIndexed{r,songs->Row(Modifier.fillMaxWidth().padding(horizontal=u.space(26),vertical=u.space(18)),horizontalArrangement=Arrangement.spacedBy(u.space(28))){songs.forEachIndexed{c,song->key(song.str("id")){Column(Modifier.weight(1f).padding(vertical=u.space(16)).zIndex(if(r==0&&c==0)1f else 0f)){NativeLikedSongRow(u,song,cardRequesters[r*5+c],cardRequesters.getOrNull(r*5+c-1),cardRequesters.getOrNull(r*5+c+1)){onUnlike(song)}}}};repeat(5-songs.size){Spacer(Modifier.weight(1f))}}}
                         }
                     }
                 }
             }
             if(message.isNotBlank())Copy(message,u,22,400)
+            }
             }
         }
         if(picker){
@@ -257,15 +272,16 @@ internal fun nativeProfileAvatar(url:String):Any{
 }
 
 private data class NativeAccountActions(val services:NativeServices,val owner:String?,val user:String)
-@Composable private fun NativeLikedSongRow(u:TvUnits,song:JSONObject,initialFocus:FocusRequester?=null,onUnlike:()->Unit){
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable private fun NativeLikedSongRow(u:TvUnits,song:JSONObject,initialFocus:FocusRequester?=null,previous:FocusRequester?=null,next:FocusRequester?=null,onUnlike:()->Unit){
     var focused by remember{mutableStateOf(false)}
     val interaction=remember{MutableInteractionSource()};val hovered by interaction.collectIsHoveredAsState()
     val active=focused||hovered
     val zoom by animateFloatAsState(if(active)1.15f else 1f,tween(300,easing=FastOutSlowInEasing),label="likedZoom")
     val opacity by animateFloatAsState(if(active)1f else .58f,tween(300),label="likedOpacity")
-    Column(Modifier.fillMaxWidth().padding(u.space(6)).zIndex(if(active)1f else 0f).graphicsLayer{scaleX=zoom;scaleY=zoom;alpha=opacity}.then(if(initialFocus!=null)Modifier.focusRequester(initialFocus)else Modifier).onFocusChanged{focused=it.isFocused}.hoverable(interaction).clickable(interactionSource=interaction,indication=null,onClick=onUnlike),verticalArrangement=Arrangement.spacedBy(u.space(10))){
+    Column(Modifier.fillMaxWidth().padding(u.space(6)).zIndex(if(active)1f else 0f).graphicsLayer{scaleX=zoom;scaleY=zoom;alpha=opacity}.then(if(initialFocus!=null)Modifier.focusRequester(initialFocus)else Modifier).focusProperties{left=previous?:FocusRequester.Cancel;right=next?:FocusRequester.Cancel}.onFocusChanged{focused=it.isFocused}.hoverable(interaction).clickable(interactionSource=interaction,indication=null,onClick=onUnlike),verticalArrangement=Arrangement.spacedBy(u.space(10))){
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(u.round(16)),contentAlignment=Alignment.Center){NexoLoadingCover(u,safeImage(song.str("capa")));Copy("♥",u,32,700,color=Color(0xFFF20D0F))}
-        Column(Modifier.fillMaxWidth().background(glass,u.round(14)).padding(u.space(10))){Copy(song.str("titulo").ifBlank{song.str("musica")},u,20,600,lines=2);Copy(song.str("artista"),u,17,400,lines=2)}
+        Column(Modifier.fillMaxWidth().height(u.space(108)).background(glass,u.round(14)).padding(u.space(10))){Copy(song.str("titulo").ifBlank{song.str("musica")},u,20,600,Modifier.height(u.space(48)),lines=2);Copy(song.str("artista"),u,17,400,lines=2)}
     }
 }
 
@@ -282,3 +298,15 @@ private data class NativeAccountActions(val services:NativeServices,val owner:St
 // NEXO_HOME_P2_V1
 
 // NEXO_V5_VISUAL
+
+// NEXO_LOCAL_V10_20261202
+
+// NEXO_LOCAL_V11_20261202
+
+// NEXO_LOCAL_V12_20261202
+
+// NEXO_LOCAL_V13_20261202
+
+// NEXO_LOCAL_V15_20261202
+
+// NEXO_LOCAL_V20_20261202
