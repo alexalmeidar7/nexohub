@@ -11,7 +11,8 @@ import {eligibleAds,pickAds,useCommercialCampaigns} from "./OttCommercialSlot";
 import type {Campaign} from "./OttCommercialHomeBanner";
 type Media=Campaign["media"][number];
 type Run={key:string;kind:"preroll"|"smart";queue:Media[];index:number;serial:number;failures:number};
-export const isSmartBreak=(title?:string|null,artist?:string|null)=>[title,artist].some(s=>s?.trim().toUpperCase()==="BREAK");
+import {isStationBreak} from "./tvNowPlaying";
+export const isSmartBreak=isStationBreak;
 
 // One frequency budget per station/session, shared by audio and video. No timer interrupts a playing channel.
 const PREROLL_GAP=15*60*1000;
@@ -29,14 +30,16 @@ export function useTvCommercialPlayback({enabled,radioId,channelKey,programId,au
  const key=enabled&&radioId&&channelKey?`${radioId}:${channelKey}`:"";
  const {rows,ready}=useCommercialCampaigns(enabled?radioId:null);
  const [checked,setChecked]=useState("");const [attempted,setAttempted]=useState("");const [run,setRun]=useState<Run|null>(null);
- const active=run?.key===key&&key&&(run.kind!=="smart"||breakActive)?run:null;
- const checking=!!key&&checked!==key&&!!radioId&&!!channelKey&&eligiblePreroll(budgetId,channelKey);
+ const active=run?.key===key&&key&&(run.kind==="smart"?breakActive:!breakActive)?run:null;
+ const checking=!!key&&!breakActive&&checked!==key&&!!radioId&&!!channelKey&&eligiblePreroll(budgetId,channelKey);
  const smartQueue=eligibleAds(rows,"smart_break_video",programId);
  const pendingSmart=!!key&&checked===key&&breakActive&&!paused&&attempted!==key&&!active&&smartQueue.length>0;
  useEffect(()=>{if(!key){setChecked("");setAttempted("");setRun(null);return}if(!breakActive){setAttempted("");setRun(r=>r?.kind==="smart"?null:r)}},[key,breakActive]);
  useEffect(()=>{if(!enabled&&trackChannel&&radioId&&channelKey)recordChannel(budgetId,channelKey,false)},[enabled,trackChannel,radioId,channelKey,budgetId]);
- useEffect(()=>{if(!key||!radioId||!channelKey||checked===key)return;const allowed=eligiblePreroll(budgetId,channelKey);if(allowed&&!ready)return;const m=allowed?pickAds(rows,audio?"preroll_audio":"preroll_video",programId):null;recordChannel(budgetId,channelKey,false);setChecked(key);setAttempted("");setRun(m?{key,kind:"preroll",queue:[m],index:0,serial:0,failures:0}:null)},[key,ready,checked,rows,audio,programId,radioId,channelKey,budgetId]);
+ useEffect(()=>{if(!key||!radioId||!channelKey||checked===key)return;const allowed=!breakActive&&eligiblePreroll(budgetId,channelKey);if(allowed&&!ready)return;const m=allowed?pickAds(rows,audio?"preroll_audio":"preroll_video",programId):null;recordChannel(budgetId,channelKey,false);setChecked(key);setAttempted("");setRun(m?{key,kind:"preroll",queue:[m],index:0,serial:0,failures:0}:null)},[key,ready,checked,rows,audio,programId,radioId,channelKey,budgetId,breakActive]);
  useEffect(()=>{if(!pendingSmart)return;setAttempted(key);setRun({key,kind:"smart",queue:smartQueue,index:0,serial:0,failures:0})},[pendingSmart,key,smartQueue]);
+ // Retry after all creatives fail, rather than suppressing the whole break.
+ useEffect(()=>{if(!key||!breakActive||paused||attempted!==key||active)return;const timer=setTimeout(()=>setAttempted(""),5000);return()=>clearTimeout(timer)},[key,breakActive,paused,attempted,active]);
  const finish=useCallback((serial:number,failed:boolean)=>{setRun(r=>{if(!r||r.key!==key||r.serial!==serial)return r;if(r.kind==="preroll")return null;const failures=failed?r.failures+1:0;if(failures>=r.queue.length)return null;return {...r,index:(r.index+1)%r.queue.length,serial:r.serial+1,failures}})},[key]);
  const started=useCallback(()=>{if(active?.kind==="preroll"&&radioId&&channelKey)recordChannel(budgetId,channelKey,true)},[active?.kind,radioId,channelKey,budgetId]);
  return {blocked:checking||!!active||pendingSmart,run:active||null,finish,checking,started};
