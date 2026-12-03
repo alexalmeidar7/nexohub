@@ -76,6 +76,13 @@ Deno.test("now_playing includes clock and artwork in its existing settings read"
   }
 });
 
+Deno.test("BREAK is returned from the persisted state without artwork or timing requirements", async () => {
+  const { reads, data } = await nowPlaying({music_current_title:"BREAK",music_current_artist:"BREAK",music_start_time:1700000000000,music_current_duration:430});
+  if(reads!==1||data.musicData.titulo!=="BREAK"||data.musicData.duracao!==430)throw new Error("BREAK not returned from station snapshot");
+  const missing=await nowPlaying({music_current_title:"BREAK",music_current_artist:"BREAK"});
+  if(missing.data.musicData.titulo!=="BREAK"||missing.data.duracao!==0)throw new Error("Missing duration blocked BREAK");
+});
+
 Deno.test("a stale timestamp stays out of the sync contract when its track is absent", async () => {
   const { data } = await nowPlaying({
     music_current_title: "Sem título",
