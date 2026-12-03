@@ -10,7 +10,8 @@ function nexoLote9Time(value:unknown):number|null {
  const epoch=Number.isFinite(numeric)?(numeric<1e12?numeric*1000:numeric):typeof value==='string'?Date.parse(value):NaN;
  return Number.isFinite(epoch)&&epoch>0?epoch:null;
 }
-function nexoLote9IsBreak(title:string,artist:string){return [title,artist].some(v=>v.trim().toUpperCase()==='BREAK');}
+export function isStationBreak(title?:string|null,artist?:string|null){return [title,artist].some(v=>/^(break|intervalo|intervalo comercial|commercial break|ebs curtas)$/i.test(v?.trim()||''));}
+const nexoLote9IsBreak=isStationBreak;
 type PendingTrack = { track:TvTrack; due:number; start:number|null; received:number };
 type Store = { queue:PendingTrack[]; clockOffset?:number; delay?:number; clockSource?:object; lastClockAt?:number; releaseTimer?:ReturnType<typeof setTimeout>; lastRaw?:TvTrack; lastStart?:number|null; track:TvTrack|null; listeners:Set<(v:TvTrack|null)=>void>; busy:boolean; pending:boolean; timer?:ReturnType<typeof setInterval>; stop?:()=>void; owner?:string; generation:number; idle?:ReturnType<typeof setTimeout> };
 const stores = new Map<string,Store>();
@@ -61,8 +62,8 @@ function estimateDelay(s:Store,key:string,now:number){
 }
 function emit(s:Store,item:PendingTrack,key:string){
  if(item.start!==null){try{localStorage.setItem('masterview_music_start',String(item.due));}catch{}}
- const isBreak=[item.track.titulo,item.track.artista].some(v=>v.trim().toUpperCase()==="BREAK");
- const track=isBreak&&item.start!==null?{...item.track,startedAt:item.start-(s.clockOffset||0)+estimateDelay(s,key,Date.now())}:item.track;
+ const isBreak=isStationBreak(item.track.titulo,item.track.artista);
+ const track=isBreak&&item.start!==null?{...item.track,startedAt:item.start-(s.clockOffset||0)}:item.track;
  if(JSON.stringify(s.track)===JSON.stringify(track))return;
  s.track=track;s.listeners.forEach(fn=>fn(track));
 }
@@ -75,7 +76,7 @@ function release(s:Store,key:string){
  if(valid){s.lastClockAt=now;s.delay=Math.max(0,raw);s.clockSource=valid.source;}
  // During a short HLS hand-off/stall, do not publish future metadata just because the playhead temporarily disappeared.
  // BREAK must be able to end while the live stream is intentionally stopped.
- const wasBreak=[s.track?.titulo,s.track?.artista].some(v=>v?.trim().toUpperCase()==="BREAK");
+ const wasBreak=isStationBreak(s.track?.titulo,s.track?.artista);
  if(!valid&&manual===null&&!wasBreak&&s.queue[0]?.start!=null&&s.lastClockAt!==undefined&&now-s.lastClockAt<12000){s.releaseTimer=setTimeout(()=>release(s,key),250);return;}
  const mode=valid?'Automático HLS / PDT':manual!==null?'Manual':'Sem referência temporal';
  // Compare directly with the decoded media playhead; never estimate latency from download speed.
@@ -105,6 +106,16 @@ function accept(s:Store,data:any,key:string){
  const serverNow=now+(s.clockOffset||0);
  // A missing, future or implausible timestamp never blocks a new track.
  const start=Number.isFinite(value)&&value>0&&value<=serverNow+1000&&serverNow-value<24*60*60*1000?value:null;
+ // The station's persisted now-playing snapshot is authoritative at both break boundaries.
+ // Do not queue these transitions behind a buffered or stopped live stream.
+ const sourceBreak=isStationBreak(next.titulo,next.artista);
+ const wasSourceBreak=isStationBreak(s.lastRaw?.titulo,s.lastRaw?.artista)||isStationBreak(s.track?.titulo,s.track?.artista);
+ if(start!==null&&s.lastStart!=null&&start<s.lastStart)return;
+ if(sourceBreak||wasSourceBreak){
+   s.queue=[];clearTimeout(s.releaseTimer);s.releaseTimer=undefined;
+   s.lastRaw=next;s.lastStart=start??s.lastStart;
+   emit(s,{track:next,start,received:now,due:start===null?now:start-(s.clockOffset||0)},key);return;
+ }
  const repeat=sameSong(s.lastRaw,next);
  const exact=repeat&&JSON.stringify(s.lastRaw)===JSON.stringify(next)&&start===s.lastStart;
  if(exact){release(s,key);return;}

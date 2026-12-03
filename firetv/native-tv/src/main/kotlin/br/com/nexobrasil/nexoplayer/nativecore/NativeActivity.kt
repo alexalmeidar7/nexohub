@@ -313,18 +313,13 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
         val program=nativeCurrentProgram(payload).str("id")
         val placement=if(channel.type=="audio_live")"preroll_audio" else "preroll_video"
         val eligible=watch&&autoplay&&prerollFrequency.eligible(placement,channel.id,now)
-        if(watch&&autoplay&&!campaignsReady&&allowCampaignWait){pendingWatch=Triple(channel,destination,autoplay);return}
+        if(watch&&autoplay&&!campaignsReady&&allowCampaignWait&&!isNativeBreak(incomingTrack)){pendingWatch=Triple(channel,destination,autoplay);return}
         pendingWatch=null
         mosaic=false
         val candidates=if(eligible) campaigns.filter{it.str("start_date")<=date&&it.str("end_date")>=date&&(it.strings("program_ids").isEmpty()||program in it.strings("program_ids"))}.sortedBy{it.str("id")}.flatMap{it.rows("media")}.filter{it.str("placement")==placement&&it.str("url").startsWith("https://")} else emptyList()
         // Source metadata takes priority when entering either live radio channel.
-        val sourceTiming=if(watch&&youtubeVideoId(channel.url)==null&&isNativeBreak(incomingTrack))
-            smartBreakTiming(incomingStart,incomingTrack?.optDouble("duracao",0.0)?:0.0,api.serverNowMs()?:now) else null
-        val sourceIsBreak=watch&&youtubeVideoId(channel.url)==null&&isNativeBreak(incomingTrack)&&(sourceTiming==null||sourceTiming.second>0L)
-        val currentBreak = selected == channel && player.isPlaying &&
-            isNativeBreak(track) && smartBreakTiming(trackStart, track?.optDouble("duracao", 0.0) ?: 0.0, syncEpoch)?.second?.let { it > 0 } == true
-        val directSmartMedia=if(autoplay&&sourceTiming?.second?.let{it>0L}==true)smartMediaFor()else emptyList()
-        val nextAd = if (sourceIsBreak || currentBreak) null
+        val sourceIsBreak=watch&&youtubeVideoId(channel.url)==null&&isNativeBreak(incomingTrack)
+        val nextAd = if (sourceIsBreak) null
             else candidates.getOrNull(if(candidates.isEmpty()) 0 else ((now/300000)%candidates.size).toInt())
         // Live must not wait on the commercial API.
         if(nextAd!=null)player.pause()
@@ -343,15 +338,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
         if(watch)android.util.Log.i("NexoPlayback","PREROLL placement="+placement+" eligible="+eligible+" campaignsReady="+campaignsReady+" candidates="+candidates.size)
         screen=destination;controls=true
         resumeLive(autoplay&&nextAd==null)
-        if(directSmartMedia.isNotEmpty()){
-            smartAttempt=channel.id+":"+incomingStart
-            val timing=requireNotNull(sourceTiming)
-            smartInitialRemaining=timing.second;smartInitialProgress=timing.first.coerceIn(0f,1f)
-            smartRemaining=smartInitialRemaining;smartProgress=smartInitialProgress
-            smartDeadline=android.os.SystemClock.elapsedRealtime()+smartInitialRemaining*1000L
-            smartElapsedOrigin=((incomingTrack?.optDouble("duracao",0.0)?:0.0)*timing.first*1000.0).toLong().coerceAtLeast(0L);smartClockOrigin=android.os.SystemClock.elapsedRealtime();smartBreakEpoch=incomingStart
-            smartTimelineDurations=nexoV20Durations(directSmartMedia);val slot=smartPosition();smartSlot=slot?.ordinal?:-1L;smartIndex=slot?.index?:0;smartFailures=0;smartSerial++;smartLatched=true;smartQueue=directSmartMedia;player.volume=0f
-        }else if(destination==Screen.AUDIO&&autoplay&&nextAd==null){player.volume=0f;fadeRequest++}
+        if(destination==Screen.AUDIO&&autoplay&&nextAd==null&&!sourceIsBreak){player.volume=0f;fadeRequest++}
     }
     LaunchedEffect(pendingWatch){
         val request=pendingWatch?:return@LaunchedEffect
@@ -682,9 +669,9 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
     val actualPlaying=if(youtubeSelected)youtubePlaying else playing
     val actualBuffering=if(youtubeSelected)liveRequested&&!youtubePlaying&&playerError==null else buffering
     val sourceBreak=watch&&!youtubeSelected&&isNativeBreak(incomingTrack)
-    val breakActive = isNativeBreak(track) || sourceBreak
-    val breakStart=if(sourceBreak)incomingStart else trackStart
-    val breakId = if (breakActive && breakStart > 0) selected?.id.orEmpty() + ":" + breakStart else ""
+    val breakActive = sourceBreak
+    val breakStart=incomingStart
+    val breakId = if (breakActive) selected?.id.orEmpty() + ":" + breakStart else ""
     // A derived state must observe a ticking Compose state, not a wall-clock call.
     var breakClock by remember { mutableLongStateOf(api.serverNowMs()?:System.currentTimeMillis()) }
     LaunchedEffect(breakActive,breakId,sourceBreak){
@@ -696,45 +683,39 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
             else if(isNativeBreak(track)) smartBreakTiming(trackStart,track?.optDouble("duracao",0.0)?:0.0,syncEpoch) else null
         }
     }
-    val confirmedBreak by remember {
-        derivedStateOf { breakTiming.value?.second?.let { it > 0 } == true }
-    }
-    // Accept one session per interval. Polling/Smart Sync may temporarily lose metadata;
-    // do not destroy/recreate the ad player or reset its position in that case.
-    LaunchedEffect(watch, breakActive, breakId, ad, campaigns, playing, confirmedBreak, foreground,mosaic,smartQueue.isNotEmpty()) {
-        if (!watch || mosaic || youtubeSelected) {
+    // The station's persisted now-playing state owns the commercial gate.
+    // A missing duration or timestamp affects only the countdown.
+    LaunchedEffect(watch, breakActive, breakId, ad, campaigns, liveRequested, foreground,mosaic,smartQueue.isNotEmpty(),youtubeSelected) {
+        if(!watch||mosaic||youtubeSelected||!breakActive){
             smartQueue=emptyList();smartLatched=false;smartDeadline=0L;smartAttempt=""
             return@LaunchedEffect
         }
-        if (!foreground) return@LaunchedEffect
-        if(smartQueue.isNotEmpty())return@LaunchedEffect
-        if(!breakActive){
-            // Require stable non-break metadata before accepting another interval.
-            delay(4500L);smartLatched=false;smartAttempt="";return@LaunchedEffect
+        if(!foreground)return@LaunchedEffect
+        if(ad!=null&&resumeAfterAd){
+            ad=null;adEnding=false;adFromHome=false;activeAdPlacement=""
+            resumeLive(true)
         }
-        if (!confirmedBreak || ad!=null || smartLatched || breakId.isBlank() || smartAttempt==breakId || (!playing&&!(sourceBreak&&liveRequested)))return@LaunchedEffect
-        val queue=selected?.let{smartMediaFor()}.orEmpty()
-        if(queue.isNotEmpty()){
-            val timing=breakTiming.value?:return@LaunchedEffect
-            if(timing.second<=0L)return@LaunchedEffect
-            smartInitialRemaining=timing.second;smartInitialProgress=timing.first.coerceIn(0f,1f)
-            smartRemaining=smartInitialRemaining;smartProgress=smartInitialProgress
-            smartDeadline=android.os.SystemClock.elapsedRealtime()+smartInitialRemaining*1000L
-            smartElapsedOrigin=((if(sourceBreak)incomingTrack?.optDouble("duracao",0.0)?:0.0 else track?.optDouble("duracao",0.0)?:0.0)*timing.first*1000.0).toLong().coerceAtLeast(0L);smartClockOrigin=android.os.SystemClock.elapsedRealtime();smartBreakEpoch=breakStart
-            smartTimelineDurations=nexoV20Durations(queue);val slot=smartPosition();smartSlot=slot?.ordinal?:-1L;smartAttempt=breakId;smartLatched=true;smartIndex=slot?.index?:0;smartFailures=0;smartSerial++
-            smartQueue=queue;player.volume=0f
-        }
+        if(!liveRequested||smartQueue.isNotEmpty())return@LaunchedEffect
+        if(smartAttempt==breakId)delay(5000L)
+        val queue=smartMediaFor().shuffled()
+        if(queue.isEmpty())return@LaunchedEffect
+        val timing=breakTiming.value
+        smartInitialRemaining=timing?.second?:0L;smartInitialProgress=timing?.first?.coerceIn(0f,1f)?:0f
+        smartRemaining=smartInitialRemaining;smartProgress=smartInitialProgress
+        smartDeadline=if(smartInitialRemaining>0L)android.os.SystemClock.elapsedRealtime()+smartInitialRemaining*1000L else 0L
+        smartElapsedOrigin=((incomingTrack?.optDouble("duracao",0.0)?:0.0)*smartInitialProgress*1000.0).toLong().coerceAtLeast(0L)
+        smartClockOrigin=android.os.SystemClock.elapsedRealtime();smartBreakEpoch=breakStart
+        smartTimelineDurations=nexoV20Durations(queue);val slot=smartPosition();smartSlot=slot?.ordinal?:-1L
+        smartAttempt=breakId;smartLatched=true;smartIndex=slot?.index?:0;smartFailures=0;smartSerial++
+        smartQueue=queue;player.volume=0f
     }
-    // The session timer is independent of polling, player position and creative changes.
-    LaunchedEffect(smartQueue.isNotEmpty(),watch,mosaic,youtubeSelected){
-        if(smartQueue.isEmpty()||!watch||mosaic||youtubeSelected)return@LaunchedEffect
-        smartLatched=true
-        if(smartDeadline<=0L||smartInitialRemaining<=0L){smartQueue=emptyList();return@LaunchedEffect}
+    // A countdown estimates the end; only a new source state ends the interval.
+    LaunchedEffect(smartQueue.isNotEmpty(),watch,mosaic,youtubeSelected,breakActive){
+        if(smartQueue.isEmpty()||!watch||mosaic||youtubeSelected||!breakActive)return@LaunchedEffect
         while(smartQueue.isNotEmpty()){
-            val left=(smartDeadline-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-            smartRemaining=(left+999L)/1000L
-            smartProgress=(smartInitialProgress+(1f-smartInitialProgress)*(1f-left.toFloat()/(smartInitialRemaining*1000f))).coerceIn(0f,1f)
-            if(left==0L){smartQueue=emptyList();break}
+            val timing=breakTiming.value
+            smartRemaining=timing?.second?:0L
+            smartProgress=timing?.first?:0f
             val next=smartPosition();if(next!=null&&next.ordinal!=smartSlot){smartSlot=next.ordinal;smartIndex=next.index;smartSerial++}
             delay(250L)
         }
@@ -918,7 +899,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
     var retainedSmartMedia by remember{mutableStateOf<Pair<Int,JSONObject>?>(null)}
     SideEffect{if(activeSmartMedia!=null)retainedSmartMedia=activeSmartMedia}
     AnimatedVisibility(visible=activeSmartMedia!=null,enter=fadeIn(tween(500)),exit=fadeOut(tween(500))){
-        (activeSmartMedia?:retainedSmartMedia)?.let{(serial,media)->val audienceUser=account.str("id");val audienceProfile=selectedProfileId;val audienceOwner=station?.ownerId.orEmpty();val audienceBreak=smartBreakEpoch;NativePreroll(media,false,onStarted={},onFinish={if(smartQueue.isNotEmpty()&&smartSerial==serial){smartFailures++;if(smartTimelineDurations.isEmpty()){if(smartFailures>=smartQueue.size)smartQueue=emptyList()else{smartIndex=(smartIndex+1)%smartQueue.size;smartSerial++}}}},smart=true,breakTiming={if(smartDeadline>0L)smartProgress to smartRemaining else breakTiming.value},onPlayed={if(smartSerial==serial)smartFailures=0},onBack={home()},commercialPhone=data?.optJSONObject("empresa").str("telefone_comercial"),smartSerial=serial,smartActive=activeSmartMedia!=null,onAnalytics={kind,view,watched,duration->smartAnalytics.record(audienceUser,audienceProfile,audienceOwner,media,audienceBreak,kind,view,watched,duration)},liveSeekPosition={if(serial==smartSerial)smartPosition()?.takeIf{it.index==smartIndex&&it.ordinal==smartSlot}?.offsetMs else null},onSaveProduct=saveAdvertisedProduct,productAvatar=displayAvatar,cartOwnerKey=account.str("id")+"|"+station?.ownerId.orEmpty(),onCheckProduct=hasAdvertisedProduct)}
+        (activeSmartMedia?:retainedSmartMedia)?.let{(serial,media)->val audienceUser=account.str("id");val audienceProfile=selectedProfileId;val audienceOwner=station?.ownerId.orEmpty();val audienceBreak=smartBreakEpoch;NativePreroll(media,false,onStarted={},onFinish={if(smartQueue.isNotEmpty()&&smartSerial==serial){smartFailures++;if(smartTimelineDurations.isEmpty()){if(smartFailures>=smartQueue.size)smartQueue=emptyList()else{smartIndex=(smartIndex+1)%smartQueue.size;smartSerial++}}}},smart=true,breakTiming={breakTiming.value},onPlayed={if(smartSerial==serial)smartFailures=0},onBack={home()},commercialPhone=data?.optJSONObject("empresa").str("telefone_comercial"),smartSerial=serial,smartActive=activeSmartMedia!=null,onAnalytics={kind,view,watched,duration->smartAnalytics.record(audienceUser,audienceProfile,audienceOwner,media,audienceBreak,kind,view,watched,duration)},liveSeekPosition={if(serial==smartSerial)smartPosition()?.takeIf{it.index==smartIndex&&it.ordinal==smartSlot}?.offsetMs else null},onSaveProduct=saveAdvertisedProduct,productAvatar=displayAvatar,cartOwnerKey=account.str("id")+"|"+station?.ownerId.orEmpty(),onCheckProduct=hasAdvertisedProduct)}
     }
     AnimatedVisibility(visible=startup, enter=fadeIn(tween(650)), exit=fadeOut(tween(650))) {
         StartupSplash(startupStage)
@@ -946,7 +927,7 @@ internal fun deduplicateNativeHistory(rows:List<JSONObject>):List<JSONObject>{
     };return out
 }
 
-internal fun isNativeBreak(track:JSONObject?):Boolean=listOf(track.str("titulo"),track.str("artista")).any{it.trim().lowercase(Locale.ROOT) in setOf("break","intervalo","intervalo comercial")}
+internal fun isNativeBreak(track:JSONObject?):Boolean=listOf(track.str("titulo"),track.str("artista")).any{it.trim().lowercase(Locale.ROOT) in setOf("break","intervalo","intervalo comercial","commercial break","ebs curtas")}
 
 /** Both live channels show the dedicated video creative during a Smart Break. */
 internal fun smartBreakVideoMedia(media:List<JSONObject>):List<JSONObject> = media.filter{it.str("placement")=="smart_break_video"&&it.str("url").startsWith("https://")}.sortedBy{it.optInt("order")}
