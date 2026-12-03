@@ -55,6 +55,13 @@ describe("applyTrackChangeWithCuriosityGuard", () => {
     expect(merge).toHaveBeenLastCalledWith("u1", expect.objectContaining({ music_current_curiosity: "Fun fact about A" }));
   });
 
+  it("publishes BREAK and its duration together before any enrichment", async () => {
+    const merge = vi.fn().mockResolvedValue(undefined);
+    await applyTrackChangeWithCuriosityGuard({userId:"u1",now:2000,data:{titulo:"BREAK",artista:"BREAK",capa:"",duracao:430},merge,fetchCuriosity:async()=>({skipped:true}),isStillCurrent:()=>true});
+    expect(merge).toHaveBeenCalledTimes(1);
+    expect(merge).toHaveBeenCalledWith("u1",expect.objectContaining({music_current_title:"BREAK",music_current_artist:"BREAK",music_start_time:2000,music_current_duration:430,music_current_excecao:null}));
+  });
+
   it("does NOT overwrite the new track's state with a stale curiosity from a previous track", async () => {
     const merge = vi.fn().mockResolvedValue(undefined);
 
