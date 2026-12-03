@@ -683,7 +683,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
             else if(isNativeBreak(track)) smartBreakTiming(trackStart,track?.optDouble("duracao",0.0)?:0.0,syncEpoch) else null
         }
     }
-    // The House Mix state, not the buffered decoder clock, owns the commercial gate.
+    // The station's persisted now-playing state owns the commercial gate.
     // A missing duration or timestamp affects only the countdown.
     LaunchedEffect(watch, breakActive, breakId, ad, campaigns, liveRequested, foreground,mosaic,smartQueue.isNotEmpty(),youtubeSelected) {
         if(!watch||mosaic||youtubeSelected||!breakActive){
