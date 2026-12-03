@@ -34,7 +34,7 @@ export function useTvCommercialPlayback({enabled,radioId,channelKey,programId,au
  const checking=!!key&&!breakActive&&checked!==key&&!!radioId&&!!channelKey&&eligiblePreroll(budgetId,channelKey);
  const smartQueue=eligibleAds(rows,"smart_break_video",programId);
  const pendingSmart=!!key&&checked===key&&breakActive&&!paused&&attempted!==key&&!active&&smartQueue.length>0;
- useEffect(()=>{if(!key){setChecked("");setAttempted("");setRun(null);return}if(!breakActive){setAttempted("");setRun(r=>r?.kind==="smart"?null:r)}},[key,breakActive]);
+ useEffect(()=>{if(!key){setChecked("");setAttempted("");setRun(null);return}if(!breakActive){setAttempted("");setRun(r=>r?.kind==="smart"?null:r)}else{setRun(r=>r?.kind==="preroll"?null:r)}},[key,breakActive]);
  useEffect(()=>{if(!enabled&&trackChannel&&radioId&&channelKey)recordChannel(budgetId,channelKey,false)},[enabled,trackChannel,radioId,channelKey,budgetId]);
  useEffect(()=>{if(!key||!radioId||!channelKey||checked===key)return;const allowed=!breakActive&&eligiblePreroll(budgetId,channelKey);if(allowed&&!ready)return;const m=allowed?pickAds(rows,audio?"preroll_audio":"preroll_video",programId):null;recordChannel(budgetId,channelKey,false);setChecked(key);setAttempted("");setRun(m?{key,kind:"preroll",queue:[m],index:0,serial:0,failures:0}:null)},[key,ready,checked,rows,audio,programId,radioId,channelKey,budgetId,breakActive]);
  useEffect(()=>{if(!pendingSmart)return;setAttempted(key);setRun({key,kind:"smart",queue:smartQueue,index:0,serial:0,failures:0})},[pendingSmart,key,smartQueue]);
