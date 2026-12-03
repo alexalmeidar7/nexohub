@@ -91,3 +91,19 @@ Deno.test("a stale timestamp stays out of the sync contract when its track is ab
     );
   }
 });
+
+Deno.test("break exposes automation seconds and original epoch, without stale legacy duration", async () => {
+ const snapshot={music_current_title:"BREAK",music_current_artist:"BREAK",music_current_cover:"https://nexo-test.invalid/cover",music_current_duration:125,music_current_duracao:180,music_start_time:1796300000000};
+ const first=await nowPlaying(snapshot);
+ if(first.reads!==1||first.data.duracao!==125||first.data.musicData.duracao!==125||first.data.syncTrackStartTime!==snapshot.music_start_time)throw new Error("Invalid break timing");
+ const unknown=await nowPlaying({...snapshot,music_current_duration:0});
+ if(unknown.data.duracao!==0||unknown.data.musicData.duracao!==undefined)throw new Error("Stale duration");
+});
+
+Deno.test("break without cover uses the single authoritative snapshot and normalizes legacy epoch seconds", async () => {
+ const snapshot={music_current_title:"BREAK",music_current_artist:"BREAK",music_current_duration:95,music_start_time:1796300000};
+ const r=await nowPlaying(snapshot);
+ if(r.reads!==1||r.data.duracao!==95||r.data.syncTrackStartTime!==1796300000000)throw new Error("Unexpected break snapshot");
+ const bad=await nowPlaying({...snapshot,music_start_time:5});
+ if(bad.data.syncTrackStartTime!==null)throw new Error("Invalid epoch accepted");
+});

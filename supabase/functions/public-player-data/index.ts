@@ -26,6 +26,15 @@ type MusicPayload = {
  * Fast path: read music from dashboard_items (DB only, no external fetch).
  * Returns null when dashboard_items has no valid music.
  */
+function epochMilliseconds(raw:unknown):number|null{
+ const n=typeof raw==="number"||typeof raw==="string"&&/^\d{10,13}$/.test(raw)?Number(raw):NaN;
+ if(!Number.isFinite(n))return null;
+ const ms=n>=946684800&&n<4102444800?n*1000:n;
+ return ms>=946684800000&&ms<4102444800000?Math.trunc(ms):null;
+}
+function commercialBreak(music:MusicPayload|null|undefined):boolean{
+ return !!music&&[music.titulo,music.artista].some(v=>["break","intervalo","commercial break"].includes((v||"").trim().toLowerCase()));
+}
 function readMusicFromDashboard(dashboardItems: Record<string, any> | null) {
   if (!dashboardItems?.music_current_title) return null;
   const title = dashboardItems.music_current_title;
@@ -35,11 +44,14 @@ function readMusicFromDashboard(dashboardItems: Record<string, any> | null) {
       titulo: title,
       artista: dashboardItems.music_current_artist || "",
       capa: dashboardItems.music_current_cover || "",
-      duracao: [dashboardItems.music_current_duration, dashboardItems.music_current_duracao].map(Number).find(n => Number.isFinite(n) && n > 0),
+      duracao: (() => {
+        // A canonical zero means the current duration is unknown; never reuse a previous track's legacy value.
+        const raw = dashboardItems.music_current_duration ?? dashboardItems.music_current_duracao;
+        const n = Number(raw);
+        return Number.isFinite(n) && n > 0 ? n : undefined;
+      })(),
     } as MusicPayload,
-    musicStartTime: typeof dashboardItems.music_start_time === "number"
-      ? dashboardItems.music_start_time
-      : null,
+    musicStartTime: epochMilliseconds(dashboardItems.music_start_time),
     deezerArtistImg: (dashboardItems.music_deezer_artist_img as string) || "",
   };
 }
@@ -372,7 +384,7 @@ Deno.serve(async (req) => {
       let musicData = dbMusic?.musicData ?? null;
 
       // If the DB snapshot still has no cover, try to enrich it from XML before returning.
-      if ((musicData && (!musicData.capa || damagedMusic(musicData))) || (!musicData && settingsData?.music_xml_url && !dashboardItems?.music_current_excecao)) {
+      if ((musicData && !commercialBreak(musicData) && (!musicData.capa || damagedMusic(musicData))) || (!musicData && settingsData?.music_xml_url && !dashboardItems?.music_current_excecao)) {
         const xmlMusic = await fetchMusicSource(supabase,userId,settingsData,musicData);
         musicData = mergeMusicPayload(musicData, xmlMusic);
       }
@@ -386,7 +398,7 @@ Deno.serve(async (req) => {
           duracao: musicData?.duracao || 0,
           horario: musicData?.horario || "",
           musicData,
-          musicStartTime: dbMusic?.musicStartTime ?? (typeof dashboardItems?.music_start_time === "number" ? dashboardItems.music_start_time : null),
+          musicStartTime: dbMusic?.musicStartTime ?? epochMilliseconds(dashboardItems?.music_start_time),
           // Bind the source timestamp and artist artwork to the same snapshot
           // as the label. An XML-only fallback may have no reliable epoch.
           syncTrackStartTime: dbMusic?.musicStartTime ?? null,
@@ -420,13 +432,13 @@ Deno.serve(async (req) => {
     const dashboardMusic = readMusicFromDashboard(dashboardItems);
     let musicResult = dashboardMusic;
     const deezerArtistImgFromDash = (dashboardItems?.music_deezer_artist_img as string) || "";
-    if ((musicResult?.musicData && (!musicResult.musicData.capa || damagedMusic(musicResult.musicData))) || (!musicResult?.musicData && settingsRes.data?.music_xml_url && !dashboardItems?.music_current_excecao)) {
+    if ((musicResult?.musicData && !commercialBreak(musicResult.musicData) && (!musicResult.musicData.capa || damagedMusic(musicResult.musicData))) || (!musicResult?.musicData && settingsRes.data?.music_xml_url && !dashboardItems?.music_current_excecao)) {
       const xmlMusic = await fetchMusicSource(supabase,userId,settingsRes.data,musicResult?.musicData ?? null);
       const mergedMusic = mergeMusicPayload(musicResult?.musicData ?? null, xmlMusic);
       if (mergedMusic) {
         musicResult = {
           musicData: mergedMusic,
-          musicStartTime: typeof dashboardItems?.music_start_time === "number" ? dashboardItems.music_start_time : null,
+          musicStartTime: epochMilliseconds(dashboardItems?.music_start_time),
           deezerArtistImg: deezerArtistImgFromDash,
         };
       }
