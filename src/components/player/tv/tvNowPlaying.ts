@@ -10,7 +10,7 @@ function nexoLote9Time(value:unknown):number|null {
  const epoch=Number.isFinite(numeric)?(numeric<1e12?numeric*1000:numeric):typeof value==='string'?Date.parse(value):NaN;
  return Number.isFinite(epoch)&&epoch>0?epoch:null;
 }
-export function isStationBreak(title?:string|null,artist?:string|null){return [title,artist].some(v=>/^(break|intervalo|intervalo comercial)$/i.test(v?.trim()||''));}
+export function isStationBreak(title?:string|null,artist?:string|null){return [title,artist].some(v=>/^(break|intervalo|intervalo comercial|commercial break|ebs curtas)$/i.test(v?.trim()||''));}
 const nexoLote9IsBreak=isStationBreak;
 type PendingTrack = { track:TvTrack; due:number; start:number|null; received:number };
 type Store = { queue:PendingTrack[]; clockOffset?:number; delay?:number; clockSource?:object; lastClockAt?:number; releaseTimer?:ReturnType<typeof setTimeout>; lastRaw?:TvTrack; lastStart?:number|null; track:TvTrack|null; listeners:Set<(v:TvTrack|null)=>void>; busy:boolean; pending:boolean; timer?:ReturnType<typeof setInterval>; stop?:()=>void; owner?:string; generation:number; idle?:ReturnType<typeof setTimeout> };
