@@ -111,7 +111,7 @@ export default function XmlLinkRow({
     const filename = decodeURIComponent(parts.at(-1) || "");
     // DesktopLocalMediaSync owns these permanent on-air feeds. Opening the settings
     // page must not launch an independent download of an older edition.
-    if (["geral.xml","broadcast.xml","roteiro.xml","cenarios-estudio.xml"].includes(filename)) return;
+    if (["geral.xml","broadcast.xml","roteiro.xml","cenarios-estudio.xml","logos.xml"].includes(filename)) return;
     const sync = async () => {
       try {
         const response = await fetch(supabaseUrl, { cache: "no-store", signal: AbortSignal.timeout(12000) });

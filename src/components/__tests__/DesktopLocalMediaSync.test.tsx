@@ -28,7 +28,7 @@ describe("HMD local XML synchronization", () => {
     vi.stubGlobal("AbortSignal", { timeout: () => new AbortController().signal });
     mocks.channel.on.mockReturnValue(mocks.channel); mocks.channel.subscribe.mockReturnValue(mocks.channel);
     Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
-    window.houseMixDesktop = { initializeLocalAssets: vi.fn().mockResolvedValue(undefined), cacheImage: vi.fn(), readXml: vi.fn().mockResolvedValue(null) } as any;
+    window.houseMixDesktop = { initializeLocalAssets: vi.fn().mockResolvedValue(undefined), cacheImage: vi.fn(), getCachedImageFileUrl: vi.fn().mockResolvedValue("file:///C:/logos/blank.png"), cacheImageFileUrl: vi.fn().mockResolvedValue("file:///C:/logos/blank.png"), readXml: vi.fn().mockResolvedValue(null) } as any;
     let program = "Before";
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url.includes("serve-xml-geral")) throw new Error("Unavailable feed");
@@ -38,6 +38,8 @@ describe("HMD local XML synchronization", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
     expect(mocks.save.mock.calls.map(call => call[2])).toContain("broadcast.xml");
     expect(mocks.save.mock.calls.map(call => call[2])).toContain("vmix-live.xml");
+    expect(mocks.save.mock.calls.find(call => call[2] === "logos.xml")?.[3]).toContain("file:///C:/logos/blank.png");
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("serve-xml-logos"))).toBe(false);
     expect(mocks.save).toHaveBeenCalledTimes(11);
     program = "After";
     await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60 * 1000); });
