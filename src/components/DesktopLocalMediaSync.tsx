@@ -198,13 +198,15 @@ export default function DesktopLocalMediaSync() {
               if (isUsableXml(xml)) {
                 // Publish current text immediately using already-cached artwork.
                 // Slow/missing image downloads must never hold back program changes.
-                const localXml = await localizeXmlImageUrls(xml, slug, desktop, true);
+                const strictScene = Boolean(selected && filename === "cenarios-estudio.xml");
+                const localXml = await localizeXmlImageUrls(xml, slug, desktop, !strictScene, undefined, strictScene);
                 if (stopped) return false;
-                await saveDesktopXml(desktop, slug, filename, localXml);
+                const savedPath = await saveDesktopXml(desktop, slug, filename, localXml);
+                if (!savedPath) throw new Error("Local XML write not confirmed");
                 if (filename === "broadcast.xml") {
                   window.dispatchEvent(new CustomEvent("broadcast:xml-local-updated", { detail: { userId: ownerId, xml: localXml } }));
                 }
-                void (async () => {
+                if (!strictScene) void (async () => {
                   const downloaded = await localizeXmlImageUrls(xml, slug, desktop);
                   if (downloaded === localXml || stopped) return;
                   await queueFeed(filename, async () => {
