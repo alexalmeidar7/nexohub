@@ -6,6 +6,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useUserSlug } from "@/hooks/useUserSlug";
 import { findClientAccountById } from "@/lib/clientAuthAccounts";
 import { localizeXmlImageUrls } from "@/lib/desktopLocalXml";
+import { startDesktopLogoRotation } from "@/lib/desktopLogosXml";
 import { cachePromotionBanners, rotateDesktopBanner, hasRotatingPromotionBanners, saveDesktopXml, BANNER_DURATION_MS, type PromotionBanner } from "@/lib/desktopPromotionBanners";
 import { createOwnedRealtimeChannel } from "@/lib/ownedRealtimeChannel";
 import { createDesktopXmlRefresh } from "@/lib/desktopXmlRefresh";
@@ -19,7 +20,7 @@ import { toast } from "sonner";
 const XML_FEEDS = [
   ["geral.xml", "serve-xml-geral"], ["tempo.xml", "serve-xml-tempo"],
   ["roteiro.xml", "serve-xml-roteiro-estudio"], ["musica.xml", "serve-xml-broadcast", "tipo=musica"],
-  ["logos.xml", "serve-xml-logos"], ["broadcast.xml", "serve-xml-broadcast"],
+  ["broadcast.xml", "serve-xml-broadcast"],
   ["batalha.xml", "serve-xml-batalha"], ["enquete.xml", "serve-xml-enquete"],
   ["cenarios-estudio.xml", "serve-xml-cenarios-estudio"], ["quiz.xml", "serve-xml-quiz"],
   ["tclock-shows.xml", "serve-xml-tclock-shows"], ["vmix-live.xml", "serve-xml-vmix-live"],
@@ -31,10 +32,10 @@ const DOMAIN_FEEDS: Partial<Record<HouseMixDomain, readonly string[]>> = {
   script: ["roteiro.xml"],
   scenes: ["cenarios-estudio.xml"],
   programs: ["geral.xml", "broadcast.xml", "cenarios-estudio.xml", "tclock-shows.xml"],
-  logos: ["logos.xml", "broadcast.xml"],
+  logos: ["broadcast.xml"],
   promotions: ["geral.xml", "broadcast.xml"],
   agenda: ["geral.xml", "broadcast.xml"],
-  settings: ["geral.xml", "broadcast.xml", "logos.xml"],
+  settings: ["geral.xml", "broadcast.xml"],
   interactions: ["batalha.xml", "enquete.xml", "quiz.xml"],
 };
 
@@ -310,6 +311,43 @@ export default function DesktopLocalMediaSync() {
       void supabase.removeChannel(channel);
     };
   }, [loading, ownerId, slug]);
+
+  // Single local owner of logos.xml. Only database changes, reconnect and a
+  // low-frequency repair read the cloud; seven-second rotation is offline.
+  useEffect(() => {
+    const desktop = window.houseMixDesktop;
+    if (!desktop || loading || !ownerId || !slug) return;
+    let lastWarning = "";
+    const rotation = startDesktopLogoRotation({
+      desktop, owner: ownerId, slug,
+      load: async () => {
+        const [p,l] = await Promise.all([
+          supabase.from("programas").select("id,user_id,nome,ativo,estudio,dias_semana,horario_inicio,horario_fim,variavel,data_variavel").eq("user_id",ownerId).eq("ativo",true),
+          supabase.from("logos_patrocinadores").select("id,user_id,nome,logo_url,programa_id,data_final,created_at,ativo,excluido").eq("user_id",ownerId).eq("ativo",true).eq("excluido",false),
+        ]);
+        if (p.error || l.error) throw p.error || l.error;
+        return { programs: (p.data || []).map(row => ({...row, estudio: row.estudio || "", dias_semana: row.dias_semana || [], variavel: row.variavel || false})), logos: l.data || [] };
+      },
+      write: xml => saveDesktopXml(desktop,slug,"logos.xml",xml),
+      warn: message => {
+        if(lastWarning === message) return;
+        lastWarning = message;
+        console.warn("logos.xml",message);
+        toast.warning("Sincronização de logos", {description:message,duration:10000});
+      },
+    });
+    const refresh = () => void rotation.refresh();
+    const channel = createOwnedRealtimeChannel(supabase.realtime, `desktop-sponsor-logos-${ownerId}`);
+    for (const table of ["programas","logos_patrocinadores"]) {
+      channel.on("postgres_changes",{event:"*",schema:"public",table,filter:`user_id=eq.${ownerId}`},refresh);
+    }
+    channel.subscribe(status => { if(status === "SUBSCRIBED") refresh(); });
+    window.addEventListener("online",refresh);
+    return () => {
+      rotation.stop(); window.removeEventListener("online",refresh);
+      void supabase.removeChannel(channel);
+    };
+  },[loading,ownerId,slug]);
 
   // Precise A Seguir delivery: refresh at the server's next event time, and
   // clear the locally cached file at expiry, without polling Supabase per second.

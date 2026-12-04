@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
 package br.com.nexobrasil.nexoplayer.nativecore
 
 import androidx.activity.compose.BackHandler
@@ -8,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -87,15 +90,15 @@ internal fun nativeProfileAvatar(url:String):Any{
     var showLikes by remember{mutableStateOf(false)}
     var accountTab by remember{mutableStateOf("Início")}
     var avatarPicker by remember{mutableStateOf(false)}
-    var accountLikes by remember{mutableStateOf<List<JSONObject>>(emptyList())}
+    var accountLikes by remember(owner,account.str("id")){mutableStateOf(services.v27CachedRows("likes:$owner:${account.str("id")}")?:emptyList())}
     var likesStatus by remember{mutableStateOf("Carregando…")}
-    LaunchedEffect(showLikes,mode,owner,account.str("id")){if(showLikes&&mode=="main"&&owner!=null){likesStatus="Carregando…";while(true){try{accountLikes=services.listAccountLikes(owner,account.str("id"));likesStatus=if(accountLikes.isEmpty())"Nenhuma música curtida." else ""}catch(e:CancellationException){throw e}catch(_:Exception){likesStatus="Não foi possível consultar as curtidas."};kotlinx.coroutines.delay(5000)}}}
+    LaunchedEffect(mode,owner,account.str("id")){if(mode=="main"&&owner!=null){likesStatus=if(accountLikes.isEmpty())"Carregando…" else "";while(true){try{accountLikes=services.listAccountLikes(owner,account.str("id"));likesStatus=if(accountLikes.isEmpty())"Nenhuma música curtida." else ""}catch(e:CancellationException){throw e}catch(_:Exception){likesStatus="Não foi possível consultar as curtidas."};kotlinx.coroutines.delay(5000)}}}
     val scope=rememberCoroutineScope();val editFocus=remember{FocusRequester()};val cancelFocus=remember{FocusRequester()}
     val accountRewards=LocalNexoRewards.current
     val user=account.str("id");val subs=profile.rows("sub_profiles")
     val myStation=when(BuildConfig.STATION_SLUG){"positivafm"->"Minha Positiva";"interativafm"->"Minha Interativa";else->"Minha "+BuildConfig.STATION_NAME}
     val enabled=owner!=null&&user.isNotBlank()
-    fun openEditor(target:JSONObject?=null,add:Boolean=false){mobileQr=false;showLikes=false;accountTab="Início";avatarPicker=false;accountLikes=emptyList();likesStatus="Carregando…";editId=target.str("id");name=if(add)"" else target.str("name").ifBlank{mainName};avatar=(if(target==null&&!add)profile.str("avatar_url").ifBlank{nativeGooglePhoto(account)}else target.str("avatar_url")).ifBlank{"/avatars/usr-default.png"};mode=if(add)"add" else if(target==null)"main" else "sub";message=""}
+    fun openEditor(target:JSONObject?=null,add:Boolean=false){mobileQr=false;showLikes=false;accountTab="Início";avatarPicker=false;accountLikes=services.v27CachedRows("likes:$owner:${account.str("id")}")?:emptyList();likesStatus=if(accountLikes.isEmpty())"Carregando…" else "";editId=target.str("id");name=if(add)"" else target.str("name").ifBlank{mainName};avatar=(if(target==null&&!add)profile.str("avatar_url").ifBlank{nativeGooglePhoto(account)}else target.str("avatar_url")).ifBlank{"/avatars/usr-default.png"};mode=if(add)"add" else if(target==null)"main" else "sub";message=""}
     LaunchedEffect(initialArea,initialAreaId){if(initialArea){val target=initialAreaId.takeIf{it.isNotBlank()}?.let{id->subs.firstOrNull{it.str("id")==id}};openEditor(target)}}
     fun mutate(remove:Boolean=false){
         if(!enabled||busy||(!remove&&name.isBlank()))return
@@ -133,7 +136,7 @@ internal fun nativeProfileAvatar(url:String):Any{
                             Copy(mainName,u,29,600,lines=2)
                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(12))){
                                 Box(Modifier.background(Color.White.copy(alpha=.15f),CircleShape).padding(horizontal=u.space(14),vertical=u.space(5))){Copy("Conta Google",u,18)}
-                                GlassButton(u,"★  "+myStation,Modifier.height(u.space(44)),enabled=enabled){openEditor()}
+                                GlassButton(u,myStation,Modifier.height(u.space(44)),enabled=enabled){openEditor()}
                                 GlassButton(u,"Acessar no celular",Modifier.height(u.space(44)),enabled=enabled){mobileQr=!mobileQr}
                                 // Logout is inside Minha Rádio.
                             }
@@ -142,7 +145,7 @@ internal fun nativeProfileAvatar(url:String):Any{
                     subs.forEachIndexed{index,sub->key(sub.str("id")){
                         Row(profileEntrance(u,index+1,leaving),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(24))){
                             AccountCircle(u,nativeProfileAvatar(sub.str("avatar_url")),"Entrar no perfil "+sub.str("name")){onSelect(sub.str("id"));onContinue()}
-                            Column(verticalArrangement=Arrangement.spacedBy(u.space(8))){Copy(sub.str("name"),u,29,600);GlassButton(u,"★  "+myStation,Modifier.height(u.space(44)),enabled=enabled){openEditor(sub)}}
+                            Column(verticalArrangement=Arrangement.spacedBy(u.space(8))){Copy(sub.str("name"),u,29,600);GlassButton(u,myStation,Modifier.height(u.space(44)),enabled=enabled){openEditor(sub)}}
                         }
                     }}
                     Row(profileEntrance(u,subs.size+1,leaving),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(24))){
@@ -192,14 +195,29 @@ internal fun nativeProfileAvatar(url:String):Any{
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable private fun NativeMyStation(u:TvUnits,main:Boolean,name:String,avatar:String,profile:JSONObject?,account:JSONObject,tab:String,onTab:(String)->Unit,picker:Boolean,onPicker:(Boolean)->Unit,busy:Boolean,message:String,focus:FocusRequester,onAvatar:(String)->Unit,onLogout:()->Unit,onDelete:()->Unit,onBack:()->Unit,likes:List<JSONObject>,likesStatus:String,actions:NativeAccountActions,onUnlike:(JSONObject)->Unit){
+    val topContext=androidx.compose.ui.platform.LocalContext.current
+    val topRevision=NexoV23Top10.mutationRevision
+    LaunchedEffect(tab,topRevision,actions.owner,account.str("id")){val owner=actions.owner;if(tab=="Músicas curtidas"&&owner!=null&&account.str("id").isNotBlank()){kotlinx.coroutines.delay(250);try{NexoV23Top10.sync(topContext,actions.services,owner,account.str("id"))}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){}}}
+    val tabFocus=remember{List(4){FocusRequester()}}
+    var contentFocused by remember{mutableStateOf(false)}
+    val tabs=listOf("Início","Amigos","Músicas curtidas","Top ouvintes")
+    val currentTabIndex=tabs.indexOf(tab).coerceAtLeast(0)
+    val backTabFocus=remember{FocusRequester()}
+    var pendingTab by remember{mutableStateOf<String?>(null)}
+    val privacyFocus=remember{FocusRequester()}
+    var privacyRevision by remember{mutableIntStateOf(0)}
+    val warmContext=androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(actions.owner,account.str("id")){val owner=actions.owner?:return@LaunchedEffect;val user=account.str("id");if(user.isBlank())return@LaunchedEffect;try{val songs=actions.services.listAccountLikes(owner,user);for(song in songs.take(10)){val cover=safeImage(song.str("capa"))?:continue;coil.Coil.imageLoader(warmContext).enqueue(coil.request.ImageRequest.Builder(warmContext).data(cover).size(320,320).build())}}catch(e:CancellationException){throw e}catch(_:Exception){}}
+    LaunchedEffect(pendingTab){val wanted=pendingTab?:return@LaunchedEffect; kotlinx.coroutines.delay(180L);if(tab!=wanted)onTab(wanted)}
+    BackHandler(enabled=!picker&&contentFocused&&tab in tabs.drop(1)){runCatching{tabFocus[currentTabIndex].requestFocus()}}
     Box(u.at(180,195,1560,800)){
         Column(Modifier.fillMaxSize().padding(u.space(10)),verticalArrangement=Arrangement.spacedBy(u.space(24))){
             Row(Modifier.padding(u.space(8)),horizontalArrangement=Arrangement.spacedBy(u.space(18)),verticalAlignment=Alignment.CenterVertically){
-                GlassButton(u,"Voltar",Modifier.height(u.space(58)),icon="left",onClick=onBack)
-                listOf("Início","Amigos","Músicas curtidas").forEachIndexed{i,t->GlassButton(u,t,Modifier.height(u.space(58)).then(if(i==0)Modifier.focusRequester(focus)else Modifier).onFocusChanged{if(it.isFocused&&tab!=t)onTab(t)},outline=tab==t){onTab(t)}}
+                GlassButton(u,"Voltar",Modifier.height(u.space(58)).focusRequester(backTabFocus).focusProperties{right=tabFocus[0]},icon="left",onClick=onBack)
+                tabs.forEachIndexed{i,t->GlassButton(u,t,Modifier.height(u.space(58)).focusRequester(tabFocus[i]).then(if(i==0)Modifier.focusRequester(focus)else Modifier).focusProperties{left=if(i==0)backTabFocus else tabFocus[i-1];right=if(i<tabs.lastIndex)tabFocus[i+1]else if(tab=="Top ouvintes")privacyFocus else FocusRequester.Cancel}.onFocusChanged{if(it.isFocused)pendingTab=t},outline=tab==t){pendingTab=t;if(tab!=t)onTab(t)}}
+                androidx.compose.animation.AnimatedVisibility(visible=tab=="Top ouvintes",enter=androidx.compose.animation.slideInHorizontally(tween(250)){it/3}+androidx.compose.animation.fadeIn(tween(250)),exit=androidx.compose.animation.slideOutHorizontally(tween(200)){it/3}+androidx.compose.animation.fadeOut(tween(200))){NativeV25RankingPrivacy(u,actions.services,actions.owner,account.str("id"),onChanged={privacyRevision++},modifier=Modifier.focusRequester(privacyFocus).focusProperties{left=tabFocus.last()})}
             }
-            val tabMotion=remember(tab){Animatable(0f)}
-            LaunchedEffect(tab){tabMotion.animateTo(1f,tween(450,easing=FastOutSlowInEasing))}
+            // No full-pane animation when a remote key crosses the tabs.
             val stableLikesScroll=remember { object:androidx.compose.foundation.gestures.BringIntoViewSpec {
                 override fun calculateScrollDistance(offset:Float,size:Float,containerSize:Float):Float {
                     if(offset>=0f&&offset+size<=containerSize)return 0f
@@ -209,7 +227,7 @@ internal fun nativeProfileAvatar(url:String):Any{
             } }
             val defaultScrollSpec=androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
             CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides (if(tab=="Músicas curtidas")stableLikesScroll else defaultScrollSpec)) {
-            Column(Modifier.weight(1f).fillMaxWidth().graphicsLayer{alpha=tabMotion.value;translationX=(1f-tabMotion.value)*u.space(28).toPx()}.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(u.space(24))){
+            Column(Modifier.weight(1f).fillMaxWidth().onFocusChanged{contentFocused=it.hasFocus}.focusGroup().then(if(tab=="Top ouvintes"||tab=="Músicas curtidas")Modifier else Modifier.verticalScroll(rememberScrollState())),verticalArrangement=Arrangement.spacedBy(u.space(24))){
             when(tab){
                 "Início"->{
                     Row(horizontalArrangement=Arrangement.spacedBy(u.space(36)),verticalAlignment=Alignment.CenterVertically){
@@ -222,10 +240,10 @@ internal fun nativeProfileAvatar(url:String):Any{
                         Column(verticalArrangement=Arrangement.spacedBy(u.space(12))){
                             Copy(name,u,36,600)
                             val rewards=LocalNexoRewards.current;val total=rewards?.total
-                            val counter=remember(name){Animatable(0f)}
+                            val counter=remember(name){Animatable(total?.toFloat()?:0f)}
                             LaunchedEffect(name,total){if(total!=null)counter.animateTo(total.toFloat(),tween(1500,easing=FastOutSlowInEasing))}
                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(9))){
-                                Copy("★",u,27,600,color=Color(0xFFFFD25A))
+                                NativeV22Coin(u,Modifier.size(u.space(42)))
                                 if(total==null&&rewards?.initialLoading==true)NexoSkeleton(u,Modifier.size(u.space(150),u.space(26))) else if(total==null)Copy("Pontuação indisponível",u,23,400) else Copy(nativePointsLabel(if(counter.value.toDouble()<total) kotlin.math.floor(counter.value.toDouble()) else total)+" pontos",u,23,400)
                             }
                             if(main)GlassButton(u,"Sair da conta Google",Modifier.height(u.space(44)),enabled=!busy,onClick=onLogout)
@@ -237,7 +255,8 @@ internal fun nativeProfileAvatar(url:String):Any{
                     fields.chunked(3).forEach{group->Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(u.space(24))){group.forEach{(label,value)->Column(Modifier.weight(1f).border(u.space(1),Color.White.copy(alpha=.65f),u.round(14)).padding(u.space(15)),verticalArrangement=Arrangement.spacedBy(u.space(5))){Copy(label,u,18,400);Copy(value.ifBlank{"Não informado"},u,23,500,lines=2)}}}}
                     Copy("Para editar os dados cadastrais, acesse Minha Rádio pelo celular.",u,22,400)
                 }
-                "Amigos"->NativeFriends(u,actions.services,actions.owner,profile.str("id"))
+                "Amigos"->NativeFriends(u,actions.services,actions.owner,account.str("id"))
+                "Top ouvintes"->NativeV23Ranking(u,actions.services,actions.owner,account.str("id"),nativeProfileAvatar(profile.str("avatar_url").takeUnless{it=="/avatars/usr-default.png"}.orEmpty().ifBlank{nativeGooglePhoto(account)}),privacyRevision,privacyFocus)
                 else->{
                     if(!main)Copy("Curtidas individuais deste perfil ainda não estão disponíveis.",u,23,400)
                     else{
@@ -245,11 +264,12 @@ internal fun nativeProfileAvatar(url:String):Any{
                         val cardRequesters=remember(likeKeys){List(likes.size){FocusRequester()}}
                         val firstCard=cardRequesters.firstOrNull()
                         val hasLikes=likes.isNotEmpty()
-                        LaunchedEffect(hasLikes){if(hasLikes){withFrameNanos{};runCatching{firstCard?.requestFocus()}}}
+                        // Keep focus on the tab; DOWN enters the list.
                         if(likesStatus=="Carregando…"&&likes.isEmpty())NexoLikesSkeleton(u)
                         else{
                             if(likesStatus.isNotBlank())Copy(likesStatus,u,23,400)
-                            likes.chunked(5).forEachIndexed{r,songs->Row(Modifier.fillMaxWidth().padding(horizontal=u.space(26),vertical=u.space(18)),horizontalArrangement=Arrangement.spacedBy(u.space(28))){songs.forEachIndexed{c,song->key(song.str("id")){Column(Modifier.weight(1f).padding(vertical=u.space(16)).zIndex(if(r==0&&c==0)1f else 0f)){NativeLikedSongRow(u,song,cardRequesters[r*5+c],cardRequesters.getOrNull(r*5+c-1),cardRequesters.getOrNull(r*5+c+1)){onUnlike(song)}}}};repeat(5-songs.size){Spacer(Modifier.weight(1f))}}}
+                            val rows=remember(likeKeys){likes.chunked(5)}
+                            androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().weight(1f),verticalArrangement=Arrangement.spacedBy(u.space(4)),contentPadding=PaddingValues(vertical=u.space(8))){items(rows.size){r->val songs=rows[r];Row(Modifier.fillMaxWidth().padding(horizontal=u.space(26),vertical=u.space(12)),horizontalArrangement=Arrangement.spacedBy(u.space(28))){songs.forEachIndexed{c,song->key(song.str("id")){Column(Modifier.weight(1f).padding(vertical=u.space(16)).zIndex(if(r==0&&c==0)1f else 0f)){NativeLikedSongRow(u,song,cardRequesters[r*5+c],cardRequesters.getOrNull(r*5+c-1).takeIf{c>0},cardRequesters.getOrNull(r*5+c+1).takeIf{c<4},actions.services,actions.owner,account.str("id"),afterAdd=cardRequesters.getOrNull(r*5+c+1)?:cardRequesters[r*5+c]){onUnlike(song)}}}};repeat(5-songs.size){Spacer(Modifier.weight(1f))}}}}
                         }
                     }
                 }
@@ -273,15 +293,31 @@ internal fun nativeProfileAvatar(url:String):Any{
 
 private data class NativeAccountActions(val services:NativeServices,val owner:String?,val user:String)
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-@Composable private fun NativeLikedSongRow(u:TvUnits,song:JSONObject,initialFocus:FocusRequester?=null,previous:FocusRequester?=null,next:FocusRequester?=null,onUnlike:()->Unit){
+@Composable private fun NativeLikedSongRow(u:TvUnits,song:JSONObject,initialFocus:FocusRequester?=null,previous:FocusRequester?=null,next:FocusRequester?=null,services:NativeServices,owner:String?,user:String,afterAdd:FocusRequester?,onUnlike:()->Unit){
     var focused by remember{mutableStateOf(false)}
     val interaction=remember{MutableInteractionSource()};val hovered by interaction.collectIsHoveredAsState()
-    val active=focused||hovered
+    var actionsOpen by remember(song.str("id")){mutableStateOf(false)}
+    var status by remember(song.str("id")){mutableStateOf("")}
+    var saving by remember{mutableStateOf(false)}
+    val actionFocus=remember{FocusRequester()}
+    val scope=rememberCoroutineScope()
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val revision=NexoV23Top10.revision
+    val inTop=remember(revision,song.str("id"),owner,user){owner!=null&&NexoV23Top10.contains(context,owner,user,song)}
+    BackHandler(actionsOpen){actionsOpen=false;runCatching{initialFocus?.requestFocus()}}
+    var advance by remember{mutableStateOf(false)}
+    LaunchedEffect(actionsOpen,advance){withFrameNanos{};if(actionsOpen)runCatching{actionFocus.requestFocus()}else if(advance){runCatching{afterAdd?.requestFocus()};advance=false}}
+    val active=focused||actionsOpen
     val zoom by animateFloatAsState(if(active)1.15f else 1f,tween(300,easing=FastOutSlowInEasing),label="likedZoom")
     val opacity by animateFloatAsState(if(active)1f else .58f,tween(300),label="likedOpacity")
-    Column(Modifier.fillMaxWidth().padding(u.space(6)).zIndex(if(active)1f else 0f).graphicsLayer{scaleX=zoom;scaleY=zoom;alpha=opacity}.then(if(initialFocus!=null)Modifier.focusRequester(initialFocus)else Modifier).focusProperties{left=previous?:FocusRequester.Cancel;right=next?:FocusRequester.Cancel}.onFocusChanged{focused=it.isFocused}.hoverable(interaction).clickable(interactionSource=interaction,indication=null,onClick=onUnlike),verticalArrangement=Arrangement.spacedBy(u.space(10))){
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(u.round(16)),contentAlignment=Alignment.Center){NexoLoadingCover(u,safeImage(song.str("capa")));Copy("♥",u,32,700,color=Color(0xFFF20D0F))}
-        Column(Modifier.fillMaxWidth().height(u.space(108)).background(glass,u.round(14)).padding(u.space(10))){Copy(song.str("titulo").ifBlank{song.str("musica")},u,20,600,Modifier.height(u.space(48)),lines=2);Copy(song.str("artista"),u,17,400,lines=2)}
+    Column(Modifier.fillMaxWidth().padding(u.space(6)).zIndex(if(active)1f else 0f).graphicsLayer{scaleX=zoom;scaleY=zoom;alpha=opacity}.then(if(initialFocus!=null)Modifier.focusRequester(initialFocus)else Modifier).focusProperties{left=previous?:FocusRequester.Cancel;right=next?:FocusRequester.Cancel}.onFocusChanged{focused=it.hasFocus;if(!it.hasFocus){actionsOpen=false;status=""}}.hoverable(interaction).clickable(interactionSource=interaction,indication=null,onClick={actionsOpen=!actionsOpen}),verticalArrangement=Arrangement.spacedBy(u.space(6))){
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(u.round(16)),contentAlignment=Alignment.Center){NexoLoadingCover(u,safeImage(song.str("capa")));Copy("♥",u,32,700,color=Color(0xFFF20D0F));if(inTop&&!actionsOpen)Box(Modifier.align(Alignment.TopEnd).padding(u.space(12)).background(Color(0xD9202024),u.round(12)).padding(horizontal=u.space(10),vertical=u.space(6))){Copy("Meu Top 10",u,15,600)};if(actionsOpen){Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.78f)).padding(horizontal=u.space(19),vertical=u.space(14)),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
+            GlassButton(u,"Descurtir",Modifier.fillMaxWidth().height(u.space(48)).focusRequester(actionFocus),enabled=!saving){actionsOpen=false;onUnlike()}
+            Spacer(Modifier.height(u.space(16)))
+            GlassButton(u,if(inTop)"Retirar Top 10" else "Meu Top 10",Modifier.fillMaxWidth().height(u.space(48)),enabled=!saving&&owner!=null&&user.isNotBlank()){if(owner!=null){if(inTop){NexoV23Top10.remove(context,owner,user,song);status="";actionsOpen=false;advance=true}else{status=NexoV23Top10.add(context,owner,user,song);if(NexoV23Top10.contains(context,owner,user,song)){status="";actionsOpen=false;advance=true}}}}
+            if(status.isNotBlank())Copy(status,u,15,500,lines=3,align=androidx.compose.ui.text.style.TextAlign.Center)
+        }}}
+        Column(Modifier.fillMaxWidth().heightIn(min=u.space(66)).background(glass,u.round(14)).padding(horizontal=u.space(10),vertical=u.space(8)),verticalArrangement=Arrangement.spacedBy(u.space(2))){Copy(song.str("titulo").ifBlank{song.str("musica")},u,20,600,lines=2);Copy(song.str("artista"),u,17,400,lines=1)}
     }
 }
 
@@ -310,3 +346,17 @@ private data class NativeAccountActions(val services:NativeServices,val owner:St
 // NEXO_LOCAL_V15_20261202
 
 // NEXO_LOCAL_V20_20261202
+
+// NEXO_LOCAL_V22_20261202
+
+// NEXO_LOCAL_V23_20261203
+
+// NEXO_LOCAL_V24_20261203
+
+// NEXO_LOCAL_V25_20261203
+
+// NEXO_LOCAL_V27_20261203
+
+// NEXO_LOCAL_V29_20261203
+
+// NEXO_LOCAL_V31_20261203

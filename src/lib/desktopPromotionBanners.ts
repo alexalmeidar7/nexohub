@@ -112,7 +112,16 @@ function enqueue<T>(slug: string, filename: string, task: () => Promise<T>): Pro
 }
 
 export function saveDesktopXml(desktop: Pick<Desktop, "saveXml">, slug: string, filename: string, xml: string) {
-  return enqueue(slug, filename, () => desktop.saveXml(slug, filename, applyLocalOnAirXml(applyLocalPromotionBanner(xml, slug), slug, filename)));
+  return enqueue(slug, filename, () => {
+    if (filename === "logos.xml") {
+      const doc = new DOMParser().parseFromString(xml, "application/xml");
+      const url = doc.querySelector("estudio > programa_no_ar > patrocinador > logo_url")?.textContent?.trim() || "";
+      if (doc.querySelector("parsererror") || !/^file:\/\/[^?#]+\.png$/i.test(url)) {
+        throw new Error("logos.xml rejeitado: PNG local ausente");
+      }
+    }
+    return desktop.saveXml(slug, filename, applyLocalOnAirXml(applyLocalPromotionBanner(xml, slug), slug, filename));
+  });
 }
 
 /** Local on-air clock or save event updates the existing file inside the shared writer queue. */

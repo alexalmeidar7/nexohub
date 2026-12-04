@@ -186,9 +186,37 @@ TypeScript, build em dist, 189 testes Vitest, 43 testes Node e 7 testes Deno apr
 Base f846d2ecae777fc19adb06e9f2831b8cd96aba74. Correção geral de imagens usando mapeamento autêntico existente, formatos raster e caminhos locais; fallback de URL e retirada de arte indisponível, sem editar registros. Novos seletores de cor, preview e página pública compartilhados. Migration aditiva de quatro colunas, não aplicada em produção. Sem teste no PC por solicitação; CI e validação visual de produção pendentes. Nenhuma mudança TV, redes sociais ou dados de clientes.
 
 
+## 04/12/2026 — Hotfix HMD: logo_url vazio no XML local
+Base remota 7435448189a1ddb748d37a66b9acf12de853de01 (PR #359); não depende do piloto #360. Evidência: Interativa FM, Super Play, HONDA e logo_url vazio em logos.xml local. A localização genérica substituía cache miss por vazio, publicando antes de baixar a imagem; downloads antigos e outros escritores podiam repetir o problema. Agora logos.xml tem um único sincronizador, resolve PNG em cache ou baixa antes de publicar, rejeita URL vazia/não local, preserva o último arquivo e tenta recuperação isolada com backoff limitado. Preview e links não escrevem esse feed. Testes de cache hit/miss, erro e placeholder adicionados ao CI. Sem alteração em banco, Edge Functions, TV ou pasta Windows; não foi confirmado o endpoint real, o arquivo físico, nem a rotação em vMix. Checks e validação em HMD instalado pendentes.
+
+Complemento do hotfix: usuário esclareceu que o rodízio deve ser local, a cada 7 segundos, somente PNGs baixados do programa FM vigente, e usar imgblanck.png transparente quando sem patrocinador. Substituído download do feed online por snapshot de programas/logos por emissora, cache local, seleção por relógio e rotação offline; atualiza snapshot no Realtime, reconexão, falha e repair de 15 minutos. Usa blank existente em cache ou materializa PNG transparente equivalente no disco se indisponível. Logos ainda não baixadas não são exibidas até confirmação do cache, com fallback transparente se nenhuma disponível. Testes em CI; sem validação no HMD físico. PR separada do Smart Sync #360.
+
+
+
 ## 04/12/2026 — Hotfix emergencial HMD: inicialização Realtime
 Base remota 401dd1fdf389fefb9af3927958f85cbc634c1e95. O mini player e o hook global compartilhavam music-live-sync por emissora; adicionar postgres_changes após subscribe derrubava a página. Broadcast mantém o tópico público e passa a ter inscrição compartilhada com liberação por consumidor; alterações de banco usam o helper de canal com proprietário exclusivo. Falha de setup não impede o polling existente. Adicionados testes de regressão com canal reutilizado e falha de inscrição. Sem alterações de banco, dependências, TV nativa ou pasta Windows; PR direta solicitada pelo usuário. Validação CI e HMD físico pendentes.
+
+Publicação confirmada no commit dcdda573e na PR #357, em rascunho. Checks vigentes da PR aprovados, incluindo o instalador Windows. O check de aceite inicial foi substituído por uma execução aprovada após ajustar a descrição da PR. Nenhum merge ou deploy.
+
+
+## 04/12/2026 — Nexo TV V35 (0.1.68), Positiva
+Base local V34.3/V35 conferida por SHA256. Gradle: saidas e cache de projeto isolados no NexoSDK apos falhas de acesso em BuildConfig e mergeResources no OneDrive. Smart Sync: HLS, marcadores ID3/ICY e estimativa calibrada pelo playhead; sem atraso fixo. Smart Break preservado. Build local e identidade APK validados pelo instalador. Motor JVM: 12 cenarios aprovados; teste fisico pendente. Sem push, deploy ou mudanca no Supabase.
+
+
+## 04/12/2026 — Nexo TV V35 (0.1.68), Interativa
+Base local V34.3/V35 conferida por SHA256. Gradle: saidas e cache de projeto isolados no NexoSDK apos falhas de acesso em BuildConfig e mergeResources no OneDrive. Smart Sync: HLS, marcadores ID3/ICY e estimativa calibrada pelo playhead; sem atraso fixo. Smart Break preservado. Build local e identidade APK validados pelo instalador. Motor JVM: 12 cenarios aprovados; teste fisico pendente. Sem push, deploy ou mudanca no Supabase.
+
+## 04/12/2026 — Consolidação TV V35, Positiva e Interativa
+
+Base 743544818, que contém o merge da PR #357 e os hotfixes posteriores. Escopo: módulo firetv/native-tv e seu workflow. Preservados os arquivos compartilhados, HMD/HMO e Supabase da base. O lote inclui Smart Sync, Smart Break, Smart Background, On Demand, chat, interatividade, navegação, perfis e recursos locais.
+
+Compatibilidade: Smart Sync conserva a referência HLS durante saltos inválidos, reaproveita a medição anterior no reconnect e distingue estimativa de confirmação. Dois testes novos exercitam marcadores antigos e calibração. Teste de chat alinhado à cadência local V35 de sete mensagens, incluindo rotação por ordinal. CI deriva a versão do Gradle e confere código, nome e pacote de cada APK.
+
+Gradle assemble e 42 testes JVM por emissora aprovados. Validada a identidade 69 / 0.1.68-native-preview, arte Leanback e assinatura dos dois APKs locais. Saídas, cache de projeto e cache Kotlin em D:/NexoSDK, usando NEXO_TV_BUILD_DIR, --project-cache-dir e -Pkotlin.project.persistent.dir. Fire TV consultada via ADB somente para identidade da versão instalada anteriormente. Navegação, reprodução, sincronia audível e aceite visual dos novos APKs no aparelho pendentes. Nenhuma instalação, deploy, merge ou alteração no Supabase.
 
 
 ## 04/12/2026 — Smart Sync House Mix orientado a eventos (piloto)
 Base remota 7435448189a1ddb748d37a66b9acf12de853de01; sem acesso à pasta Windows. Branch isolada de revisão, piloto explicitamente opt-in (VITE_HOUSEMIX_SMART_SYNC_PILOT=true). Coordenador de revisões por emissora/módulo com uma leitura compacta compartilhada, revalidação independente do Broadcast, deduplicação, confirmação por consumidor, recuperação offline e processamento paralelo por módulo. Integração experimental com XMLs HMD e editor de cenários HMO/HMD; mantém os mecanismos atuais, inclusive Música no Ar, Roteiro e leitura local. XMLs por arquivo serializados, download antigo não pode substituir revisão mais nova nessa fila. SQL candidato em docs/sql, fora de migrations automáticas; não aplicado nem validado em Postgres. Sem mudança de produção, release, LAN ou app TV. A confirmação abrange estado atual no consumidor, não garante replay de cada evento intermediário nem confirma todos os assets de roteiro/música. CI, RLS, carga, isolamento de emissoras, falhas silenciosas, transição offline e testes com vMix/2 HMDs reais pendentes. Só retirar polling legado após evidência de confiabilidade e medição de consumo.
+
+
+Integração com main após PR #362: produtor exclusivo de logos.xml preservado, sem downloads do feed online na rotina de XMLs. O rodízio local de 7 segundos continua independente do piloto; a confirmação persistente do snapshot de logos ainda requer homologação. Preservados os registros da TV V35. Sem ativação do piloto, merge em main ou alteração do banco. Checks combinados pendentes.

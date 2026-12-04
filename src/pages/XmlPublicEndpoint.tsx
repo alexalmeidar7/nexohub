@@ -100,6 +100,14 @@ export default function XmlPublicEndpoint() {
 
   const loadXml = useCallback(async (isMounted = true) => {
     try {
+      // HMD logos.xml has one owner: the background sync. A preview must
+      // never overwrite its last valid local PNG with a partially cached response.
+      if (window.houseMixDesktop && cleanSlug && filename === "logos.xml") {
+        const saved = await window.houseMixDesktop.readXml(cleanSlug, filename);
+        if (!saved) throw new Error("XML de logos ainda não sincronizado");
+        if (isMounted) { setXmlContent(saved); setLoading(false); setError(null); }
+        return;
+      }
       // Feed oficial é sempre consultado diretamente. Dados locais e arquivos
       // gerados no build não podem substituir alterações recentes do banco.
       if (!stationUid) throw new Error("Estação não identificada para este XML");

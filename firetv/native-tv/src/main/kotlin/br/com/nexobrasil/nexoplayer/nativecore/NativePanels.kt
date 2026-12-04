@@ -241,16 +241,7 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
     GlassButton(u,if(busy)"localizando..." else "salvar CEP",Modifier.width(u.space(330)).height(u.space(66)).then(if(cep.length==8)Modifier.focusRequester(focus)else Modifier),enabled=!busy){
         if(digits.length!=8)msg="Digite um CEP válido com 8 números." else {busy=true;msg="";scope.launch{
             try{
-                val a=getJson("https://viacep.com.br/ws/$digits/json/")
-                check(!a.optBoolean("erro")&&a.str("localidade").isNotBlank()){"CEP não encontrado."}
-                val state=a.str("estado").ifBlank{states[a.str("uf")].orEmpty()}
-                val municipality=a.str("localidade")
-                val candidates=api.geocode(municipality+", "+state+", Brasil").rows("results")
-                val match=matchCepCity(candidates,municipality,state,a.str("uf"))
-                    ?:matchCepCity(api.geocode(municipality).rows("results"),municipality,state,a.str("uf"))
-                    ?:matchCepCity(getJson("https://geocoding-api.open-meteo.com/v1/search?name="+URLEncoder.encode(municipality,"UTF-8")+"&count=20&language=pt&format=json&countryCode=BR").rows("results"),municipality,state,a.str("uf"))
-                check(match!=null){"Não foi possível confirmar a cidade e o estado."}
-                onCepSaved(digits,JSONObject().put("lat",match.optDouble("latitude")).put("lon",match.optDouble("longitude")))
+                onCepSaved(digits,nexoV23ResolveCep(api,digits))
             }catch(e:CancellationException){throw e}catch(e:Exception){msg=e.message?:"Não foi possível salvar o CEP."}finally{busy=false}
         }}
     }
@@ -259,7 +250,7 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
 }
 
 @Composable private fun NativeInteractionPanel(u:TvUnits,panel:String,track:JSONObject?,history:List<JSONObject>,loading:Boolean,error:Boolean,forecast:JSONObject?,lyrics:String?,owner:String?,accent:Color,onClose:()->Unit,services:NativeServices,account:JSONObject?,historyAd:JSONObject?,panelAd:JSONObject?,chatAds:List<JSONObject>,pinned:Boolean,onPin:()->Unit,preview:Boolean,focus:FocusRequester,panelBottom:Int){
-    Box(u.at(1350,115,470,panelBottom-115+35)){
+    Box(u.at(1350,155,470,(panelBottom-155+35).coerceAtLeast(300))){
         Column(Modifier.fillMaxSize().clip(u.round(28)).background(interactionGlass).padding(u.space(20)),horizontalAlignment=Alignment.CenterHorizontally){
             val pinFocus=remember{FocusRequester()}
             var chatHelp by remember(panel){mutableIntStateOf(0)}
@@ -442,3 +433,19 @@ internal suspend fun nexoFindArtistPhoto(artist:String):String {
 // NEXO_LOCAL_V11_20261202
 
 // NEXO_LOCAL_V13_20261202
+
+internal suspend fun nexoV23ResolveCep(api:HouseMixClient,digits:String):JSONObject {
+    val a=getJson("https://viacep.com.br/ws/$digits/json/")
+    check(!a.optBoolean("erro")&&a.str("localidade").isNotBlank()){"CEP não encontrado."}
+    val state=a.str("estado").ifBlank{states[a.str("uf")].orEmpty()}
+    val municipality=a.str("localidade")
+    val candidates=api.geocode(municipality+", "+state+", Brasil").rows("results")
+    val match=matchCepCity(candidates,municipality,state,a.str("uf"))
+        ?:matchCepCity(api.geocode(municipality).rows("results"),municipality,state,a.str("uf"))
+        ?:matchCepCity(getJson("https://geocoding-api.open-meteo.com/v1/search?name="+URLEncoder.encode(municipality,"UTF-8")+"&count=20&language=pt&format=json&countryCode=BR").rows("results"),municipality,state,a.str("uf"))
+    check(match!=null){"Não foi possível confirmar a cidade e o estado."}
+    return JSONObject().put("lat",match.optDouble("latitude")).put("lon",match.optDouble("longitude"))
+}
+// NEXO_LOCAL_V23_20261203
+
+// NEXO_LOCAL_V26_20261203

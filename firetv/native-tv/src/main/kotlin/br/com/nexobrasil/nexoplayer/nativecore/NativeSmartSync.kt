@@ -28,6 +28,7 @@ internal data class SyncStatus(
     val mode: String = "Aguardando reprodução",
     val delaySeconds: Int? = null,
     val metadataConfirmed: Boolean = false,
+    val estimated: Boolean = false,
 )
 
 internal data class SyncResult<T>(val track: SyncTrack<T>?, val epoch: Long?, val status: SyncStatus)
@@ -64,6 +65,7 @@ internal class NativeSyncHistory<T> {
     }
 }
 
+/** V35: playback clock first; learn only from real timed track transitions. */
 internal class NativeSmartSync<T>(private val history: NativeSyncHistory<T> = NativeSyncHistory()) {
     private val tracks get() = history.entries
     private var shown: SyncTrack<T>? = null
@@ -73,6 +75,14 @@ internal class NativeSmartSync<T>(private val history: NativeSyncHistory<T> = Na
     private var lastPosition: Long? = null
     private var timeline: Any? = null
     private var lastConfirmedDelay: Long? = null
+    private var canReanchor = true
+    private var hlsConflict = false
+    private var checkedSignal: SyncSignal? = null
+    private var sampledSignal: SyncSignal? = null
+    private var previousLabel: Pair<String,String>? = null
+    private var previousOffset: Long? = null
+    private var learnedOffset: Long? = null
+    private var learnedAt = 0L
 
     fun resetPlayback(keepTrack: Boolean = true) {
         signal = null
@@ -80,12 +90,21 @@ internal class NativeSmartSync<T>(private val history: NativeSyncHistory<T> = Na
         hlsAnchor = null
         timeline = null
         lastPosition = null
-        if (!keepTrack) shown = null
+        canReanchor = true
+        hlsConflict = false
+        checkedSignal = null
+        sampledSignal = null
+        previousLabel = null
+        previousOffset = null
+        learnedOffset = null
+        learnedAt = 0L
+        if (!keepTrack) {
+            shown = null
+            lastConfirmedDelay = null
+        }
     }
 
     fun timedMetadata(value: SyncSignal) {
-        // Media3 stamps the first ICY block at the seek position. The block
-        // may have been read ahead of the audio at that position.
         if (value.icy && firstIcySample) {
             firstIcySample = false
             return
@@ -102,76 +121,78 @@ internal class NativeSmartSync<T>(private val history: NativeSyncHistory<T> = Na
         return label == title || (artist.isNotBlank() && (label == "$artist $title" || label == "$title $artist"))
     }
 
-    fun resolve(
-        serverNow: Long?,
-        position: Long,
-        playing: Boolean,
-        pdt: Long?,
-        timelineId: Any? = null,
-    ): SyncResult<T> {
-        // HLS window positions can move backwards as segments expire. Callers
-        // supply a position relative to the first period for continuity.
-        if (timeline != timelineId || lastPosition?.let { position < it } == true) {
-            hlsAnchor = null
-            if (lastPosition != null) signal = null
-        }
-        timeline = timelineId
-        val advanced = position > (lastPosition ?: position)
-        lastPosition = position
-        if (!playing) {
-            return SyncResult(shown, null, SyncStatus("Aguardando reprodução", delaySeconds()))
-        }
-        // MetadataRenderer calls back at the sample position (ICY/ID3).
-        // A matching sample identifies only that track: an initial ICY
-        // sample can be emitted mid-song and cannot establish an epoch.
-        val event = signal?.takeIf { it.position <= position }
-        val projected = hlsAnchor?.let { (start, at) -> start + (position - at) }
-        val validPdt = pdt?.takeIf { stamp ->
-            stamp > 0 && serverNow != null && stamp <= serverNow &&
-                (projected == null || kotlin.math.abs(stamp - projected) <= HLS_CLOCK_TOLERANCE_MS)
-        }
-        val epoch = when {
-            validPdt != null -> validPdt
-            pdt != null && serverNow != null -> null
-            else -> projected?.takeIf { serverNow == null || it <= serverNow }
-        }
-        if (validPdt != null) hlsAnchor = validPdt to position
-        val ready = epoch?.let { playedAt -> tracks.lastOrNull { it.start in 1..playedAt } }
-
-        // A contradictory embedded label overrides the wall-clock mapping
-        // until a fresh timeline or consistent label revalidates it.
-        val useEpoch = epoch != null && (event == null || ready?.let { matches(event, it) } == true)
-        val match = if (!useEpoch && event != null) {
-            tracks.asSequence().filter { candidate ->
-                (candidate.start <= 0 || serverNow == null || candidate.start <= serverNow) &&
-                    matches(event, candidate)
-            }.take(2).toList().singleOrNull()
-        } else null
-        val verified = if (useEpoch) ready else match
-        if (advanced && verified != null) shown = verified
-        val confirmedEpoch = epoch?.takeIf { advanced && useEpoch }
-        if (confirmedEpoch != null && serverNow != null) {
-            lastConfirmedDelay = serverNow - confirmedEpoch
-        }
-        shown?.let { old ->
-            shown = tracks.lastOrNull { it.start == old.start && it.title == old.title && it.artist == old.artist } ?: old
-        }
-        val mode = when {
-            !advanced -> "Aguardando avanço da reprodução"
-            useEpoch && ready == null -> "Aguardando metadados da reprodução"
-            useEpoch && validPdt != null -> "Automático · HLS"
-            useEpoch -> "Automático · relógio HLS contínuo"
-            match != null -> "Automático · metadados do streaming"
-            else -> "Sem sincronização confirmada"
-        }
-        return SyncResult(shown, confirmedEpoch, SyncStatus(mode, delaySeconds(), advanced && verified != null))
-    }
-
+    private fun at(epoch: Long): SyncTrack<T>? = tracks.lastOrNull { it.start in 1..epoch }
     private fun delaySeconds(): Int? = lastConfirmedDelay?.div(1000)?.toInt()
 
-    private companion object {
-        // Large clock changes require a fresh playback timeline. This is a
-        // consistency check between PDT samples, not a presentation delay.
-        const val HLS_CLOCK_TOLERANCE_MS = 250L
+    fun resolve(serverNow: Long?, position: Long, playing: Boolean, pdt: Long?, timelineId: Any? = null): SyncResult<T> {
+        if (lastPosition != null && (timeline != timelineId || position < lastPosition!!)) resetPlayback()
+        timeline = timelineId
+        val advanced = lastPosition?.let { position > it } ?: false
+        lastPosition = position
+        if (!playing) return SyncResult(shown, null, SyncStatus(delaySeconds = delaySeconds()))
+
+        val event = signal?.takeIf { it.position <= position }
+        val projected = hlsAnchor?.let { (epoch, at) -> epoch + position - at }
+        val validPdt = pdt?.takeIf { it > 0 && (serverNow == null || it <= serverNow) }
+        // Reject a clock jump while keeping the last coherent anchor for recovery.
+        val consistentPdt = validPdt?.takeIf { projected == null || kotlin.math.abs(it - projected) <= 1_000L }
+        if (consistentPdt != null) hlsAnchor = consistentPdt to position
+        if (!advanced) return SyncResult(shown, null, SyncStatus(delaySeconds = delaySeconds()))
+        val hlsEpoch = consistentPdt ?: projected?.takeIf { pdt == null && (serverNow == null || it <= serverNow) }
+        val unique = event?.let { e -> tracks.filter { matches(e, it) && (serverNow == null || it.start <= serverNow) }.singleOrNull() }
+
+        // Compare a marker at its original playback position, not at the current
+        // position. Otherwise an old ICY/ID3 label blocks the next HLS track.
+        if (event != null && hlsEpoch != null && checkedSignal != event) {
+            val atMarker = at(hlsEpoch - (position - event.position))
+            if (atMarker != null) {
+                hlsConflict = !matches(event, atMarker)
+                checkedSignal = event
+            }
+        }
+
+        // The first observed label might be mid-song. Only subsequent distinct
+        // transitions can calibrate. Require two consistent samples; a repeated
+        // or ambiguous song cannot establish a new epoch.
+        if (event != null && sampledSignal != event && unique != null) {
+            sampledSignal = event
+            val label = unique.titleKey to unique.artistKey
+            if (previousLabel != null && previousLabel != label && unique.start > 0L && serverNow != null && serverNow - unique.start in 0L..120000L) {
+                val offset = unique.start - event.position
+                val prior = previousOffset
+                learnedOffset = if (prior != null && kotlin.math.abs(prior - offset) <= 1500L) (prior + offset) / 2L else null
+                previousOffset = offset
+                learnedAt = event.position
+            }
+            previousLabel = label
+        }
+        val learnedEpoch = learnedOffset?.let { it + position }?.takeIf {
+            position - learnedAt in 0L..180000L && serverNow != null && serverNow - it in 0L..120000L
+        }
+        val hlsTrack = hlsEpoch?.takeUnless { hlsConflict }?.let(::at)
+        val estimatedTrack = learnedEpoch?.let(::at)?.takeIf { candidate ->
+            // Never advance beyond a contradictory fresh embedded marker.
+            event == null || position - event.position > 2500L || matches(event, candidate)
+        }
+        val markerTrack = unique?.takeIf { position - event.position <= 2500L || estimatedTrack == null || estimatedTrack.start == it.start }
+        val verified = hlsTrack ?: markerTrack
+        val candidate = verified ?: estimatedTrack
+        // Within one continuous playback session, stale server observations cannot
+        // rewind an already displayed play. A real seek/reset allows a new anchor.
+        val accepted = candidate?.takeIf { next -> canReanchor || (shown?.let { it.start <= 0L || next.start <= 0L || next.start >= it.start } ?: true) }
+        if (accepted != null) { shown = accepted; canReanchor = false }
+        shown?.let { old -> shown = tracks.lastOrNull { it.start == old.start && it.title == old.title && it.artist == old.artist } ?: old }
+        val epoch = if (accepted != null && hlsTrack != null) hlsEpoch else if (accepted != null && verified == null) learnedEpoch else null
+        val delay = if (epoch != null && serverNow != null) (serverNow - epoch).coerceAtLeast(0L) else null
+        if (accepted != null && hlsTrack != null && delay != null) lastConfirmedDelay = delay
+        val confirmed = accepted != null && verified != null
+        val estimated = accepted != null && verified == null
+        val mode = when {
+            confirmed && hlsTrack != null -> "Automático · relógio HLS"
+            confirmed -> "Automático · metadados do streaming"
+            estimated -> "Estimado · relógio calibrado"
+            else -> "Aguardando sinal de sincronização"
+        }
+        return SyncResult(shown, epoch, SyncStatus(mode, delay?.div(1_000)?.toInt() ?: delaySeconds(), confirmed, estimated))
     }
 }
