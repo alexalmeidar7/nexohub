@@ -3,6 +3,7 @@ import { Play, Pause, Volume2, VolumeX, ChevronLeft, ChevronRight, Loader2, Radi
 import { useAlbumColors } from "@/hooks/useAlbumColors";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { acquireMusicBroadcast } from "@/lib/musicRealtimeBroadcast";
 import { readMusicData, readMusicStart, writeMusicData, writeMusicStart, MUSIC_DATA_EVENT } from "@/lib/musicStorageKeys";
 import { getStationDatabaseSync } from "@/lib/stationDatabaseService";
 import { findClientAccountByEmail, findClientAccountById } from "@/lib/clientAuthAccounts";
@@ -220,11 +221,9 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
     window.addEventListener(MUSIC_DATA_EVENT, onStorage as EventListener);
 
     // Realtime broadcast listener for instant cross-computer synchronization
-    const activeChannels: any[] = [];
+    const activeChannels: ReturnType<typeof acquireMusicBroadcast>[] = [];
     for (const uid of candidateUids) {
-      const ch = supabase
-        .channel(`music-live-sync:${uid}`)
-        .on("broadcast", { event: "track_change" }, (payload: any) => {
+      const ch = acquireMusicBroadcast(supabase, uid, (payload: any) => {
           const d = payload.payload || payload;
           if (d && (d.titulo || d.excecao)) {
             applyRemoteTrack({ ...d, excecao: d.excecao || null }, d.startTime);
@@ -235,8 +234,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
               displayArt: null,
             }));
           }
-        })
-        .subscribe();
+        });
       activeChannels.push(ch);
     }
 
@@ -310,7 +308,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
     return () => {
       clearInterval(pollRemote);
       for (const ch of activeChannels) {
-        supabase.removeChannel(ch);
+        ch.release();
       }
       window.removeEventListener("player:music", onMusic as EventListener);
       window.removeEventListener("storage", onStorage);

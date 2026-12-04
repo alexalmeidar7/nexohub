@@ -27,6 +27,8 @@ import { CURIOSITY_TTL_MS, trackSignature } from "@/lib/musicTrackUpdate";
 import { fetchTrackCover, getTrackCoverSync } from "@/lib/musicCoverResolver";
 import { findClientAccountById, findClientAccountByEmail } from "@/lib/clientAuthAccounts";
 import { startMusicSyncPolling } from "@/lib/musicSyncPolling";
+import { acquireMusicBroadcast } from "@/lib/musicRealtimeBroadcast";
+import { createOwnedRealtimeChannel } from "@/lib/ownedRealtimeChannel";
 
 
 
@@ -122,7 +124,8 @@ export function useGlobalMusicSync(overrideUserId?: string | null, enabled: bool
     const desktop = playerMode ? undefined : window.houseMixDesktop;
     const canReplay = !playerMode && user.id === targetId;
     let disposed = false;
-    let realtimeConnected = false;
+    let broadcastConnected = false;
+    let changesConnected = false;
     let nativeConfigured = false;
     let mode = "online";
     let url = "";
@@ -248,9 +251,7 @@ export function useGlobalMusicSync(overrideUserId?: string | null, enabled: bool
         });
         lastPublished = work;
         if (disposed || pending !== work) return;
-        await channel.send({ type: "broadcast", event: "track_change", payload: {
-          ...track, startTime: start, source,
-        } }).catch(() => undefined);
+        await broadcast.send({ ...track, startTime: start, source });
       }
       if (disposed || pending !== work || !validMusic(track.titulo, track.artista, exceptions)) {
         if (pending === work) pending = undefined;
@@ -299,8 +300,7 @@ export function useGlobalMusicSync(overrideUserId?: string | null, enabled: bool
       if (!disposed && observedStart === start && cover) remember({ ...track, capa: cover }, start);
     };
 
-    const channel = db.channel(`music-live-sync:${targetId}`)
-      .on("broadcast", { event: "track_change" }, ({ payload }) => {
+    const broadcast = acquireMusicBroadcast(db, targetId, ({ payload }) => {
         if (!payload || (!("titulo" in payload) && !payload.excecao)) return;
         const start = sourceStartMs(payload.startTime) || sourceStartMs(parseHorarioToTimestamp(payload.horario));
         acceptSnapshot({
@@ -308,10 +308,21 @@ export function useGlobalMusicSync(overrideUserId?: string | null, enabled: bool
           capa: String(payload.capa || ""), duracao: Math.max(0, Number(payload.duracao) || 0),
           excecao: payload.excecao,
         }, start || (payload.titulo && !payload.source ? Date.now() : 0));
-      })
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "user_settings", filter: `user_id=eq.${targetId}` },
-        event => acceptDashboardItems(event.new.dashboard_items))
-      .subscribe(status => { realtimeConnected = status === "SUBSCRIBED"; });
+    }, connected => { broadcastConnected = connected; });
+
+    // The station's broadcast topic may already be subscribed by the mini player.
+    // Postgres bindings must be registered before subscribe, on an owned topic.
+    let changesChannel: ReturnType<typeof createOwnedRealtimeChannel> | undefined;
+    try {
+      changesChannel = createOwnedRealtimeChannel(db, `music-db-sync:${targetId}`);
+      changesChannel
+        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "user_settings", filter: `user_id=eq.${targetId}` },
+          event => acceptDashboardItems(event.new.dashboard_items))
+        .subscribe(status => { changesConnected = status === "SUBSCRIBED"; });
+    } catch (error) {
+      changesConnected = false;
+      console.warn("[music-live-sync] Database subscription unavailable; using polling", error);
+    }
 
     const poll = async () => {
       if (disposed || !navigator.onLine || isReaderActiveOnThisClient()) return;
@@ -348,7 +359,7 @@ export function useGlobalMusicSync(overrideUserId?: string | null, enabled: bool
       if (!disposed && canReplay) await flushOfflinePlays(targetId);
     };
 
-    const polling = startMusicSyncPolling(poll, () => realtimeConnected, { desktop: Boolean(desktop?.isDesktop) });
+    const polling = startMusicSyncPolling(poll, () => broadcastConnected && changesConnected, { desktop: Boolean(desktop?.isDesktop) });
     let nativeCheckedAt: number | undefined;
     const nativePolling = desktop?.readLocalMusicSource && startMusicSyncPolling(async () => {
       if (disposed || isReaderActiveOnThisClient()) return;
@@ -393,7 +404,8 @@ export function useGlobalMusicSync(overrideUserId?: string | null, enabled: bool
       window.removeEventListener("online", resume);
       window.removeEventListener(MUSIC_EXCEPTIONS_CHANGED, onRulesChanged);
       document.removeEventListener("visibilitychange", onVisibility);
-      void db.removeChannel(channel);
+      broadcast.release();
+      if (changesChannel) void db.removeChannel(changesChannel);
     };
   }, [db, user?.id, targetId, enabled, playerMode]);
 }

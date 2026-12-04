@@ -2,28 +2,41 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readMusicData, readMusicStart } from "@/lib/musicStorageKeys";
 import { useGlobalMusicSync } from "./useGlobalMusicSync";
+import { acquireMusicBroadcast } from "@/lib/musicRealtimeBroadcast";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 const mocks = vi.hoisted(() => {
   const callbacks: Record<string, (event: any) => void> = {};
-  const channel = {
-    on: vi.fn((type: string, _filter: unknown, callback: (event: any) => void) => {
-      callbacks[type] = callback;
-      return channel;
-    }),
-    subscribe: vi.fn((callback: (status: string) => void) => {
-      callback("SUBSCRIBED");
-      return channel;
-    }),
-    send: vi.fn(async () => "ok"),
-  };
+  const channels = new Map<string, any>();
   const db = {
-    channel: vi.fn(() => channel),
-    removeChannel: vi.fn(),
+    channel: vi.fn((topic: string) => {
+      if (channels.has(topic)) return channels.get(topic);
+      let subscribed = false;
+      const channel = {
+        on: vi.fn((type: string, _filter: unknown, callback: (event: any) => void) => {
+          if (subscribed && type === "postgres_changes") throw new Error("cannot add postgres_changes callbacks after subscribe()");
+          callbacks[type] = callback;
+          return channel;
+        }),
+        subscribe: vi.fn((callback: (status: string) => void) => {
+          subscribed = true;
+          callback?.("SUBSCRIBED");
+          return channel;
+        }),
+        send: vi.fn(async () => "ok"),
+      };
+      channels.set(topic, channel);
+      return channel;
+    }),
+    removeChannel: vi.fn(async (channel: unknown) => {
+      for (const [topic, item] of channels) if (item === channel) channels.delete(topic);
+      return "ok";
+    }),
     from: vi.fn(),
     functions: { invoke: vi.fn() },
   };
   return {
-    db, channel, callbacks, merge: vi.fn(async () => {}),
+    db, channels, callbacks, merge: vi.fn(async () => {}),
     journal: vi.fn(), replay: vi.fn(async () => {}),
     rules: [] as { id: string; termo: string; capa_url: string; artista_url: null; background_url: null }[],
   };
@@ -53,6 +66,7 @@ describe("global music sync integration", () => {
     vi.setSystemTime(start);
     localStorage.clear();
     mocks.rules.length = 0;
+    mocks.channels.clear();
     mocks.db.functions.invoke.mockResolvedValue({ data: null, error: null });
     mocks.db.from.mockImplementation((table: string) => ({
       select: () => ({
@@ -63,10 +77,41 @@ describe("global music sync integration", () => {
     }));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    // Drain the shared broadcast channel cleanup between cases.
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it("opens with a mini player already subscribed and isolates database bindings", async () => {
+    const client = mocks.db as unknown as SupabaseClient;
+    const mini = vi.fn();
+    const lease = acquireMusicBroadcast(client, station, mini);
+    const shared = mocks.channels.get(`music-live-sync:${station}`);
+    const hook = renderHook(() => useGlobalMusicSync(undefined, true, true));
+    expect(shared.subscribe).toHaveBeenCalledTimes(1);
+    expect(shared.on.mock.calls.map((call: any[]) => call[0])).toEqual(["broadcast"]);
+    expect([...mocks.channels.keys()].filter(key => key.startsWith(`music-db-sync:${station}:owner-`))).toHaveLength(1);
+    broadcast("Live", start);
+    expect(mini).toHaveBeenCalledTimes(1);
+    expect(readMusicData(station)?.titulo).toBe("Live");
+    hook.unmount();
+    expect(mocks.db.removeChannel).not.toHaveBeenCalledWith(shared);
+    broadcast("Next", start + 1000);
+    expect(mini).toHaveBeenCalledTimes(2);
+    lease.release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.db.removeChannel).toHaveBeenCalledWith(shared);
+  });
+
+  it("keeps polling when realtime setup fails", async () => {
+    mocks.db.channel.mockImplementationOnce(() => { throw new Error("offline"); });
+    const hook = renderHook(() => useGlobalMusicSync(undefined, true, true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.db.functions.invoke).toHaveBeenCalledTimes(1);
+    hook.unmount();
   });
 
   it("applies broadcast immediately, ignores a stale poll and backs off without overlapping requests", async () => {
