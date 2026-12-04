@@ -58,7 +58,15 @@ try {
     create table public.user_settings (user_id uuid primary key, dashboard_items jsonb not null default '{}', updated_at timestamptz default now());
     ${["roteiros","cenario_estudio_grupos","cenario_estudio_tvs","programas","logos_patrocinadores","promocoes","agenda_eventos","empresa_config","apresentadores","enquetes_agendadas","quiz_agendados","batalhas_agendadas"].map(t=>"create table public."+t+" (id uuid primary key default gen_random_uuid(),user_id uuid not null,content text,updated_at timestamptz default now());").join("\n")}
   `).simple();
-  await db.unsafe(await readFile(new URL("../docs/sql/housemix-smart-sync-pilot.review.sql",import.meta.url),"utf8")).simple();
+  // The review SQL includes BEGIN/COMMIT. Execute it on a dedicated single
+  // connection; postgres.js disallows manual transactions on a shared pool.
+  // Keep the four-connection pool for the independent concurrency tests.
+  const bootstrap = postgres(database, {max:1,prepare:false});
+  try {
+    await bootstrap.unsafe(await readFile(new URL("../docs/sql/housemix-smart-sync-pilot.review.sql",import.meta.url),"utf8")).simple();
+  } finally {
+    await bootstrap.end({timeout:5});
+  }
   await db`notify pgrst, 'reload schema'`;
   const users=[];
   for(const [i,client] of [a,a2,b,sub].entries()){
