@@ -133,9 +133,9 @@ export function startLocalOnAir(desktop: Desktop, ownerId: string, slug: string,
     if (!p && !old && !current.programs.length && !current.groups.length) return;
     await Promise.all(["geral.xml","broadcast.xml","cenarios-estudio.xml"].map(write));
   };
-  const refresh = async () => {
-    if (stopped || !navigator.onLine) return;
-    if (running) { pending = true; return; }
+  const refresh = async (): Promise<boolean> => {
+    if (stopped || !navigator.onLine) return false;
+    if (running) { pending = true; return false; }
     running = true; const at = revision;
     try {
       const { supabase } = await import("@/integrations/supabase/client");
@@ -144,7 +144,7 @@ export function startLocalOnAir(desktop: Desktop, ownerId: string, slug: string,
         supabase.from("cenario_estudio_grupos" as any).select("id,user_id,rows,cols,programa_ids").eq("user_id",ownerId),
         supabase.from("cenario_estudio_tvs" as any).select("grupo_id,user_id,posicao,imagem_url").eq("user_id",ownerId),
       ]);
-      if (stopped || p.error || g.error || t.error || at !== revision) return;
+      if (stopped || p.error || g.error || t.error || at !== revision) return false;
       const programs = ((p.data || []) as unknown as Program[]).filter(row => row.user_id === ownerId);
       const groups = ((g.data || []) as unknown as Group[]).filter(row => row.user_id === ownerId);
       const ids = new Set(groups.map(row => row.id));
@@ -169,7 +169,8 @@ export function startLocalOnAir(desktop: Desktop, ownerId: string, slug: string,
           if (result && !stopped) { lastSignature = ""; void render().catch(console.warn); }
         }
       })).catch(console.warn);
-    } catch (error) { console.warn("Snapshot local de programação:", error); }
+      return !stopped && at === revision;
+    } catch (error) { console.warn("Snapshot local de programação:", error); return false; }
     finally { running = false; if (pending && !stopped) { pending = false; void refresh(); } }
   };
   const change = (event: Event) => {
