@@ -135,3 +135,48 @@ Background Ads da Home segue o intervalo de 180s e duração de 10s da TV, com i
 Base remota main 41419aaf0; V32 local não está disponível para inspeção neste ambiente. Não alterados arquivos da TV, nem a pasta Windows. Migration aditiva 20261203191705_nexo_v32_backend_readiness aplicada em produção: coluna placement em nexo_smart_events, índice do chat, avatar do autor autenticado nas novas mensagens, pontos da conta principal derivados das curtidas ativas e demais eventos, analytics TV/Web/mobile e agrupamento por placement com autorização por titular/subusuário ativo. Sem alterações nos registros existentes; 84 mensagens, 146 eventos de pontos e 0 eventos de analytics antes e depois. Consultas SQL de leitura com identidade existente retornaram arrays Top10/chat/ranking/report e pontos; lote vazio aceito. Não inseridos dados fictícios. Código: publicação da duração em segundos e zero explícito quando ausente; endpoints YouTube com cache de memória limitado, timeout e API oficial quando configurada; fallback RSS/consulta legado sem garantia de incorporação. Cache persistente já existente permanece usado pelos clientes. Não certificado cache persistente invalidado entre dispositivos, perfil de likes por subperfil, progresso On Demand, envio real de analytics ou sincronização em V32; testes de build/edge e físicos pendentes. Nenhum merge/deploy HMO/HMD; apenas infraestrutura Supabase explicitamente solicitada.
 
 Complemento 03/12/2026: migration 20261203192337_nexo_v32_cache_vote_points_consistency aplicada: reaproveita music_likes_youtube_cache com RPC de leitura da própria conta e índices; retorno de recompensas/total legado alinhado à pontuação principal; desfazer voto ativo recalcula os percentuais da batalha sob lock e só remove voto do próprio solicitante; novos vínculos de amizade devem pertencer à mesma rádio. Nenhuma execução de DELETE/UPDATE de votos na migration (apenas corpo da operação solicitada pelo ouvinte). youtube-search usa cache persistente existente e TTL, invalidação por invalidVideoIds; key oficial depende de configuração. now_playing normaliza epoch legado e não consulta XML externo para um BREAK conhecido sem capa. watch_history existe, mas não tem posição por vídeo/perfil: não inventado novo contrato sem V32 local. CI primeira rodada aprovado; segunda rodada exige nova validação. Playlist publicada v1. PR #356 em rascunho, sem merge.
+
+## 03/12/2026 — Sincronização local para HMO e HMD
+
+Base oficial em `main` no commit `41419aaf09f6a4d7073d7371da8de16f5d7cf32b`, confirmado diretamente no GitHub. A branch `feature/nexo-player-multiplataforma` permaneceu em `4281a8bb0`. Os sete stashes conservaram os IDs originais, e a checagem de conectividade Git passou. Foram recuperados oito arquivos rastreados ausentes. O `index.lock` vazio e sem processo usando-o foi renomeado dentro de `.git`. O hash de `.env` permaneceu igual. Nenhuma mudança funcional no código.
+
+Dependências diretas verificadas localmente. TypeScript, build Vite em `dist` e 23 testes focados em HMD, sincronização musical e orçamento de requisições passaram. O servidor Vite em `localhost:8080` entregou HTTP 200 para o HTML e para `/assets/index-ipCeYgeW.js`, ambos conferidos contra o build gerado. Nenhuma regressão detectada nesses testes. Validação interativa do HMO, execução do HMD instalado e validação física da Fire TV seguem pendentes. A origem dos bloqueios anteriores nos diretórios de cache não pôde ser determinada.
+
+
+## House Mix — lote local 03/12/2026
+- Base: 41419aaf09f6a4d7073d7371da8de16f5d7cf32b. Aplicado somente na pasta oficial; sem commit/push/deploy/migration remota.
+- Arquivos: src/components/HouseMixHeader.tsx, src/components/MusicaNoAr.tsx, src/components/ProgramaExpressInline.tsx, src/components/InfoMusicSection.tsx, src/components/ConfiguracoesPage.tsx, src/components/AdsPage.tsx, src/components/Dashboard.tsx, src/components/TestemunhaisPage.tsx, src/components/PromocoesPage.tsx, src/components/VmixPage.tsx, src/components/RelatoriosPage.tsx, src/lib/roteiroPng.ts, src/lib/vmixInteractionAudit.ts, src/components/InteractionVotesReport.tsx.
+- Alterações: versão, conversão PNG, alerta de imagem, remoção da transcrição, bloqueio de termos, configuração de player, ADS, editores, auditoria vMix e relatórios de votos.
+- Pendente: validação funcional em HMO/HMD, CORS de sites externos, migração de vMix e RPC de relatórios (minuta no ZIP), RLS de subusuários e filtro de programa sem vínculo explícito. Nenhum teste físico aprovado.
+- TypeScript/build: verificar resultado do BAT.
+
+- Validação local: TypeScript e build Vite passaram nesta execução do BAT. Testes de comportamento ainda pendentes.
+
+
+## House Mix — lote 2 local (03/12/2026)
+- Itens 11–23: ajustes no roteiro, bloqueios, histórico, player, logos, cenários e vMix.
+- Banco/Edge Functions: minuta separada, não aplicada; não publicar antes dos testes.
+- Interativa: seis cenários estavam ocultos por vínculos inativos/ausentes. Dados preservados.
+- Testar localmente e manter pasta única.
+
+
+## 04/12/2026 — House Mix: integracoes sociais locais
+Base local 41419aaf. Corrigida a inferencia TypeScript do Map no relatorio vMix (TS2769). Preservados os lotes HMO/HMD de 03/12 e todos os arquivos TV. Novo modulo Instagram Unified Login, YouTube, WhatsApp e Google Agenda na grade; fila e migrations aditivas. Aplicador verificou sintaxe, TypeScript e build Vite no PC. Nenhuma migration, push, deploy ou chamada de publicacao externa executada. CI Deno, banco isolado, callback real, OAuth, posts, lives, webhook e HMD instalado ainda precisam de validacao.
+
+
+## 04/12/2026 — House Mix: complemento dos lotes de 03/12
+Base 41419aaf. Journal offline por emissora, leitura do historico local, migrations de relatorios e replay, proxy de imagem restrito ao Mais Goias. Preservados arquivos TV e integracoes sociais. Aplicador verificou TypeScript e build Vite no PC. Banco isolado, Deno, HMD e funcionamento real pendentes. Nenhuma migration, deploy ou push executado.
+
+## 04/12/2026 — Validação do push consolidado House Mix
+
+Base local 41419aaf, main remota 455605803 com a PR #356 confirmada como mesclada. Backup de 81 arquivos locais conferido byte a byte em `backup-housemix-20261204-pre-push.tar`. Backup de dist e sitemap em `backup-housemix-20261204-build.tar`, restaurado e conferido após a validação. Único arquivo fonte de trabalho editado nesta tarefa: NEXO_CONTINUIDADE.md, com este registro.
+
+As duas migrations da PR #356 e os arquivos compartilhados de backend coincidem com o remoto. Em MusicaNoAr, o lote local mantém os dois campos de duração da PR #356 e acrescenta zero explícito para exceções. O lote local de useGlobalMusicSync troca o polling após conclusão com backoff por setInterval e deixa de escutar o evento track_change que MusicaNoAr ainda publica. A consolidação foi interrompida porque esse conflito de comportamento afeta a sincronização compartilhada e não teve validação funcional segura.
+
+TypeScript, build Vite, 186 testes Vitest e 31 testes Node passaram no estado local. Validação funcional da sincronização HMO/HMD e Fire TV, Deno e checks remotos pendentes. Sem commit, push, PR nova, merge, deploy ou acesso ao banco de produção.
+
+## 04/12/2026 — Consolidação House Mix Desktop e Online
+
+Base de publicação 455605803, com a PR #356. Integração em useGlobalMusicSync.ts e musicSyncPolling.ts com polling após conclusão, backoff, broadcast de track_change, leitura nativa offline, retomada do journal e proteção de duração, bloqueios e curiosidade. O teste de regressão em useGlobalMusicSync.test.ts entrou no workflow build-check.yml. Compatibilidade de tipo Web Crypto ajustada em whatsapp-credentials.ts. Arquivos locais do aplicativo TV e snapshots operacionais XML preservados fora da branch.
+
+TypeScript, build em dist, 189 testes Vitest, 43 testes Node e 7 testes Deno aprovados. Deno verificou também os tipos das funções Edge dos workflows. A porta 8080 respondeu com o servidor de desenvolvimento existente. Distribuição e comportamento da Fire TV pendentes. LAN entre máquinas e migrações em PostgreSQL isolado pendentes. A unicidade legada por música, artista e dia precisa ser validada antes de publicar o replay de execuções repetidas. Nenhuma migração, deploy ou acesso ao banco de produção.

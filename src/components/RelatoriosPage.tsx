@@ -1,3 +1,5 @@
+import InteractionVotesReport from "./InteractionVotesReport";
+import { readLocalVmixInteractions, VMIX_AUDIT_EVENT } from "@/lib/vmixInteractionAudit";
 import SmartBreakReport from './SmartBreakReport';
 import { DateInput } from "@/components/ui/date-input";
 import { useEffect, useMemo, useState } from "react";
@@ -10,7 +12,7 @@ import {
   CheckCircle2, CircleX, UserRound, Image as ImageIcon, Trophy, Headphones, Video, Radio
 } from "lucide-react";
 
-type ReportKey = "estoque" | "sorteios" | "entregas" | "blitz" | "comercial" | "vmix" | "audiencia";
+type ReportKey = "estoque" | "sorteios" | "entregas" | "blitz" | "comercial" | "vmix" | "audiencia" | "enquetes" | "batalha";
 type AnyRow = Record<string, any>;
 
 const REPORTS: { key: ReportKey; label: string; description: string; icon: typeof Gift }[] = [
@@ -21,6 +23,8 @@ const REPORTS: { key: ReportKey; label: string; description: string; icon: typeo
   { key: "comercial", label: "Comercial", description: "Promoções ativas no período", icon: Tag },
   { key: "vmix", label: "vMix", description: "Uso dos botões personalizados por locutor", icon: MonitorPlay },
   { key: "audiencia", label: "Audiência", description: "Audiência de áudio e vídeo por programa", icon: BarChart3 },
+  { key: "enquetes", label: "Enquetes", description: "Histórico e votos dos ouvintes", icon: BarChart3 },
+  { key: "batalha", label: "Batalha Musical", description: "Resultados das votações musicais", icon: Trophy },
 ];
 
 const localKey = (name: string, userId: string) => `nexohub_${name}_${userId}`;
@@ -76,9 +80,15 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
   const [programCatalog, setProgramCatalog] = useState<AnyRow[]>([]);
   const [commercialAudience, setCommercialAudience] = useState<AnyRow[]>([]);
   const [vmixEvents, setVmixEvents] = useState<AnyRow[]>([]);
+  const [localVmixEvents,setLocalVmixEvents]=useState<AnyRow[]>([]);
+  useEffect(()=>{
+    const refresh=()=>setLocalVmixEvents(reportUserIds.flatMap(readLocalVmixInteractions));
+    refresh();window.addEventListener(VMIX_AUDIT_EVENT,refresh);window.addEventListener("storage",refresh);
+    return()=>{window.removeEventListener(VMIX_AUDIT_EVENT,refresh);window.removeEventListener("storage",refresh);};
+  },[reportUserIdsKey]);
   const [vmixUnavailable, setVmixUnavailable] = useState(false);
   const [vmixStartDate, setVmixStartDate] = useState(() => {
-    const date = new Date(); date.setDate(date.getDate() - 44);
+    const date = new Date(); date.setDate(1);
     return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   });
   const [vmixEndDate, setVmixEndDate] = useState(todayISO);
@@ -266,12 +276,13 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
   const vmixPeriodEvents = useMemo(() => {
     const start = new Date(`${vmixStartDate}T00:00:00`);
     const end = new Date(`${vmixEndDate}T23:59:59.999`);
-    return vmixEvents.filter(event => {
+    const unique = new Map([...localVmixEvents,...vmixEvents].map(event=>[event.id,event]));
+    return [...unique.values()].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).filter(event => {
       if (!event.created_at) return false;
       const created = new Date(event.created_at);
       return !Number.isNaN(created.getTime()) && created >= start && created <= end;
     });
-  }, [vmixEvents, vmixStartDate, vmixEndDate]);
+  }, [vmixEvents, localVmixEvents, vmixStartDate, vmixEndDate]);
 
   const vmixRanking = useMemo(() => {
     const totals = new Map<string, { name: string; clicks: number; points: number; lastClick: string; buttons: Set<string> }>();
@@ -364,7 +375,7 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
     setVmixStartDate(value);
   };
   const changeVmixEndDate = (value: string) => {
-    if (value && vmixStartDate && (new Date(value).getTime() - new Date(vmixStartDate).getTime()) / 86400000 > 29) {
+    if (value && vmixStartDate && (new Date(value).getTime() - new Date(vmixStartDate).getTime()) / 86400000 > 44) {
       const limit = new Date(value); limit.setDate(limit.getDate() - 44);
       setVmixStartDate(new Date(limit.getTime() - limit.getTimezoneOffset() * 60000).toISOString().slice(0, 10));
     }
@@ -421,6 +432,7 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
                 })}
               </div>}
 
+              {REPORTS.filter(report=>["enquetes","batalha"].includes(report.key)).map(report=>{const ItemIcon=report.icon;const selected=active===report.key;return <button key={report.key} onClick={()=>{setActive(report.key);setSearch("");}} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition ${selected?"bg-blue-600 text-white":"text-slate-600 hover:bg-slate-100"}`}><span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${selected?"bg-white/15":"bg-slate-100 text-blue-600"}`}><ItemIcon size={17}/></span><span className="min-w-0"><span className="block text-[11px] font-extrabold uppercase">{report.label}</span><span className={`mt-1 block text-[9px] ${selected?"text-blue-100":"text-slate-400"}`}>{report.description}</span></span></button>;})}
             </nav>
           </aside>
 
@@ -553,7 +565,8 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
                   </div>
                 )}
 
-                {active === "vmix" && <><div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 p-3"><div className="flex flex-wrap items-end gap-3"><label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">De<DateInput value={vmixStartDate} max={vmixEndDate || todayISO()} onChange={e => changeVmixStartDate(e.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700" /></label><label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">Até<DateInput value={vmixEndDate} min={vmixStartDate} max={todayISO()} onChange={e => changeVmixEndDate(e.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700" /></label><span className="pb-2 text-[10px] text-slate-500">Retenção disponível: 45 dias</span></div><button onClick={exportVmixPdf} disabled={!vmixPeriodEvents.length} className="inline-flex h-9 items-center gap-2 rounded-lg bg-blue-600 px-4 text-xs font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"><Download size={14} /> Exportar PDF</button></div>{vmixPeriodEvents.length ? <><div className="mb-4 grid gap-3 sm:grid-cols-4"><div className="rounded-xl bg-blue-50 p-4"><div className="text-[10px] font-bold uppercase text-blue-500">Cliques registrados</div><div className="mt-1 text-2xl font-black text-blue-700">{vmixPeriodEvents.length}</div></div><div className="rounded-xl bg-emerald-50 p-4"><div className="text-[10px] font-bold uppercase text-emerald-600">Pontos acumulados</div><div className="mt-1 text-2xl font-black text-emerald-700">{vmixTotalPoints.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</div></div><div className="rounded-xl bg-slate-50 p-4"><div className="text-[10px] font-bold uppercase text-slate-400">Locutores identificados</div><div className="mt-1 text-2xl font-black text-slate-800">{new Set(vmixEvents.map(e => e.locutor_nome || e.apresentador_nome).filter(Boolean)).size}</div></div><div className="rounded-xl bg-slate-50 p-4"><div className="text-[10px] font-bold uppercase text-slate-400">Botões diferentes</div><div className="mt-1 text-2xl font-black text-slate-800">{new Set(vmixEvents.map(e => e.button_id).filter(Boolean)).size}</div></div></div>{vmixRanking.length > 0 && <div className="mb-4 overflow-hidden rounded-xl border border-slate-100"><div className="border-b border-slate-100 bg-slate-50 px-4 py-3 text-[10px] font-extrabold uppercase tracking-wider text-slate-600">Ranking de pontuação por locutor</div><div className="divide-y divide-slate-100">{vmixRanking.map((item, index) => <div key={item.name} className="flex items-center gap-3 px-4 py-3"><div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-black ${index === 0 ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-500"}`}>{index + 1}º</div><div className="min-w-0 flex-1"><div className="truncate text-xs font-bold text-slate-800">{item.name}</div><div className="mt-1 text-[10px] text-slate-400">{item.buttons.size} botão(ões) diferentes · {item.clicks} cliques · último clique {dateTime(item.lastClick)}</div></div><div className="text-right"><div className="text-lg font-black text-emerald-700">{item.points.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</div><div className="text-[9px] font-bold uppercase text-slate-400">pontos</div></div></div>)}</div></div>}<div className="mb-3 flex flex-wrap gap-2 text-[10px] font-bold text-slate-600"><span className="rounded-lg bg-slate-100 px-3 py-2">CAMERAS: 1 ponto</span><span className="rounded-lg bg-slate-100 px-3 py-2">DIVS: 0,5 ponto</span><span className="rounded-lg bg-slate-100 px-3 py-2">COMERCIAL: 1,5 ponto</span><span className="rounded-lg bg-slate-100 px-3 py-2">EFEITOS: 2,5 pontos</span><span className="rounded-lg bg-slate-100 px-3 py-2">QUADROS: 1,5 ponto</span></div><div className="overflow-x-auto rounded-xl border border-slate-100"><table className="w-full"><thead className="bg-slate-50"><tr><Th>Data</Th><Th>Horário</Th><Th>Programa</Th><Th>Locutor</Th><Th>Tecla apertada</Th><Th>Categoria</Th><Th>Pontuação</Th></tr></thead><tbody>{filtered(vmixPeriodEvents, ["locutor_nome", "apresentador_nome", "studio_name", "button_name", "button_category", "program_name"]).map(e => <tr key={e.id} className="border-t border-slate-100"><Td>{dateOnly(e.created_at)}</Td><Td><span className="font-bold">{e.created_at ? new Date(e.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—"}</span></Td><Td className="font-semibold">{e.program_name || "—"}</Td><Td className="font-bold">{e.locutor_nome || e.apresentador_nome || e.user_email || "—"}</Td><Td>{e.button_name || "Botão personalizado"}</Td><Td>{e.button_category || "OUTROS"}</Td><Td><span className="inline-flex min-w-16 items-center justify-center rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-black text-emerald-700">{(Number(e.points) || 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</span></Td></tr>)}</tbody></table></div></> : <TableEmpty text={vmixUnavailable ? "O registro de cliques do vMix ainda não está disponível no banco de dados. Após habilitar a tabela de interações, os próximos cliques aparecerão aqui." : "Nenhum clique registrado neste período."} />}</>}
+                {(active === "enquetes" || active === "batalha") && <InteractionVotesReport key={active} userId={userId} kind={active === "enquetes" ? "poll" : "battle"} search={search} />}
+                {active === "vmix" && <><div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 p-3"><div className="flex flex-wrap items-end gap-3"><label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">De<DateInput value={vmixStartDate} max={vmixEndDate || todayISO()} onChange={e => changeVmixStartDate(e.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700" /></label><label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">Até<DateInput value={vmixEndDate} min={vmixStartDate} max={todayISO()} onChange={e => changeVmixEndDate(e.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700" /></label><span className="pb-2 text-[10px] text-slate-500">Retenção disponível: 45 dias</span></div><button onClick={exportVmixPdf} disabled={!vmixPeriodEvents.length} className="inline-flex h-9 items-center gap-2 rounded-lg bg-blue-600 px-4 text-xs font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"><Download size={14} /> Exportar PDF</button></div>{vmixPeriodEvents.length ? <><div className="mb-4 grid gap-3 sm:grid-cols-4"><div className="rounded-xl bg-blue-50 p-4"><div className="text-[10px] font-bold uppercase text-blue-500">Cliques registrados</div><div className="mt-1 text-2xl font-black text-blue-700">{vmixPeriodEvents.length}</div></div><div className="rounded-xl bg-emerald-50 p-4"><div className="text-[10px] font-bold uppercase text-emerald-600">Pontos acumulados</div><div className="mt-1 text-2xl font-black text-emerald-700">{vmixTotalPoints.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</div></div><div className="rounded-xl bg-slate-50 p-4"><div className="text-[10px] font-bold uppercase text-slate-400">Locutores identificados</div><div className="mt-1 text-2xl font-black text-slate-800">{new Set(vmixPeriodEvents.map(e => e.locutor_nome || e.apresentador_nome).filter(Boolean)).size}</div></div><div className="rounded-xl bg-slate-50 p-4"><div className="text-[10px] font-bold uppercase text-slate-400">Botões diferentes</div><div className="mt-1 text-2xl font-black text-slate-800">{new Set(vmixPeriodEvents.map(e => e.button_id).filter(Boolean)).size}</div></div></div>{vmixRanking.length > 0 && <div className="mb-4 overflow-hidden rounded-xl border border-slate-100"><div className="border-b border-slate-100 bg-slate-50 px-4 py-3 text-[10px] font-extrabold uppercase tracking-wider text-slate-600">Ranking de pontuação por locutor no período</div><div className="divide-y divide-slate-100">{vmixRanking.map((item, index) => <div key={item.name} className="flex items-center gap-3 px-4 py-3"><div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-black ${index === 0 ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-500"}`}>{index + 1}º</div><div className="min-w-0 flex-1"><div className="truncate text-xs font-bold text-slate-800">{item.name}</div><div className="mt-1 text-[10px] text-slate-400">{item.buttons.size} botão(ões) diferentes · {item.clicks} cliques · último clique {dateTime(item.lastClick)}</div></div><div className="text-right"><div className="text-lg font-black text-emerald-700">{item.points.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</div><div className="text-[9px] font-bold uppercase text-slate-400">pontos</div></div></div>)}</div></div>}<div className="mb-3 flex flex-wrap gap-2 text-[10px] font-bold text-slate-600">{Array.from(vmixPeriodEvents.reduce<Map<string,{clicks:number;points:number}>>((m,e)=>{const category=String(e.button_category||"OUTROS");const value=m.get(category)||{clicks:0,points:0};value.clicks++;value.points+=Number(e.points)||0;m.set(category,value);return m;},new Map<string,{clicks:number;points:number}>())).sort((a,b)=>b[1].clicks-a[1].clicks).map(([category,value])=><span key={category} className="rounded-lg bg-blue-50 px-3 py-2 text-blue-700">{category}: {value.clicks} cliques · {value.points.toLocaleString("pt-BR")} pontos</span>)}</div><div className="overflow-x-auto rounded-xl border border-slate-100"><table className="w-full"><thead className="bg-slate-50"><tr><Th>Data</Th><Th>Horário</Th><Th>Programa</Th><Th>Locutor</Th><Th>Tecla apertada</Th><Th>Categoria</Th><Th>Pontuação</Th></tr></thead><tbody>{filtered(vmixPeriodEvents, ["locutor_nome", "apresentador_nome", "studio_name", "button_name", "button_category", "program_name"]).map(e => <tr key={e.id} className="border-t border-slate-100"><Td>{dateOnly(e.created_at)}</Td><Td><span className="font-bold">{e.created_at ? new Date(e.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—"}</span></Td><Td className="font-semibold">{e.program_name || "—"}</Td><Td className="font-bold">{e.locutor_nome || e.apresentador_nome || e.user_email || "—"}</Td><Td>{e.button_name || "Botão personalizado"}</Td><Td>{e.button_category || "OUTROS"}</Td><Td><span className="inline-flex min-w-16 items-center justify-center rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-black text-emerald-700">{(Number(e.points) || 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</span></Td></tr>)}</tbody></table></div></> : <TableEmpty text={vmixUnavailable ? "A tabela de interações não está disponível no banco. Os cliques deste dispositivo são guardados localmente e aguardam sincronização." : "Nenhum clique registrado neste período."} />}</>}
               </>
             )}
           </section>

@@ -1,3 +1,4 @@
+// HOUSEMIX_MUSIC_AUTHORITY_20261203
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
@@ -112,19 +113,15 @@ Deno.serve(async (req) => {
       .ilike("musica", escapePattern(musicaTrim))
       .order("created_at", { ascending: false });
     if (lookupError) throw lookupError;
-    const cached = records?.find(row => row.curiosidade?.trim());
+    const shared = await supabase.from("music_curiosity_catalog").select("curiosidade").ilike("artista",escapePattern(artistaTrim)).ilike("musica",escapePattern(musicaTrim)).limit(1).maybeSingle();
+    if(shared.error)console.warn("Catálogo compartilhado indisponível",shared.error.message);
+    const cached = shared.data?.curiosidade?.trim()?shared.data:records?.find(row => row.curiosidade?.trim());
     if (cached) {
       return new Response(JSON.stringify({ curiosidade: cached.curiosidade, cached: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
     if (lookupOnly === true) {
-      if (!records?.length) {
-        const { error: insertError } = await supabase.from("infomusic").insert({
-          user_id: userId, artista: artistaTrim, musica: musicaTrim, curiosidade: ""
-        });
-        if (insertError && insertError.code !== "23505") throw insertError;
-      }
       return new Response(JSON.stringify({ curiosidade: "", pending: true }), {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });

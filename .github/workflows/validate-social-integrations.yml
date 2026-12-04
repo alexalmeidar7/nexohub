@@ -1,0 +1,21 @@
+name: Validate House Mix social integrations
+on:
+  push:
+    branches: [main]
+    paths: ['supabase/functions/**', 'src/components/SocialMediaPage.tsx', 'src/components/agenda/**', '.github/workflows/validate-social-integrations.yml']
+  pull_request:
+    paths: ['supabase/functions/**', 'src/components/SocialMediaPage.tsx', 'src/components/agenda/**', '.github/workflows/validate-social-integrations.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Check functions
+        run: |
+          DENO_NO_PACKAGE_JSON=1 deno check --node-modules-dir=none --no-lock supabase/functions/social-integrations/index.ts supabase/functions/instagram-callback/index.ts supabase/functions/youtube-callback/index.ts supabase/functions/social-jobs/index.ts supabase/functions/whatsapp-webhook/index.ts
+          DENO_NO_PACKAGE_JSON=1 deno test --node-modules-dir=none --no-lock supabase/functions/_shared/hm-social-rules_test.ts

@@ -31,10 +31,12 @@ export interface GridEvent {
   participantes?: string[];
   tipoEvento?: string;
   raw: any;
+  externalHref?: string;
 }
 
 interface Props<T> {
   weekDays: WeekDay<T>[];
+  externalEvents?: Record<string, GridEvent[]>;
   now: Date;
   selectedDate?: Date;
   toGridEvent: (evt: T, dateStr: string) => GridEvent | null;
@@ -80,6 +82,7 @@ function layoutColumns(events: GridEvent[]) {
 
 function GoogleWeekGridComponent<T>({
   weekDays,
+  externalEvents,
   now,
   selectedDate,
   toGridEvent,
@@ -100,10 +103,10 @@ function GoogleWeekGridComponent<T>({
       weekDays.map((d) => ({
         ...d,
         items: layoutColumns(
-          d.events.map((e) => toGridEvent(e, d.dateStr)).filter(Boolean) as GridEvent[],
+          [...(d.events.map((e) => toGridEvent(e, d.dateStr)).filter(Boolean) as GridEvent[]), ...(externalEvents?.[d.dateStr] || [])],
         ),
       })),
-    [weekDays, toGridEvent],
+    [weekDays, toGridEvent, externalEvents],
   );
 
   const firstEventStartMin = useMemo(() => {
@@ -253,7 +256,16 @@ function GoogleWeekGridComponent<T>({
                       key={ev.key}
                       type="button"
                       data-nexo-skip
-                      onClick={() => onEventClick(ev.raw, dateStr)}
+                      onClick={() => {
+                        if (ev.key.startsWith("google:")) {
+                          if (ev.externalHref) {
+                            if (window.houseMixDesktop?.isDesktop) void window.houseMixDesktop.openExternal(ev.externalHref);
+                            else window.open(ev.externalHref, "_blank", "noopener,noreferrer");
+                          }
+                          return;
+                        }
+                        onEventClick(ev.raw, dateStr);
+                      }}
                       className="absolute text-left overflow-hidden transition-shadow hover:shadow-md flex flex-col"
                       style={{
                         top,

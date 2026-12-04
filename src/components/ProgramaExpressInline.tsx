@@ -1,4 +1,5 @@
 import { publishDesktopRoteiro, resolveDesktopRoteiroSlug } from "@/lib/desktopRoteiroPublish";
+import { prepareRoteiroImage, isWebpRoteiroUrl } from "@/lib/roteiroPng";
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from "react";
 import { lazyRetry } from "@/lib/lazyRetry";
 import { createPortal } from "react-dom";
@@ -1171,6 +1172,19 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     }
   }, [externalPasteText]);
 
+  const convertManualRoteiroImage = async (bi: number, ni: number, raw: string) => {
+    const original = raw.trim();
+    if (!user || !/^https?:\/\//i.test(original)) return false;
+    const owner = effectiveUserId || user.id;
+    try {
+      const converted = await prepareRoteiroImage(original, owner, resolveDesktopRoteiroSlug(owner));
+      if (converted !== original) {
+        setBlocos(prev => prev.map((b, i) => i === bi ? {...b, noticias:b.noticias.map((n,j)=>j===ni && n.imagemUrl.trim()===original ? {...n,imagemUrl:converted}:n)}:b));
+        setEscaladaList(prev=>prev.map(item=>item.imagemUrl===original?{...item,imagemUrl:converted}:item));
+      }
+      return true;
+    } catch (error) { console.warn("[Roteiro] Conversão de imagem pendente",error); if (isWebpRoteiroUrl(original)) toast.warning("Não foi possível preparar a imagem PNG. Verifique o link ou a disponibilidade do site."); return false; }
+  };
   const updateNoticia = (bi: number, ni: number, field: keyof NewsItem, value: any) => {
     if (editingId) markEdited(`noticia-${bi}-${ni}-${field}`);
     
@@ -1318,35 +1332,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           try {
             extractedImage = new URL(extractedImage, url).href;
             if (/^https?:\/\//i.test(extractedImage) && user) {
-              const desktop = window.houseMixDesktop;
-              if (desktop?.isDesktop) {
-                const slug = resolveDesktopRoteiroSlug(effectiveUserId || user.id);
-                void desktop.cacheImage(extractedImage, "geral", slug).catch(() => {});
-              }
-              const response = await fetch(extractedImage, { signal: AbortSignal.timeout(8000) });
-              if (response.ok) {
-                const blob = await response.blob();
-                if (blob.type === "image/webp" || /\.webp(?:[?#]|$)/i.test(extractedImage)) {
-                  if (blob.size > 20 * 1024 * 1024) throw new Error("Imagem muito grande");
-                  const bitmap = await createImageBitmap(blob);
-                  try {
-                    const canvas = document.createElement("canvas");
-                    const scale = Math.min(1, 1920 / Math.max(bitmap.width, bitmap.height));
-                    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-                    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-                    const ctx = canvas.getContext("2d");
-                    if (!ctx) throw new Error("Conversão indisponível");
-                    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
-                    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-                    const jpg = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
-                    if (!jpg) throw new Error("Falha na conversão");
-                    const imagePath = `apoio/${effectiveUserId || user.id}/${crypto.randomUUID()}.jpg`;
-                    const { error: uploadError } = await supabase.storage.from("empresa-assets").upload(imagePath, jpg, { contentType: "image/jpeg", upsert: false });
-                    if (uploadError) throw uploadError;
-                    extractedImage = supabase.storage.from("empresa-assets").getPublicUrl(imagePath).data.publicUrl;
-                  } finally { bitmap.close(); }
-                }
-              }
+              const owner = effectiveUserId || user.id;
+              extractedImage = await prepareRoteiroImage(extractedImage, owner, resolveDesktopRoteiroSlug(owner));
             }
           } catch (error) { console.warn("[Roteiro] Imagem não convertida; mantendo URL original", error); }
         }
@@ -2678,7 +2665,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
                   {!collapsedBlocos.has(bi) && (
                     <div className="space-y-3">
                       {bloco.noticias.map((noticia, ni) => (
-                        <NoticiaItem key={ni} noticia={noticia} bi={bi} ni={ni} inputStyle={inputStyle} fetchingLink={fetchingLink} onUpdate={updateNoticia} onRemove={removeNoticia} onFetchLink={fetchFromLink} canRemove editedFields={editingId ? editedFields : undefined} onRegenerateWeather={addWeatherInfo} onRegenerateFinance={addFinanceInfo} addingWeather={addingWeather} addingFinance={addingFinance} isOpen={openNoticia[bi] === ni} onToggleOpen={(open) => setOpenNoticia(prev => ({ ...prev, [bi]: open ? ni : null }))} onAddToEscalada={() => addToEscalada(noticia.titulo, noticia.imagemUrl)} alreadyInEscalada={escaladaList.some(e => e.titulo === noticia.titulo && !!noticia.titulo)} onMove={moveNoticia} canMoveUp={ni > 0} canMoveDown={ni < bloco.noticias.length - 1} />
+                        <NoticiaItem key={ni} noticia={noticia} bi={bi} ni={ni} inputStyle={inputStyle} fetchingLink={fetchingLink} onUpdate={updateNoticia} onConvertImage={convertManualRoteiroImage} imageOwner={effectiveUserId || user?.id || ""} onRemove={removeNoticia} onFetchLink={fetchFromLink} canRemove editedFields={editingId ? editedFields : undefined} onRegenerateWeather={addWeatherInfo} onRegenerateFinance={addFinanceInfo} addingWeather={addingWeather} addingFinance={addingFinance} isOpen={openNoticia[bi] === ni} onToggleOpen={(open) => setOpenNoticia(prev => ({ ...prev, [bi]: open ? ni : null }))} onAddToEscalada={() => addToEscalada(noticia.titulo, noticia.imagemUrl)} alreadyInEscalada={escaladaList.some(e => e.titulo === noticia.titulo && !!noticia.titulo)} onMove={moveNoticia} canMoveUp={ni > 0} canMoveDown={ni < bloco.noticias.length - 1} />
                       ))}
                       <div className="flex flex-wrap gap-2">
                         <button onClick={() => addNoticia(bi)} className="hover:opacity-80" style={nexoPillGhost}>
@@ -2889,10 +2876,12 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
 
 /* Sub-component for each noticia row */
-function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRemove, onFetchLink, canRemove, editedFields, onRegenerateWeather, onRegenerateFinance, addingWeather, addingFinance, isOpen, onToggleOpen, onAddToEscalada, alreadyInEscalada, onMove, canMoveUp, canMoveDown }: {
+function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onConvertImage, imageOwner, onRemove, onFetchLink, canRemove, editedFields, onRegenerateWeather, onRegenerateFinance, addingWeather, addingFinance, isOpen, onToggleOpen, onAddToEscalada, alreadyInEscalada, onMove, canMoveUp, canMoveDown }: {
   noticia: NewsItem; bi: number; ni: number;
   inputStyle: React.CSSProperties; fetchingLink: string | null;
   onUpdate: (bi: number, ni: number, field: keyof NewsItem, value: any) => void;
+  onConvertImage: (bi: number, ni: number, url: string) => Promise<boolean>;
+  imageOwner: string;
   onRemove: (bi: number, ni: number) => void;
   onFetchLink: (bi: number, ni: number, url: string, force?: boolean) => void;
   canRemove: boolean;
@@ -2914,6 +2903,16 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
   const setCollapsed = (v: boolean) => onToggleOpen(!v);
   const isFetching = fetchingLink === `${bi}-${ni}`;
   const [failedImageUrl, setFailedImageUrl] = useState("");
+  const [localPngReady, setLocalPngReady] = useState("");
+  const [convertingImage,setConvertingImage]=useState(false);
+  useEffect(() => {
+    const desktop = window.houseMixDesktop; const url = noticia.imagemUrl?.trim();
+    if (!desktop?.isDesktop || !url || !imageOwner || !isWebpRoteiroUrl(url)) return;
+    let active = true;
+    const slug = resolveDesktopRoteiroSlug(imageOwner);
+    void desktop.getCachedImageFileUrl(url, "geral", slug).then(file => { if (active && file) setLocalPngReady(url); }).catch(()=>{});
+    return () => { active=false; };
+  }, [noticia.imagemUrl, imageOwner]);
   useEffect(() => {
     const url = noticia.imagemUrl?.trim();
     if (!url || !/^https?:\/\//i.test(url)) return;
@@ -2925,10 +2924,10 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
     return () => { active = false; img.onload = null; img.onerror = null; };
   }, [noticia.imagemUrl]);
   const imageWarning = !!noticia.titulo?.trim() && !isFetching && (
-    !noticia.imagemUrl?.trim() || failedImageUrl === noticia.imagemUrl?.trim() ||
-    /\.webp(?:[?#]|$)/i.test(noticia.imagemUrl || "")
+    !noticia.imagemUrl?.trim() || (failedImageUrl === noticia.imagemUrl?.trim() && localPngReady !== noticia.imagemUrl?.trim()) ||
+    (isWebpRoteiroUrl(noticia.imagemUrl || "") && localPngReady !== noticia.imagemUrl?.trim())
   );
-  const warningClass = imageWarning ? " motion-safe:animate-pulse ring-2 ring-red-500" : "";
+
 
   const handlePasteLink = (url: string) => { setLinkInput(url); if (url.startsWith("http")) onFetchLink(bi, ni, url); };
   const handleKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -2958,7 +2957,7 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
         tabIndex={0}
         onKeyDown={handleKey}
         title="Alt+↑/↓ mover · Delete remover · Enter abrir"
-        className={"rounded-lg px-3 py-2 flex items-center justify-between cursor-pointer hover:opacity-90 transition-all overflow-hidden focus:outline-none focus:ring-2" + warningClass}
+        className={"rounded-lg px-3 py-2 flex items-center justify-between cursor-pointer hover:opacity-90 transition-all overflow-hidden focus:outline-none focus:ring-2"}
         style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-bg, #ffffff) 80%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 15%, transparent)" }}
         onClick={() => setCollapsed(false)}
       >
@@ -2968,6 +2967,7 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
           {noticia.escalada && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0" style={{ backgroundColor: "color-mix(in srgb, #268ffa 15%, transparent)", color: "#268ffa" }}>ESCALADA</span>}
         </div>
         <div className="flex items-center gap-1 shrink-0 ml-2">
+          {imageWarning && <span title="Notícia sem imagem válida para vMix" role="img" aria-label="Notícia sem imagem válida para vMix" className="inline-flex shrink-0 text-red-600 motion-safe:animate-pulse"><Image size={14} /></span>}
           <button onClick={(e) => { e.stopPropagation(); onMove(bi, ni, -1); }} disabled={!canMoveUp} className="p-0.5 rounded hover:opacity-70 disabled:opacity-20" style={{ color: NEXO_CYAN }} title="Mover para cima (Alt+↑)"><ArrowUp size={12} /></button>
           <button onClick={(e) => { e.stopPropagation(); onMove(bi, ni, 1); }} disabled={!canMoveDown} className="p-0.5 rounded hover:opacity-70 disabled:opacity-20" style={{ color: NEXO_CYAN }} title="Mover para baixo (Alt+↓)"><ArrowDown size={12} /></button>
           <Pencil size={12} style={{ color: "var(--layout-icon-color, #888)" }} />
@@ -2987,10 +2987,11 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
   }
 
   return (
-    <div tabIndex={0} onKeyDown={handleKey} className={"rounded-lg p-2.5 space-y-2 w-full min-w-0 overflow-hidden focus:outline-none focus:ring-2" + warningClass} style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-bg, #ffffff) 80%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 15%, transparent)", maxWidth: "100%", boxSizing: "border-box" }}>
+    <div tabIndex={0} onKeyDown={handleKey} className={"rounded-lg p-2.5 space-y-2 w-full min-w-0 overflow-hidden focus:outline-none focus:ring-2"} style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-bg, #ffffff) 80%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 15%, transparent)", maxWidth: "100%", boxSizing: "border-box" }}>
       <div className="flex items-center justify-between min-w-0">
         <p className="text-[10px] font-bold uppercase" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 50%, transparent)" }}>Notícia {ni + 1}</p>
         <div className="flex items-center gap-1 shrink-0">
+          {imageWarning && <span title="Notícia sem imagem válida para vMix" role="img" aria-label="Notícia sem imagem válida para vMix" className="inline-flex shrink-0 text-red-600 motion-safe:animate-pulse"><Image size={14} /></span>}
           <button onClick={() => onMove(bi, ni, -1)} disabled={!canMoveUp} className="p-0.5 rounded hover:opacity-70 disabled:opacity-20" style={{ color: NEXO_CYAN }} title="Mover para cima (Alt+↑)"><ArrowUp size={12} /></button>
           <button onClick={() => onMove(bi, ni, 1)} disabled={!canMoveDown} className="p-0.5 rounded hover:opacity-70 disabled:opacity-20" style={{ color: NEXO_CYAN }} title="Mover para baixo (Alt+↓)"><ArrowDown size={12} /></button>
           {noticia.titulo && <button onClick={() => setCollapsed(true)} className="p-0.5 rounded hover:opacity-70" style={{ color: "var(--layout-icon-color, #888)" }} title="Recolher (Esc)"><ChevronUp size={12} /></button>}
@@ -3024,7 +3025,7 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
             style={{ ...inputStyle, width: "100%", maxWidth: "100%", boxSizing: "border-box", borderRadius: 10 }} 
           />
         </div>
-        <button onClick={() => handlePasteLink(linkInput)} disabled={isFetching || !linkInput} className="btn-skyglass-accent px-3.5 py-1.5 text-[11px] disabled:opacity-30 shrink-0">
+        <button onClick={() => handlePasteLink(linkInput)} disabled={isFetching || !linkInput} className="px-3.5 py-2 rounded-lg bg-[#0055ff] text-white font-bold text-[11px] inline-flex items-center justify-center gap-1 disabled:opacity-30 shrink-0">
           {isFetching ? <Loader2 size={12} className="animate-spin" /> : <><Search size={11} /> Buscar</>}
         </button>
       </div>
@@ -3098,7 +3099,8 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onRe
       <div className="w-full min-w-0 max-w-full overflow-hidden">
         <div className="flex items-center gap-1 mb-1"><Image size={10} style={{ color: "var(--layout-icon-color)" }} /><span className="text-[10px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>URL Imagem</span>{editedFields?.has(`noticia-${bi}-${ni}-imagemUrl`) && <EditedCheck />}</div>
         {imageWarning && <span role="status" className="block mb-1 text-[10px] font-semibold text-red-600">Imagem ausente, indisponível ou WebP: verifique a compatibilidade com vMix.</span>}
-        <input value={noticia.imagemUrl} onChange={e => onUpdate(bi, ni, "imagemUrl", e.target.value)} placeholder="https://..." className="block w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg text-[11px] outline-none" style={{ ...inputStyle, width: "100%", maxWidth: "100%", boxSizing: "border-box" }} />
+        <div className="flex min-w-0 items-center gap-2"><input value={noticia.imagemUrl} onChange={e => onUpdate(bi, ni, "imagemUrl", e.target.value)} onBlur={e => { const raw=e.currentTarget.value.trim(); void onConvertImage(bi, ni, raw).then(ok=>{if(ok && window.houseMixDesktop?.isDesktop)setLocalPngReady(raw);}); }} placeholder="https://..." className="block w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg text-[11px] outline-none" style={{ ...inputStyle, width: "100%", maxWidth: "100%", boxSizing: "border-box" }} />
+          <button type="button" disabled={convertingImage || !noticia.imagemUrl?.trim()} className="shrink-0 rounded-lg bg-[#0055ff] px-3 py-2 text-[10px] font-bold text-white disabled:opacity-40" onClick={async()=>{const raw=noticia.imagemUrl.trim();setConvertingImage(true);try{const ok=await onConvertImage(bi,ni,raw);if(ok && window.houseMixDesktop?.isDesktop)setLocalPngReady(raw);if(ok)toast.success("Imagem preparada para o vMix");}finally{setConvertingImage(false);}}}>{convertingImage?"Convertendo…":"Converter para PNG"}</button></div>
       </div>
       {noticia.imagemUrl && noticia.imagemUrl.startsWith("http") && <img src={noticia.imagemUrl} alt="" className="w-16 h-10 object-cover rounded" onError={e => (e.currentTarget.style.display = "none")} />}
       <label className="flex items-center gap-2 cursor-pointer select-none">

@@ -354,27 +354,27 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
 
       <style>{`
         .nexo-quill-editor {
-          border: 2px solid #0055ff !important;
-          border-radius: 24px !important;
+          border: 1px solid #0055ff !important;
+          border-radius: 12px !important;
           background: #FFFFFF;
           transition: all 0.2s ease;
         }
         .nexo-quill-editor:focus-within {
           border-color: #0055ff !important;
-          box-shadow: 0 0 0 4px rgba(0, 85, 255, 0.12) !important;
+          box-shadow: 0 0 0 1px rgba(0, 85, 255, 0.12) !important;
         }
         .nexo-quill-editor .ql-container {
           border: none !important;
-          border-bottom-left-radius: 22px;
-          border-bottom-right-radius: 22px;
+          border-bottom-left-radius: 11px;
+          border-bottom-right-radius: 11px;
           background: #FFFFFF;
           font-family: ${FONT};
           min-height: 200px;
         }
         .nexo-quill-editor .ql-toolbar {
           border: none !important;
-          border-top-left-radius: 22px;
-          border-top-right-radius: 22px;
+          border-top-left-radius: 11px;
+          border-top-right-radius: 11px;
           background: #FFFFFF;
           border-bottom: 1px solid rgba(0, 85, 255, 0.15) !important;
         }
@@ -383,13 +383,13 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
           line-height: 1.6;
         }
         #root .nexo-scope input.promo-input-highlight {
-          border: 2px solid #0055ff !important;
+          border: 1px solid #0055ff !important;
           background: #ffffff !important;
           transition: all 0.2s ease;
         }
         #root .nexo-scope input.promo-input-highlight:focus {
           border-color: #0055ff !important;
-          box-shadow: 0 0 0 4px rgba(0, 85, 255, 0.12) !important;
+          box-shadow: 0 0 0 1px rgba(0, 85, 255, 0.12) !important;
         }
       `}</style>
 
@@ -404,8 +404,8 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
             <label style={labelStyle}>Nome da Promoção</label>
             <input 
               type="text" 
-              style={{ ...pillInput, border: "2px solid #0055ff", background: "#ffffff" }}
-              className="promo-input-highlight w-full h-11 px-5 rounded-full outline-none"
+              style={{ ...pillInput, border: "1px solid #0055ff", borderRadius: 12, background: "#ffffff" }}
+              className="promo-input-highlight w-full h-11 px-5 rounded-xl outline-none"
               value={form.nome} 
               onChange={(e) => setForm({ ...form, nome: e.target.value })}
               placeholder="Ex: Sorteio de Ingressos 2026"
@@ -416,7 +416,7 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label style={labelStyle}>Texto da Promoção</label>
-              <div className="nexo-quill-editor overflow-hidden rounded-[24px] border-2 border-[#0055ff]">
+              <div className="nexo-quill-editor overflow-hidden rounded-xl border border-[#0055ff]">
                 <LazyRichTextEditor
                   key={`texto-${editingId || "novo"}`}
                   theme="snow"
@@ -435,7 +435,7 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
             </div>
             <div>
               <label style={labelStyle}>Oferecimento / Patrocínio</label>
-              <div className="nexo-quill-editor overflow-hidden rounded-[24px] border-2 border-[#0055ff]">
+              <div className="nexo-quill-editor overflow-hidden rounded-xl border border-[#0055ff]">
                 <LazyRichTextEditor
                   key={`oferecimento-${editingId || "novo"}`}
                   theme="snow"

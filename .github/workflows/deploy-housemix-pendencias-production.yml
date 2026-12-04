@@ -1,0 +1,68 @@
+name: House Mix - publicar pendencias de 03-12 (protegido)
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_project_ref:
+        description: 'Project ref oficial do House Mix'
+        required: true
+        type: string
+      confirm_reviewed_migrations:
+        description: 'Backup confirmado, migrations testadas em ambiente isolado e aprovadas'
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: housemix-pendencias-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: inputs.confirm_reviewed_migrations && inputs.confirm_project_ref == 'qazvgmgdidjhbvcuinpy'
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Check functions before production
+        run: |
+          set -euo pipefail
+          DENO_NO_PACKAGE_JSON=1 deno check --node-modules-dir=none --no-lock supabase/functions/roteiro-image/index.ts supabase/functions/monitor-music/index.ts supabase/functions/get-music-curiosity/index.ts supabase/functions/transform-logo/index.ts
+      - name: Apply individually reviewed migrations in transactions
+        env:
+          DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          test "$PROJECT_REF" = 'qazvgmgdidjhbvcuinpy'
+          test -n "$DB_PASSWORD"
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          export PGPASSWORD="$DB_PASSWORD"
+          export PGHOST=aws-1-sa-east-1.pooler.supabase.com PGPORT=5432 PGDATABASE=postgres PGUSER=postgres.qazvgmgdidjhbvcuinpy PGSSLMODE=require
+          apply() {
+            local version="$1" name="$2" file="supabase/migrations/${1}_${2}.sql" existing
+            test -f "$file"
+            existing="$(psql -v ON_ERROR_STOP=1 -Atc "select 1 from supabase_migrations.schema_migrations where version='$version' limit 1")"
+            if [ "$existing" = 1 ]; then echo "Migration $version already applied"; return; fi
+            { printf 'BEGIN;\n'; sed -E '/^[[:space:]]*(BEGIN|COMMIT);[[:space:]]*$/Id' "$file"; printf "\ninsert into supabase_migrations.schema_migrations(version,name) values('%s','%s') on conflict(version) do nothing;\nCOMMIT;\n" "$version" "$name"; } | psql -v ON_ERROR_STOP=1
+          }
+          apply 20261203203500 housemix_music_authority
+          apply 20261204110100 housemix_interaction_reports
+          apply 20261204111500 housemix_music_offline_journal
+          psql -v ON_ERROR_STOP=1 -c "select to_regclass('public.music_curiosity_catalog'), to_regclass('public.vmix_button_interactions'), to_regprocedure('public.housemix_interaction_vote_report(uuid,text,date,date)'), to_regprocedure('public.housemix_replay_music_journal(uuid,jsonb)');"
+      - name: Deploy only House Mix functions from this approved scope
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          test "$PROJECT_REF" = 'qazvgmgdidjhbvcuinpy'
+          test -n "$SUPABASE_ACCESS_TOKEN"
+          for f in monitor-music get-music-curiosity transform-logo roteiro-image; do
+            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --use-api
+          done

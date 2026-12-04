@@ -1,3 +1,6 @@
+// HOUSEMIX_PENDING_20261204
+import { withLocalMusicHistory, readCachedMusicHistory, cacheMusicHistory, MUSIC_JOURNAL_CHANGED } from "@/lib/musicOfflineJournal";
+// HOUSEMIX_MUSIC_AUTHORITY_20261203
 import { mergeUserDashboardItems } from "@/lib/userSettings";
 import { CURIOSITY_TTL_MS } from "@/lib/musicTrackUpdate";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +14,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import { invalidateMusicExceptionsCache, includePendingMusicExceptions, matchesMusicException, queueMusicExceptionTerms, readCachedMusicExceptions, storeCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
 import { fetchAllInfomusic } from "@/lib/missingCuriosities";
+import { latestValidPlays, musicKey, validMusic } from "@/lib/musicAuthority";
 
 interface InfoMusicRow {
   id: string;
@@ -35,19 +39,21 @@ interface HistoryRow {
 const PAGE_SIZE = 50;
 const HARD_CAP = 50;
 
-async function loadCuriosityCatalog(userId: string): Promise<InfoMusicRow[]> {
-  return fetchAllInfomusic(async (from, to) => {
-    const result = await supabase
-      .from("infomusic")
-      .select("*")
-      .eq("user_id", userId)
-      .neq("curiosidade", "")
-      .order("created_at", { ascending: false })
-      .order("id", { ascending: false })
-      .range(from, to);
-    if (result.error) throw result.error;
-    return result;
-  });
+async function loadCuriosityCatalog(_userId: string): Promise<InfoMusicRow[]> {
+  try {
+    const shared=await fetchAllInfomusic<InfoMusicRow>(async(from,to)=>{
+      const result=await (supabase.from("music_curiosity_catalog" as any) as any).select("*").order("created_at",{ascending:false}).order("id",{ascending:false}).range(from,to);
+      if(result.error)throw result.error;
+      return {data:(result.data||[]).map((row:any)=>({...row,id:"shared:"+row.id,expires_at:""})),error:null};
+    });
+    return shared;
+  }catch(error){
+    console.warn("[InfoMusic] Migration do catalogo compartilhado ainda indisponivel",error);
+    const all=await fetchAllInfomusic<InfoMusicRow>(async(from,to)=>{
+      const r=await supabase.from("infomusic").select("*").neq("curiosidade","").order("created_at",{ascending:false}).order("id",{ascending:false}).range(from,to);if(r.error)throw r.error;return r;
+    });
+    const seen=new Set<string>();return all.filter(r=>{const k=musicKey(r.artista,r.musica);if(!r.curiosidade?.trim()||seen.has(k))return false;seen.add(k);return true;});
+  }
 }
 
 const Highlight = ({ text, term }: { text: string; term: string }) => {
@@ -73,6 +79,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   const [isOpen, setIsOpen] = useState(false); // Forced closed by default per user request
   const [rows, setRows] = useState<InfoMusicRow[]>([]);
   const [historyRows, setHistoryRows] = useState<HistoryRow[]>([]);
+  const authorityLoadRevision=useRef(0);
   const [loading, setLoading] = useState(true);
   const [testArtista, setTestArtista] = useState("");
   const [testMusica, setTestMusica] = useState("");
@@ -95,6 +102,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   const [blockDialog, setBlockDialog] = useState(false);
   const [blockTerms, setBlockTerms] = useState("");
   const [blockSaving, setBlockSaving] = useState(false);
+  const exceptionsLoadRevision = useRef(0);
   const [showManualForm, setShowManualForm] = useState(false);
   const curiosityFetchKeyRef = useRef<string>("");
   const [xmlTelemetry, setXmlTelemetry] = useState<{ source: "manual" | "ai" | "none"; text: string; until?: string }>({ source: "none", text: "" });
@@ -208,113 +216,57 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   }, [aiEnabled, rows, fetchingIds, user, fetchSpeed]);
 
 
-  const trackKey = (r: { artista?: string | null; musica?: string | null }) => `${(r.artista || "").trim().toLowerCase()}::${(r.musica || "").trim().toLowerCase()}`;
+  const trackKey = (r: { artista?: string | null; musica?: string | null }) => musicKey(r.artista,r.musica);
   const load = async (append = false) => {
-    if (!user) return;
-    if (!append) setLoading(true); else setLoadingMore(true);
-    try {
-      const { count } = await supabase.from("infomusic").select("*", { count: "exact", head: true }).eq("user_id", user.id);
-      setTotalCount(count || 0);
-
-      // 1) Fetch playback history - strictly the last 50 songs played on air
-      const { data: historyData, error: historyError } = await supabase
-        .from("musicas_tocadas")
-        .select("*")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false })
-        .limit(50);
-
-      if (historyError) throw historyError;
-
-      // Preserve the playback history even if the curiosity table cannot be read or written.
-      setHistoryRows(historyData || []);
-      // 2) Fetch curiosity records to map to history
-      const { data: infoData, error: infoError } = await supabase
-        .from("infomusic")
-        .select("*")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false })
-        .limit(1000); // Higher limit to ensure we match most recent history
-
-      if (infoError) throw infoError;
-
-      let currentRows = infoData || [];
-
-      // 3) Auto-register any played song without curiosity into infomusic
-      const missingToInsert: { user_id: string; artista: string; musica: string; curiosidade: string }[] = [];
-      const existingKeys = new Set(
-        currentRows.map(r => `${r.artista.trim().toLowerCase()}::${r.musica.trim().toLowerCase()}`)
-      );
-
-      const { data: blockedRows, error: blockedError } = await supabase.from("infomusic_excecoes").select("*").eq("user_id", user.id);
-      const blockList = blockedError ? readCachedMusicExceptions(user.id) : includePendingMusicExceptions(user.id, blockedRows || []);
-      (historyData || []).forEach(h => {
-        const artista = (h.artista || "").trim();
-        const musica = (h.musica || "").trim();
-        if (!artista || !musica || matchesMusicException([...blockList, "break"], artista, musica)) return;
-        const key = `${artista.toLowerCase()}::${musica.toLowerCase()}`;
-        if (!existingKeys.has(key)) {
-          existingKeys.add(key);
-          missingToInsert.push({
-            user_id: user.id,
-            artista,
-            musica,
-            curiosidade: ""
-          });
-        }
-      });
-
-      if (missingToInsert.length > 0) {
-        try {
-          const { data: insertedRows, error: insertErr } = await supabase
-            .from("infomusic")
-            .upsert(missingToInsert, { ignoreDuplicates: true })
-            .select("*");
-          if (insertErr) console.warn("[InfoMusic] Missing track registration failed:", insertErr);
-          if (!insertErr && insertedRows) {
-            currentRows = [...insertedRows, ...currentRows];
-          }
-        } catch (insertErr) {
-          console.warn("[InfoMusic] Non-critical insert error:", insertErr);
-        }
+    if(!user)return;
+    const owner=effectiveUserId||user.id, revision=++authorityLoadRevision.current;
+    if(!append)setLoading(true);else setLoadingMore(true);
+    setHistoryRows(latestValidPlays(withLocalMusicHistory(owner,readCachedMusicHistory(owner)),readCachedMusicExceptions(owner),50));
+    try{
+      const blocked=await supabase.from("infomusic_excecoes").select("*").eq("user_id",owner);
+      const terms=blocked.error?readCachedMusicExceptions(owner):includePendingMusicExceptions(owner,blocked.data||[]);
+      const raw:HistoryRow[]=[];let latest:HistoryRow[]=[];
+      for(let offset=0;;offset+=100){
+        const r=await supabase.from("musicas_tocadas").select("*").eq("user_id",owner).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+99);
+        if(r.error)throw r.error;
+        raw.push(...(r.data||[]));latest=latestValidPlays(raw,terms,50);
+        if(revision!==authorityLoadRevision.current)return;
+        if(latest.length===50||(r.data||[]).length<100)break;
       }
-
-      setRows(currentRows);
-
-      const historyWithCuriosities = (historyData || []).map(h => {
-        const match = currentRows.find(i => 
-          i.artista.toLowerCase() === h.artista.toLowerCase() && 
-          i.musica.toLowerCase() === h.musica.toLowerCase()
-        );
-        return {
-          ...h,
-          curiosidade: match?.curiosidade || ""
-        };
+      cacheMusicHistory(owner,latest);
+      setHistoryRows(latestValidPlays(withLocalMusicHistory(owner,latest),terms,50));
+      const currentRows=await fetchAllInfomusic<InfoMusicRow>(async(from,to)=>{
+        const r=await supabase.from("infomusic").select("*").eq("user_id",owner).order("created_at",{ascending:false}).order("id",{ascending:false}).range(from,to);if(r.error)throw r.error;return r;
       });
-
-      setHistoryRows(historyWithCuriosities);
-    } catch (e) {
-      console.warn("[InfoMusic] Failed to load rows from Supabase:", e);
-    } finally {
-      setLoading(false);
-      setLoadingMore(false);
-    }
+      const shared=await loadCuriosityCatalog(owner);
+      if(revision!==authorityLoadRevision.current)return;
+      const known=new Map(shared.map(r=>[musicKey(r.artista,r.musica),r.curiosidade]));
+      setRows(currentRows);setTotalCount(currentRows.length);setAllCuriosities(shared);
+      const confirmed=latest.map(r=>({...r,curiosidade:known.get(musicKey(r.artista,r.musica))||""}));
+      cacheMusicHistory(owner,confirmed);
+      setHistoryRows(latestValidPlays(withLocalMusicHistory(owner,confirmed),terms,50).map(r=>({...r,curiosidade:known.get(musicKey(r.artista,r.musica))||""})));
+    }catch(e){console.warn("[InfoMusic] authoritative load failed",e);}
+    finally{if(revision===authorityLoadRevision.current){setLoading(false);setLoadingMore(false);}}
   };
 
   const loadExcecoes = async () => {
     if (!user) return;
+    const revision = ++exceptionsLoadRevision.current;
+    const owner = effectiveUserId || user.id;
     setLoadingAllCuriosities(true);
     const [settingsRes, exceptionsRes, curiositiesRes] = await Promise.all([
       supabase.from("user_settings").select("*").eq("user_id", user.id).maybeSingle(),
-      supabase.from("infomusic_excecoes").select("*").eq("user_id", user.id).order("created_at", { ascending: false }),
-      loadCuriosityCatalog(user.id).catch(error => {
+      supabase.from("infomusic_excecoes").select("*").eq("user_id", owner).order("created_at", { ascending: false }),
+      loadCuriosityCatalog(owner).catch(error => {
         console.warn("[InfoMusic] Failed to load curiosity catalog:", error);
         return null;
       }),
     ]);
-    const exceptions = exceptionsRes.error ? readCachedMusicExceptions(user.id) : (exceptionsRes.data || []);
-    if (!exceptionsRes.error) storeCachedMusicExceptions(user.id, exceptions);
-    setExcecoes(includePendingMusicExceptions(user.id, exceptions));
+    if (revision === exceptionsLoadRevision.current) {
+      const exceptions = exceptionsRes.error ? readCachedMusicExceptions(owner) : (exceptionsRes.data || []);
+      if (!exceptionsRes.error) storeCachedMusicExceptions(owner, exceptions);
+      setExcecoes(includePendingMusicExceptions(owner, exceptions));
+    }
     if (curiositiesRes) setAllCuriosities(curiositiesRes);
     setLoadingAllCuriosities(false);
 
@@ -326,15 +278,6 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     setMonthlyQuota(prev => ({ ...prev, count: data?.infomusic_ai_monthly_count || 0 }));
     setLastManualId(data?.last_manual_curiosity_id || null);
     
-    const di = data?.dashboard_items as any;
-    if (di?.music_current_title || di?.music_current_artist) {
-      setNowPlaying({
-        musica: di.music_current_title || "Sem título",
-        artista: di.music_current_artist || "Desconhecido",
-        capa: di.music_current_cover || "",
-        curiosity: di.music_current_curiosity || "",
-      });
-    }
   };
 
   /** Faz upload de uma imagem e devolve a URL pública */
@@ -397,58 +340,29 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
 
 
 
-  useEffect(() => {
-    if (music?.titulo || music?.artista) {
-      setNowPlaying((prev) => {
-        const isSameTrack = prev?.musica === (music.titulo || "Sem título") && prev?.artista === (music.artista || "Desconhecido");
-        return {
-          musica: music.titulo || prev?.musica || "Sem título",
-          artista: music.artista || prev?.artista || "Desconhecido",
-          capa: music.capa || (isSameTrack ? (prev?.capa || "") : ""),
-          curiosity: curiosidade || (isSameTrack ? (prev?.curiosity || "") : ""),
-        };
-      });
-      load();
-    }
-  }, [music?.titulo, music?.artista, music?.capa, curiosidade]);
-
-  useEffect(() => {
-    load();
-    loadExcecoes();
-
-    if (!user) return;
-
-    // Listen for real-time updates to user_settings to update "Now Playing" and "Last Played"
-    const channel = supabase
-      .channel(`info-music-sync-${user.id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'user_settings',
-          filter: `user_id=eq.${user.id}`
-        },
-        (payload) => {
-          const di = (payload.new as any).dashboard_items;
-          if (di?.music_current_title || di?.music_current_artist) {
-            setNowPlaying({
-              musica: di.music_current_title || "Sem título",
-              artista: di.music_current_artist || "Desconhecido",
-              capa: di.music_current_cover || "",
-              curiosity: di.music_current_curiosity || "",
-            });
-            // Also reload the rows list to get the latest 100 songs
-            load();
-          }
-        }
-      )
+  // Live card has one source: the station's current state supplied by MusicaNoAr.
+  useEffect(()=>{
+    const owner=effectiveUserId||user?.id||"";
+    const terms=includePendingMusicExceptions(owner,[...readCachedMusicExceptions(owner),...excecoes]);
+    if(!music||!validMusic(music.titulo,music.artista,terms)){setNowPlaying(null);return;}
+    setNowPlaying({musica:music.titulo,artista:music.artista,capa:music.capa||"",curiosity:curiosidade||""});
+  },[music?.titulo,music?.artista,music?.capa,curiosidade,excecoes,effectiveUserId,user?.id]);
+  useEffect(()=>{
+    if(!user)return;
+    const owner=effectiveUserId||user.id;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const schedule=()=>{clearTimeout(timer);timer=setTimeout(()=>void load(),400);};
+    const localHistoryChanged=()=>{setHistoryRows(latestValidPlays(withLocalMusicHistory(owner,readCachedMusicHistory(owner)),readCachedMusicExceptions(owner),50));};
+    window.addEventListener(MUSIC_JOURNAL_CHANGED,localHistoryChanged);
+    void load();void loadExcecoes();
+    const channel=supabase.channel("info-music-authority-"+owner)
+      .on("postgres_changes",{event:"INSERT",schema:"public",table:"musicas_tocadas",filter:"user_id=eq."+owner},schedule)
+      .on("postgres_changes",{event:"*",schema:"public",table:"infomusic",filter:"user_id=eq."+owner},schedule)
       .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [user]);
+    const fallback=setInterval(schedule,30000);
+    return()=>{authorityLoadRevision.current++;clearTimeout(timer);clearInterval(fallback);window.removeEventListener(MUSIC_JOURNAL_CHANGED,localHistoryChanged);void supabase.removeChannel(channel);};
+  },[user?.id,effectiveUserId]);
+  useEffect(()=>{if(music?.titulo||music?.artista){const t=setTimeout(()=>void load(),750);return()=>clearTimeout(t);}},[music?.titulo,music?.artista]);
 
   const pendingCuriosityRows = useMemo(() => {
     const known = new Set([...rows, ...allCuriosities].filter(r => r.curiosidade?.trim()).map(trackKey));
@@ -501,11 +415,11 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       expiresAt.setMonth(expiresAt.getMonth() + 6);
       
       const payload = { curiosidade: curiosidadeText.trim(), expires_at: expiresAt.toISOString() };
-      const existing = rows.find(r => trackKey(r) === trackKey(editMusic));
-      const { error } = existing || !String(editMusic.id).startsWith("history:")
-        ? await supabase.from("infomusic").update(payload).eq("user_id", user.id).eq("id", existing?.id || editMusic.id)
-        : await supabase.from("infomusic").insert({ ...payload, user_id: user.id, artista: editMusic.artista, musica: editMusic.musica });
-      
+      const owner=effectiveUserId||user.id;
+      const existing=rows.find(r=>trackKey(r)===trackKey(editMusic));
+      const {error}=existing
+        ? await supabase.from("infomusic").update(payload).eq("user_id",owner).eq("id",existing.id).select("id").single()
+        : await supabase.from("infomusic").insert({...payload,user_id:owner,artista:editMusic.artista,musica:editMusic.musica}).select("id").single();
       if (error) throw error;
       toast.success("Curiosidade salva!");
       setEditMusic(null);
@@ -676,7 +590,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
         <>
 
       {/* No Ar Agora em destaque no topo */}
-      {nowPlaying && (
+      {nowPlaying && validMusic(nowPlaying.musica,nowPlaying.artista,excecoes) && (
         <div className="p-4 rounded-2xl bg-[#0055ff]/5 border border-[#0055ff]/20 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             <div className="relative group">
@@ -866,8 +780,32 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
             <div className="flex items-center gap-2">
               <div className="w-1 h-4 bg-amber-500 rounded-full" />
               <h4 className="text-xs font-black uppercase tracking-wider">BLOQUEADAS ({excecoes.length})</h4>
-              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={() => { setBlockTerms(excecoes.map(e => e.termo).filter(Boolean).join(", ")); setBlockDialog(true); }}><Settings size={16} /></button>
-              <Dialog open={blockDialog} onOpenChange={setBlockDialog}><DialogContent overlayClassName="bg-transparent" style={{ top: "50%" }} className="-translate-y-1/2 bg-white text-slate-900"><DialogHeader><DialogTitle>Bloqueio automático</DialogTitle></DialogHeader><p className="text-sm">Adicione palavras separadas por vírgula para bloquear títulos e artistas correspondentes.</p><textarea className="w-full rounded border p-2" value={blockTerms} onChange={e => setBlockTerms(e.target.value)} placeholder="Vinheta, Comercial, Break" /><DialogFooter><Button className="bg-[#0055ff] hover:bg-[#0044dd] text-white shadow-none" disabled={blockSaving || !blockTerms.trim()} onClick={async () => { if (!user) return; setBlockSaving(true); try { const terms = [...new Set(blockTerms.split(",").map(t => t.trim().toLowerCase()).filter(Boolean))].filter(t => !excecoes.some(e => e.termo?.toLowerCase() === t)); if (terms.length) { queueMusicExceptionTerms(user.id, terms); setExcecoes(readCachedMusicExceptions(user.id)); } setBlockDialog(false); toast.success("Regras de bloqueio salvas neste dispositivo"); void syncQueuedMusicExceptionTerms(user.id).then(() => { if (navigator.onLine) return loadExcecoes(); }).catch(() => {}); } catch { toast.error("Não foi possível salvar as regras"); } finally { setBlockSaving(false); } }}>Salvar</Button></DialogFooter></DialogContent></Dialog>
+              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={() => { setBlockTerms(includePendingMusicExceptions(effectiveUserId || user?.id || "", excecoes).map(e => e.termo).filter(Boolean).join(", ").toLocaleUpperCase("pt-BR")); setBlockDialog(true); }}><Settings size={16} /></button>
+              <Dialog open={blockDialog} onOpenChange={open=>{if(!blockSaving)setBlockDialog(open);}}>
+                <DialogContent overlayClassName="bg-transparent" style={{top:"50%",maxWidth:"min(760px, 94vw)"}} className="-translate-y-1/2 bg-white text-slate-900">
+                  <DialogHeader><DialogTitle>Bloqueio automático</DialogTitle></DialogHeader>
+                  <p className="text-sm text-slate-600">Separe as palavras por vírgula. As palavras existentes serão preservadas; novas palavras serão adicionadas.</p>
+                  <textarea aria-label="Palavras-chave de bloqueio" className="w-full min-h-[230px] max-h-[48vh] resize-y overflow-y-auto rounded-xl border border-slate-300 bg-slate-50 p-4 text-sm font-bold uppercase leading-relaxed outline-none focus:border-[#0055ff]" value={blockTerms} onChange={e=>setBlockTerms(e.target.value.toLocaleUpperCase("pt-BR"))} placeholder="VINHETA, COMERCIAL, BREAK" />
+                  <DialogFooter><Button className="bg-[#0055ff] hover:bg-[#0044dd] text-white shadow-none" disabled={blockSaving || !blockTerms.trim()} onClick={async()=>{
+                    if(!user || blockSaving)return;
+                    const owner = effectiveUserId || user.id;
+                    setBlockSaving(true);
+                    try {
+                      const known = new Set(excecoes.filter(e=>!String(e.id).startsWith("pending:")).map(e=>String(e.termo||"").trim().toLowerCase()));
+                      const terms=[...new Set(blockTerms.split(",").map(t=>t.trim().toLowerCase()).filter(Boolean))].filter(t=>!known.has(t));
+                      ++exceptionsLoadRevision.current;
+                      if(terms.length)queueMusicExceptionTerms(owner,terms);
+                      setExcecoes(current=>includePendingMusicExceptions(owner,current));
+                      if(navigator.onLine){
+                        try { await syncQueuedMusicExceptionTerms(owner); await loadExcecoes(); toast.success("Palavras-chave confirmadas no banco"); }
+                        catch(error){ console.warn("[InfoMusic] Regras aguardando sincronização",error); toast.warning("Palavras salvas localmente. Sincronização online pendente."); }
+                      } else {toast.success("Palavras salvas neste dispositivo (offline)");}
+                      setBlockDialog(false);
+                    }catch(error){console.error("[InfoMusic] Falha no bloqueio",error);toast.error("Não foi possível salvar as regras");}
+                    finally{setBlockSaving(false);}
+                  }}>{blockSaving?"Salvando…":"Salvar"}</Button></DialogFooter>
+                </DialogContent>
+              </Dialog>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[9px] font-black uppercase tracking-wider text-gray-400">Imagens gerais</span>

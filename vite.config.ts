@@ -4,6 +4,7 @@ import react from "@vitejs/plugin-react";
 import path from "path";
 import { dynamicXmlPlugin } from "./vite-plugins/dynamicXmlPlugin";
 import { logoTransformPlugin } from "./vite-plugins/logoTransformPlugin";
+import { roteiroImagePlugin } from "./vite-plugins/roteiroImagePlugin";
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
@@ -15,7 +16,7 @@ export default defineConfig(({ mode }) => ({
       overlay: false,
     },
   },
-  plugins: [nexoChatLanOriginPlugin(), react(), dynamicXmlPlugin(), logoTransformPlugin()],
+  plugins: [nexoChatLanOriginPlugin(), react(), dynamicXmlPlugin(), logoTransformPlugin(), roteiroImagePlugin()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

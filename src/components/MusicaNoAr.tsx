@@ -1,16 +1,19 @@
+// HOUSEMIX_PENDING_20261204
+import { recordOfflinePlay, flushOfflinePlays } from "@/lib/musicOfflineJournal";
+// HOUSEMIX_MUSIC_AUTHORITY_20261203
 import { CURIOSITY_TTL_MS, trackSignature } from "@/lib/musicTrackUpdate";
 import { decodeMusicBytes, xmlDeclarationUtf8 } from "@/lib/musicByteEncoding";
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from "react";
 import { Music, User, Loader2, Check, Globe, FolderOpen, Clock, Upload, Monitor, ChevronDown, ChevronUp, AlertTriangle, Circle, Sparkles, X, Settings, CheckCircle2, Radio, Disc } from "lucide-react";
 import { lazyRetry } from "@/lib/lazyRetry";
 const InfoMusicSection = lazyRetry(() => import("./InfoMusicSection"));
-const TranscricaoStreamingPanel = lazyRetry(() => import("./TranscricaoStreamingPanel"));
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { findCurrentProgram } from "./OnAirWidget";
 import { getApresentadores } from "./ApresentadorForm";
 import { normalizeMusicText } from "@/lib/textEncoding";
 import { mergeUserDashboardItems } from "@/lib/userSettings";
+import { isCommercialBreak, validMusic } from "@/lib/musicAuthority";
 import { useCoverPalette, getPaletteContrast } from "@/lib/coverPalette";
 import { matchesMusicException, getMusicExceptions, MusicException, MUSIC_EXCEPTIONS_CHANGED, readCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
 import { findClientAccountById, findClientAccountByEmail } from "@/lib/clientAuthAccounts";
@@ -25,6 +28,7 @@ interface MusicData {
   capa: string;
   horario?: string;
   fileModifiedAt?: number;
+  excecao?: MusicException | null;
 }
 
 interface UploadLogEntry {
@@ -386,6 +390,13 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
     }
     return Array.from(new Set(ids));
   }, [effectiveUserId, clientAcc?.id, clientAcc?.parentUserId, user?.id]);
+
+  useEffect(()=>{
+    if(!window.houseMixDesktop?.isDesktop || !user?.id || user.id!==dataUserId)return;
+    const flush=()=>void flushOfflinePlays(dataUserId);
+    flush(); const timer=setInterval(flush,60000);window.addEventListener("online",flush);
+    return()=>{clearInterval(timer);window.removeEventListener("online",flush);};
+  },[dataUserId,user?.id]);
 
   // Per-user scoped localStorage keys (prevents cross-tenant music leak)
   const MUSIC_DATA_KEY = dataUserId ? `masterview_music_data::${dataUserId}` : "masterview_music_data::__none__";
@@ -875,11 +886,12 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       return;
     }
 
-    const incomingIsBreak = [data.titulo, data.artista].some(value =>
-      ["break", "intervalo", "ebs curtas", "commercial break"].includes((value || "").trim().toLowerCase()));
+    const incomingIsBreak = isCommercialBreak(data.titulo,data.artista);
+    const incomingException = !incomingIsBreak ? matchesMusicException(allExceptions, data.artista, data.titulo) : null;
+    if(incomingException) data={...data,titulo:"",artista:"",duracao:0,capa:incomingException.capa_url||"",excecao:incomingException} as MusicData;
     // The automation file is authoritative, including commercial breaks.
     // Cover lookup must never delay publication of the current track.
-    if (!data.capa && !incomingIsBreak) {
+    if (!data.capa && !incomingIsBreak && !incomingException) {
       data.capa = coverCacheRef.current[`${data.artista}-${data.titulo}`] || "";
     }
 
@@ -924,6 +936,8 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       }
     }
 
+    const explicitStart = parseHorarioToTimestamp(data.horario);
+    if(existingStart && explicitStart && explicitStart > existingStart + 15000 && Math.abs(Date.now()-explicitStart)<12*3600000) existingStart=null;
     const isSameTrack = !!existingStart || (!!prev && prev.titulo?.trim().toLowerCase() === cleanT && prev.artista?.trim().toLowerCase() === cleanA);
 
     if (isSameTrack && existingStart) {
@@ -936,8 +950,10 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       if (source === "pasta" && pendingLocalPublishRef.current) {
         await Promise.all(candidateUserIds.map(uid => mergeUserDashboardItems(uid, {
           music_current_title: data.titulo, music_current_artist: data.artista,
-          music_current_duration: incomingIsBreak ? (data.duracao > 0 ? data.duracao : 0) : dur, music_current_duracao: incomingIsBreak ? (data.duracao > 0 ? data.duracao : 0) : dur, music_start_time: existingStart,
+          music_current_duration: incomingException ? 0 : incomingIsBreak ? (data.duracao > 0 ? data.duracao : 0) : dur, music_current_duracao: incomingException ? 0 : incomingIsBreak ? (data.duracao > 0 ? data.duracao : 0) : dur, music_start_time: existingStart,
           music_current_cover: data.capa || prev?.capa || "",
+          music_current_excecao: incomingException,
+          music_source: source || "pasta",
         })));
         if (rawXml) void syncToStorage(rawXml);
       }
@@ -1039,18 +1055,20 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       music_current_title: data.titulo,
       music_current_artist: data.artista,
       music_current_cover: data.capa || "",
-      music_current_duration: incomingIsBreak ? (data.duracao > 0 ? data.duracao : 0) : dur,
-      music_current_duracao: incomingIsBreak ? (data.duracao > 0 ? data.duracao : 0) : dur,
+      music_current_duration: incomingException ? 0 : incomingIsBreak ? (data.duracao > 0 ? data.duracao : 0) : dur,
+      music_current_duracao: incomingException ? 0 : incomingIsBreak ? (data.duracao > 0 ? data.duracao : 0) : dur,
       music_start_time: songStartTime,
       local_reader_device_name: currentDeviceName,
       local_reader_active_at: Date.now(),
       music_current_curiosity: "",
       music_current_curiosity_track: trackSignature(data.titulo, data.artista),
       music_current_curiosity_expires_at: null,
-      music_current_excecao: null,
+      music_current_excecao: incomingException,
+      music_source: source || "pasta",
       music_deezer_artist_img: "",
     };
 
+    if(source === "pasta" && window.houseMixDesktop?.isDesktop && user?.id===dataUserId && !incomingException && validMusic(data.titulo,data.artista,allExceptions)) recordOfflinePlay(dataUserId,data,songStartTime);
     const publishTrack = Promise.all(candidateUserIds.map(uid => mergeUserDashboardItems(uid, updateDashboardData)));
     candidateUserIds.forEach(uid => {
       writeMusicData(uid, data);
@@ -1102,80 +1120,14 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       }
 
 
-      // Persist to musicas_tocadas (history table). This runs even when the
-      // Storage-based syncer (useGlobalMusicSync) is stale, so the local file
-      // reader alone is enough to keep the play history up to date.
-      if (dataUserId) {
-        (async () => {
-          try {
-            const titulo = (data.titulo || "").trim();
-            const artista = (data.artista || "").trim();
-            if (!titulo || titulo.toLowerCase() === "sem título" || titulo.toLowerCase() === "sem titulo") return;
-            if (!artista || artista.toLowerCase() === "desconhecido") return;
-            const lower = `${titulo} ${artista}`.toLowerCase();
-            if (["break", "ebs curtas", "intervalo", "commercial break", "standby musical"].some((k) => lower.includes(k))) return;
-
-            if (matchesMusicException(allExceptions, artista, titulo)) return;
-
-            const { data: programas } = await supabase
-              .from("programas")
-              .select("nome, horario_inicio, horario_fim, dias_semana, variavel, data_variavel, ativo")
-              .eq("user_id", dataUserId)
-              .eq("ativo", true);
-            const dias = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
-            const d = new Date();
-            const diaAtual = dias[d.getDay()];
-            const horaAtual = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-            const todayStr = d.toISOString().slice(0, 10);
-            let programa = "";
-            for (const p of (programas || []) as any[]) {
-              if (!p.ativo) continue;
-              if (p.variavel) {
-                if (p.data_variavel === todayStr && horaAtual >= p.horario_inicio && horaAtual < p.horario_fim) { programa = p.nome; break; }
-              } else if (p.dias_semana?.includes(diaAtual) && horaAtual >= p.horario_inicio && horaAtual < p.horario_fim) {
-                programa = p.nome; break;
-              }
-            }
-
-            await supabase.from("musicas_tocadas").upsert({
-              user_id: dataUserId,
-              dia: todayStr,
-              horario: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`,
-              programa,
-              artista,
-              musica: titulo,
-              created_at: new Date().toISOString(),
-            }, { onConflict: "user_id,musica,artista,dia" });
-
-            // Also ensure the track exists in infomusic so it surfaces under "Músicas sem curiosidades"
-            const { data: existingInfo } = await supabase
-              .from("infomusic")
-              .select("id")
-              .eq("user_id", dataUserId)
-              .ilike("artista", artista)
-              .ilike("musica", titulo)
-              .maybeSingle();
-
-            if (!existingInfo) {
-              await supabase.from("infomusic").insert({
-                user_id: dataUserId,
-                artista,
-                musica: titulo,
-                curiosidade: "",
-              });
-            }
-          } catch (e) {
-            console.warn("[MusicaNoAr] musicas_tocadas insert failed:", e);
-          }
-        })();
-      }
+      // History and missing-curiosity queue are captured by the database from the authoritative snapshot.
       // Confirm the authoritative update before optional enrichment.
       await publishTrack;
       // Persist to DB
       if (dataUserId) {
         (async () => {
           try {
-            if (incomingIsBreak) return;
+            if (incomingIsBreak || incomingException || !validMusic(data.titulo,data.artista)) return;
             // Fetch curiosity in background; guard against stale writes if the song changed again
             const { data: curData } = await supabase.functions.invoke("get-music-curiosity", {
               body: {
@@ -1204,7 +1156,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
         })();
       }
       // Enrich only after the authoritative title/artist have been published.
-      if (!incomingIsBreak && !data.capa) {
+      if (!incomingIsBreak && !incomingException && !data.capa) {
         const key = `${data.artista}-${data.titulo}`;
         const current = () => {
           try {
@@ -1230,16 +1182,18 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
         lastSourceRef.current = source;
         setSourceStats(prev => ({ ...prev, [source]: prev[source] + 1 }));
       }
-  }, [MUSIC_DATA_KEY, MUSIC_START_KEY, dataUserId, candidateUserIds]);
+  }, [MUSIC_DATA_KEY, MUSIC_START_KEY, dataUserId, candidateUserIds, allExceptions, user?.id]);
 
   // Online fetch — always active when URL exists (unified mode)
+  const onlineReadBusyRef = useRef(false);
   const fetchXml = useCallback(async () => {
     if (!isOnlineSelected) return;
     // Se a fonte local estiver ativa no leitor físico, o arquivo local tem soberania absoluta
     if (isLocalReaderActive() && (localMonitoring || isLocalSelected)) return;
     const trimmed = xmlUrl.trim();
     if (!trimmed) return;
-    if (!isValidXmlUrl(trimmed)) return;
+    if (!isValidXmlUrl(trimmed) || onlineReadBusyRef.current) return;
+    onlineReadBusyRef.current = true;
     try {
       const { data, error } = await supabase.functions.invoke("fetch-rss", {
         body: { url: xmlUrl.trim() },
@@ -1284,7 +1238,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       if (onlineFailCountRef.current >= 3) {
         setOnlineError(`Erro de rede: ${err?.message || "conexão recusada"}`);
       }
-    }
+    } finally { onlineReadBusyRef.current=false; }
   }, [isLocalReaderActive, localMonitoring, isLocalSelected, xmlUrl, processMusic, clearMusic]);
 
 
@@ -1930,7 +1884,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
           if (isCancelled) return;
           const d = (s?.dashboard_items || {}) as Record<string, any>;
           const t = (d.music_current_title || "").toString().trim().toLowerCase();
-          if (isPlaceholderTitle(t)) continue;
+          // A blank or blocked snapshot is an authoritative state, not permission to replay history.
           const st = typeof d.music_start_time === "number" && d.music_start_time > 0 ? d.music_start_time : 0;
           if (!freshest || st > freshest.start) freshest = { uid, di: d, start: st };
         } catch {}
@@ -1949,7 +1903,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
             ? di.music_current_duration
             : (typeof di.music_current_duracao === "number" && di.music_current_duracao > 0 ? di.music_current_duracao : 180);
 
-          if (dbTitle && dbTitle.toLowerCase() !== "sem título" && dbTitle.toLowerCase() !== "sem titulo" && dbTitle.toLowerCase() !== "aguardando leitura...") {
+          if (dbTitle && (isCommercialBreak(dbTitle,dbArtist)||!matchesMusicException(allExceptions,dbArtist,dbTitle)) && dbTitle.toLowerCase() !== "sem título" && dbTitle.toLowerCase() !== "sem titulo" && dbTitle.toLowerCase() !== "aguardando leitura...") {
             const { titulo: cleanT, artista: cleanA } = sanitizeTrackInfo(dbTitle, dbArtist);
             
             // Verificar se esta música já é a que está tocando no estado ou no localStorage
@@ -1992,9 +1946,6 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
                 fetchCoverFromiTunes(cleanT, cleanA).then((cov) => {
                   if (cov) {
                     setMusic((m) => (m && m.titulo === cleanT ? { ...m, capa: cov } : m));
-                    candidateUserIds.forEach((cuid) => {
-                      mergeUserDashboardItems(cuid, { music_current_cover: cov }).catch(() => {});
-                    });
                     try {
                       const currRaw = localStorage.getItem(MUSIC_DATA_KEY);
                       if (currRaw) {
@@ -2043,152 +1994,13 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
             return;
           }
 
-          // 2. Se dashboard_items não tiver a música, buscar de musicas_tocadas SOMENTE se não houver faixa ativa tocando
-
-          // Neste computador a leitura do arquivo está acontecendo: a música exibida deve ser
-          // sempre a que o arquivo indica. NUNCA voltar para o histórico (causava alternância
-          // entre o último registro e a música no ar).
-          if (isPhysicalLocalReader()) return;
-
-          // Já aplicamos uma leitura válida do leitor: não voltar para o histórico.
-          if (appliedStartRef.current > 0) return;
-
-          const hasActiveTrackAlready = Boolean(
-            musicRef.current &&
-            musicRef.current.titulo &&
-            musicRef.current.titulo.toLowerCase() !== "sem título" &&
-            startTimeRef.current
-          );
-
-          // Se já estamos exibindo uma faixa válida, NUNCA consultar histórico de musicas_tocadas
-          if (hasActiveTrackAlready) return;
-
-          const { data: lastPlayed } = await supabase
-            .from("musicas_tocadas")
-            .select("musica, artista, horario, dia, created_at")
-            .eq("user_id", uid)
-            .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
-
-          if (isCancelled) return;
-
-          let trackTitle = (lastPlayed?.musica || "").trim();
-          let trackArtist = (lastPlayed?.artista || "").trim();
-
-          let edgeTop: any = null;
-          if (!trackTitle) {
-            try {
-              const edgeResp = await fetch(
-                `${(import.meta as any).env.VITE_SUPABASE_URL}/functions/v1/public-music-history?user_id=${encodeURIComponent(uid)}&limit=3`,
-                {
-                  headers: {
-                    apikey: (import.meta as any).env.VITE_SUPABASE_PUBLISHABLE_KEY,
-                  },
-                }
-              );
-              const edgeJson = await edgeResp.json();
-              if (edgeJson?.ok && Array.isArray(edgeJson.items) && edgeJson.items.length > 0) {
-                edgeTop = edgeJson.items[0];
-                trackTitle = (edgeTop.musica || "").trim();
-                trackArtist = (edgeTop.artista || "").trim();
-              }
-            } catch (edgeErr) {
-              // fallback silent
-            }
+          if(freshest && uid===freshest.uid){
+            const ex=di.music_current_excecao||matchesMusicException(allExceptions,dbArtist,dbTitle);
+            const state:MusicData={titulo:'',artista:'',duracao:0,capa:dbCover,excecao:ex||null};
+            setMusic(state);setElapsed(0);if(dbStart)setStartTime(dbStart);
+            writeMusicStart(uid,dbStart||0);writeMusicData(uid,state);
           }
-
-          if (trackTitle && trackTitle.toLowerCase() !== "sem título" && trackTitle.toLowerCase() !== "sem titulo" && trackTitle.toLowerCase() !== "aguardando leitura...") {
-            const { titulo: cleanT, artista: cleanA } = sanitizeTrackInfo(trackTitle, trackArtist);
-
-            const isSameTrack = (musicRef.current &&
-              musicRef.current.titulo?.trim().toLowerCase() === cleanT.toLowerCase() &&
-              musicRef.current.artista?.trim().toLowerCase() === cleanA.toLowerCase());
-
-            let trackStartTime = parseHorarioToTimestamp(lastPlayed?.horario || edgeTop?.horario);
-            if (!trackStartTime && (lastPlayed?.created_at || edgeTop?.created_at)) {
-              trackStartTime = new Date(lastPlayed?.created_at || edgeTop?.created_at).getTime();
-            }
-            if (isSameTrack && startTimeRef.current && startTimeRef.current > 0) {
-              trackStartTime = startTimeRef.current;
-            }
-            if (!trackStartTime || trackStartTime <= 0) {
-              trackStartTime = Date.now();
-            }
-
-            // Se o histórico for mais antigo que o início do que já está na tela, não retroceder
-            if (startTimeRef.current && trackStartTime < (startTimeRef.current - 10000)) {
-              return;
-            }
-
-            const now = Date.now();
-            const el = Math.max(0, (now - trackStartTime) / 1000);
-
-            const activeSrc = isOnlineSelected ? "online" : "pasta";
-            setLastSource(activeSrc);
-            lastSourceRef.current = activeSrc;
-
-            setMusic((prev) => {
-              const currentCapa = (prev?.titulo === cleanT && prev?.capa) ? prev.capa : "";
-              // Buscar capa do Deezer / iTunes em background se ainda não existir
-              if (!currentCapa) {
-                fetchCoverFromiTunes(cleanT, cleanA).then((cov) => {
-                  if (cov) {
-                    setMusic((m) => (m && m.titulo === cleanT ? { ...m, capa: cov } : m));
-                    candidateUserIds.forEach((cuid) => {
-                      mergeUserDashboardItems(cuid, { music_current_cover: cov }).catch(() => {});
-                    });
-                    try {
-                      const currRaw = localStorage.getItem(MUSIC_DATA_KEY);
-                      if (currRaw) {
-                        const parsed = JSON.parse(currRaw);
-                        if (parsed.titulo === cleanT) {
-                          localStorage.setItem(MUSIC_DATA_KEY, JSON.stringify({ ...parsed, capa: cov }));
-                        }
-                      }
-                    } catch {}
-                  }
-                }).catch(() => {});
-              }
-
-              if (prev?.titulo === cleanT && prev?.artista === cleanA) {
-                return prev;
-              }
-
-              return {
-                titulo: cleanT,
-                artista: cleanA,
-                duracao: 180,
-                capa: currentCapa,
-              };
-            });
-
-            if (!isSameTrack || !startTimeRef.current) {
-              setStartTime(trackStartTime);
-              setElapsed(Math.min(180, el));
-            } else {
-              setElapsed(Math.min(180, el));
-            }
-
-            try {
-              const prevRaw = localStorage.getItem(MUSIC_DATA_KEY);
-              let existingCapa = "";
-              if (prevRaw) {
-                try {
-                  const p = JSON.parse(prevRaw);
-                  if (p.titulo === cleanT && p.capa) existingCapa = p.capa;
-                } catch {}
-              }
-              localStorage.setItem(MUSIC_DATA_KEY, JSON.stringify({
-                titulo: cleanT,
-                artista: cleanA,
-                duracao: 180,
-                capa: existingCapa,
-              }));
-              localStorage.setItem(MUSIC_START_KEY, trackStartTime.toString());
-            } catch {}
-            return;
-          }
+          return;
         } catch (err) {
           console.warn(`[MusicaNoAr] Erro ao sincronizar para o uid ${uid}:`, err);
         }
@@ -2240,7 +2052,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       clearInterval(pollInterval);
       channels.forEach((ch) => supabase.removeChannel(ch));
     };
-  }, [dataUserId, JSON.stringify(candidateUserIds), MUSIC_DATA_KEY, MUSIC_START_KEY, isLocalReaderActive]);
+  }, [dataUserId, JSON.stringify(candidateUserIds), MUSIC_DATA_KEY, MUSIC_START_KEY, isLocalReaderActive, allExceptions]);
 
   const rawProgress = music && music.duracao > 0 ? Math.min(100, (elapsed / music.duracao) * 100) : 0;
 
@@ -3144,10 +2956,6 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
         />
       </Suspense>
 
-      {/* ═══ MONITOR DE TRANSCRIÇÃO DO STREAMING (REALTIME) ═══ */}
-      <Suspense fallback={null}>
-        <TranscricaoStreamingPanel effectiveUserId={dataUserId} />
-      </Suspense>
 
 
 

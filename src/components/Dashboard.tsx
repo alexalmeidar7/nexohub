@@ -377,7 +377,7 @@ const HOUSEMIX_MODULE_DISPLAY_NAMES: Partial<Record<Page, string>> = {
   redessociais: "Redes Sociais",
   site: "Gestor de Site",
   playerconfig: "Configuração do Player",
-  preroll: "ADS / Pré-Roll",
+  preroll: "ADS",
   testemunhais: "Citações",
   promocoes: "Promoções",
   logos: "Logos",
@@ -2266,7 +2266,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
         {/* House Mix Window Mode - ADS / Pré-Roll */}
         {!isAdmin && (currentPage === "preroll" || (minimizedModules.includes("preroll") && (currentPage === "dashboard" || isWindowMode))) && (
           <HouseMixWindow
-            title="HOUSE MIX – ADS / PRÉ-ROLL"
+            title="HOUSE MIX – ADS"
             isOpen={currentPage === "preroll"}
             onClose={() => {
               setMinimizedModules(prev => prev.filter(p => p !== "preroll"));

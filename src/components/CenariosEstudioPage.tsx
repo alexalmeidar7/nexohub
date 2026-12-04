@@ -96,7 +96,9 @@ const layoutAccent: React.CSSProperties = { color: "var(--layout-accent-color, #
 export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string | null }>(
   ({ effectiveUserId }, ref) => {
     const { user } = useAuth();
-    const targetUserId = effectiveUserId || user?.id;
+    const [resolvedTenant,setResolvedTenant]=useState<{auth:string;owner:string}|null>(null);
+    const targetUserId=resolvedTenant?.auth===user?.id?resolvedTenant?.owner:undefined;
+    useEffect(()=>{let active=true;if(!user?.id)return;const auth=user.id;void (supabase.rpc as any)("current_tenant_user_id").then(({data,error}:any)=>{if(!active)return;if(error||!data){setLoading(false);toast.error("Não foi possível identificar a emissora dos cenários");return;}setResolvedTenant({auth,owner:String(data)});});return()=>{active=false;};},[user?.id,effectiveUserId]);
     const [grupos, setGrupos] = useState<Grupo[]>([]);
     const [programas, setProgramas] = useState<Programa[]>([]);
     const [loading, setLoading] = useState(true);
@@ -106,7 +108,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
   const [templateFilter, setTemplateFilter] = useState<"all" | "linked" | "unlinked">("all");
 
   const loadAll = useCallback(async () => {
-    const ownerId = targetUserId || user?.id;
+    const ownerId = targetUserId;
     if (!ownerId) return;
     setLoading(true);
     const [gruposRes, tvsRes, progsRes] = await Promise.all([
@@ -136,7 +138,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
       capa: p.capa || "",
       thumb: p.thumb || "",
     }));
-    const ownProgramIds = new Set(progs.map((p) => p.id));
+
     const ownGroupRows = ((gruposRes.data as any[]) || []).filter((g) => g.user_id === ownerId && !isGeneratedPositivaScenario(ownerId, g.id));
     const ownGroupIds = new Set(ownGroupRows.map((g) => g.id));
     const tvsByGrupo: Record<string, TV[]> = {};
@@ -148,10 +150,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
     // this same account. Legacy local caches are intentionally not read here:
     // earlier fallback logic could cache another station's program artwork under this account.
     const gs: Grupo[] = ownGroupRows
-      .filter((g) => {
-        const ids = Array.isArray(g.programa_ids) ? g.programa_ids : [];
-        return ids.length === 0 || ids.every((id: string) => ownProgramIds.has(id));
-      })
+
       .map((g) => ({
         id: g.id,
         user_id: ownerId,
@@ -224,12 +223,10 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
     loadAll();
   }, [loadAll]);
 
-  useEffect(() => {
-    registerAddTemplate(() => addGrupo());
-  }, []);
+
 
   const addGrupo = async () => {
-    const ownerId = targetUserId || user?.id;
+    const ownerId = targetUserId;
     if (!ownerId) return;
     const newId = safeUuid();
     const newGrupo: Grupo = {
@@ -263,12 +260,13 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
     }
   };
 
+  useEffect(()=>{registerAddTemplate(()=>addGrupo());},[targetUserId]);
   useImperativeHandle(ref, () => ({ addGrupo }), [addGrupo]);
 
   const updateGrupo = (id: string, patch: Partial<Grupo>) => {
     setGrupos((prev) => {
       const next = prev.map((g) => (g.id === id ? { ...g, ...patch } : g));
-      const ownerId = targetUserId || user?.id;
+      const ownerId = targetUserId;
       if (ownerId) {
         try { localStorage.setItem(`nexohub_cenarios_grupos_${ownerId}`, JSON.stringify(next)); } catch {}
       }
@@ -278,7 +276,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
 
   const removeGrupo = async (id: string) => {
     if (!(await confirmDialog("Excluir este template e todas as suas TVs?"))) return;
-    const ownerId = targetUserId || user?.id;
+    const ownerId = targetUserId;
     if (!ownerId) return;
     try {
       if (isValidUuid(id)) {
@@ -334,7 +332,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
   };
 
   const saveGrupo = async (grupoToSave: Grupo) => {
-    const ownerId = targetUserId || user?.id;
+    const ownerId = targetUserId;
     if (!ownerId) return;
 
     // Fresh group reference from state if available
@@ -586,9 +584,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
             Crie um template para definir o layout das TVs do cenário (ex: <span className="font-medium" style={layoutText}>"TVs atrás da âncora"</span>),
             envie a arte e vincule aos programas que devem usar esse cenário.
           </p>
-          <Button onClick={addGrupo} size="sm">
-            <Plus className="h-4 w-4 mr-1" /> Criar primeiro template
-          </Button>
+
         </Card>
       )}
 

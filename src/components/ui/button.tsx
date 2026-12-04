@@ -13,7 +13,7 @@ const buttonVariants = cva(
         default:
           "bg-[#00BFF0] text-white shadow-[0_4px_14px_-4px_rgba(0,191,240,0.55)] hover:brightness-110 hover:shadow-[0_6px_20px_-4px_rgba(0,191,240,0.65)]",
         // Lime/green pill for save actions (matches mockup "SALVAR")
-        save: "bg-[#C6F03C] text-[#0A0A0A] shadow-[0_4px_14px_-4px_rgba(198,240,60,0.55)] hover:brightness-105 hover:shadow-[0_6px_20px_-4px_rgba(198,240,60,0.7)]",
+        save: "bg-[#0055ff] text-white hover:bg-[#0044dd]",
         destructive:
           "bg-destructive text-destructive-foreground shadow-[0_2px_8px_-2px_hsl(var(--destructive)/0.4)] hover:shadow-[0_4px_16px_-2px_hsl(var(--destructive)/0.5)] hover:brightness-110",
         outline:

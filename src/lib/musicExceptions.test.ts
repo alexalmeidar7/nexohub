@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const upsert = vi.hoisted(() => vi.fn());
 vi.mock("@/integrations/supabase/client", () => ({
-  supabase: { from: () => ({ upsert }) },
+  supabase: { from: () => ({ upsert, select:()=>({eq:()=>({in:(_column:string,terms:string[])=>Promise.resolve({data:terms.map(termo=>({id:"db:"+termo,termo,capa_url:null,artista_url:null,background_url:null})),error:null})})}) }) },
 }));
 
 import { getMusicExceptions, matchesMusicException, queueMusicExceptionTerms, syncQueuedMusicExceptionTerms } from "./musicExceptions";

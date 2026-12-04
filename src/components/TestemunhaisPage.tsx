@@ -401,15 +401,15 @@ export default function TestemunhaisPage({ effectiveUserId }: { effectiveUserId?
 
       <style>{`
         .nexo-quill-editor .ql-container {
-          border-bottom-left-radius: 24px;
-          border-bottom-right-radius: 24px;
+          border-bottom-left-radius: 11px;
+          border-bottom-right-radius: 11px;
           background: #FFFFFF;
           font-family: ${FONT};
           min-height: 200px;
         }
         .nexo-quill-editor .ql-toolbar {
-          border-top-left-radius: 24px;
-          border-top-right-radius: 24px;
+          border-top-left-radius: 11px;
+          border-top-right-radius: 11px;
           background: #FFFFFF;
           border-bottom: 1px solid ${CYAN}33;
         }
@@ -535,7 +535,7 @@ export default function TestemunhaisPage({ effectiveUserId }: { effectiveUserId?
 
           <div>
             <label style={labelStyle}>Texto da Citação</label>
-            <div className="nexo-quill-editor overflow-hidden rounded-[24px] border-2 border-[#0055ff] shadow-xs">
+            <div className="nexo-quill-editor overflow-hidden rounded-xl border border-[#0055ff]">
               <LazyRichTextEditor
                                 theme="snow"
                 value={form.texto}

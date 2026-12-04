@@ -13,12 +13,12 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const VERIFY_TOKEN = Deno.env.get("WHATSAPP_VERIFY_TOKEN") || "";
 // The Meta App Secret used for Embedded Signup is also the webhook HMAC key.
-const APP_SECRET = Deno.env.get("META_APP_SECRET") || Deno.env.get("WHATSAPP_APP_SECRET") || "";
+const APP_SECRET = Deno.env.get("WHATSAPP_APP_SECRET") || Deno.env.get("META_APP_SECRET") || "";
 
 const admin = createClient(SUPABASE_URL, SERVICE_ROLE);
 
 // ---------- HMAC signature check ----------
-async function verifySignature(rawBody: string, header: string | null): Promise<boolean> {
+async function verifySignature(rawBody: ArrayBuffer, header: string | null): Promise<boolean> {
   if (!APP_SECRET) return false; // fail closed: never accept unsigned webhooks
   if (!header?.startsWith("sha256=")) return false;
   const expected = header.slice(7);
@@ -29,7 +29,7 @@ async function verifySignature(rawBody: string, header: string | null): Promise<
     { name: "HMAC", hash: "SHA-256" }, false, ["verify"],
   );
   // crypto.subtle.verify prevents timing differences from leaking signature data.
-  return crypto.subtle.verify("HMAC", key, bytes, new TextEncoder().encode(rawBody));
+  return crypto.subtle.verify("HMAC", key, bytes, rawBody);
 }
 
 // ---------- Send helper (used by flow runner) ----------
@@ -181,7 +181,7 @@ Deno.serve(async (req) => {
 
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405, headers: corsHeaders });
 
-  const rawBody = await req.text();
+  const rawBody = await req.arrayBuffer();
   const sigHeader = req.headers.get("x-hub-signature-256");
   const validSig = await verifySignature(rawBody, sigHeader);
   if (!validSig) {
@@ -190,7 +190,7 @@ Deno.serve(async (req) => {
   }
 
   let payload: any;
-  try { payload = JSON.parse(rawBody); } catch { return new Response("Bad JSON", { status: 400, headers: corsHeaders }); }
+  try { payload = JSON.parse(new TextDecoder().decode(rawBody)); } catch { return new Response("Bad JSON", { status: 400, headers: corsHeaders }); }
 
   try {
     const entries = payload.entry || [];

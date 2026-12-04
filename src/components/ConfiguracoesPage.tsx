@@ -2087,8 +2087,8 @@ export default function ConfiguracoesPage({
             </div>
           </div>
         </section>
-        <div className="space-y-6">
-        <div className="space-y-6">
+        <div className="space-y-5">
+        <div className="space-y-5">
           {/* ── Header + Mode ── */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4" style={{ borderBottom: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 30%, transparent)" }}>
             <div className="flex items-center gap-3">
@@ -2140,8 +2140,9 @@ export default function ConfiguracoesPage({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
           {/* ── Seção 1: Informações do Canal ── */}
-          <div className="rounded-3xl p-6 space-y-4 bg-white border border-gray-100" style={{ boxShadow: "0 2px 12px rgba(0,0,0,0.04)" }}>
+          <div className="rounded-xl p-5 space-y-4 bg-white border border-slate-200">
             <div className="flex items-center gap-3 mb-2">
               <div className="w-1.5 h-6 rounded-full" style={{ backgroundColor: "#0055ff" }} />
               <h4 className="text-base font-bold tracking-tight" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>Informações do Canal</h4>
@@ -2389,7 +2390,7 @@ export default function ConfiguracoesPage({
                         { url: videoCoverUrl, setUrl: setVideoCoverUrl, label: "Capa do Vídeo", hint: "1080 × 1920", folder: "video-cover" },
                         { url: videoThumbUrl, setUrl: setVideoThumbUrl, label: "Thumbnail do Vídeo", hint: "1920 × 1080", folder: "video-thumb" },
                       ] as const).map(img => (
-                        <div key={img.folder} className="flex flex-col items-center gap-2.5 p-4 rounded-xl transition-all hover:shadow-md" style={{ backgroundColor: "var(--layout-page-bg, #ffffff)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 30%, transparent)" }}>
+                        <div key={img.folder} className="flex flex-col items-center gap-3 p-4 rounded-xl" style={{ backgroundColor: "var(--layout-page-bg, #ffffff)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 30%, transparent)" }}>
                           {img.url ? (
                             <img src={img.url} alt={img.label} className="w-full h-24 rounded-xl object-contain" style={{ border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 30%, transparent)" }} />
                           ) : (
@@ -2429,23 +2430,23 @@ export default function ConfiguracoesPage({
           </div>
 
           {/* ── Seção 2: Imagens ── */}
-          <div className="rounded-3xl p-6 space-y-4 bg-white border border-gray-100" style={{ boxShadow: "0 2px 12px rgba(0,0,0,0.04)" }}>
+          <div className="rounded-xl p-5 space-y-4 bg-white border border-slate-200">
             <div className="flex items-center gap-3 mb-2">
-              <div className="w-1.5 h-6 rounded-full" style={{ backgroundColor: "#C6F03C" }} />
+              <div className="w-1.5 h-6 rounded-full" style={{ backgroundColor: "#0055ff" }} />
               <h4 className="text-base font-bold tracking-tight" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>{canalMode === "catalog" ? "Imagens do Catálogo" : "Imagens do Canal"}</h4>
               <ImageIcon size={14} className="ml-1 opacity-40" />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-1 gap-3">
               {([
                 { key: "background_url" as const, label: canalMode === "catalog" ? "Logo do Catálogo" : "Logo do Canal", hint: "1080 × 1080 (PNG)", alt: "Logo" },
                 { key: "cover_url" as const, label: canalMode === "catalog" ? "Capa do Catálogo" : "Capa do Canal", hint: "1080 × 1920", alt: "Capa" },
                 { key: "logo_url" as const, label: canalMode === "catalog" ? "Thumb do Catálogo" : "Thumb do Canal", hint: "1920 × 1080", alt: "Thumb" },
               ] as const).map(img => (
-                <div key={img.key} className="flex flex-col items-center gap-2.5 p-4 rounded-xl transition-all hover:shadow-md" style={{ backgroundColor: "var(--layout-page-bg, #ffffff)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 30%, transparent)" }}>
+                <div key={img.key} className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-x-3 gap-y-1 p-3 rounded-lg" style={{ backgroundColor: "var(--layout-page-bg, #ffffff)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 30%, transparent)" }}>
                   {(canalForm as any)[img.key] ? (
-                    <img src={(canalForm as any)[img.key]} alt={img.alt} className="w-full h-24 rounded-xl object-contain" style={{ border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 30%, transparent)", backgroundColor: img.key === "background_url" ? "#1a1a2e" : "transparent" }} />
+                    <img src={(canalForm as any)[img.key]} alt={img.alt} className="row-span-3 h-24 w-24 rounded-md object-contain p-2" style={{ border: "1px solid #dbe4f0", background: img.key === "background_url" ? "#08213c" : "#f1f5f9" }} />
                   ) : (
-                    <div className="w-full h-24 rounded-xl flex flex-col items-center justify-center gap-1" style={{ backgroundColor: "rgba(13,4,70,0.03)", border: "2px dashed color-mix(in srgb, var(--layout-page-text, #1a1a1a) 12%, transparent)" }}>
+                    <div className="row-span-3 h-24 w-24 rounded-md flex flex-col items-center justify-center gap-1" style={{ background: img.key === "background_url" ? "#08213c" : "#f1f5f9", border: "1px dashed #cbd5e1" }}>
                       <Upload size={20} style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 20%, transparent)" }} />
                       <span className="text-[9px]" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 30%, transparent)" }}>Arraste ou clique</span>
                     </div>
@@ -2465,8 +2466,9 @@ export default function ConfiguracoesPage({
             </div>
           </div>
 
+          </div>
           {/* ── Seção 3: Especificações + Ação ── */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-2">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4">
             <div className="rounded-xl p-4" style={{ background: "rgba(38, 143, 250, 0.08)", border: "1px solid rgba(38, 143, 250, 0.18)" }}>
               <span className="text-xs font-bold uppercase tracking-wider mb-2 block" style={{ color: "var(--layout-icon-color, #888888)" }}>Especificações:</span>
               <div className="flex flex-wrap items-center gap-6">
@@ -2496,7 +2498,7 @@ export default function ConfiguracoesPage({
                   <X size={14} /> Cancelar
                 </button>
               )}
-              <Button variant="save" onClick={handleAddCanal} disabled={savingCanal}
+              <Button variant="save" className="bg-[#0055ff] text-white hover:bg-[#0044dd] shadow-none rounded-lg" onClick={handleAddCanal} disabled={savingCanal}
               >
                 {savingCanal ? <Loader2 size={14} className="animate-spin" /> : <><Plus size={14} /> {editingCanal ? "Salvar Alterações" : "Adicionar Canal"}</>}
               </Button>

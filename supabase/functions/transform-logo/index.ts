@@ -9,13 +9,13 @@ IMPORTANT: The input may be a wide banner, screenshot, co-branding layout, or an
 
 For the selected brand:
 - Preserve its recognizable identity, original symbol, letterforms, spelling, wording, proportions, spacing, and internal cut-outs as faithfully as possible.
-- Convert every visible part of the selected logo to pure white #FFFFFF.
+- Produce a monochrome white knockout lockup. Keep intrinsic geometric plates and panels of the brand as white artwork; convert contrasting inner text, symbols and negative spaces into transparent knockout shapes. Do not turn an enclosed wordmark into a solid unreadable white rectangle.
 - Remove the entire background and all unrelated surrounding artwork. Every background pixel must be fully transparent (alpha 0), including inside letter counters and open spaces.
 - Keep the logo complete and legible. Do not crop any part of the selected logo.
 - Center the isolated logo on a 1080 × 1080 transparent PNG canvas with generous, balanced breathing room. Preserve the logo's own aspect ratio; do not stretch it to fill the square.
 - Output a clean, flat, sharp, vector-like logo with hard, tidy edges.
 
-Never include the unrelated brand/organization that appears beside the selected sponsor logo. Never keep the original banner, white page, screenshot frame, colored background, box, badge, or rectangular plate.
+Never include the unrelated brand/organization that appears beside the selected sponsor logo. Never keep the surrounding banner, page, screenshot frame or unrelated background. Preserve an intrinsic logo plate or badge when it forms part of the original brand design: white plate with transparent internal wordmark and symbol, including all counters.
 
 Do not add new text, symbols, decorations, outlines, shadows, glow, gradients, texture, 3D, reflections, or perspective. Do not invent a new logo or redesign the selected brand. The only opaque pixels in the final image should be the white artwork of the selected standalone logo.`;
 
