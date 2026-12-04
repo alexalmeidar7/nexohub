@@ -6,7 +6,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useUserSlug } from "@/hooks/useUserSlug";
 import { findClientAccountById } from "@/lib/clientAuthAccounts";
 import { localizeXmlImageUrls } from "@/lib/desktopLocalXml";
-import { prepareDesktopLogosXml } from "@/lib/desktopLogosXml";
+import { startDesktopLogoRotation } from "@/lib/desktopLogosXml";
 import { cachePromotionBanners, rotateDesktopBanner, hasRotatingPromotionBanners, saveDesktopXml, BANNER_DURATION_MS, type PromotionBanner } from "@/lib/desktopPromotionBanners";
 import { createOwnedRealtimeChannel } from "@/lib/ownedRealtimeChannel";
 import { createDesktopXmlRefresh } from "@/lib/desktopXmlRefresh";
@@ -136,41 +136,9 @@ export default function DesktopLocalMediaSync() {
     let imagesRunning = false;
     let lastImages = 0;
     const localizing = new Set<string>();
-    let logosRunning = false, logosRetryCount = 0;
-    let logosRetry: ReturnType<typeof setTimeout> | undefined;
+
     const onAir = startLocalOnAir(desktop, ownerId, slug, file => refreshLocalOnAirFile(desktop, slug, file));
 
-    // Keep sponsor recovery independent of music, script and the other XML feeds.
-    const syncLogos = async () => {
-      if (stopped || logosRunning || !navigator.onLine) return;
-      clearTimeout(logosRetry);
-      logosRunning = true;
-      try {
-        const base = import.meta.env.VITE_SUPABASE_URL;
-        if (!base) return;
-        const response = await fetch(`${base}/functions/v1/serve-xml-logos?user_id=${encodeURIComponent(ownerId)}`, {
-          cache: "no-store", signal: AbortSignal.timeout(12000),
-        });
-        if (!response.ok) throw new Error("Logos HTTP " + response.status);
-        const xml = await prepareDesktopLogosXml(await response.text(), slug, desktop);
-        if (stopped) return;
-        const saved = await saveDesktopXml(desktop, slug, "logos.xml", xml);
-        if (!saved) throw new Error("Gravação local de logos não confirmada");
-        logosRetryCount = 0;
-      } catch (error) {
-        if (stopped) return;
-        console.warn("logos.xml: preservando arquivo anterior; PNG indisponível", error);
-        // Retry only this failed feed, with bounded backoff. No extra polling
-        // while the sponsor image is available.
-        const delays = [5000, 15000, 30000];
-        if (logosRetryCount < delays.length) {
-          logosRetry = setTimeout(() => void syncLogos(), delays[logosRetryCount++]);
-        } else {
-          logosRetryCount = 0;
-          toast.warning("Logo do patrocinador indisponível", { description: "O último XML disponível foi preservado. Verifique a imagem cadastrada.", duration: 10000 });
-        }
-      } finally { logosRunning = false; }
-    };
     const sync = async () => {
       if (stopped) return;
       try {
@@ -180,7 +148,7 @@ export default function DesktopLocalMediaSync() {
 
         const syncXml = async () => {
           await Promise.all(XML_FEEDS.map(async ([filename, fn, extra]) => {
-            if (filename === "logos.xml") { void syncLogos(); return; }
+            if (filename === "logos.xml") return;
             if (stopped) return;
             if (!navigator.onLine) return;
             const params = new URLSearchParams({ user_id: ownerId });
@@ -302,12 +270,49 @@ export default function DesktopLocalMediaSync() {
     window.addEventListener(MUSIC_DATA_EVENT, onMusic);
     refresh.request();
     return () => {
-      stopped = true; clearTimeout(logosRetry); onAir.stop(); refresh.stop();
+      stopped = true; onAir.stop(); refresh.stop();
       window.removeEventListener("online", onChange);
       window.removeEventListener(MUSIC_DATA_EVENT, onMusic);
       void supabase.removeChannel(channel);
     };
   }, [loading, ownerId, slug]);
+
+  // Single local owner of logos.xml. Only database changes, reconnect and a
+  // low-frequency repair read the cloud; seven-second rotation is offline.
+  useEffect(() => {
+    const desktop = window.houseMixDesktop;
+    if (!desktop || loading || !ownerId || !slug) return;
+    let lastWarning = "";
+    const rotation = startDesktopLogoRotation({
+      desktop, owner: ownerId, slug,
+      load: async () => {
+        const [p,l] = await Promise.all([
+          supabase.from("programas").select("id,user_id,nome,ativo,estudio,dias_semana,horario_inicio,horario_fim,variavel,data_variavel").eq("user_id",ownerId).eq("ativo",true),
+          supabase.from("logos_patrocinadores").select("id,user_id,nome,logo_url,programa_id,data_final,created_at,ativo,excluido").eq("user_id",ownerId).eq("ativo",true).eq("excluido",false),
+        ]);
+        if (p.error || l.error) throw p.error || l.error;
+        return { programs: (p.data || []).map(row => ({...row, estudio: row.estudio || "", dias_semana: row.dias_semana || [], variavel: row.variavel || false})), logos: l.data || [] };
+      },
+      write: xml => saveDesktopXml(desktop,slug,"logos.xml",xml),
+      warn: message => {
+        if(lastWarning === message) return;
+        lastWarning = message;
+        console.warn("logos.xml",message);
+        toast.warning("Sincronização de logos", {description:message,duration:10000});
+      },
+    });
+    const refresh = () => void rotation.refresh();
+    const channel = createOwnedRealtimeChannel(supabase.realtime, `desktop-sponsor-logos-${ownerId}`);
+    for (const table of ["programas","logos_patrocinadores"]) {
+      channel.on("postgres_changes",{event:"*",schema:"public",table,filter:`user_id=eq.${ownerId}`},refresh);
+    }
+    channel.subscribe(status => { if(status === "SUBSCRIBED") refresh(); });
+    window.addEventListener("online",refresh);
+    return () => {
+      rotation.stop(); window.removeEventListener("online",refresh);
+      void supabase.removeChannel(channel);
+    };
+  },[loading,ownerId,slug]);
 
   // Precise A Seguir delivery: refresh at the server's next event time, and
   // clear the locally cached file at expiry, without polling Supabase per second.
