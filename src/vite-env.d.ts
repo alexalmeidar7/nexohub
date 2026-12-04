@@ -60,3 +60,5 @@ interface Window {
     toggleFullscreen: () => Promise<boolean>;
   };
 }
+
+interface ImportMetaEnv { readonly VITE_HOUSEMIX_SMART_SYNC_PILOT?: string; }
