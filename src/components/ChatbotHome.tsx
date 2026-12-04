@@ -673,10 +673,11 @@ export function SettingsTab({ userId }: { userId: string }) {
       return;
     }
     setError(""); setBusy(true);
-    let code = "", waba = "", phoneId = "", coexistence = false, sent = false;
-    const cleanup = () => window.removeEventListener("message", onMessage);
+    let code = "", waba = "", phoneId = "", coexistence = false, sent = false, expired = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const cleanup = () => { clearTimeout(timer); window.removeEventListener("message", onMessage); };
     const complete = async () => {
-      if (!code || !waba || !phoneId || sent) return;
+      if (!code || !waba || !phoneId || sent || expired) return;
       sent = true; cleanup();
       try {
         const { data, error: connectError } = await supabase.functions.invoke("whatsapp-connect", {
@@ -711,7 +712,9 @@ export function SettingsTab({ userId }: { userId: string }) {
       }
     };
     window.addEventListener("message", onMessage);
-    fb.login((response: any) => {
+    timer = setTimeout(() => { expired = true; cleanup(); setBusy(false); setError("A Meta não retornou todos os dados de autorização. Feche a janela de autorização e tente novamente."); }, 120000);
+    try { fb.login((response: any) => {
+      if (expired) return;
       code = String(response?.authResponse?.code || "");
       if (!code && !sent) {
         cleanup(); setBusy(false);
@@ -723,8 +726,8 @@ export function SettingsTab({ userId }: { userId: string }) {
       config_id: status.config_id,
       response_type: "code",
       override_default_response_type: true,
-      extras: { setup: {} },
-    });
+      extras: { setup: {}, sessionInfoVersion: "3" },
+    }); } catch { expired = true; cleanup(); setBusy(false); setError("Não foi possível abrir a autorização da Meta. Tente novamente."); }
   }
   async function manage(action: "activate" | "disconnect") {
     if (!canConfigure || busy) return;
