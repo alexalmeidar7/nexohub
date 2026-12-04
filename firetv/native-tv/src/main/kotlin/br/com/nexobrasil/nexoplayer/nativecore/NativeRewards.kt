@@ -24,6 +24,11 @@ internal fun nativePointsLabel(value:Double)=if(value%1.0==0.0)value.toLong().to
 internal class NativeRewardState(private val services:NativeServices,private val owner:String,private val profile:String){
     var total by mutableStateOf<Double?>(null);private set
     var initialLoading by mutableStateOf(true);private set
+    val v31Likes=mutableStateMapOf<String,Boolean>()
+    val v31Pending=mutableStateMapOf<String,Boolean>()
+    var v31Scope:kotlinx.coroutines.CoroutineScope?=null
+    fun v31Rollback(previous:Double?){if(previous!=null)total=previous}
+    fun v31Preview(delta:Double,x:Float,y:Float){val before=total?:return;total=(before+delta).coerceAtLeast(0.0);gained=total!!-before;source=Offset(x,y);serial++}
     var serial by mutableIntStateOf(0);private set
     var source by mutableStateOf(Offset(1580f,490f));private set
     var gained by mutableDoubleStateOf(0.0);private set
@@ -48,6 +53,7 @@ internal class NativeRewardState(private val services:NativeServices,private val
 }
 @Composable internal fun NativeRewardOverlay(u:TvUnits,state:NativeRewardState?,screen:Screen,accent:Color){
     if(state==null)return
+    val context=androidx.compose.ui.platform.LocalContext.current
     val serial=state.serial
     var badge by remember(state){mutableStateOf(false)}
     var revealTotal by remember(state){mutableStateOf(false)}
@@ -63,7 +69,7 @@ internal class NativeRewardState(private val services:NativeServices,private val
         earned=state.gained;previous=(total-earned).coerceAtLeast(0.0);finalTotal=total
         count.snapTo(0f);revealTotal=false;badge=true
         flight.snapTo(0f);flying=earned!=0.0&&screen!=Screen.PROFILE;badge=false
-        if(earned>0)launch{launchChime()}
+        if(earned>0)launch{launchChime(context)}
         if(flying){flight.animateTo(1f,tween(800,easing=FastOutSlowInEasing));flying=false;badge=true}else {badge=true;delay(850)}
         revealTotal=true
         delay(280L)
@@ -74,13 +80,13 @@ internal class NativeRewardState(private val services:NativeServices,private val
         val profilePoint=Offset(if(screen==Screen.HOME)148f else 1791f,if(screen==Screen.HOME)635f else 107f)
         val start=if(earned>0.0)state.source else profilePoint;val target=if(earned>0.0)profilePoint else state.source
         val p=flight.value;val x=start.x+(target.x-start.x)*p;val y=start.y+(target.y-start.y)*p-120f*sin(PI.toFloat()*p)
-        Box(u.at(x-27f,y-27f,54,54).graphicsLayer{alpha=if(p>.86f)((1f-p)/.14f).coerceIn(0f,1f)else 1f;rotationY=360f*p}.background(Color(0xFFFFD66B),androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center){Copy("★",u,30,700,color=Color(0xFF9A5C00))}
+        NativeV22Coin(u,u.at(x-27f,y-27f,54,54).graphicsLayer{alpha=if(p>.86f)((1f-p)/.14f).coerceIn(0f,1f)else 1f;rotationY=360f*p})
     }
     if(screen!=Screen.PROFILE){
         Box(if(screen==Screen.HOME)u.at(96,700,500,72)else u.at(1320,155,508,72),contentAlignment=if(screen==Screen.HOME)Alignment.CenterStart else Alignment.CenterEnd){
             androidx.compose.animation.AnimatedVisibility(visible=badge,enter=androidx.compose.animation.slideInVertically(tween(320,easing=FastOutSlowInEasing)){-it/2}+androidx.compose.animation.fadeIn(tween(320)),exit=androidx.compose.animation.slideOutVertically(tween(300)){-it/2}+androidx.compose.animation.fadeOut(tween(300))){
                 Row(Modifier.height(u.space(62)).background(accent,u.round(31)).padding(start=u.space(17),end=u.space(if(revealTotal)6 else 17)),horizontalArrangement=Arrangement.spacedBy(u.space(9)),verticalAlignment=Alignment.CenterVertically){
-                    Copy("★",u,29,700,color=Color(0xFFFFD66B))
+                    NativeV22Coin(u,Modifier.size(u.space(48)))
                     Copy((if(earned>0)"+" else "−")+nativePointsLabel(kotlin.math.abs(earned)),u,26,700)
                     androidx.compose.animation.AnimatedVisibility(revealTotal,enter=androidx.compose.animation.expandHorizontally(tween(320,easing=FastOutSlowInEasing),expandFrom=Alignment.End)+androidx.compose.animation.fadeIn(tween(250)),exit=androidx.compose.animation.shrinkHorizontally(tween(200),shrinkTowards=Alignment.End)+androidx.compose.animation.fadeOut(tween(180))){
                         val current=previous+(finalTotal-previous)*count.value
@@ -95,20 +101,24 @@ internal class NativeRewardState(private val services:NativeServices,private val
     }
 }
 
-private suspend fun launchChime()=withContext(Dispatchers.IO){
-    runCatching{
-        val rate=22050;val samples=ShortArray((rate*.34).toInt())
-        val frequencies=doubleArrayOf(880.0,1174.66,1567.98)
-        samples.indices.forEach{i->val t=i.toDouble()/rate;var v=0.0;frequencies.forEachIndexed{j,hz->val x=t-j*.065;if(x in 0.0..0.2){val gain=if(x<.018).035*x/.018 else .035*exp(-26*(x-.018));v+=sin(2*PI*hz*x)*gain}};samples[i]=(v*32767).toInt().coerceIn(-32767,32767).toShort()}
-        val track=android.media.AudioTrack.Builder().setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_GAME).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(rate).setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build()).setBufferSizeInBytes(samples.size*2).setTransferMode(android.media.AudioTrack.MODE_STATIC).build()
-        try{track.write(samples,0,samples.size);track.play();delay(360)}finally{track.release()}
-    }
+@Composable internal fun NativeV22Coin(u:TvUnits,modifier:Modifier){
+    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.nexo_v22_coin),contentDescription=null,modifier=modifier,contentScale=androidx.compose.ui.layout.ContentScale.Fit)
+}
+private suspend fun launchChime(context:android.content.Context)=withContext(Dispatchers.IO){
+    var player:android.media.MediaPlayer?=null
+    try{
+        val attrs=android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_GAME).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+        val p=android.media.MediaPlayer.create(context,R.raw.nexo_v22_coins,attrs,0)?:return@withContext
+        player=p;p.setVolume(.40f,.40f);p.start();delay((p.duration.toLong()+100L).coerceIn(150L,4000L))
+    }catch(e:CancellationException){throw e}catch(_:Exception){}finally{player?.release()}
 }
 
-@Composable internal fun NativeRewardHost(services:NativeServices,owner:String?,account:JSONObject?,screen:Screen,profile:String="",content:@Composable ()->Unit){
+@Composable internal fun NativeRewardHost(services:NativeServices,owner:String?,account:JSONObject?,screen:Screen,profile:String="",operationScope:kotlinx.coroutines.CoroutineScope?=null,content:@Composable ()->Unit){
     val user=account.str("id")
     val state=remember(owner,user,profile){if(owner.isNullOrBlank()||user.isBlank())null else NativeRewardState(services,owner,profile)}
-    LaunchedEffect(state,screen==Screen.PROFILE){state?.read()}
+    val v31HostScope=rememberCoroutineScope()
+    SideEffect{state?.v31Scope=operationScope?:v31HostScope}
+    LaunchedEffect(state,screen==Screen.PROFILE){if(state?.v31Pending?.isEmpty()==true)state?.read()}
     CompositionLocalProvider(LocalNexoRewards provides state,content=content)
 }
 
@@ -123,3 +133,7 @@ private suspend fun launchChime()=withContext(Dispatchers.IO){
 // NEXO_LOCAL_V14_20261202
 
 // NEXO_LOCAL_V20_20261202
+
+// NEXO_LOCAL_V22_20261202
+
+// NEXO_LOCAL_V31_20261203

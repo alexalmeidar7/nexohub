@@ -121,17 +121,27 @@ internal fun nativeQrBitmap(value:String,compact:Boolean):android.graphics.Bitma
     val user=account.str("id")
     val nexoV8Login=LocalNexoV8GuestLogin.current
     val rewards=LocalNexoRewards.current
-    var liked by remember(user,title,artist){mutableStateOf(false)}
+    val songKey=listOf(owner,user,title,artist).joinToString("|")
+    var localLiked by remember(songKey){mutableStateOf(services.v27CachedRows("likes:$owner:$user")?.any{it.str("titulo").equals(title,true)&&it.str("artista").equals(artist,true)}==true)}
+    val liked=rewards?.v31Likes?.get(songKey)?:localLiked
+    fun setLiked(value:Boolean){localLiked=value;rewards?.v31Likes?.set(songKey,value)}
     var busy by remember(user,title,artist){mutableStateOf(false)}
     var msg by remember(user,title,artist){mutableStateOf("")}
     val scope=rememberCoroutineScope()
-    LaunchedEffect(owner,user,title,artist){if(owner.isNotBlank()&&user.isNotBlank())try{liked=services.liked(owner,user,title,artist)}catch(e:CancellationException){throw e}catch(_:Exception){}}
+    LaunchedEffect(owner,user,title,artist){if(owner.isNotBlank()&&user.isNotBlank())try{val remote=services.liked(owner,user,title,artist);if(rewards?.v31Pending?.containsKey(songKey)!=true)setLiked(remote)}catch(e:CancellationException){throw e}catch(_:Exception){}}
     var focused by remember{mutableStateOf(false)}
     val controlsEnabled=LocalControlsEnabled.current
     val active=controlsEnabled&&enabled&&owner.isNotBlank()&&!title.equals("Ao vivo",true)&&title.isNotBlank()&&artist.isNotBlank()&&!title.contains("intervalo",true)
+    fun toggleNow(){
+        if(busy||rewards?.v31Pending?.isNotEmpty()==true)return
+        if(user.isBlank()){if(nexoV8Login!=null)nexoV8Login()else msg=NEXO_V8_LOGIN;return}
+        val before=liked;val previousTotal=rewards?.total;val wanted=!before;busy=true;setLiked(wanted);msg="";rewards?.v31Pending?.set(songKey,true)
+        rewards?.v31Preview(if(wanted)1.0 else -1.0,if(videoStyle)218f else 320f,if(videoStyle)539f else 516f)
+        (rewards?.v31Scope?:scope).launch{try{val confirmed=services.v31SetLike(owner,user,title,artist,cover,wanted);setLiked(confirmed);rewards?.read()}catch(e:CancellationException){throw e}catch(_:Exception){setLiked(before);msg="Não foi possível salvar.";rewards?.v31Rollback(previousTotal);rewards?.read()}finally{busy=false;rewards?.v31Pending?.remove(songKey)}}
+    }
     if(videoStyle){
         val focusZoom by androidx.compose.animation.core.animateFloatAsState(if(focused&&active)1.05f else 1f,tween(300),label="videoMusicZoom")
-        Row(modifier.then(buttonModifier).onFocusChanged{focused=it.isFocused}.focusProperties{canFocus=active}.graphicsLayer{scaleX=focusZoom;scaleY=focusZoom}.drawBehind{if(focused&&active){val g=u.space(8).toPx();drawRoundRect(Color.White,Offset(-g,-g),Size(size.width+2*g,size.height+2*g),androidx.compose.ui.geometry.CornerRadius(u.space(28).toPx()),style=Stroke(u.space(2).toPx()))}}.clip(u.round(20)).background(glass).clickable(enabled=active){if(busy)Unit else if(user.isBlank()){if(nexoV8Login!=null)nexoV8Login()else msg=NEXO_V8_LOGIN} else{busy=true;scope.launch{try{val wasLiked=liked;val before=rewards?.read();liked=services.toggleLike(owner,user,title,artist,cover);msg="";if(liked!=wasLiked)rewards?.confirm(before,if(videoStyle)218f else 320f,if(videoStyle)539f else 516f)}catch(e:CancellationException){throw e}catch(_:Exception){msg="Não foi possível salvar."}finally{busy=false}}}}.padding(u.space(12)),verticalAlignment=Alignment.CenterVertically){
+        Row(modifier.then(buttonModifier).onFocusChanged{focused=it.isFocused}.focusProperties{canFocus=active}.graphicsLayer{scaleX=focusZoom;scaleY=focusZoom}.drawBehind{if(focused&&active){val g=u.space(8).toPx();drawRoundRect(Color.White,Offset(-g,-g),Size(size.width+2*g,size.height+2*g),androidx.compose.ui.geometry.CornerRadius(u.space(28).toPx()),style=Stroke(u.space(2).toPx()))}}.clip(u.round(20)).background(glass).clickable(enabled=active){toggleNow()}.padding(u.space(12)),verticalAlignment=Alignment.CenterVertically){
             Artwork(safeImage(cover),Modifier.size(u.space(144)).clip(u.round(22)),scale=ContentScale.Crop)
             Spacer(Modifier.width(u.space(18)));Column(Modifier.weight(1f)){Copy("tocando",u,18,700);NativeTrackText(u,title,artist,40,29,u.space(2));if(msg.isNotBlank())Copy(msg,u,17)};Spacer(Modifier.width(u.space(14)));FlatHeart(liked,Modifier.size(u.space(38)));Spacer(Modifier.width(u.space(14)))
         };return
@@ -139,11 +149,7 @@ internal fun nativeQrBitmap(value:String,compact:Boolean):android.graphics.Bitma
     Box(modifier.then(buttonModifier).onFocusChanged{focused=it.isFocused}.focusProperties{canFocus=active}
         .drawBehind{if(focused){val g=u.space(6).toPx();drawRoundRect(Color.White,androidx.compose.ui.geometry.Offset(-g,-g),androidx.compose.ui.geometry.Size(size.width+2*g,size.height+2*g),androidx.compose.ui.geometry.CornerRadius(u.space(42).toPx()),style=androidx.compose.ui.graphics.drawscope.Stroke(u.space(3).toPx()))}}
         .clip(u.round(36)).background(glass)
-        .clickable(enabled=active){
-            if(busy)Unit else if(user.isBlank()){if(nexoV8Login!=null)nexoV8Login()else msg=NEXO_V8_LOGIN} else {busy=true;scope.launch{
-                try{val wasLiked=liked;val before=rewards?.read();liked=services.toggleLike(owner,user,title,artist,cover);msg="";if(liked!=wasLiked)rewards?.confirm(before,if(videoStyle)218f else 320f,if(videoStyle)539f else 516f)}catch(e:CancellationException){throw e}catch(_:Exception){msg="Não foi possível salvar."}finally{busy=false}
-            }}
-        }.semantics{contentDescription=if(liked)"Remover curtida" else "Curtir música"},contentAlignment=Alignment.Center){
+        .clickable(enabled=active){toggleNow()}.semantics{contentDescription=if(liked)"Remover curtida" else "Curtir música"},contentAlignment=Alignment.Center){
         Crossfade(cover,modifier=Modifier.fillMaxSize(),animationSpec=tween(350),label="audioCover"){url->
             Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){if(url.isNotBlank())Artwork(safeImage(url),Modifier.fillMaxSize(),scale=ContentScale.Crop)else Symbol("music",Modifier.size(u.space(100)))}
         }
@@ -296,7 +302,7 @@ internal fun nativeQrBitmap(value:String,compact:Boolean):android.graphics.Bitma
 
 internal data class NativeChatRow(val key:String,val media:JSONObject,val ad:Boolean)
 internal fun nativeChatRows(messages:List<JSONObject>,ads:List<JSONObject>):List<NativeChatRow> = buildList{
-    messages.forEachIndexed{index,m->val key=m.str("id").ifBlank{"message-$index"};add(NativeChatRow("message:$key",m,false));if((index+1)%8==0&&ads.isNotEmpty()&&index<messages.lastIndex){val a=ads[((index+1)/8-1)%ads.size];add(NativeChatRow("ad:$key",a,true))}}
+    messages.forEachIndexed{index,m->val key=m.str("id").ifBlank{"message-$index"};add(NativeChatRow("message:$key",m,false));val ordinal=m.optInt("ordinal",index+1).coerceAtLeast(1);if(ordinal%7==0&&ads.isNotEmpty()){val a=ads[(ordinal/7-1)%ads.size];add(NativeChatRow("ad:$key",a,true))}}
 }
 
 @Composable private fun NativePollAnswer(u:TvUnits,label:String,fullAnswer:String,modifier:Modifier,enabled:Boolean,selected:Boolean=false,onClick:()->Unit){
@@ -330,3 +336,7 @@ internal fun nativeChatRows(messages:List<JSONObject>,ads:List<JSONObject>):List
 // NEXO_LOCAL_V15_20261202
 
 // NEXO_LOCAL_V20_20261202
+
+// NEXO_LOCAL_V25_20261203
+
+// NEXO_LOCAL_V31_20261203

@@ -136,4 +136,32 @@ class NativeSmartSyncTest {
         assertEquals("Anterior", result.track?.title)
         assertFalse(result.status.metadataConfirmed)
     }
+
+    @Test fun oldTimedLabelDoesNotHoldBackTheNextHlsTrack() {
+        val sync = sync()
+        sync.resolve(start + 10_000, 1_000, true, start - 1_000)
+        sync.timedMetadata(SyncSignal("Anterior", "Artista", 1_000))
+        assertEquals("Anterior", sync.resolve(start + 10_500, 1_500, true, start - 500).track?.title)
+        assertEquals("Nova", sync.resolve(start + 11_000, 2_000, true, start).track?.title)
+    }
+
+    @Test fun onlyTwoConsistentTimedTransitionsCanCalibrateAnUnclockedStream() {
+        val history = history().apply {
+            accept(item("Terceira", start + 30_000))
+            accept(item("Quarta", start + 60_000))
+        }
+        val sync = NativeSmartSync(history)
+        sync.resolve(start, 500, true, null)
+        sync.timedMetadata(SyncSignal("Anterior", "Artista", 800))
+        sync.resolve(start + 1_000, 900, true, null)
+        sync.timedMetadata(SyncSignal("Nova", "Artista", 5_000))
+        assertNull(sync.resolve(start + 5_000, 5_000, true, null).epoch)
+        sync.timedMetadata(SyncSignal("Terceira", "Artista", 35_000))
+        assertNull(sync.resolve(start + 35_000, 35_000, true, null).epoch)
+        val estimated = sync.resolve(start + 65_000, 65_000, true, null)
+        assertEquals("Quarta", estimated.track?.title)
+        assertEquals(start + 60_000, estimated.epoch)
+        assertTrue(estimated.status.estimated)
+        assertFalse(estimated.status.metadataConfirmed)
+    }
 }

@@ -68,7 +68,6 @@ import kotlinx.coroutines.delay
             while(true){
                 visible.value=true
                 delay(duration)
-                while(active)delay(250L)
                 visible.value=false
                 delay(240000L-duration)
                 duration=20000L
@@ -81,3 +80,5 @@ import kotlinx.coroutines.delay
 // NEXO_COMPACT_V2
 
 // NEXO_LOCAL_V21_20261202
+
+// NEXO_LOCAL_V28_20261203

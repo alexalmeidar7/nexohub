@@ -74,17 +74,17 @@ internal fun mosaicDirectStream(url:String):Boolean = url.startsWith("https://",
         channels.map{ch->sharedPlayer?.takeIf{ch.id==sharedChannelId&&mosaicDirectStream(ch.url)}}.toMutableStateList()
     }
     val v21HasYoutube=channels.any{youtubeVideoId(it.url)!=null}
-    val v21TileWidth=if(v21HasYoutube)640 else 960
-    val v21TileHeight=if(v21HasYoutube)360 else 540
-    val v21TileBitrate=if(v21HasYoutube)900000 else 1400000
+    val v21TileWidth=if(v21HasYoutube)480 else 960
+    val v21TileHeight=if(v21HasYoutube)270 else 540
+    val v21TileBitrate=if(v21HasYoutube)650000 else 1400000
     val sharedTrackParams=remember(sharedPlayer){sharedPlayer?.trackSelectionParameters}
     DisposableEffect(players){onDispose{
         players.filterNotNull().filter{it!==sharedPlayer}.forEach{it.release()}
         if(sharedPlayer!=null&&sharedTrackParams!=null)sharedPlayer.trackSelectionParameters=sharedTrackParams
     }}
-    LaunchedEffect(full,sharedPlayer,sharedTrackParams){
+    LaunchedEffect(full,audioIndex,sharedPlayer,sharedTrackParams){
         if(sharedPlayer!=null&&sharedTrackParams!=null){
-            sharedPlayer.trackSelectionParameters=if(full<0)sharedTrackParams.buildUpon().setMaxVideoSize(v21TileWidth,v21TileHeight).setMaxVideoBitrate(v21TileBitrate).build() else sharedTrackParams
+            sharedPlayer.trackSelectionParameters=if(full<0)sharedTrackParams.buildUpon().setMaxVideoSize(if(v21HasYoutube&&audioIndex==1)320 else v21TileWidth,if(v21HasYoutube&&audioIndex==1)180 else v21TileHeight).setMaxVideoBitrate(if(v21HasYoutube&&audioIndex==1)350000 else v21TileBitrate).build() else sharedTrackParams
         }
     }
     LaunchedEffect(players,activeIndices){
@@ -114,9 +114,10 @@ internal fun mosaicDirectStream(url:String):Boolean = url.startsWith("https://",
     LaunchedEffect(audioIndex,audioMuted,full,players.toList(),foreground,paused){
         players.forEach{it?.volume=0f}
         players.forEachIndexed{i,p->
-            p?.volume=if(i==audioIndex&&!audioMuted&&foreground)1f else 0f
+            if(p!=null&&i==audioIndex&&!audioMuted&&foreground){p.volume=0f}else p?.volume=0f
             p?.playWhenReady=foreground&&!paused&&(full<0||full==i)
         }
+        if(!audioMuted&&foreground&&!paused){val selectedPlayer=players.getOrNull(audioIndex);if(selectedPlayer!=null){repeat(8){step->selectedPlayer.volume=(step+1)/8f;delay(35L)}}}
     }
     LaunchedEffect(players.toList(),foreground,paused,full){
         val retries=IntArray(channels.size);val retryAt=LongArray(channels.size)
@@ -321,3 +322,7 @@ internal fun mosaicDirectStream(url:String):Boolean = url.startsWith("https://",
 // NEXO_LOCAL_V20_20261202
 
 // NEXO_LOCAL_V21_20261202
+
+// NEXO_LOCAL_V28_20261203
+
+// NEXO_LOCAL_V31_20261203

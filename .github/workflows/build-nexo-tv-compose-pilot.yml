@@ -59,6 +59,17 @@ jobs:
       - name: Reject WebView outside the isolated YouTube player
         run: |
           if grep -R -nE --exclude=NativeYoutubeAdapter.kt 'android\.webkit|WebView|loadUrl\(' firetv/native-tv/src/main/kotlin; then exit 1; fi
+      - name: Read pilot version from Gradle
+        run: |
+          set -euo pipefail
+          module=firetv/native-tv/build.gradle.kts
+          code=$(awk '$1=="versionCode" && $2=="=" {print $3}' "$module")
+          version=$(awk -F'"' '/^[[:space:]]*versionName[[:space:]]*=/ {print $2}' "$module")
+          [[ "$code" =~ ^[0-9]+$ ]]
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-native-preview$ ]]
+          echo "NEXO_TV_VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "NEXO_TV_VERSION_NAME=$version" >> "$GITHUB_ENV"
+          echo "NEXO_TV_VERSION=${version%-native-preview}" >> "$GITHUB_ENV"
       - name: Compile and test Positiva
         run: gradle -p firetv/native-tv --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process testPositivaDebugUnitTest assemblePositivaDebug
       - name: Compile and test Interativa
@@ -72,7 +83,9 @@ jobs:
             apk=$(find "firetv/native-tv/build/outputs/apk/$station/debug" -name '*.apk' | head -1)
             test -s "$apk"
             "$aapt" dump badging "$apk" > /tmp/nexo-$station-badging.txt
-            grep -q "versionCode='52'" /tmp/nexo-$station-badging.txt
+            grep -F "package: name='br.com.nexobrasil.nexoplayer.nativepilot.$station'" /tmp/nexo-$station-badging.txt \
+              | grep -F "versionCode='$NEXO_TV_VERSION_CODE'" \
+              | grep -Fq "versionName='$NEXO_TV_VERSION_NAME'"
             grep -E "application-icon-[0-9]+:.*native_tv_tile" /tmp/nexo-$station-badging.txt
             unzip -Z1 "$apk" | grep 'native_tv_banner.png'
             unzip -Z1 "$apk" | grep 'native_tv_launcher.png'
@@ -98,12 +111,12 @@ jobs:
           rm -rf "$out"
           mkdir -p "$out"
           report="$out/SIGNATURE-SHA256.txt"
-          printf 'Certificate SHA-256: %s\nVersion: 0.1.51-native-preview\nCommit: %s\n' "$NEXO_TV_CERT_SHA256" "$GITHUB_SHA" > "$report"
+          printf 'Certificate SHA-256: %s\nVersion: %s\nCommit: %s\n' "$NEXO_TV_CERT_SHA256" "$NEXO_TV_VERSION_NAME" "$GITHUB_SHA" > "$report"
           for station in positiva interativa; do
             mapfile -t inputs < <(find "firetv/native-tv/build/outputs/apk/$station/debug" -maxdepth 1 -name '*.apk' -type f)
             test "${#inputs[@]}" -eq 1
             src="${inputs[0]}"
-            dst="$out/NexoNativeTv-$station-v0.1.51.apk"
+            dst="$out/NexoNativeTv-$station-v$NEXO_TV_VERSION.apk"
             "$signer" sign --ks "$NEXO_TV_SIGNING_FILE" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --min-sdk-version 26 --out "$dst" "$src"
             details=$("$signer" verify --verbose --print-certs --min-sdk-version 26 "$dst")
             printf '%s\n' "$details"
@@ -119,7 +132,7 @@ jobs:
           rm -f "$out"/*.idsig
       - uses: actions/upload-artifact@v4
         with:
-          name: nexo-tv-compose-pilot-v0.1.51-verified
+          name: nexo-tv-compose-pilot-v${{ env.NEXO_TV_VERSION }}-verified
           path: |
             firetv/native-tv/build/verified-apks/*.apk
             firetv/native-tv/build/verified-apks/SIGNATURE-SHA256.txt

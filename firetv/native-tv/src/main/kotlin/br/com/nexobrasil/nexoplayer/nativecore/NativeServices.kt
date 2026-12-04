@@ -24,6 +24,19 @@ import javax.crypto.spec.GCMParameterSpec
 internal class NativeServices(private val api:HouseMixClient,context:Context) {
     private val prefs=context.getSharedPreferences("tv_secure_session",0)
     private val mutex=Mutex()
+    private data class V27Rows(val at:Long,val rows:List<JSONObject>)
+    private val v27Rows=java.util.concurrent.ConcurrentHashMap<String,V27Rows>()
+    private val v27Profiles=java.util.concurrent.ConcurrentHashMap<String,String>()
+    private val v27Locks=java.util.concurrent.ConcurrentHashMap<String,Mutex>()
+    fun v27CachedRows(key:String):List<JSONObject>?=v27Rows[key]?.rows
+    fun v27CachedProfile(owner:String,user:String)=v27Profiles["$owner:$user"].orEmpty()
+    private suspend fun v27Memo(key:String,ttl:Long,load:suspend ()->List<JSONObject>):List<JSONObject> = v27Locks.getOrPut(key){Mutex()}.withLock {
+        val now=android.os.SystemClock.elapsedRealtime();val cached=v27Rows[key]
+        if(cached!=null&&now-cached.at<ttl)return@withLock cached.rows
+        val result=load();v27Rows[key]=V27Rows(android.os.SystemClock.elapsedRealtime(),result);result
+    }
+    private suspend fun v27UserKey():String{val token=access()?:error("Sessão expirada");return JSONObject(String(Base64.decode(token.split('.')[1],Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))).str("sub")}
+    private fun v27Invalidate(prefix:String){v27Rows.keys.filter{it.startsWith(prefix)}.forEach{v27Rows.remove(it)}}
     private var session:JSONObject?=null
     private val alias="nexo.tv.session.v1"
     private fun key():SecretKey {
@@ -68,7 +81,7 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
         check(user.str("id").isNotBlank()){"Sessão encerrada."}
         return user
     }
-    fun clear(){session=null;prefs.edit().remove("session").apply()}
+    fun clear(){session=null;v27Rows.clear();v27Profiles.clear();prefs.edit().remove("session").apply()}
     suspend fun logout(){
         val token=access()
         if(token!=null)request(listOf("auth","v1","logout"),query=mapOf("scope" to "local"),body=JSONObject(),token=token)
@@ -126,11 +139,31 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
         val day=now.toLocalDate().toString();val time=now.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
         return api.function("public-cenario-data",query=mapOf("uid" to owner,"date" to day,"time" to time)).rows("enquetes").filter{it.str("data_enquete").take(10)==day&&it.str("horario_inicio").take(5)<=time&&it.str("horario_fim").take(5)>=time}
     }
+    suspend fun v25RankingHidden(owner:String):Boolean=rpc("nexo_v25_ranking_hidden",JSONObject().put("p_radio",owner),true)==true
+    suspend fun v25SetRankingHidden(owner:String,hidden:Boolean){rpc("nexo_v25_ranking_privacy",JSONObject().put("p_radio",owner).put("p_hidden",hidden),true);v27Invalidate("ranking:$owner:")}
+    suspend fun v25Chat(owner:String):List<JSONObject>{
+        val a=rpc("nexo_v25_chat_feed",JSONObject().put("p_radio",owner),true) as? JSONArray?:return emptyList()
+        val rows=(0 until a.length()).mapNotNull{a.optJSONObject(it)}
+        // V28: feed may prefer the generic profile avatar over a real message photo.
+        // Match only the immutable message ID, never the display name.
+        val unresolved=rows.filter{!v28RealAvatar(it.str("avatar_url"))}
+        // Resolve author IDs even when the RPC already supplies a photo.
+        val raw=try{v27Memo("chat-avatar-v31:$owner",5000L){try{v31ChatAuthors(owner)}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){chat(owner)}}}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){emptyList()}
+        val images=raw.associateBy{it.str("id")}
+        return rows.map{row->val rawMessage=images[row.str("id")];val fallback=rawMessage.str("avatar_url");JSONObject(row.toString()).apply{if(!v28RealAvatar(row.str("avatar_url"))&&v28RealAvatar(fallback))put("avatar_url",fallback);put("v31_author_id",rawMessage.str("author_listener_id"))}}
+    }
+    private suspend fun v31ChatAuthors(owner:String):List<JSONObject>{
+        val a=request(listOf("rest","v1","player_chat_messages"),mapOf("select" to "id,avatar_url,author_listener_id","channel_id" to "eq.radio-"+owner.lowercase(),"created_at" to "gte."+java.time.Instant.now().minusSeconds(86400).toString(),"order" to "created_at.desc","limit" to "40"),token=access()) as? JSONArray
+        return (0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}
+    }
+    private fun v28RealAvatar(url:String)=url.isNotBlank()&&!url.substringBefore('?').endsWith("/avatars/usr-default.png")&&(safeImage(url)!=null||Regex("/avatars/usr-[1-8][.]png").matches(url))
+    suspend fun v25ChatAction(owner:String,message:String,action:String){rpc("nexo_v25_chat_action",JSONObject().put("p_radio",owner).put("p_message",message).put("p_action",action),true)}
     suspend fun chat(owner:String):List<JSONObject>{
         val a=request(listOf("rest","v1","player_chat_messages"),mapOf("select" to "id,nome,message,avatar_url,created_at","channel_id" to "eq.radio-"+owner.lowercase(),"created_at" to "gte."+java.time.Instant.now().minusSeconds(86400).toString(),"order" to "created_at.desc","limit" to "40"),token=access()) as? JSONArray
         return (0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}.reversed()
     }
-    suspend fun listAccountLikes(owner:String,user:String):List<JSONObject>{
+    suspend fun listAccountLikes(owner:String,user:String):List<JSONObject>{check(v27UserKey()==user){"Sessão alterada."};return v27Memo("likes:$owner:$user",15000L){v27LoadLikes(owner,user)}}
+    private suspend fun v27LoadLikes(owner:String,user:String):List<JSONObject>{
         val token=access()?:error("Conecte sua conta Google.")
         val a=request(listOf("rest","v1","music_likes"),mapOf("radio_user_id" to "eq."+owner,"user_id" to "eq."+user,"select" to "id,titulo,musica,artista,capa,created_at","order" to "created_at.desc","limit" to "100"),token=token) as? JSONArray
         return (0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}
@@ -141,11 +174,20 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
         val a=request(listOf("rest","v1","music_likes"),likeQuery(owner,user,title,artist)+mapOf("select" to "id","limit" to "1"),token=token) as? JSONArray
         return (a?.length()?:0)>0
     }
+    suspend fun v31SetLike(owner:String,user:String,title:String,artist:String,cover:String,wanted:Boolean):Boolean{
+        check(v27UserKey()==user){"Sessão alterada."}
+        val token=access()?:error("Conecte sua conta Google para curtir.")
+        if(wanted)rpc("save_player_music_like",JSONObject().put("p_radio_user_id",owner).put("p_titulo",title).put("p_artista",artist).put("p_capa",cover.takeIf{it.isNotBlank()}?:JSONObject.NULL),true)
+        else request(listOf("rest","v1","music_likes"),likeQuery(owner,user,title,artist),method="DELETE",token=token)
+        v27Invalidate("likes:$owner:$user")
+        return liked(owner,user,title,artist)
+    }
     suspend fun toggleLike(owner:String,user:String,title:String,artist:String,cover:String):Boolean{
+        v27Invalidate("likes:$owner:$user")
         val token=access()?:error("Conecte sua conta Google para curtir.")
         if(liked(owner,user,title,artist))request(listOf("rest","v1","music_likes"),likeQuery(owner,user,title,artist),method="DELETE",token=token)
         else rpc("save_player_music_like",JSONObject().put("p_radio_user_id",owner).put("p_titulo",title).put("p_artista",artist).put("p_capa",cover.takeIf{it.isNotBlank()}?:JSONObject.NULL),true)
-        return liked(owner,user,title,artist)
+        v27Invalidate("likes:$owner:$user");return liked(owner,user,title,artist)
     }
 
     suspend fun hasSavedProduct(owner:String,user:String,link:String):Boolean{
@@ -179,17 +221,87 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
         return (total-awarded+likes).coerceAtLeast(0.0)
     }
     suspend fun removeAccountLike(owner:String,user:String,id:String){
+        v27Invalidate("likes:$owner:$user")
         val token=access()?:error("Sessão expirada")
-        request(listOf("rest","v1","music_likes"),mapOf("id" to "eq."+id,"radio_user_id" to "eq."+owner,"user_id" to "eq."+user),method="DELETE",token=token)
+        request(listOf("rest","v1","music_likes"),mapOf("id" to "eq."+id,"radio_user_id" to "eq."+owner,"user_id" to "eq."+user),method="DELETE",token=token);v27Invalidate("likes:$owner:$user")
     }
-    suspend fun friends(owner:String,profile:String):List<JSONObject>{
+    // Reuse the existing public search endpoint; only read, no remote playlist mutation.
+    // V33: existing backend contracts, signed session for JWT-protected functions.
+    suspend fun v33YoutubePlaylist(id:String):List<JSONObject>{
+        val token=access()
+        val sessionKey=if(token==null)"public" else JSONObject(String(Base64.decode(token.split('.')[1],Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))).str("sub").ifBlank{error("Sessão inválida")}
+        val key="youtube-playlist:$id:$sessionKey"
+        return v27Memo(key,300000L){
+            val result=request(listOf("functions","v1","youtube-playlist"),body=JSONObject().put("playlistId",id),token=token) as? JSONObject?:error("Playlist indisponível")
+            if(result.has("error"))error("Playlist indisponível")
+            result.rows("videos").filter{it.str("videoId").matches(Regex("[A-Za-z0-9_-]{11}"))}.ifEmpty{error("Playlist vazia")}
+        }
+    }
+    private suspend fun v33CachedYoutubeClip(artist:String,title:String,token:String):JSONObject?{
+        // The cache is account-scoped; no service credentials and no writes to a shared cache.
+        return try{
+            val user=JSONObject(String(Base64.decode(token.split('.')[1],Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))).str("sub")
+            if(user.isBlank())return null
+            val rows=request(listOf("rest","v1","music_likes_youtube_cache"),mapOf("user_id" to "eq.$user","artista" to "eq.$artist","titulo" to "eq.$title","select" to "video_id,thumbnail","order" to "created_at.desc","limit" to "1"),token=token) as? JSONArray
+            val row=rows?.optJSONObject(0);val id=row.str("video_id")
+            if(id.matches(Regex("[A-Za-z0-9_-]{11}")))JSONObject().put("videoId",id).put("title",artist+" "+title).put("thumbnail",row.str("thumbnail"))else null
+        }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){null}
+    }
+    suspend fun v30FindAlternateClip(artist:String,title:String,excluded:Set<String>):String?{
+        if(artist.isBlank()||title.isBlank())return null
+        fun normal(value:String)=java.text.Normalizer.normalize(value,java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"),"").lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]+")," ").trim()
+        fun words(value:String)=normal(value).split(" ").filter{it.isNotBlank()}.toSet()
+        val required=words(artist)+words(title)
+        if(required.isEmpty())return null
+        val queries=listOf("$artist $title clipe", "$title $artist ao vivo", "$artist $title acústico")
+        val token=access()?:return null
+        if(excluded.isEmpty())v33CachedYoutubeClip(artist,title,token)?.let{return it.str("videoId")}
+        val result=try{request(listOf("functions","v1","youtube-search"),body=JSONObject().put("queries",JSONArray(queries)),token=token) as? JSONObject?:return null}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){return null}
+        return result.rows("results").firstOrNull{row->
+            val candidate=row.str("videoId");val label=words(row.str("title"))
+            candidate.matches(Regex("[A-Za-z0-9_-]{11}"))&&candidate !in excluded&&label.containsAll(required)
+        }?.str("videoId")
+    }
+    suspend fun v23FindClip(artist:String,title:String):JSONObject?{
+        val q=(artist+" "+title).trim();if(q.isBlank())return null
+        val token=access()?:error("Sessão expirada")
+        v33CachedYoutubeClip(artist,title,token)?.let{return it}
+        val result=request(listOf("functions","v1","youtube-search"),body=JSONObject().put("queries",JSONArray(listOf(q))),token=token) as? JSONObject?:return null
+        return result.rows("results").firstOrNull{it.str("videoId").matches(Regex("[A-Za-z0-9_-]{11}"))}
+    }
+    private suspend fun v24Token(user:String):String{val token=access()?:error("Sessão expirada");val payload=JSONObject(String(android.util.Base64.decode(token.split('.')[1],android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)));check(payload.str("sub")==user){"Sessão alterada."};return token}
+    suspend fun v24Top10List(owner:String,user:String):List<JSONObject>{val token=v24Token(user);val rows=request(listOf("rest","v1","rpc","nexo_v24_top10_list"),body=JSONObject().put("p_radio",owner),token=token) as? JSONArray?:error("Top 10 indisponível");return (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}}
+    suspend fun v24Top10Mutate(owner:String,user:String,action:String,song:JSONObject):List<JSONObject>{val token=v24Token(user);val rows=request(listOf("rest","v1","rpc","nexo_v24_top10_mutate"),body=JSONObject().put("p_radio",owner).put("p_action",action).put("p_song",song),token=token) as? JSONArray?:error("Top 10 indisponível");return (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}}
+    suspend fun v23RankingEnabled(owner:String):Boolean=rpc("nexo_v23_ranking_enabled",JSONObject().put("p_radio",owner),true)==true
+    suspend fun v23RankingOptIn(owner:String,enabled:Boolean){rpc("nexo_v23_ranking_opt_in",JSONObject().put("p_radio",owner).put("p_enabled",enabled),true)}
+    suspend fun v23Ranking(owner:String):List<JSONObject> = v27Memo("ranking:$owner:${v27UserKey()}",20000L){v27LoadRanking(owner)}
+    private suspend fun v27LoadRanking(owner:String):List<JSONObject>{
+        val rows=rpc("nexo_v25_listener_ranking",JSONObject().put("p_radio",owner),true) as? JSONArray?:return emptyList()
+        return (0 until rows.length()).mapNotNull{rows.optJSONObject(it)}
+    }
+    suspend fun v23SendFriend(owner:String,user:String,other:String){
+        val own=friendProfileId(owner,user);check(own.isNotBlank()&&own!=other){"Perfil indisponível."}
+        val token=access()?:error("Sessão expirada")
+        if(friends(owner,own).any{it.str("requester_id")==other||it.str("recipient_id")==other})return
+        val body=JSONObject().put("radio_user_id",owner).put("requester_id",own).put("recipient_id",other)
+        request(listOf("rest","v1","player_listener_friendships"),body=body,token=token);v27Invalidate("friends:$owner:")
+    }
+    suspend fun friendProfileId(owner:String,user:String):String{
+        check(v27UserKey()==user){"Sessão alterada."};v27CachedProfile(owner,user).takeIf{it.isNotBlank()}?.let{return it}
+        val token=access()?:error("Sessão expirada")
+        val rows=request(listOf("rest","v1","player_listener_profiles"),listenerFilter(owner,user)+mapOf("select" to "id","limit" to "1"),token=token) as? JSONArray
+        return rows?.optJSONObject(0).str("id").also{if(it.isNotBlank())v27Profiles["$owner:$user"]=it}
+    }
+    suspend fun friends(owner:String,profile:String):List<JSONObject> = v27Memo("friends:$owner:$profile",10000L){v27LoadFriends(owner,profile)}
+    private suspend fun v27LoadFriends(owner:String,profile:String):List<JSONObject>{
         val token=access()?:error("Sessão expirada")
         val a=request(listOf("rest","v1","player_listener_friendships"),mapOf("radio_user_id" to "eq."+owner,"or" to "(requester_id.eq."+profile+",recipient_id.eq."+profile+")","select" to "id,requester_id,recipient_id,requester_name,recipient_name,status","limit" to "100"),token=token) as? JSONArray
         return (0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}
     }
     suspend fun changeFriend(owner:String,id:String,accept:Boolean){
         val token=access()?:error("Sessão expirada")
-        request(listOf("rest","v1","player_listener_friendships"),mapOf("id" to "eq."+id,"radio_user_id" to "eq."+owner),if(accept)JSONObject().put("status","accepted")else null,method=if(accept)"PATCH" else "DELETE",token=token,prefer="return=representation")
+        val changed=request(listOf("rest","v1","player_listener_friendships"),mapOf("id" to "eq."+id,"radio_user_id" to "eq."+owner),if(accept)JSONObject().put("status","accepted")else null,method=if(accept)"PATCH" else "DELETE",token=token,prefer="return=representation") as? JSONArray
+        check((changed?.length()?:0)>0){"Solicitação não confirmada pelo servidor."};v27Invalidate("friends:$owner:")
     }
     suspend fun nudge(owner:String,from:String,to:String){
         val token=access()?:error("Sessão expirada")
@@ -209,3 +321,21 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
 // NEXO_LOCAL_V13_20261202
 
 // NEXO_LOCAL_V18_20261202
+
+// NEXO_LOCAL_V22_20261202
+
+// NEXO_LOCAL_V23_20261203
+
+// NEXO_LOCAL_V24_20261203
+
+// NEXO_LOCAL_V25_20261203
+
+// NEXO_LOCAL_V27_20261203
+
+// NEXO_LOCAL_V28_20261203
+
+// NEXO_LOCAL_V30_20261203
+
+// NEXO_LOCAL_V31_20261203
+
+// NEXO_LOCAL_V33_20261203
