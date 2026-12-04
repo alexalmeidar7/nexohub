@@ -1,3 +1,5 @@
+import { createPortal as createPresetPortal } from "react-dom";
+import { recordVmixInteraction, flushVmixInteractions } from "@/lib/vmixInteractionAudit";
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import Hls from "hls.js";
@@ -2270,7 +2272,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
       return;
     }
     const category = getCustomButtonCategory(btn).trim().toLocaleUpperCase("pt-BR");
-    void (supabase.from("vmix_button_interactions" as any) as any).insert({
+    try { recordVmixInteraction({
       user_id: userId,
       locutor_nome: program?.apresentador_nome || null,
       user_email: email || null,
@@ -2278,17 +2280,9 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
       button_id: String(btn.id),
       button_name: String(btn.nome || "Botão personalizado"),
       button_category: category,
-      points: (points as Record<string, number>)[category] ?? 0,
+      points: (points as Record<string, number>)[category] ?? 1,
       program_name: program?.nome || null,
-    }).then(({ error }: any) => {
-      if (error) {
-        console.warn("Clique vMix via atalho não registrado:", error.message);
-        toast({ title: "Clique não registrado no relatório", description: error.message, variant: "destructive" });
-      }
-    }).catch((error: any) => {
-      console.warn("Erro ao registrar atalho vMix:", error);
-      toast({ title: "Falha ao registrar clique do atalho", description: error?.message || "Verifique a conexão.", variant: "destructive" });
-    });
+    }); } catch(error) { console.error("Falha ao guardar clique local",error);toast({title:"Clique não registrado localmente",variant:"destructive"}); }
   };
   const logKeyboardClickRef = useRef(logKeyboardClick);
   logKeyboardClickRef.current = logKeyboardClick;
@@ -2921,6 +2915,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
       programas={programas}
       setProgramas={setProgramas}
       currentTime={currentTime}
+      auditContextRef={auditContextRef}
       activePreset={activePreset}
       setActivePreset={setActivePreset}
       editingPresetId={editingPresetId}
@@ -3442,14 +3437,15 @@ function SwitcherUI({
   loadProgramas, loadCustomButtons, setVmixLogs, ndiScanning, scanNdiSources,
   ndiInputs, inputMapping,
   navigate,
-  currentTime
+  currentTime, auditContextRef
 }: any) {
   const isAutomationRoute = window.location.pathname === "/vmix-control/automation";
-  const defaultButtonPoints = { CAMERAS: 1, DIVS: 0.5, COMERCIAL: 1.5, EFEITOS: 2.5, QUADROS: 1.5 };
-  const buttonPointsStorageKey = `vmix_button_points:${user?.id || "anonymous"}:${normStudio(studioName) || "all"}`;
+  const [presetSlot,setPresetSlot]=useState<HTMLDivElement|null>(null);
+  const defaultButtonPoints = { CAMERAS: 1, DIVS: 1, COMERCIAL: 1, EFEITOS: 1, QUADROS: 1 };
+  const buttonPointsStorageKey = `vmix_button_points_v2:${user?.id || "anonymous"}:${normStudio(studioName) || "all"}`;
   const [buttonPoints, setButtonPoints] = useState<Record<keyof typeof defaultButtonPoints, number>>(defaultButtonPoints);
   const [buttonPointsDraft, setButtonPointsDraft] = useState<Record<keyof typeof defaultButtonPoints, string>>({
-    CAMERAS: "1", DIVS: "0.5", COMERCIAL: "1.5", EFEITOS: "2.5", QUADROS: "1.5",
+    CAMERAS: "1", DIVS: "1", COMERCIAL: "1", EFEITOS: "1", QUADROS: "1",
   });
   const [buttonPointsDialogOpen, setButtonPointsDialogOpen] = useState(false);
 
@@ -3461,7 +3457,7 @@ function SwitcherUI({
       setButtonPointsDraft(Object.fromEntries(Object.entries(normalized).map(([key, value]) => [key, String(value)])) as Record<keyof typeof defaultButtonPoints, string>);
     } catch {
       setButtonPoints(defaultButtonPoints);
-      setButtonPointsDraft({ CAMERAS: "1", DIVS: "0.5", COMERCIAL: "1.5", EFEITOS: "2.5", QUADROS: "1.5" });
+      setButtonPointsDraft({ CAMERAS: "1", DIVS: "1", COMERCIAL: "1", EFEITOS: "1", QUADROS: "1" });
     }
   }, [buttonPointsStorageKey]);
 
@@ -4043,7 +4039,14 @@ function SwitcherUI({
       
       return true;
     });
-  }, [programas, nowTick]);
+  }, [programas, nowTick, studioName]);
+  auditContextRef.current = {userId:user?.id,email:user?.email,program:currentProgram,points:buttonPoints};
+  useEffect(()=>{
+    if(!user?.id)return;
+    const id=user.id; const flush=()=>{void flushVmixInteractions(id).catch(()=>{});};
+    flush();window.addEventListener("online",flush);const timer=window.setInterval(flush,60000);
+    return()=>{window.removeEventListener("online",flush);window.clearInterval(timer);};
+  },[user?.id]);
 
   // Próximo programa da grade (tolerante a acentos/formatos e com wrap para o próximo ciclo)
   const nextProgram = useMemo(() => {
@@ -4254,20 +4257,21 @@ function SwitcherUI({
   return (
     <div className="w-full max-w-none mx-0 space-y-4 pb-20" style={{ color: "#e7e7e7" }}>
       <div className={isAutomationRoute && !isButtonDevicePreview ? "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]" : ""}>
+      <div className="min-w-0 space-y-3">
       <div className="min-w-0 rounded-2xl overflow-hidden border border-white/10 shadow-2xl" style={{ backgroundColor: "#151517", display: isButtonDevicePreview ? "none" : undefined }}>
         <div role="region" aria-label="Programação do estúdio" className="grid min-h-[120px] grid-cols-1 gap-2 p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)] sm:gap-0 sm:p-0">
           <div className="group/previous relative flex min-w-0 flex-col justify-center overflow-hidden px-4 py-2 sm:px-6">
             {previousProgram?.apresentador_foto && <img src={previousProgram.apresentador_foto} alt="" aria-hidden="true" className="pointer-events-none absolute right-[78px] bottom-0 z-0 h-full max-h-[120px] w-[120px] object-contain object-bottom opacity-85 transition-opacity duration-200 group-hover/previous:opacity-100" />}
             <div className="relative z-10 min-w-0 pr-8">
               <span className="mb-1 block text-[8px] font-black uppercase tracking-[0.2em] text-white/55">PASSOU</span>
-              <span className="block truncate text-[11px] font-black uppercase tracking-wide text-white/90">{previousProgram?.nome || "—"}</span>
+              <span className="block line-clamp-2 break-words leading-tight text-[11px] font-black uppercase tracking-wide text-white/90">{previousProgram?.nome || "—"}</span>
               <span className="mt-0.5 block text-[9px] font-medium text-white/55 font-mono">{previousProgram ? `${previousProgram.horario_inicio?.slice(0,5) || "--:--"} - ${previousProgram.horario_fim?.slice(0,5) || "--:--"}` : "—"}</span>
             </div>
             <ArrowLeft size={20} strokeWidth={1.2} className="absolute right-3 top-1/2 z-10 -translate-y-1/2 text-white/75 transition-transform duration-200 group-hover/previous:-translate-x-1" />
           </div>
           <div className="relative isolate flex min-h-[120px] min-w-0 items-center justify-between gap-3 overflow-hidden px-3 text-white sm:gap-4" style={{ backgroundColor: "#17263b" }}>
             <style>{'@keyframes vmixOnAirEnter { 0% { opacity: 0; transform: translateY(10px) scale(.985); filter: blur(3px); } 100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); } } @keyframes vmixOnAirBlink { 0%, 100% { opacity: 1; } 50% { opacity: .08; } } .vmix-onair-enter { animation: vmixOnAirEnter .55s cubic-bezier(.2,.7,.2,1) both; } .vmix-onair-blink { animation: vmixOnAirBlink .85s steps(2, end) infinite !important; will-change: opacity; }'}</style>
-            <div aria-hidden="true" className="absolute inset-0 z-0 pointer-events-none overflow-hidden" style={{ width: currentProgramProgress + "%", backgroundColor: "#345578", opacity: 0.43, transition: "width 1s linear" }} />
+            <div aria-hidden="true" className="absolute inset-0 z-0 pointer-events-none overflow-hidden" style={{ width: currentProgramProgress + "%", backgroundColor: "#0756C9", opacity: 1, transition: "width 1s linear" }} />
             {!isPodcastStudio && <div key={`track-${liveTrackData?.titulo || ""}-${liveTrackData?.artista || ""}-${liveTrackData?.capa || ""}`} className="vmix-onair-enter relative z-10 flex min-w-0 items-center gap-2">
               {liveTrackData?.capa ? (
                 <img src={liveTrackData?.capa} alt="" className="h-[58px] w-[58px] shrink-0 rounded-md object-cover" />
@@ -4283,7 +4287,7 @@ function SwitcherUI({
             </div>}
             <div key={`program-${headerCurrentProgram?.id || activeTitle}-${headerCurrentSchedule}`} className="vmix-onair-enter relative z-10 flex min-w-0 flex-1 flex-col items-center justify-center text-center">
               <span style={{ opacity: onAirBlinkOn ? 1 : 0.08, transition: "opacity 80ms linear" }} className="text-[8px] font-black uppercase tracking-[0.22em] text-white">NO AR</span>
-              <span className="mt-1 w-full max-w-[180px] truncate text-[12px] font-black uppercase tracking-[0.08em]">{headerCurrentProgram?.nome || (isPodcastStudio ? "SEM EVENTO NO MOMENTO" : activeTitle)}</span>
+              <span className="mt-1 w-full max-w-[180px] line-clamp-2 break-words leading-tight text-[12px] font-black uppercase tracking-[0.08em]">{headerCurrentProgram?.nome || (isPodcastStudio ? "SEM EVENTO NO MOMENTO" : activeTitle)}</span>
               <span className="mt-0.5 text-[9px] font-semibold text-white/85 font-mono">{headerCurrentSchedule || "—"}</span>
             </div>
             <div key={`presenter-${headerCurrentProgram?.apresentador_nome || ""}-${headerCurrentProgram?.apresentador_foto || ""}`} className="vmix-onair-enter relative z-10 ml-auto flex h-full shrink-0 items-center gap-2 pb-0">
@@ -4302,7 +4306,7 @@ function SwitcherUI({
             {headerNextProgram?.apresentador_foto && <img src={headerNextProgram.apresentador_foto} alt="" aria-hidden="true" className="pointer-events-none absolute left-[78px] bottom-0 z-0 h-full max-h-[120px] w-[120px] object-contain object-bottom opacity-85 transition-opacity duration-200 group-hover/next:opacity-100" />}
             <div className="relative z-10 min-w-0 pl-8">
               <span className="mb-1 block text-[8px] font-black uppercase tracking-[0.2em] text-white/55">A SEGUIR</span>
-              <span className="block truncate text-[11px] font-black uppercase tracking-wide text-white/90">{headerNextProgram?.nome || "—"}</span>
+              <span className="block line-clamp-2 break-words leading-tight text-[11px] font-black uppercase tracking-wide text-white/90">{headerNextProgram?.nome || "—"}</span>
               <span className="mt-0.5 block text-[9px] font-medium text-white/55 font-mono">{headerNextSchedule || "—"}</span>
             </div>
             <ArrowRight size={20} strokeWidth={1.2} className="absolute left-3 top-1/2 z-10 -translate-y-1/2 text-white/75 transition-transform duration-200 group-hover/next:translate-x-1" />
@@ -4310,6 +4314,8 @@ function SwitcherUI({
         </div>
       </div>
 
+      {isAutomationRoute && !isButtonDevicePreview && <div ref={setPresetSlot} className="min-w-0"/>}
+      </div>
       {isAutomationRoute && !isButtonDevicePreview && (
         <StudioPreview connectionId={selectedConnectionId} remote={remoteOperator === true} inputs={inputs} baseUrl={savedUrl || vmixUrl} targetSelector="#custom-buttons-panel" onRefreshSources={reloadInputsAndSources} />
       )}
@@ -4927,12 +4933,12 @@ function SwitcherUI({
               {/* ── Programas Preset + Botões de Efeitos side by side ── */}
               <div className={`flex flex-col gap-4 ${isButtonDevicePreview ? "items-center" : ""}`}>
                 {/* Left: Programas Preset */}
-                {!isButtonDevicePreview && <div className="rounded-xl overflow-hidden" style={{ backgroundColor: isAutomationRoute ? "transparent" : "#1a1a1f", border: isAutomationRoute ? "1px solid transparent" : "1px solid #ffffff08" }}>
+                {!isButtonDevicePreview && (()=>{const panel=(<div className="rounded-xl overflow-hidden" style={{ backgroundColor: isAutomationRoute ? "transparent" : "#1a1a1f", border: isAutomationRoute ? "1px solid transparent" : "1px solid #ffffff08" }}>
                   <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-white/10" style={{ backgroundColor: "rgba(255,255,255,0.025)" }}>
                     <div className="flex flex-wrap items-center gap-3">
                       <div className="flex items-center gap-2">
-                        <Radio size={14} style={{ color: "#C6F03C" }} />
-                        <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "#C6F03C" }}>PRESETS PROGRAMAS</span>
+                        <Radio size={14} style={{ color: "#0055FF" }} />
+                        <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "#0055FF" }}>PRESETS PROGRAMAS</span>
                       </div>
                       <button onClick={() => setEditingPresetId("new")} className="flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-white transition-colors hover:brightness-110" style={{ backgroundColor: "#0756C9", color: "#FFFFFF", border: "1px solid #3985f6" }} title="Criar novo programa">
                         <Plus size={12} /><span className="text-[10px] font-black uppercase tracking-wider">nova automação</span>
@@ -4950,7 +4956,7 @@ function SwitcherUI({
                       <Pencil size={12} /> Editar todos os presets
                     </button>
                   </div>
-                  <div className="p-4 space-y-4">
+                  <div className={isAutomationRoute?"p-2 space-y-2":"p-4 space-y-4"}>
                     {(() => {
                       const now = new Date();
                       const day = now.getDay();
@@ -5092,7 +5098,7 @@ function SwitcherUI({
 
                           <div
 
-                            className={`group/preset relative w-[180px] min-w-[180px] shrink-0 rounded-lg overflow-hidden cursor-pointer border-2 transition-opacity duration-200 ${progOnAir ? "border-transparent" : "border-[#333338] opacity-60 hover:opacity-100"}`}
+                            className={`group/preset relative ${isAutomationRoute ? "w-[132px] min-w-[132px]" : "w-[180px] min-w-[180px]"} shrink-0 rounded-lg overflow-hidden cursor-pointer border-2 transition-opacity duration-200 ${progOnAir ? "border-transparent" : "border-[#333338] opacity-60 hover:opacity-100"}`}
                             style={{
                               aspectRatio: "3/2",
                               backgroundColor: progOnAir ? "#008000" : "#2a2a30",
@@ -5234,15 +5240,15 @@ function SwitcherUI({
                         <p className="text-[11px] text-white/30 py-4">Nenhum programa cadastrado.</p>
                       )}
                   </div>
-                </div>}
+                </div>);return isAutomationRoute?(presetSlot?createPresetPortal(panel,presetSlot):null):panel;})()}
 
                 {/* Right: Botões de Efeitos */}
                 <div id="custom-buttons-panel" className="relative z-20 rounded-xl overflow-visible w-full" style={{ backgroundColor: isAutomationRoute ? "transparent" : "#1a1a1f", border: isAutomationRoute ? "1px solid transparent" : "1px solid #ffffff08", maxWidth: buttonPreviewWidth ? `${buttonPreviewWidth}px` : undefined }}>
                   <div className="relative z-30 flex items-center justify-between rounded-t-xl px-4 py-2.5" style={{ backgroundColor: "#ffffff06", borderBottom: "1px solid #ffffff08" }}>
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <div className="flex shrink-0 items-center gap-2">
-                        <Wand2 size={14} style={{ color: "#C6F03C" }} />
-                        <span className="text-xs font-bold uppercase tracking-wider whitespace-nowrap" style={{ color: "#C6F03C" }}>Botões Personalizados</span>
+                        <Wand2 size={14} style={{ color: "#0055FF" }} />
+                        <span className="text-xs font-bold uppercase tracking-wider whitespace-nowrap" style={{ color: "#0055FF" }}>Botões Personalizados</span>
                       </div>
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         {["TODOS", ...Array.from(new Set<string>((customButtons || []).map((btn: any): string => String(btn.category || btn.commands?.[0]?._buttonCategory || "OUTROS").trim() || "OUTROS"))).sort((a, b) => a.localeCompare(b))].map(category => (
@@ -5505,8 +5511,7 @@ function SwitcherUI({
                               // Registra o locutor e o programa que estão efetivamente no ar.
                               // Não usar o programa vinculado ao botão nem o e-mail como nome do locutor.
                               if (user?.id) {
-                                void (supabase.from("vmix_button_interactions" as any) as any)
-                                  .insert({
+                                try { recordVmixInteraction({
                                     user_id: user.id,
                                     locutor_nome: currentProgram?.apresentador_nome || null,
                                     user_email: user.email || null,
@@ -5516,20 +5521,10 @@ function SwitcherUI({
                                     button_category: String(btn.category || btn.commands?.[0]?._buttonCategory || "OUTROS").trim().toLocaleUpperCase("pt-BR"),
                                     points: (() => {
                                       const category = String(btn.category || btn.commands?.[0]?._buttonCategory || "OUTROS").trim().toLocaleUpperCase("pt-BR");
-                                      return (buttonPoints as Record<string, number>)[category] ?? 0;
+                                      return (buttonPoints as Record<string, number>)[category] ?? 1;
                                     })(),
                                     program_name: currentProgram?.nome || null,
-                                  })
-                                  .then(({ error }: any) => {
-                                    if (error) {
-                                      console.warn("Não foi possível registrar o clique do botão vMix:", error.message);
-                                      toast({ title: "Clique não registrado no relatório", description: error.message, variant: "destructive" });
-                                    }
-                                  })
-                                  .catch((error: any) => {
-                                    console.warn("Falha ao registrar o clique do botão vMix:", error);
-                                    toast({ title: "Falha ao registrar o clique", description: error?.message || "Verifique a conexão e tente novamente.", variant: "destructive" });
-                                  });
+                                  }); } catch(error) { console.error("Falha ao guardar clique local",error);toast({title:"Clique não registrado localmente",variant:"destructive"}); }
                               }
                               if (btn.commands && Array.isArray(btn.commands) && btn.commands.length > 0) {
                                 await runCommandsUnified(btn.commands as any[], `Efeito: ${btn.nome}`);

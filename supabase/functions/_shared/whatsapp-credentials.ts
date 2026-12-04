@@ -2,7 +2,7 @@
 const VERSION = "v1";
 const keyBytes = () => {
   const encoded = Deno.env.get("WHATSAPP_TOKEN_ENCRYPTION_KEY") || "";
-  let bytes: Uint8Array;
+  let bytes: Uint8Array<ArrayBuffer>;
   try { bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0)); }
   catch { throw new Error("whatsapp_encryption_unconfigured"); }
   if (bytes.length !== 32) throw new Error("whatsapp_encryption_unconfigured");

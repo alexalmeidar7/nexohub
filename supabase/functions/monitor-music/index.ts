@@ -1,3 +1,4 @@
+// HOUSEMIX_MUSIC_AUTHORITY_20261203
 import { decodeMusicBytes } from "../_shared/musicByteEncoding.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -137,7 +138,7 @@ Deno.serve(async (req) => {
     //     is recorded 24/7 as long as the operator has a Nexo tab open somewhere).
     const { data: settings, error: settingsErr } = await supabase
       .from("user_settings")
-      .select("user_id, music_xml_url, music_source_mode, dashboard_items");
+      .select("user_id, music_xml_url, music_source_mode, dashboard_items, updated_at");
 
     if (settingsErr || !settings?.length) {
       return new Response(JSON.stringify({ processed: 0, message: "No users" }), {
@@ -147,8 +148,7 @@ Deno.serve(async (req) => {
 
     const candidates = settings.filter((s: any) => {
       const url = (s.music_xml_url || "").trim();
-      const mode = (s.music_source_mode || "").toLowerCase();
-      return !!url || mode === "pasta" || mode === "both";
+      return !!url && String(s.music_source_mode||"online").toLowerCase()==="online";
     });
 
     let inserted = 0;
@@ -160,52 +160,22 @@ Deno.serve(async (req) => {
         const url = (setting.music_xml_url || "").trim();
         const mode = (setting.music_source_mode || "").toLowerCase();
         const useOnline = !!url && mode !== "pasta";
-        const useLocal = !useOnline && (mode === "pasta" || mode === "both" || !url);
+        const useLocal = false;
 
         let text = "";
 
         if (useOnline) {
-          const response = await fetch(url, {
+          const freshUrl=new URL(url);freshUrl.searchParams.set("_housemix_music",String(Date.now()));
+          const response = await fetch(freshUrl.toString(), {
             headers: {
               "User-Agent": "Mozilla/5.0 (compatible; MusicMonitor/1.0)",
               Accept: "application/xml, text/xml, */*",
             },
             signal: AbortSignal.timeout(4000),
           });
+          if(!response.ok)return;
           const buffer = await response.arrayBuffer();
           text = decodeMusicBytes(buffer, response.headers.get("content-type") || "");
-        }
-
-        if (useLocal || !text) {
-          // Try storage-backed local XML written by MusicaNoAr.syncToStorage.
-          // MusicaNoAr always writes a pseudo-XML (<musica><interprete/><nome_musica/></musica>)
-          // regardless of the source format (Jornal FM TXT, Cultura FM PlayList, etc.),
-          // so extractTag works uniformly here.
-          const dashboardItems = (setting.dashboard_items || {}) as { local_xml_storage_path?: string };
-          const bucketPaths = [
-            dashboardItems.local_xml_storage_path,
-            `${setting.user_id}/local-xml-${setting.user_id}.xml`,
-            `local-xml-${setting.user_id}.xml`,
-          ].filter(Boolean) as string[];
-          for (const path of bucketPaths) {
-            const { data: pub } = supabase.storage.from("xml-files").getPublicUrl(path);
-            if (!pub?.publicUrl) continue;
-            try {
-              const res = await fetch(`${pub.publicUrl}?t=${Date.now()}`, {
-                signal: AbortSignal.timeout(4000),
-                headers: { "Cache-Control": "no-cache" },
-              });
-              if (!res.ok) continue;
-              const buffer = await res.arrayBuffer();
-              const localText = decodeMusicBytes(buffer, res.headers.get("content-type") || "");
-              if (localText && localText.trim()) {
-                text = localText;
-                break;
-              }
-            } catch {
-              // try next path
-            }
-          }
         }
 
         if (!text) return;
@@ -220,42 +190,39 @@ Deno.serve(async (req) => {
           return;
         }
 
-        const { data: blocked, error: blockedError } = await supabase.from("infomusic_excecoes").select("termo").eq("user_id", setting.user_id);
-        if (blockedError) throw blockedError;
-        if ((blocked || []).some((row: { termo: string }) => { const term = row.termo?.trim().toLowerCase(); return !!term && (artista.toLowerCase().includes(term) || titulo.toLowerCase().includes(term)); })) return;
-
-        // Skip if this exact song is already the last recorded for this user.
-        const { data: lastSong } = await supabase
-          .from("musicas_tocadas")
-          .select("artista, musica")
-          .eq("user_id", setting.user_id)
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        if (lastSong?.artista === artista && lastSong?.musica === titulo) return;
-
-        // Get current program
-        const { data: programas } = await supabase
-          .from("programas")
-          .select("nome, horario_inicio, horario_fim, dias_semana, variavel, data_variavel, ativo")
-          .eq("user_id", setting.user_id)
-          .eq("ativo", true);
-
-        const programa = getCurrentProgram(programas || []);
-
-        const now = new Date();
-        const { error: historyError } = await supabase.from("musicas_tocadas").upsert({
-          user_id: setting.user_id,
-          dia: now.toISOString().slice(0, 10),
-          horario: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`,
-          programa,
-          artista,
-          musica: titulo,
-        }, { onConflict: "user_id,musica,artista,dia", ignoreDuplicates: true });
-
-        if (historyError) throw historyError;
-        inserted++;
+        // The backend monitor publishes the station snapshot, not an independent history row.
+        // Do not consume stale uploaded files. Local/BOTH mode is collected by the primary HMD.
+        const current=(setting.dashboard_items||{}) as Record<string,any>;
+        const key=(v:unknown)=>String(v??'').trim().toLowerCase().replace(/\s+/g,' ');
+        if(key(current.music_current_title)===key(titulo)&&key(current.music_current_artist)===key(artista))return;
+        const rawDuration=extractTag(text,'duracao','duration');
+        let duracao=0;
+        if(rawDuration.includes(':')){const a=rawDuration.split(':').map(Number);if(a.every(Number.isFinite)&&a.length<=3)duracao=a.reduce((s,n)=>s*60+n,0);}
+        else {const n=Number(rawDuration.replace(',','.'));if(Number.isFinite(n)&&n>0)duracao=n>60000?n/1000:n;}
+        const now=Date.now();
+        const rawStart=extractTag(text,'horario','hora','hora_inicio','horainicio','time','start_time','data_hora').trim();
+        let start=now;
+        if(/^\d{1,2}:\d{2}(:\d{2})?$/.test(rawStart)){
+          const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(now));
+          const y=parts.find(x=>x.type==='year')?.value,m=parts.find(x=>x.type==='month')?.value,d=parts.find(x=>x.type==='day')?.value;
+          const hh=rawStart.padStart(rawStart.includes(':')&&rawStart.split(':')[0].length===1?rawStart.length+1:rawStart.length,'0');
+          const value=Date.parse(`${y}-${m}-${d}T${hh.split(':').length===2?hh+':00':hh}-03:00`);
+          if(Number.isFinite(value)){start=value;if(start>now+300000)start-=86400000;}
+        }else if(/^\d{4}-\d{2}-\d{2}[T ]/.test(rawStart)){
+          const raw=rawStart.replace(' ','T');const value=Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)?raw:raw+'-03:00');if(Number.isFinite(value))start=value;
+        }
+        if(start>now+300000||now-start>Math.max(600000,(duracao||180)*1000+60000))return;
+        if(Number(current.music_start_time||0)>start)return;
+        const {data:blocked,error:blockedError}=await supabase.from('infomusic_excecoes').select('termo,capa_url,artista_url,background_url').eq('user_id',setting.user_id);
+        if(blockedError)throw blockedError;
+        const realBreak=[titulo,artista].some(v=>['break','intervalo','commercial break','intervalo comercial'].includes(key(v)));
+        const exception=!realBreak?(blocked||[]).find((r:any)=>key(r.termo)&&(key(titulo).includes(key(r.termo))||key(artista).includes(key(r.termo)))):null;
+        if(exception&&current.music_current_excecao&&key(current.music_current_excecao.termo)===key(exception.termo)&&!current.music_current_title&&!current.music_current_artist)return;
+        const patch={...current,music_current_title:exception?'':titulo,music_current_artist:exception?'':artista,music_current_cover:exception?(exception.capa_url||''):extractTag(text,'capa','cover','musica_capa'),music_current_duration:exception?0:duracao,music_current_duracao:exception?0:duracao,music_start_time:start,music_source:'online',music_current_excecao:exception||null,music_current_curiosity:'',music_current_curiosity_track:'',music_current_curiosity_expires_at:null,music_deezer_artist_img:''};
+        // Compare the original snapshot to avoid overwriting a new reading received while fetching XML.
+        const {data:updated,error:publishError}=await supabase.from('user_settings').update({dashboard_items:patch,updated_at:new Date(now).toISOString()}).eq('user_id',setting.user_id).eq('updated_at',setting.updated_at).select('user_id');
+        if(publishError)throw publishError;
+        if(updated?.length)inserted++;
       } catch {
         // Skip this user on error
       }

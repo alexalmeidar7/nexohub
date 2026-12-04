@@ -1,0 +1,28 @@
+name: Validar pendencias House Mix
+on:
+  pull_request:
+    paths:
+      - 'supabase/functions/roteiro-image/**'
+      - 'supabase/functions/monitor-music/**'
+      - 'supabase/functions/get-music-curiosity/**'
+      - 'supabase/functions/transform-logo/**'
+      - '.github/workflows/validate-housemix-pendencias.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/roteiro-image/**'
+      - 'supabase/functions/monitor-music/**'
+      - 'supabase/functions/get-music-curiosity/**'
+      - 'supabase/functions/transform-logo/**'
+      - '.github/workflows/validate-housemix-pendencias.yml'
+permissions:
+  contents: read
+jobs:
+  deno-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: DENO_NO_PACKAGE_JSON=1 deno check --node-modules-dir=none --no-lock supabase/functions/roteiro-image/index.ts supabase/functions/monitor-music/index.ts supabase/functions/get-music-curiosity/index.ts supabase/functions/transform-logo/index.ts

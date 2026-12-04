@@ -1,4 +1,6 @@
+// HOUSEMIX_MUSIC_AUTHORITY_20261203
 import { supabase } from "@/integrations/supabase/client";
+import { isStaleMusicPatch } from "@/lib/musicAuthority";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -69,6 +71,7 @@ export async function mergeUserDashboardItems(userId: string, patch: JsonRecord)
     }
 
     const before = normalizeDashboardItems(existing?.dashboard_items);
+    if(isStaleMusicPatch(before,patch)) return;
     const mergedDashboardItems = deepMerge(before, patch);
 
     // Same JSON = no actual database change. Avoid bumping updated_at,
@@ -120,21 +123,7 @@ export async function mergeUserDashboardItems(userId: string, patch: JsonRecord)
 
     if ((updatedRows?.length ?? 0) > 0) return;
 
-    // Se falhou pelo optimistic lock e já tentamos várias vezes, fazer update direto por user_id para garantir persistência
-    if (attempt >= 2) {
-      const { data: directRows, error: directError } = await supabase
-        .from("user_settings")
-        .update({
-          dashboard_items: mergedDashboardItems as any,
-          updated_at: nowIso,
-        })
-        .eq("user_id", userId)
-        .select("user_id")
-        .limit(1);
-
-      if (!directError && (directRows?.length ?? 0) > 0) return;
-      if (directError) lastError = directError;
-    }
+    // Never overwrite a concurrent snapshot with an unconditional update. Retry using the original version.
   }
 
   throw lastError ?? new Error("Falha ao salvar dashboard_items com merge seguro.");

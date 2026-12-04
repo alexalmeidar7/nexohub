@@ -504,7 +504,7 @@ export default function HouseMixHeader({
             </button>
             {(!window.houseMixDesktop || desktopVersion) && (
               <span className="px-2 py-1 rounded-md border border-slate-300 bg-white/75 text-[10px] font-bold text-slate-700 whitespace-nowrap" title={window.houseMixDesktop ? "Versão instalada do House Mix Desktop" : "Versão publicada do House Mix Online"}>
-                v{window.houseMixDesktop ? desktopVersion : (import.meta.env.VITE_HMO_VERSION || "1.0.3-dev")}
+                V. {(window.houseMixDesktop ? desktopVersion : (import.meta.env.VITE_HMO_VERSION || "1.0.3-dev")).replace(/-dev$/i, "")}
               </span>
             )}
           </div>

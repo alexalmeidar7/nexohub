@@ -53,8 +53,14 @@ export function syncQueuedMusicExceptionTerms(id: string): Promise<void> {
     const { error } = await supabase.from("infomusic_excecoes")
       .upsert(terms.map(termo => ({ user_id: id, termo })), { onConflict: "user_id,termo", ignoreDuplicates: true });
     if (error) throw error;
-    storeCachedMusicExceptions(id, readCachedMusicExceptions(id));
-    const remaining = readList<string>(pendingKey(id)).filter(term => !terms.includes(term));
+    const confirmation = await supabase.from("infomusic_excecoes").select("*").eq("user_id",id).in("termo",terms);
+    if(confirmation.error)throw confirmation.error;
+    const confirmed=new Set((confirmation.data||[]).map(row=>String(row.termo).trim().toLowerCase()));
+    if(terms.some(term=>!confirmed.has(term)))throw new Error("O banco não confirmou todas as palavras-chave");
+    const merged=new Map(readCachedMusicExceptions(id).map(row=>[row.termo.trim().toLowerCase(),row]));
+    for(const row of confirmation.data||[])merged.set(row.termo.trim().toLowerCase(),row);
+    storeCachedMusicExceptions(id,[...merged.values()]);
+    const remaining = readList<string>(pendingKey(id)).filter(term => !confirmed.has(term));
     localStorage.setItem(pendingKey(id), JSON.stringify(remaining));
     invalidateMusicExceptionsCache(id);
   })().finally(() => pendingSync.delete(id));

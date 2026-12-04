@@ -620,7 +620,7 @@ type MetaConnectStatus = {
   app_id: string; config_id: string; graph_version: string; display_phone: string;
 };
 const WHATSAPP_WEB_SETTINGS_URL = "https://housemix.nexobrasil.net/home?page=chatbot";
-function SettingsTab({ userId }: { userId: string }) {
+export function SettingsTab({ userId }: { userId: string }) {
   const [status, setStatus] = useState<MetaConnectStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);

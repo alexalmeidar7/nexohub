@@ -54,7 +54,7 @@ jobs:
           node --test desktop/auto-update-schedule.test.cjs desktop/local-music-source.test.cjs
 
       - name: Testar redução de polling de música no HMD
-        run: bunx vitest run src/lib/musicSyncPolling.test.ts
+        run: bunx vitest run src/lib/musicSyncPolling.test.ts src/hooks/useGlobalMusicSync.test.ts
 
       - name: Testar metadados da página Downloads
         run: bunx vitest run src/lib/desktopRelease.test.ts

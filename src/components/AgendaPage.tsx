@@ -45,7 +45,7 @@ import { getSnapshotApresentadores, getSnapshotProgramas } from "@/lib/supabaseD
 const ProgramaExpressInline = lazy(() => import("@/components/ProgramaExpressInline"));
 import DatasComemorativasCidades from "@/components/agenda/DatasComemorativasCidades";
 import GoogleWeekGrid, { type GridEvent } from "@/components/agenda/GoogleWeekGrid";
-import GoogleCalendarSync from "@/components/GoogleCalendarSync";
+import { useGoogleWeekEvents } from "@/components/agenda/useGoogleWeekEvents";
 import AgendaPageSkeleton from "@/components/skeletons/AgendaPageSkeleton";
 
 import { uploadImageToStorage } from "@/lib/uploadImageToStorage";
@@ -2580,6 +2580,8 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
     return days;
   }, [eventos, filterLocal, weekOffset, now]);
 
+  const googleWeek = useGoogleWeekEvents(weekEvents.map(day => day.dateStr), targetUserId);
+
   // Map an Evento to a positioned block in the Google-style week grid
   const toGridEvent = useCallback((evt: Evento, dateStr: string): GridEvent | null => {
     const toMin = (hhmm?: string | null) => {
@@ -3352,7 +3354,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
-            <GoogleCalendarSync compact />
+            {googleWeek.controls}
             {locais.length > 0 && (
               <Select value={filterLocal} onValueChange={setFilterLocal}>
                 <SelectTrigger className="w-[180px] h-10 text-xs bg-[#f8fafc] border border-slate-200 text-slate-700 rounded-full font-semibold">
@@ -4384,6 +4386,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
 
               <GoogleWeekGrid<Evento>
                 weekDays={weekEvents}
+                externalEvents={googleWeek.blocks}
                 now={now}
                 selectedDate={selectedDate}
                 getFeriadoNome={getFeriadoNome}

@@ -1,0 +1,82 @@
+name: Deploy House Mix integrations (protected)
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_project_ref:
+        description: 'Confirmar projeto Supabase oficial'
+        required: true
+        type: string
+      confirm_reviewed_migrations:
+        description: 'Confirmar backup e revisão/teste das migrations em banco isolado'
+        required: true
+        type: boolean
+        default: false
+      include_music_and_reports:
+        description: 'Incluir migrations pendentes de Música no Ar e relatórios (revisadas)'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: housemix-social-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: inputs.confirm_reviewed_migrations && inputs.confirm_project_ref == 'qazvgmgdidjhbvcuinpy'
+    environment: production
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Validate target and deploy functions
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          test "$PROJECT_REF" = 'qazvgmgdidjhbvcuinpy'
+          test -n "$SUPABASE_ACCESS_TOKEN"
+          for f in social-integrations instagram-callback youtube-callback social-jobs whatsapp-webhook; do
+            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --use-api --no-verify-jwt
+          done
+      - name: Apply reviewed migrations and activate the social worker
+        env:
+          DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          INCLUDE_PRIOR: ${{ inputs.include_music_and_reports }}
+        run: |
+          set -euo pipefail
+          test "$PROJECT_REF" = 'qazvgmgdidjhbvcuinpy'
+          test -n "$DB_PASSWORD"
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          export PGPASSWORD="$DB_PASSWORD"
+          export PGHOST=aws-1-sa-east-1.pooler.supabase.com PGPORT=5432 PGDATABASE=postgres PGUSER=postgres.qazvgmgdidjhbvcuinpy PGSSLMODE=require
+          apply() {
+            local version="$1" name="$2" file="$3" existing
+            test -f "$file"
+            existing="$(psql -v ON_ERROR_STOP=1 -Atc "select 1 from supabase_migrations.schema_migrations where version='$version' limit 1")"
+            if [ "$existing" != 1 ]; then
+              # Apply the migration AND record its version in a single transaction.
+              { printf 'BEGIN;\n'; sed -E '/^[[:space:]]*(BEGIN|COMMIT);[[:space:]]*$/Id' "$file"; printf "\ninsert into supabase_migrations.schema_migrations(version,name) values('%s','%s') on conflict(version) do nothing;\nCOMMIT;\n" "$version" "$name"; } | psql -v ON_ERROR_STOP=1
+            fi
+          }
+          apply 20261204110000 housemix_social_integrations supabase/migrations/20261204110000_housemix_social_integrations.sql
+          if [ "$INCLUDE_PRIOR" = 'true' ]; then
+            apply 20261203203500 housemix_music_authority supabase/migrations/20261203203500_housemix_music_authority.sql
+            apply 20261204110100 housemix_interaction_reports supabase/migrations/20261204110100_housemix_interaction_reports.sql
+          fi
+          psql -v ON_ERROR_STOP=1 -c "update public.hm_social_worker_auth set endpoint='https://qazvgmgdidjhbvcuinpy.supabase.co/functions/v1/social-jobs' where id=true and endpoint is null;"
+      - name: Publish reviewed music and logo functions
+        if: inputs.include_music_and_reports
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          test "$PROJECT_REF" = 'qazvgmgdidjhbvcuinpy'
+          for f in monitor-music get-music-curiosity transform-logo; do
+            supabase functions deploy "$f" --project-ref "$PROJECT_REF" --use-api
+          done

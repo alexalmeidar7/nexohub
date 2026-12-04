@@ -24,7 +24,7 @@ export default function AdsPage({ effectiveUserId }: { effectiveUserId?: string 
       <div className="rounded-3xl p-6" style={{ background: "#ffffff" }}>
         <Tabs defaultValue="player">
           <TabsList className="bg-white/70 rounded-full p-1 mb-5">
-            <TabsTrigger value="player" className="rounded-full text-xs font-bold uppercase tracking-wider data-[state=active]:bg-[#C6F03C] data-[state=active]:text-[#002132]">PLAYER</TabsTrigger>
+            <TabsTrigger value="player" className="rounded-full text-xs font-bold uppercase tracking-wider data-[state=active]:bg-[#0055ff] data-[state=active]:text-white">PLAYER</TabsTrigger>
           </TabsList>
           <TabsContent value="player" className="mt-0">
             <PlayerAdsPage userId={targetUserId || undefined} />

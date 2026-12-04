@@ -152,3 +152,18 @@ verify_jwt = false
 
 [functions.nexo-tv-device]
 verify_jwt = false # handler validates device proof or user JWT
+
+[functions.social-integrations]
+verify_jwt = false # Auth/state or worker token validated in handler
+
+[functions.instagram-callback]
+verify_jwt = false # Auth/state or worker token validated in handler
+
+[functions.youtube-callback]
+verify_jwt = false # Auth/state or worker token validated in handler
+
+[functions.social-jobs]
+verify_jwt = false # Auth/state or worker token validated in handler
+
+[functions.roteiro-image]
+verify_jwt = false # validated by requireUser

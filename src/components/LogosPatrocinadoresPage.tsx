@@ -1533,7 +1533,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                                       value={dataFinal}
                     onChange={(e) => setDataFinal(e.target.value)}
                     required
-                    className="w-full px-5 py-2.5 text-xs font-bold outline-none rounded-full bg-[#f8fafc] border border-slate-200/90 text-[#002132] focus:border-[#0055ff] focus:ring-2 focus:ring-[#0055ff]/15 transition-all"
+                    style={{height:38,minHeight:38}} className="w-full h-[38px] px-5 text-xs font-bold outline-none rounded-full bg-[#f8fafc] border border-slate-200/90 text-[#002132] focus:border-[#0055ff] focus:ring-2 focus:ring-[#0055ff]/15 transition-all"
                   />
                 </div>
 
@@ -1606,9 +1606,9 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                       if (!isProgramSelected) return;
                       clientLogoInputRef.current?.click();
                     }}
-                    className={`group/ajustar h-[72px] min-w-[154px] px-4 rounded-xl flex flex-row gap-2.5 items-center justify-center cursor-pointer transition-colors select-none shrink-0 border ${
+                    className={`group/ajustar h-[80px] w-[80px] px-2 !rounded-lg flex flex-col gap-1.5 items-center justify-center cursor-pointer transition-colors select-none shrink-0 border ${
                       isProgramSelected
-                        ? "bg-white border-[#d6e0ed] text-[#0055ff] hover:bg-blue-50"
+                        ? "!bg-[#0055ff] !border-[#0055ff] !text-white hover:!bg-[#0044dd]"
                         : "bg-[#f8fafc] border-slate-200 text-slate-400 cursor-not-allowed opacity-50"
                     }`}
                     title={
@@ -1618,7 +1618,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                     }
                   >
                     <Settings2 size={18} />
-                    <span className="text-[11px] font-bold uppercase tracking-wide leading-tight">Ajustar Logo</span>
+                    <span className="text-[9px] text-center font-bold uppercase leading-tight">Ajustar Logo</span>
                     <input
                       ref={clientLogoInputRef}
                       type="file"
