@@ -7,7 +7,7 @@ import { findClientAccountById } from "@/lib/clientAuthAccounts";
 import { supabase } from "@/integrations/supabase/client";
 import LinkBioAds from "@/components/linkbio/LinkBioAds";
 import LinkBioVisual from "@/components/linkbio/LinkBioVisual";
-import { isLinkBioSlug, makeLinkBioDefaults, normalizeLinkBioUrl, resolveLinkBioOnAir, shortLinkBioUrl, type LinkBioConfig, type LinkBioOnAir } from "@/lib/linkBio";
+import { LINK_BIO_EXTRA_COLORS, isLinkBioSlug, makeLinkBioDefaults, normalizeLinkBioUrl, resolveLinkBioOnAir, shortLinkBioUrl, type LinkBioConfig, type LinkBioOnAir } from "@/lib/linkBio";
 
 class AdsRecovery extends Component<{children:ReactNode},{failed:boolean}> {
  state={failed:false};
@@ -214,14 +214,25 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
         if (uploadError) { toast.error("Nao foi possivel enviar a logo. Verifique as permissoes do armazenamento."); return; }
         logoUrl = bucket.getPublicUrl(path).data.publicUrl;
       }
-      const { error } = await (supabase as any).from("link_bio_pages").upsert({
+      const payload = {
         ...config,
         slug,
         logo_url: logoUrl,
         station_name: config.station_name.trim().slice(0, 120),
         user_id: ownerId,
         updated_at: new Date().toISOString(),
-      }, { onConflict: "user_id" });
+      };
+      let { error } = await (supabase as any).from("link_bio_pages").upsert(payload, { onConflict: "user_id" });
+      if (error?.code === "PGRST204" && Object.keys(LINK_BIO_EXTRA_COLORS).some(key => String(error.message).includes(key))) {
+        const unchanged = (Object.keys(LINK_BIO_EXTRA_COLORS) as (keyof typeof LINK_BIO_EXTRA_COLORS)[])
+          .every(key => config[key].toLowerCase() === LINK_BIO_EXTRA_COLORS[key]);
+        if (!unchanged) {
+          toast.error("As novas cores precisam da atualização do banco. Nenhuma configuração foi salva.");
+          return;
+        }
+        const { background_middle, button_text_color, icon_background_color, icon_color, ...legacy } = payload;
+        ({ error } = await (supabase as any).from("link_bio_pages").upsert(legacy, { onConflict: "user_id" }));
+      }
       if (error) throw error;
       setConfig(prev => ({ ...prev, slug, logo_url: logoUrl }));
       setPendingLogo(null);
@@ -296,13 +307,21 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
             </div>
             <p className="text-[11px] text-slate-500">PNG · 400 x 400 pixels · fundo transparente. A logo cadastrada na empresa é usada por padrão.</p>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <ColorField label="Fundo superior" value={config.background_top}
               onChange={v => setConfig(prev => ({ ...prev, background_top: v }))}/>
+            <ColorField label="Segunda cor do degradê" value={config.background_middle}
+              onChange={v => setConfig(prev => ({ ...prev, background_middle: v }))}/>
             <ColorField label="Fundo inferior" value={config.background_bottom}
               onChange={v => setConfig(prev => ({ ...prev, background_bottom: v }))}/>
-            <ColorField label="Botões" value={config.button_color}
+            <ColorField label="Fundo dos botões" value={config.button_color}
               onChange={v => setConfig(prev => ({ ...prev, button_color: v }))}/>
+            <ColorField label="Texto dos botões" value={config.button_text_color}
+              onChange={v => setConfig(prev => ({ ...prev, button_text_color: v }))}/>
+            <ColorField label="Fundo do círculo dos ícones" value={config.icon_background_color}
+              onChange={v => setConfig(prev => ({ ...prev, icon_background_color: v }))}/>
+            <ColorField label="Cor dos ícones" value={config.icon_color}
+              onChange={v => setConfig(prev => ({ ...prev, icon_color: v }))}/>
           </div>
         </Section>
 

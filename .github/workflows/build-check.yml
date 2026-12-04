@@ -29,6 +29,9 @@ jobs:
       - name: Testar resolução de imagens do Desktop
         run: bunx vitest run src/lib/programImageResolver.test.ts src/lib/ownedRealtimeChannel.test.ts src/lib/desktopPromotionBanners.test.ts src/lib/desktopXmlRefresh.test.ts src/lib/desktopRoteiroPublish.test.ts src/lib/desktopLocalOnAir.test.ts src/components/__tests__/DesktopLocalMediaSync.test.tsx src/lib/vmixRemoteRoom.test.ts src/lib/vmixPreviewSession.test.ts src/components/vmix/StudioPreview.test.tsx
 
+      - name: Testar Link Bio (logos e cores)
+        run: bunx vitest run src/lib/linkBioImages.test.ts src/lib/linkBio.test.ts
+
       - name: Testar controle de consumo do Supabase
         run: bunx vitest run src/integrations/supabase/requestBudget.test.ts
 
