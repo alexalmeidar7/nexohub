@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: '22'
       - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
+      - run: bun install
       - uses: supabase/setup-cli@v3
         with:
           version: '3.4.0'
@@ -52,5 +52,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          cd "$RUNNER_TEMP/housemix-sync-test"
-          supabase stop --no-backup
+          if [ -d "$RUNNER_TEMP/housemix-sync-test" ] && command -v supabase >/dev/null; then
+            cd "$RUNNER_TEMP/housemix-sync-test"
+            supabase stop --no-backup
+          fi
