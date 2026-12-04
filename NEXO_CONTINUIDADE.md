@@ -184,3 +184,7 @@ TypeScript, build em dist, 189 testes Vitest, 43 testes Node e 7 testes Deno apr
 
 ## 04/12/2026 — Link Bio (HMO/HMD)
 Base f846d2ecae777fc19adb06e9f2831b8cd96aba74. Correção geral de imagens usando mapeamento autêntico existente, formatos raster e caminhos locais; fallback de URL e retirada de arte indisponível, sem editar registros. Novos seletores de cor, preview e página pública compartilhados. Migration aditiva de quatro colunas, não aplicada em produção. Sem teste no PC por solicitação; CI e validação visual de produção pendentes. Nenhuma mudança TV, redes sociais ou dados de clientes.
+
+
+## 04/12/2026 — Hotfix emergencial HMD: inicialização Realtime
+Base remota 401dd1fdf389fefb9af3927958f85cbc634c1e95. O mini player e o hook global compartilhavam music-live-sync por emissora; adicionar postgres_changes após subscribe derrubava a página. Broadcast mantém o tópico público e passa a ter inscrição compartilhada com liberação por consumidor; alterações de banco usam o helper de canal com proprietário exclusivo. Falha de setup não impede o polling existente. Adicionados testes de regressão com canal reutilizado e falha de inscrição. Sem alterações de banco, dependências, TV nativa ou pasta Windows; PR direta solicitada pelo usuário. Validação CI e HMD físico pendentes.
