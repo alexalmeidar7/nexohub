@@ -6,6 +6,8 @@ import {
 } from "lucide-react";
 import { type LinkBioConfig, type LinkBioOnAir, normalizeLinkBioWhatsApp, normalizeLinkBioUrl } from "@/lib/linkBio";
 
+import { linkBioImageCandidates } from "@/lib/linkBioImages";
+
 interface Props {
   config: LinkBioConfig;
   onAir: LinkBioOnAir | null;
@@ -18,11 +20,14 @@ function safeLink(value: string): string {
   }
   return normalizeLinkBioUrl(value);
 }
-function BioButton({ title, href, icon: Icon, background, onClick, preview = false }: {
+function BioButton({ title, href, icon: Icon, background, textColor, circleColor, iconColor, onClick, preview = false }: {
   title: string;
   href?: string;
   icon: typeof Globe2;
   background: string;
+  textColor: string;
+  circleColor: string;
+  iconColor: string;
   onClick?: () => void;
   preview?: boolean;
 }) {
@@ -31,25 +36,26 @@ function BioButton({ title, href, icon: Icon, background, onClick, preview = fal
   const css = "group flex min-h-[52px] w-full items-center gap-3 rounded-full px-4 py-2 text-left " +
     "transition-transform duration-150 hover:-translate-y-0.5 active:scale-[0.99] sm:min-h-[60px] sm:px-3";
   const content = <>
-    <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full bg-[#270000] text-white sm:h-[36px] sm:w-[36px]">
+    <span className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full sm:h-[36px] sm:w-[36px]" style={{ backgroundColor: circleColor, color: iconColor }}>
       <Icon size={20} strokeWidth={2.6} className="sm:h-5 sm:w-5"/>
     </span>
-    <span className="min-w-0 flex-1 truncate text-[clamp(17px,5vw,22px)] font-extrabold tracking-tight text-white">{title}</span>
-    <ExternalLink size={16} className="shrink-0 text-white/50 opacity-0 transition-opacity group-hover:opacity-100"/>
+    <span className="min-w-0 flex-1 truncate text-[clamp(17px,5vw,22px)] font-extrabold tracking-tight" style={{ color: textColor }}>{title}</span>
+    <ExternalLink size={16} className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100" style={{ color: textColor }}/>
   </>;
   const style = { backgroundColor: background, opacity: active || preview ? 1 : 0.6 };
   if (onClick) return <button type="button" onClick={onClick} disabled={!active} className={css} style={style}>{content}</button>;
   return url ? <a href={url} target="_blank" rel="noopener noreferrer" className={css} style={style}>{content}</a> :
     <div aria-disabled="true" className={css + " cursor-not-allowed"} style={style} title="Link ainda não configurado">{content}</div>;
 }
-function SocialIcon({ label, url, icon: Icon, preview = false }: {
-  label: string; url: string; icon: typeof Instagram; preview?: boolean;
+function SocialIcon({ label, url, icon: Icon, circleColor, iconColor, preview = false }: {
+  label: string; url: string; icon: typeof Instagram; circleColor: string; iconColor: string; preview?: boolean;
 }) {
   const normalized = safeLink(url);
   const inner = <Icon className="h-[25px] w-[25px] sm:h-[24px] sm:w-[24px]" strokeWidth={2.4}/>;
-  const common = "flex h-[38px] w-[38px] items-center justify-center rounded-full bg-[#310000] text-white transition-transform hover:scale-105 sm:h-[42px] sm:w-[42px]";
-  if (normalized) return <a className={common} href={normalized} rel="noopener noreferrer" target="_blank" aria-label={label}>{inner}</a>;
-  if (preview) return <span title={label + " não configurado"} className={common + " opacity-45"}>{inner}</span>;
+  const common = "flex h-[38px] w-[38px] items-center justify-center rounded-full transition-transform hover:scale-105 sm:h-[42px] sm:w-[42px]";
+  const style = { backgroundColor: circleColor, color: iconColor };
+  if (normalized) return <a style={style} className={common} href={normalized} rel="noopener noreferrer" target="_blank" aria-label={label}>{inner}</a>;
+  if (preview) return <span title={label + " não configurado"} style={style} className={common + " opacity-45"}>{inner}</span>;
   return null;
 }
 
@@ -77,9 +83,18 @@ function LinkBioFitLabelV10({label}: {label: string}) {
   }, [label]);
   return <span ref={ref} style={{ display: "block", whiteSpace: "nowrap", width: "max-content" }}>{label}</span>;
 }
+function BioArtwork({ value, alt, className, style, onUnavailable }: { value: string; alt: string; className: string; style?: import("react").CSSProperties; onUnavailable?: () => void }) {
+  const candidates = linkBioImageCandidates(value);
+  const [attempt, setAttempt] = useState(0);
+  const src = candidates[attempt];
+  useEffect(() => { if (!src) onUnavailable?.(); }, [src, onUnavailable]);
+  return src ? <img src={src} alt={alt} className={className} style={style} onError={() => setAttempt(i => i + 1)}/> : null;
+}
 function LinkBioOfferV14({ live, owner, preview }: { live: LinkBioOnAir | null; owner: string; preview: boolean }) {
   const programId = live?.isLive === false ? "" : live?.programIdV14 || "";
-  const seal = programId ? normalizeLinkBioUrl(live?.programSealV14 || "") : "";
+  const rawSeal = programId ? live?.programSealV14 || "" : "";
+  const [failedSeal, setFailedSeal] = useState("");
+  const seal = rawSeal !== failedSeal && linkBioImageCandidates(rawSeal).length ? rawSeal : "";
   const [result, setResult] = useState<{key:string; logos:{id:string;nome:string;logo_url:string}[]}>({key:"",logos:[]});
   const key = owner + ":" + programId;
   useEffect(() => {
@@ -92,23 +107,23 @@ function LinkBioOfferV14({ live, owner, preview }: { live: LinkBioOnAir | null; 
         : await supabase.functions.invoke("public-player-data?" + query.toString(), { method: "GET" });
       const rows = preview ? response.data : response.data?.logos;
       if (!active || response.error || !Array.isArray(rows)) return;
-      const logos = (rows as {id:string;nome:string;logo_url:string}[]).filter(x => normalizeLinkBioUrl(x.logo_url));
-      logos.forEach(x => { const img = new Image(); img.src = x.logo_url; });
+      const logos = (rows as {id:string;nome:string;logo_url:string}[]).filter(x => linkBioImageCandidates(x.logo_url).length);
       setResult({key,logos});
     };
     void refresh(); const timer = window.setInterval(()=>{if(document.visibilityState === "visible")void refresh();},60000);
     return ()=>{active=false;window.clearInterval(timer);};
   },[key,owner,programId,preview]);
-  const logos = result.key === key ? result.logos : [];
+  const [failed, setFailed] = useState<Record<string, boolean>>({});
+  const logos = result.key === key ? result.logos.filter(x => !failed[key + x.id + x.logo_url]) : [];
   const signature = logos.map(x=>x.id+":"+x.logo_url).join("|");
   const [index,setIndex]=useState(0);
   useEffect(()=>{setIndex(0);if(logos.length<2)return;const timer=window.setInterval(()=>setIndex(i=>(i+1)%logos.length),3000);return()=>window.clearInterval(timer);},[signature,logos.length]);
   const current = logos[index % (logos.length || 1)];
   return <section aria-label="Oferecimento do programa no ar" className="mx-auto mt-8 flex h-[150px] w-[84%] shrink-0 items-center gap-4">
     <style>{`@keyframes linkBioOfferFadeV14 {0%{opacity:0;transform:translateY(9px)} 17%,83%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(-7px)}} @media(prefers-reduced-motion:reduce){.linkBioOfferRotatingV14{animation:none!important}}`}</style>
-    {seal && <div className="flex min-w-0 flex-1 items-center justify-center"><img src={seal} alt={"Selo de " + live?.programName} className="max-h-[110px] max-w-full object-contain"/></div>}
+    {seal && <div className="flex min-w-0 flex-1 items-center justify-center"><BioArtwork key={seal} value={seal} alt={"Selo de " + live?.programName} className="max-h-[110px] max-w-full object-contain" onUnavailable={() => setFailedSeal(seal)}/></div>}
     {seal && current && <span className="h-[55px] w-px shrink-0 bg-white"/>}
-    {current && <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2"><span className="text-xs font-semibold text-white">oferecimento</span><div className="flex h-[82px] w-full items-center justify-center"><img key={current.id+current.logo_url} src={current.logo_url} alt={current.nome} className="linkBioOfferRotatingV14 max-h-full max-w-full object-contain" style={{animation:logos.length>1?"linkBioOfferFadeV14 3000ms ease-in-out both":"none"}}/></div></div>}
+    {current && <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2"><span className="text-xs font-semibold text-white">oferecimento</span><div className="flex h-[82px] w-full items-center justify-center"><BioArtwork key={current.id+current.logo_url} value={current.logo_url} alt={current.nome} onUnavailable={() => setFailed(old => ({ ...old, [key + current.id + current.logo_url]: true }))} className="linkBioOfferRotatingV14 max-h-full max-w-full object-contain" style={{animation:logos.length>1?"linkBioOfferFadeV14 3000ms ease-in-out both":"none"}}/></div></div>}
   </section>;
 }
 export default function LinkBioVisual({ config, onAir: liveOnAir, preview = false }: Props) {
@@ -161,7 +176,7 @@ export default function LinkBioVisual({ config, onAir: liveOnAir, preview = fals
       style={{
         background: "radial-gradient(ellipse 90% 58% at 16% 100%, " + config.background_bottom +
           " 0%, transparent 88%), linear-gradient(180deg, " + config.background_top +
-          " 0%, #330000 40%, " + config.background_bottom + " 100%)",
+          " 0%, " + config.background_middle + " 40%, " + config.background_bottom + " 100%)",
       }}
     >
       <div className={"relative mx-auto flex w-full max-w-[440px] flex-col px-4 pb-8 pt-5 sm:px-7 sm:pt-5 "+(preview?"":"min-h-svh")}>
@@ -236,12 +251,12 @@ export default function LinkBioVisual({ config, onAir: liveOnAir, preview = fals
         </section>
 
         {/* The black link deck, four red pills, social tray and bottom station mark. */}
-        <main className="relative z-10 rounded-[31px] bg-gradient-to-b from-[#490000] via-[#1a0000] to-[#000000] px-4 pb-7 pt-6 sm:rounded-[22px] sm:px-6 sm:pb-6 sm:pt-6">
+        <main style={{ background: config.background_middle === "#330000" ? "linear-gradient(180deg,#490000,#1a0000,#000000)" : "linear-gradient(180deg," + config.background_middle + ",#000000)" }} className="relative z-10 rounded-[31px] px-4 pb-7 pt-6 sm:rounded-[22px] sm:px-6 sm:pb-6 sm:pt-6">
           <nav aria-label="Links da rádio" className="flex flex-col gap-1.5 sm:gap-1.5">
-            <BioButton title="whats estúdio" href={normalizeLinkBioWhatsApp(config.whatsapp_url)} icon={MessageCircle} background={config.button_color} preview={preview}/>
-            <BioButton title="site" href={config.site_url} icon={LinkIcon} background={config.button_color} preview={preview}/>
-            <BioButton title="localização" href={config.map_url} icon={MapPin} background={config.button_color} preview={preview}/>
-            <BioButton title="app" icon={Smartphone} background={config.button_color}
+            <BioButton title="whats estúdio" href={normalizeLinkBioWhatsApp(config.whatsapp_url)} icon={MessageCircle} background={config.button_color} textColor={config.button_text_color} circleColor={config.icon_background_color} iconColor={config.icon_color} preview={preview}/>
+            <BioButton title="site" href={config.site_url} icon={LinkIcon} background={config.button_color} textColor={config.button_text_color} circleColor={config.icon_background_color} iconColor={config.icon_color} preview={preview}/>
+            <BioButton title="localização" href={config.map_url} icon={MapPin} background={config.button_color} textColor={config.button_text_color} circleColor={config.icon_background_color} iconColor={config.icon_color} preview={preview}/>
+            <BioButton title="app" icon={Smartphone} background={config.button_color} textColor={config.button_text_color} circleColor={config.icon_background_color} iconColor={config.icon_color}
               preview={preview} onClick={appEnabled ? () => setStoresOpen(previous => !previous) : undefined}/>
           </nav>
           {storesOpen && appEnabled && (
@@ -258,9 +273,9 @@ export default function LinkBioVisual({ config, onAir: liveOnAir, preview = fals
           )}
           {hasSocial && <div className="mx-auto mt-4 flex w-fit items-center justify-center gap-2 rounded-full px-2 py-2 sm:mt-2 sm:px-2"
             style={{ backgroundColor: config.button_color }}>
-            <SocialIcon label="Instagram" url={config.instagram_url} icon={Instagram} preview={preview}/>
-            <SocialIcon label="Facebook" url={config.facebook_url} icon={Facebook} preview={preview}/>
-            <SocialIcon label="YouTube" url={config.youtube_url} icon={Youtube} preview={preview}/>
+            <SocialIcon label="Instagram" url={config.instagram_url} icon={Instagram} circleColor={config.icon_background_color} iconColor={config.icon_color} preview={preview}/>
+            <SocialIcon label="Facebook" url={config.facebook_url} icon={Facebook} circleColor={config.icon_background_color} iconColor={config.icon_color} preview={preview}/>
+            <SocialIcon label="YouTube" url={config.youtube_url} icon={Youtube} circleColor={config.icon_background_color} iconColor={config.icon_color} preview={preview}/>
           </div>}
         </main>
 

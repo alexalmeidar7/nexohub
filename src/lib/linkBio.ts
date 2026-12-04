@@ -6,6 +6,10 @@ export interface LinkBioConfig {
   background_top: string;
   background_bottom: string;
   button_color: string;
+  background_middle: string;
+  button_text_color: string;
+  icon_background_color: string;
+  icon_color: string;
   whatsapp_url: string;
   site_url: string;
   map_url: string;
@@ -47,11 +51,19 @@ export function normalizeLinkBioUrl(raw: string): string {
     return url.href;
   } catch { return ""; }
 }
+export const LINK_BIO_EXTRA_COLORS = {
+  background_middle: "#330000",
+  button_text_color: "#ffffff",
+  icon_background_color: "#270000",
+  icon_color: "#ffffff",
+} as const;
+
 export function makeLinkBioDefaults(userId: string, slug = ""): LinkBioConfig {
   return {
     user_id: userId, slug, station_name: "", logo_url: "",
     background_top: "#260000", background_bottom: "#0055ff",
     button_color: "#0055ff",
+    ...LINK_BIO_EXTRA_COLORS,
     whatsapp_url: "", site_url: "", map_url: "",
     ios_store_url: "", android_store_url: "",
     instagram_url: "", facebook_url: "", youtube_url: "",
