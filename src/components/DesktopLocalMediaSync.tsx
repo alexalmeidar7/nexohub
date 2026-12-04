@@ -10,6 +10,8 @@ import { startDesktopLogoRotation } from "@/lib/desktopLogosXml";
 import { cachePromotionBanners, rotateDesktopBanner, hasRotatingPromotionBanners, saveDesktopXml, BANNER_DURATION_MS, type PromotionBanner } from "@/lib/desktopPromotionBanners";
 import { createOwnedRealtimeChannel } from "@/lib/ownedRealtimeChannel";
 import { createDesktopXmlRefresh } from "@/lib/desktopXmlRefresh";
+import { watchHouseMixRevisions } from "@/lib/housemixRevisionTransport";
+import type { HouseMixDomain } from "@/lib/housemixRevisionSync";
 import { expireAseguirXml, readAseguirPulseTimes } from "@/lib/desktopAseguirPulse";
 import { missingXmlPlaceholder, isUsableXml } from "@/lib/desktopXmlHealth";
 import { MUSIC_DATA_EVENT } from "@/lib/musicStorageKeys";
@@ -18,11 +20,24 @@ import { toast } from "sonner";
 const XML_FEEDS = [
   ["geral.xml", "serve-xml-geral"], ["tempo.xml", "serve-xml-tempo"],
   ["roteiro.xml", "serve-xml-roteiro-estudio"], ["musica.xml", "serve-xml-broadcast", "tipo=musica"],
-  ["logos.xml", "serve-xml-logos"], ["broadcast.xml", "serve-xml-broadcast"],
+  ["broadcast.xml", "serve-xml-broadcast"],
   ["batalha.xml", "serve-xml-batalha"], ["enquete.xml", "serve-xml-enquete"],
   ["cenarios-estudio.xml", "serve-xml-cenarios-estudio"], ["quiz.xml", "serve-xml-quiz"],
   ["tclock-shows.xml", "serve-xml-tclock-shows"], ["vmix-live.xml", "serve-xml-vmix-live"],
 ] as const;
+
+// Keep the broad repair path during the pilot.
+const DOMAIN_FEEDS: Partial<Record<HouseMixDomain, readonly string[]>> = {
+  music: ["musica.xml", "broadcast.xml"],
+  script: ["roteiro.xml"],
+  scenes: ["cenarios-estudio.xml"],
+  programs: ["geral.xml", "broadcast.xml", "cenarios-estudio.xml", "tclock-shows.xml"],
+  logos: ["broadcast.xml"],
+  promotions: ["geral.xml", "broadcast.xml"],
+  agenda: ["geral.xml", "broadcast.xml"],
+  settings: ["geral.xml", "broadcast.xml"],
+  interactions: ["batalha.xml", "enquete.xml", "quiz.xml"],
+};
 
 const IMAGE_FIELDS: Array<[string, Array<[string, string]>]> = [
   ["apresentadores", [["foto", "apresentadores"], ["background_url", "fundos"]]],
@@ -135,22 +150,31 @@ export default function DesktopLocalMediaSync() {
     let stopped = false;
     let imagesRunning = false;
     let lastImages = 0;
-    const localizing = new Set<string>();
-
+    const feedQueues = new Map<string, Promise<unknown>>();
+    const generations = new Map<string, number>();
+    const queueFeed = <T,>(filename: string, work: () => Promise<T>): Promise<T> => {
+      const previous = feedQueues.get(filename) || Promise.resolve();
+      const job = previous.catch(() => {}).then(work);
+      feedQueues.set(filename, job);
+      void job.finally(() => {
+        if (feedQueues.get(filename) === job) feedQueues.delete(filename);
+      }).catch(() => {});
+      return job;
+    };
     const onAir = startLocalOnAir(desktop, ownerId, slug, file => refreshLocalOnAirFile(desktop, slug, file));
 
-    const sync = async () => {
-      if (stopped) return;
+    const sync = async (selected?: readonly string[]): Promise<boolean> => {
+      if (stopped || !navigator.onLine) return false;
       try {
         await desktop.initializeLocalAssets(slug);
         const supabaseBase = import.meta.env.VITE_SUPABASE_URL;
-        if (!supabaseBase) return;
+        if (!supabaseBase) return false;
 
         const syncXml = async () => {
-          await Promise.all(XML_FEEDS.map(async ([filename, fn, extra]) => {
-            if (filename === "logos.xml") return;
-            if (stopped) return;
-            if (!navigator.onLine) return;
+          const results = await Promise.all(XML_FEEDS.filter(([filename]) => !selected || selected.includes(filename)).map(([filename, fn, extra]) => queueFeed(filename, async () => {
+            if (stopped || !navigator.onLine) return false;
+            const generation = (generations.get(filename) || 0) + 1;
+            generations.set(filename, generation);
             const params = new URLSearchParams({ user_id: ownerId });
             if (fn === "serve-xml-geral" || fn === "serve-xml-enquete" || fn === "serve-xml-quiz") params.set("slug", slug);
             if (fn === "serve-xml-cenarios-estudio") { params.delete("user_id"); params.set("uid", ownerId); }
@@ -160,7 +184,7 @@ export default function DesktopLocalMediaSync() {
               // Retry the specific missing/failing feed without delaying healthy files.
               let xml = "";
               for (let attempt = 0; attempt < 3; attempt++) {
-                if (stopped) return;
+                if (stopped) return false;
                 try {
                   const response = await fetch(`${supabaseBase}/functions/v1/${fn}?${params}`, { cache: "no-store", signal: AbortSignal.timeout(12000) });
                   if (!response.ok) throw new Error(`${filename}: HTTP ${response.status}`);
@@ -175,28 +199,28 @@ export default function DesktopLocalMediaSync() {
               if (isUsableXml(xml)) {
                 // Publish current text immediately using already-cached artwork.
                 // Slow/missing image downloads must never hold back program changes.
-                const localXml = await localizeXmlImageUrls(xml, slug, desktop, true);
-                if (stopped) return;
-                await saveDesktopXml(desktop, slug, filename, localXml);
+                const strictScene = Boolean(selected && filename === "cenarios-estudio.xml");
+                const localXml = await localizeXmlImageUrls(xml, slug, desktop, !strictScene, undefined, strictScene);
+                if (stopped) return false;
+                const savedPath = await saveDesktopXml(desktop, slug, filename, localXml);
+                if (!savedPath) throw new Error("Local XML write not confirmed");
                 if (filename === "broadcast.xml") {
                   window.dispatchEvent(new CustomEvent("broadcast:xml-local-updated", { detail: { userId: ownerId, xml: localXml } }));
                 }
-                if (!localizing.has(filename)) {
-                  localizing.add(filename);
-                  void (async () => {
-                    const downloaded = await localizeXmlImageUrls(xml, slug, desktop);
-                    if (!stopped && downloaded !== localXml) {
-                      // Persist newly downloaded local file:// paths immediately, without
-                      // waiting for another remote XML request or Realtime event.
-                      await saveDesktopXml(desktop, slug, filename, downloaded);
-                      if (filename === "broadcast.xml") {
-                        window.dispatchEvent(new CustomEvent("broadcast:xml-local-updated", { detail: { userId: ownerId, xml: downloaded } }));
-                      }
+                if (!strictScene) void (async () => {
+                  const downloaded = await localizeXmlImageUrls(xml, slug, desktop);
+                  if (downloaded === localXml || stopped) return;
+                  await queueFeed(filename, async () => {
+                    if (stopped || generations.get(filename) !== generation) return;
+                    await saveDesktopXml(desktop, slug, filename, downloaded);
+                    if (filename === "broadcast.xml") {
+                      window.dispatchEvent(new CustomEvent("broadcast:xml-local-updated", { detail: { userId: ownerId, xml: downloaded } }));
                     }
-                  })().catch(error => console.warn(`Local XML artwork ${filename}`, error))
-                    .finally(() => localizing.delete(filename));
-                }
+                  });
+                })().catch(error => console.warn(`Local XML artwork ${filename}`, error));
+                return true;
               }
+              return false;
             } catch (error) {
               // Keep the last valid XML. On first installation create a recognizable
               // safe placeholder so no expected path is silently missing.
@@ -207,8 +231,10 @@ export default function DesktopLocalMediaSync() {
                   await saveDesktopXml(desktop, slug, filename, missingXmlPlaceholder(filename));
                 }
               }
+              return false;
             }
-          }));
+          })));
+          return results.length > 0 && results.every(Boolean);
         };
 
         const syncImages = async () => {
@@ -237,19 +263,22 @@ export default function DesktopLocalMediaSync() {
           await Promise.all(Array.from({ length: Math.min(4, items.length) }, worker));
         };
 
-        if (!imagesRunning && Date.now() - lastImages >= 4 * 60 * 60 * 1000) {
+        if (!selected && !imagesRunning && Date.now() - lastImages >= 4 * 60 * 60 * 1000) {
           imagesRunning = true;
           void syncImages().then(() => { lastImages = Date.now(); })
             .catch(error => console.warn("Local artwork refresh failed", error))
             .finally(() => { imagesRunning = false; });
         }
-        await syncXml();
-      } catch (error) { if (!stopped) console.warn("Local XML sync failed", error); }
+        return await syncXml();
+      } catch (error) {
+        if (!stopped) console.warn("Local XML sync failed", error);
+        return false;
+      }
     };
 
     // Supabase Realtime signals refresh immediately. Avoid 12 XML downloads per minute
     // when the station is idle; keep a 15-minute repair pass for lost events/weather.
-    const refresh = createDesktopXmlRefresh(sync, 15 * 60_000, 15 * 60_000);
+    const refresh = createDesktopXmlRefresh(async () => { await sync(); }, 15 * 60_000, 15 * 60_000);
     const onChange = () => refresh.request();
     let lastMusic = "";
     const onMusic = (event: Event) => {
@@ -266,11 +295,17 @@ export default function DesktopLocalMediaSync() {
       channel.on("postgres_changes", { event: "*", schema: "public", table, filter: `user_id=eq.${ownerId}` }, handler);
     }
     channel.subscribe(status => { if (status === "SUBSCRIBED") refresh.request(); });
+    const releasePilot = watchHouseMixRevisions(ownerId, Object.keys(DOMAIN_FEEDS) as HouseMixDomain[], async module => {
+      if (stopped) return false;
+      if ((module === "scenes" || module === "programs") && !await onAir.refresh()) return false;
+      const feeds = DOMAIN_FEEDS[module];
+      return feeds ? sync(feeds) : false;
+    });
     window.addEventListener("online", onChange);
     window.addEventListener(MUSIC_DATA_EVENT, onMusic);
     refresh.request();
     return () => {
-      stopped = true; onAir.stop(); refresh.stop();
+      stopped = true; releasePilot(); onAir.stop(); refresh.stop();
       window.removeEventListener("online", onChange);
       window.removeEventListener(MUSIC_DATA_EVENT, onMusic);
       void supabase.removeChannel(channel);

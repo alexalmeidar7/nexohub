@@ -1,6 +1,7 @@
 import { POSITIVA_USER_ID } from "@/lib/clientAuthAccounts";
 import { notifyLocalOnAir } from "@/lib/desktopLocalOnAir";
-import { useEffect, useState, useCallback, useMemo, forwardRef, useImperativeHandle } from "react";
+import { watchHouseMixRevisions } from "@/lib/housemixRevisionTransport";
+import { useEffect, useState, useCallback, useMemo, useRef, forwardRef, useImperativeHandle } from "react";
 import { Plus, Trash2, Image as ImageIcon, Upload, Save, Loader2, LayoutGrid, Radio, ArrowRight, Pencil, Search, Monitor, Link2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -107,24 +108,35 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
   const [templateSearch, setTemplateSearch] = useState("");
   const [templateFilter, setTemplateFilter] = useState<"all" | "linked" | "unlinked">("all");
 
-  const loadAll = useCallback(async () => {
+  const syncGuard = useRef({ ownerId: targetUserId, editing: false, request: 0, busy: false });
+  syncGuard.current.ownerId = targetUserId;
+  syncGuard.current.editing = Boolean(savingId || editingIds.size);
+  const loadAll = useCallback(async (background = false): Promise<boolean> => {
     const ownerId = targetUserId;
-    if (!ownerId) return;
-    setLoading(true);
+    if (!ownerId || (background && (syncGuard.current.editing || syncGuard.current.busy))) return false;
+    const request = ++syncGuard.current.request;
+    syncGuard.current.busy = true;
+    if (!background) setLoading(true);
+    try {
     const [gruposRes, tvsRes, progsRes] = await Promise.all([
       supabase.from("cenario_estudio_grupos" as any).select("*").eq("user_id", ownerId).order("created_at"),
       supabase.from("cenario_estudio_tvs" as any).select("*").eq("user_id", ownerId).order("posicao"),
       supabase.from("programas").select("id, nome, ativo, dias_semana, horario_inicio, horario_fim, estudio, capa, thumb").eq("user_id", ownerId).eq("ativo", true).order("horario_inicio"),
     ]);
 
+    if (syncGuard.current.ownerId !== ownerId || syncGuard.current.request !== request ||
+        (background && syncGuard.current.editing)) return false;
+
     // Fail closed: a query error must never be interpreted as an empty account and
     // trigger cross-account fallbacks or cached artwork from a previous station.
     const loadError = gruposRes.error || tvsRes.error || progsRes.error;
     if (loadError) {
       console.error("Falha ao carregar cenários do usuário autenticado:", loadError);
-      toast.error("Não foi possível carregar os cenários desta conta. Nenhum dado de outra conta será exibido.");
-      setLoading(false);
-      return;
+      if (!background) {
+        toast.error("Não foi possível carregar os cenários desta conta. Nenhum dado de outra conta será exibido.");
+        setLoading(false);
+      }
+      return false;
     }
 
     const progs: Programa[] = ((progsRes.data as any[]) || []).map((p: any) => ({
@@ -165,7 +177,15 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
 
     setGrupos(gs);
     setProgramas(progs);
-    setLoading(false);
+    if (!background) setLoading(false);
+    return true;
+    } catch (error) {
+      console.warn("Falha ao sincronizar cenários", error);
+      if (!background && syncGuard.current.request === request) setLoading(false);
+      return false;
+    } finally {
+      if (syncGuard.current.request === request) syncGuard.current.busy = false;
+    }
   }, [targetUserId, user?.id, user?.email]);
 
   const onAirProgramId = useMemo(() => {
@@ -220,8 +240,13 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
   }, [programas]);
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
+    return () => { syncGuard.current.request++; syncGuard.current.busy = false; };
   }, [loadAll]);
+  useEffect(() => {
+    if (!targetUserId) return;
+    return watchHouseMixRevisions(targetUserId, ["scenes", "programs"], () => loadAll(true));
+  }, [targetUserId, loadAll]);
 
 
 

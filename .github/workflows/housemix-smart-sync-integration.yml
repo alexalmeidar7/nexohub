@@ -1,0 +1,58 @@
+name: Smart Sync - isolated Supabase integration
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/sql/housemix-smart-sync-pilot.review.sql'
+      - 'src/lib/housemixRevision*.ts'
+      - 'scripts/test-housemix-smart-sync.mjs'
+      - '.github/workflows/housemix-smart-sync-integration.yml'
+permissions:
+  contents: read
+concurrency:
+  group: housemix-smart-sync-integration-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    name: Supabase local - Broadcast, RLS e recuperação de eventos
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install
+      - uses: supabase/setup-cli@v3
+        with:
+          version: '3.4.0'
+      - name: Start disposable local Supabase (no project link or cloud credentials)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/housemix-sync-test"
+          cd "$RUNNER_TEMP/housemix-sync-test"
+          supabase init
+          supabase start
+      - name: Test actual local Auth, database, Data API and Realtime
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/housemix-sync-test"
+          supabase status -o env > "$RUNNER_TEMP/housemix-sync-local.env"
+          set -a
+          source "$RUNNER_TEMP/housemix-sync-local.env"
+          set +a
+          export HM_TEST_API_URL="$API_URL"
+          export HM_TEST_DB_URL="$DB_URL"
+          export HM_TEST_ANON_KEY="${ANON_KEY:-${PUBLISHABLE_KEY:-}}"
+          export HM_TEST_SERVICE_KEY="${SERVICE_ROLE_KEY:-${SECRET_KEY:-}}"
+          cd "$GITHUB_WORKSPACE"
+          node --experimental-strip-types scripts/test-housemix-smart-sync.mjs
+      - name: Stop disposable stack
+        if: always()
+        shell: bash
+        run: |
+          if [ -d "$RUNNER_TEMP/housemix-sync-test" ] && command -v supabase >/dev/null; then
+            cd "$RUNNER_TEMP/housemix-sync-test"
+            supabase stop --no-backup
+          fi
