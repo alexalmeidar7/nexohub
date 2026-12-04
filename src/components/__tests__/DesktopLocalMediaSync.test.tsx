@@ -28,16 +28,18 @@ describe("HMD local XML synchronization", () => {
     vi.stubGlobal("AbortSignal", { timeout: () => new AbortController().signal });
     mocks.channel.on.mockReturnValue(mocks.channel); mocks.channel.subscribe.mockReturnValue(mocks.channel);
     Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
-    window.houseMixDesktop = { initializeLocalAssets: vi.fn().mockResolvedValue(undefined), cacheImage: vi.fn(), readXml: vi.fn().mockResolvedValue(null) } as any;
+    window.houseMixDesktop = { initializeLocalAssets: vi.fn().mockResolvedValue(undefined), cacheImage: vi.fn(), getCachedImageFileUrl: vi.fn().mockResolvedValue("file:///C:/logos/honda.png"), cacheImageFileUrl: vi.fn().mockResolvedValue("file:///C:/logos/honda.png"), readXml: vi.fn().mockResolvedValue(null) } as any;
     let program = "Before";
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url.includes("serve-xml-geral")) throw new Error("Unavailable feed");
+      if (url.includes("serve-xml-logos")) return { ok: true, text: async () => '<estudio><programa_no_ar><patrocinador><nome>HONDA</nome><logo_url>https://example.supabase.co/honda.png</logo_url></patrocinador></programa_no_ar></estudio>' };
       return { ok: true, text: async () => `<items><programa_nome>${program}</programa_nome></items>` };
     }));
     const view = render(<DesktopLocalMediaSync />);
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
     expect(mocks.save.mock.calls.map(call => call[2])).toContain("broadcast.xml");
     expect(mocks.save.mock.calls.map(call => call[2])).toContain("vmix-live.xml");
+    expect(mocks.save.mock.calls.find(call => call[2] === "logos.xml")?.[3]).toContain("file:///C:/logos/honda.png");
     expect(mocks.save).toHaveBeenCalledTimes(11);
     program = "After";
     await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60 * 1000); });
