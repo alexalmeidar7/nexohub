@@ -220,3 +220,7 @@ Base remota 7435448189a1ddb748d37a66b9acf12de853de01; sem acesso à pasta Window
 
 
 Integração com main após PR #362: produtor exclusivo de logos.xml preservado, sem downloads do feed online na rotina de XMLs. O rodízio local de 7 segundos continua independente do piloto; a confirmação persistente do snapshot de logos ainda requer homologação. Preservados os registros da TV V35. Sem ativação do piloto, merge em main ou alteração do banco. Checks combinados pendentes.
+
+
+## 04/12/2026 — HMO/HMD: ajustes de integrações (parcial)
+Alterações remotas autorizadas: botão Google Agenda azul, contas Instagram/YouTube na aba Configurações e contraste, timeout e tratamento de abertura do Embedded Signup WhatsApp. Sem acesso ao PC local, sem testes executados e sem alteração de produção. Pendências: relatórios vMix, Enquetes e Batalha Musical (migrations, permissões e dados reais), Broadcast A Seguir/Daqui a Pouco (antecedência e duração por emissora, Edge Function/XML), publicação e validação de integrações sociais/WhatsApp. Não considerar resolvido nem fazer merge antes de completar e validar. Nenhuma alteração TV.
