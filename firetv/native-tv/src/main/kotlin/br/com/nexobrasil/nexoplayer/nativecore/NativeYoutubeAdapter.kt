@@ -41,13 +41,16 @@ private class NexoYoutubeHost(context: android.content.Context) : android.widget
     private var lastPlaying: Boolean? = null
     private var lastFault = 0
     private var lastSeekSerial = -1
+    private var lastBufferLog = 0L
     private var isVod = false
+    private val vodCompletion=V32VodCompletion()
     private var reportTimeline:(Double,Double,Boolean)->Unit = {_,_,_->}
+    private var reportBuffered:(Double)->Unit = {}
     private var reportPlaying: (Boolean) -> Unit = {}
     private var reportError: (String?) -> Unit = {}
 
-    fun start(videoId: String, onPlaying: (Boolean) -> Unit, onError: (String?) -> Unit,vod:Boolean=false,startAt:Double=0.0,onTimeline:(Double,Double,Boolean)->Unit={_,_,_->}) {
-        isVod=vod;reportTimeline=onTimeline
+    fun start(videoId: String, onPlaying: (Boolean) -> Unit, onError: (String?) -> Unit,vod:Boolean=false,startAt:Double=0.0,onTimeline:(Double,Double,Boolean)->Unit={_,_,_->},onBufferedAhead:(Double)->Unit={}) {
+        isVod=vod;reportTimeline=onTimeline;reportBuffered=onBufferedAhead
         val initialSeconds=startAt.takeIf{it.isFinite()}?.coerceAtLeast(0.0)?.toInt()?:0
         reportPlaying = onPlaying
         reportError = onError
@@ -98,12 +101,27 @@ private class NexoYoutubeHost(context: android.content.Context) : android.widget
             val html = """
               <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body,#player,iframe{margin:0;width:100%;height:100%;background:#000;overflow:hidden;display:block}</style></head>
               <body><div id="player"></div><script>
-              var player=null,ready=false,status=-1,fault=0,wants=false,silent=true,retryAt=0,vod=$vod,bufferingSince=0;
-              function applyIntent(){if(!ready||fault!==0)return;if(silent)player.mute();else player.unMute();if(wants&&status!==1&&status!==3&&(!vod||status!==0))player.playVideo();else if(!wants&&(status===1||status===3))player.pauseVideo();}
-              function setIntent(p,m){var changed=wants!==p||silent!==m;wants=p;silent=m;if(changed)applyIntent();else if(ready&&wants&&!vod&&status===3&&bufferingSince>0&&Date.now()-bufferingSince>20000&&Date.now()-retryAt>30000&&fault===0){retryAt=Date.now();player.playVideo();}else if(ready&&wants&&((!vod&&status===0)||status===2||status===5||status===-1)&&fault===0&&Date.now()-retryAt>5000){retryAt=Date.now();applyIntent();}}
-              function onYouTubeIframeAPIReady(){player=new YT.Player('player',{videoId:'$videoId',width:'100%',height:'100%',playerVars:{autoplay:0,controls:0,start:$initialSeconds,playsinline:1,origin:'$origin',rel:0},events:{onReady:function(){ready=true;applyIntent();},onStateChange:function(e){status=e.data;bufferingSince=status===3?Date.now():0;},onError:function(e){fault=e.data;},onAutoplayBlocked:function(){fault=1000;}}});}
+              var player=null,ready=false,status=-1,fault=0,wants=false,silent=true,retryAt=0,vod=$vod,bufferingSince=0,fadeToken=0,lastSilent=null;
+              function audioIntent(){if(lastSilent===silent)return;lastSilent=silent;var token=++fadeToken;if(silent){player.mute();return;}player.setVolume(0);player.unMute();var start=Date.now();function step(){if(token!==fadeToken||silent||!ready)return;var v=Math.min(100,Math.round((Date.now()-start)/5));player.setVolume(v);if(v<100)setTimeout(step,50);}step();}
+              function applyIntent(){if(!ready||fault!==0)return;audioIntent();if(wants&&status!==1&&status!==3&&(!vod||status!==0))player.playVideo();else if(!wants&&(status===1||status===3))player.pauseVideo();}
+              function setIntent(p,m){var changed=wants!==p||silent!==m;wants=p;silent=m;if(changed)applyIntent();else if(ready&&wants&&!vod&&status===3&&bufferingSince>0&&Date.now()-bufferingSince>18000&&Date.now()-retryAt>35000&&fault===0){retryAt=Date.now();player.pauseVideo();setTimeout(function(){if(wants&&ready&&fault===0)player.playVideo();},350);}else if(ready&&wants&&((!vod&&status===0)||status===2||status===5||status===-1)&&fault===0&&Date.now()-retryAt>5000){retryAt=Date.now();applyIntent();}}
+              var captionTimer=0,captionBusy=false,captionLast=0,captionWindow=0,captionAttempts=0;
+              function nexoDisableCaptions(){
+                if(!ready||!player||captionBusy)return;
+                var now=Date.now();if(now-captionWindow>15000){captionWindow=now;captionAttempts=0;}
+                if(captionAttempts>=6||now-captionLast<250)return;captionAttempts++;captionBusy=true;
+                try{var options=typeof player.getOptions==='function'?(player.getOptions()||[]):[];
+                  if(options.indexOf('captions')>=0){
+                    if(typeof player.setOption==='function')try{var track=typeof player.getOption==='function'?player.getOption('captions','track'):null;if(!track||Object.keys(track).length>0)player.setOption('captions','track',{});}catch(e){}
+                    if(typeof player.unloadModule==='function')try{player.unloadModule('captions');}catch(e){}
+                  }
+                }catch(e){}finally{captionLast=Date.now();captionBusy=false;}
+              }
+              function scheduleCaptionOff(){clearTimeout(captionTimer);captionTimer=setTimeout(function(){if(Date.now()-captionLast>250)nexoDisableCaptions();},350);}
+              function captionStartup(){nexoDisableCaptions();scheduleCaptionOff();setTimeout(nexoDisableCaptions,1200);setTimeout(nexoDisableCaptions,3000);}
+              function onYouTubeIframeAPIReady(){player=new YT.Player('player',{videoId:'$videoId',width:'100%',height:'100%',playerVars:{autoplay:0,controls:0,start:$initialSeconds,playsinline:1,cc_load_policy:0,origin:'$origin',rel:0},events:{onReady:function(){ready=true;captionStartup();applyIntent();},onApiChange:scheduleCaptionOff,onStateChange:function(e){status=e.data;bufferingSince=status===3?Date.now():0;if(status===1)captionStartup();},onError:function(e){fault=e.data;},onAutoplayBlocked:function(){fault=1000;}}});}
               function seekVod(sec){if(ready&&vod&&fault===0){player.seekTo(sec,true);return true;}return false;}
-              function snapshot(){return JSON.stringify({status:status,fault:fault,ready:ready,position:ready&&vod?player.getCurrentTime():0,duration:ready&&vod?player.getDuration():0});}
+              function snapshot(){return JSON.stringify({status:status,fault:fault,ready:ready,position:ready&&vod?player.getCurrentTime():0,duration:ready&&vod?player.getDuration():0,loaded:ready&&vod?player.getVideoLoadedFraction():0});}
               </script><script src="https://www.youtube.com/iframe_api"></script></body></html>
             """.trimIndent()
             w.loadDataWithBaseURL(origin + "/", html, "text/html", "UTF-8", null)
@@ -114,6 +132,8 @@ private class NexoYoutubeHost(context: android.content.Context) : android.widget
     }
 
     fun isAlive(): Boolean = !released
+    private var startedPlayback=false
+    fun hasStartedPlayback():Boolean=startedPlayback
 
     fun poll(requested: Boolean, muted: Boolean,seek:Pair<Int,Double>?=null) {
         val w = view ?: return
@@ -125,7 +145,7 @@ private class NexoYoutubeHost(context: android.content.Context) : android.widget
         if (inFlight) return
         inFlight = true; pendingSince = now
         try {
-            val cmd=if(isVod&&ready&&seek!=null&&seek.first!=lastSeekSerial&&seek.second.isFinite()){lastSeekSerial=seek.first;"seekVod("+seek.second.coerceAtLeast(0.0)+");"}else ""
+            val cmd=if(isVod&&ready&&seek!=null&&seek.first!=lastSeekSerial&&seek.second.isFinite()){lastSeekSerial=seek.first;vodCompletion.onSeek();"seekVod("+seek.second.coerceAtLeast(0.0)+");"}else ""
             w.evaluateJavascript("if(typeof setIntent==='function'){"+cmd+"setIntent(" + requested + "," + muted + ");snapshot()}else null") { raw ->
                 if (released || view !== w) return@evaluateJavascript
                 inFlight = false
@@ -133,7 +153,21 @@ private class NexoYoutubeHost(context: android.content.Context) : android.widget
                 ready = obj.optBoolean("ready")
                 val fault = obj.optInt("fault")
                 val playing = fault == 0 && obj.optInt("status") == 1
-                if(isVod&&ready&&fault==0)reportTimeline(obj.optDouble("position",0.0),obj.optDouble("duration",0.0),obj.optInt("status")==0)
+                if(playing)startedPlayback=true
+                if(isVod&&obj.optInt("status")==3&&now-lastBufferLog>5000L){lastBufferLog=now;android.util.Log.d("NexoYoutube","V27 buffering: loaded="+obj.optDouble("loaded",0.0)+" position="+obj.optDouble("position",0.0))}
+                if(isVod&&ready&&fault==0){
+                    val position=obj.optDouble("position",0.0);val duration=obj.optDouble("duration",0.0);val fraction=obj.optDouble("loaded",0.0)
+                    reportBuffered((duration*fraction-position).takeIf{it.isFinite()}?.coerceAtLeast(0.0)?:0.0)
+                    when(vodCompletion.sample(obj.optInt("status"),position,duration,requested,now)){
+                        V32VodCompletion.Result.TERMINAL->{reportTimeline(position,duration,true)}
+                        V32VodCompletion.Result.PREMATURE->{
+                            android.util.Log.w("NexoYoutube","V32 premature end; position=$position duration=$duration")
+                            post{if(!released&&view===w)fail("YouTube: vídeo terminou antes de confirmar a reprodução.")};return@evaluateJavascript
+                        }
+                        V32VodCompletion.Result.PROGRESS->{reportTimeline(position,duration,false)}
+                        V32VodCompletion.Result.IGNORE->Unit
+                    }
+                }
                 if (lastPlaying != playing) { lastPlaying = playing; reportPlaying(playing) }
                 if (fault != lastFault) {
                     lastFault = fault
@@ -179,19 +213,20 @@ private class NexoYoutubeHost(context: android.content.Context) : android.widget
     }
 }
 
-@Composable internal fun NativeYoutubeEmbed(videoId:String,modifier:Modifier,requested:Boolean,muted:Boolean,onPlaying:(Boolean)->Unit,onError:(String?)->Unit,vod:Boolean=false,startAt:Double=0.0,seek:Pair<Int,Double>?=null,onTimeline:(Double,Double,Boolean)->Unit={_,_,_->}){
+@Composable internal fun NativeYoutubeEmbed(videoId:String,modifier:Modifier,requested:Boolean,muted:Boolean,onPlaying:(Boolean)->Unit,onError:(String?)->Unit,vod:Boolean=false,startAt:Double=0.0,seek:Pair<Int,Double>?=null,onTimeline:(Double,Double,Boolean)->Unit={_,_,_->},onBufferedAhead:(Double)->Unit={}){
     var host by remember(videoId){mutableStateOf<NexoYoutubeHost?>(null)}
     val latestPlaying by rememberUpdatedState(onPlaying)
     val latestError by rememberUpdatedState(onError)
     val play by rememberUpdatedState(requested)
     val mute by rememberUpdatedState(muted)
     val latestTimeline by rememberUpdatedState(onTimeline)
+    val latestBuffered by rememberUpdatedState(onBufferedAhead)
     val latestSeek by rememberUpdatedState(seek)
     key(videoId){
         AndroidView(factory={context ->
             NexoYoutubeHost(context).also { h ->
                 host=h
-                h.start(videoId,{ if(host===h)latestPlaying(it) },{ if(host===h)latestError(it) },vod,startAt,{p,d,e->if(host===h)latestTimeline(p,d,e)})
+                h.start(videoId,{ if(host===h)latestPlaying(it) },{ if(host===h)latestError(it) },vod,startAt,{p,d,e->if(host===h)latestTimeline(p,d,e)},{ahead->if(host===h)latestBuffered(ahead)})
             }
         },modifier=modifier,onRelease={h ->
             // Invalidate callbacks before releasing the renderer on channel changes.
@@ -202,7 +237,7 @@ private class NexoYoutubeHost(context: android.content.Context) : android.widget
     LaunchedEffect(host,requested,muted,seek){ host?.poll(requested,muted,seek) }
     LaunchedEffect(host){
         val h=host?:return@LaunchedEffect
-        while(host===h&&h.isAlive()){h.poll(play,mute,latestSeek);delay(if(vod&&play)500L else if(play)1200L else 2000L)}
+        while(host===h&&h.isAlive()){h.poll(play,mute,latestSeek);delay(if(vod&&play&&!h.hasStartedPlayback())350L else if(vod&&play)1000L else if(play)1200L else 2000L)}
     }
 }
 
@@ -211,3 +246,50 @@ private class NexoYoutubeHost(context: android.content.Context) : android.widget
 // NEXO_LOCAL_V18_20261202
 
 // NEXO_LOCAL_V21_20261202
+
+// NEXO_LOCAL_V25_20261203
+
+// NEXO_LOCAL_V27_20261203
+
+// NEXO_LOCAL_V28_20261203
+
+// NEXO_LOCAL_V29_20261203
+
+// NEXO_LOCAL_V30_20261203
+
+// NEXO_LOCAL_V31_20261203
+
+// One instance per WebView, never reused for the next video. Only real progress
+// during PLAYING can establish that an ENDED callback belongs to a played clip.
+internal class V32VodCompletion{
+    enum class Result{IGNORE,PROGRESS,TERMINAL,PREMATURE}
+    private var lastPlaying:Double?=null
+    private var advanced=0.0
+    private var confirmed=false
+    private var endedAt:Long?=null
+    private var emitted=false
+    fun onSeek(){lastPlaying=null;endedAt=null;emitted=false}
+    fun sample(status:Int,position:Double,duration:Double,requested:Boolean,now:Long):Result{
+        val valid=position.isFinite()&&position>=0.0&&duration.isFinite()&&duration>0.0
+        if(status==1&&valid){
+            endedAt=null;emitted=false
+            val previous=lastPlaying
+            if(previous!=null){val delta=position-previous;if(delta in 0.05..5.0)advanced+=delta}
+            lastPlaying=position
+            if(advanced>=0.5)confirmed=true
+            return if(confirmed&&position<=duration+1.0)Result.PROGRESS else Result.IGNORE
+        }
+        if(status==0){
+            if(emitted||!requested)return Result.IGNORE
+            val nearEnd=valid&&position>=duration-2.0&&position<=duration+2.0
+            if(confirmed&&nearEnd){emitted=true;return Result.TERMINAL}
+            // A transient terminal state may arrive while the iframe initializes.
+            val first=endedAt?:now.also{endedAt=it}
+            if(now-first>=1500L){emitted=true;return Result.PREMATURE}
+            return Result.IGNORE
+        }
+        endedAt=null
+        return if(valid&&confirmed&&status==2&&position<=duration+1.0)Result.PROGRESS else Result.IGNORE
+    }
+}
+// NEXO_LOCAL_V32_20261203

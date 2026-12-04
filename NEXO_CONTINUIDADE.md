@@ -188,3 +188,21 @@ Base f846d2ecae777fc19adb06e9f2831b8cd96aba74. Correção geral de imagens usand
 
 ## 04/12/2026 — Hotfix emergencial HMD: inicialização Realtime
 Base remota 401dd1fdf389fefb9af3927958f85cbc634c1e95. O mini player e o hook global compartilhavam music-live-sync por emissora; adicionar postgres_changes após subscribe derrubava a página. Broadcast mantém o tópico público e passa a ter inscrição compartilhada com liberação por consumidor; alterações de banco usam o helper de canal com proprietário exclusivo. Falha de setup não impede o polling existente. Adicionados testes de regressão com canal reutilizado e falha de inscrição. Sem alterações de banco, dependências, TV nativa ou pasta Windows; PR direta solicitada pelo usuário. Validação CI e HMD físico pendentes.
+
+Publicação confirmada no commit dcdda573e na PR #357, em rascunho. Checks vigentes da PR aprovados, incluindo o instalador Windows. O check de aceite inicial foi substituído por uma execução aprovada após ajustar a descrição da PR. Nenhum merge ou deploy.
+
+
+## 04/12/2026 — Nexo TV V35 (0.1.68), Positiva
+Base local V34.3/V35 conferida por SHA256. Gradle: saidas e cache de projeto isolados no NexoSDK apos falhas de acesso em BuildConfig e mergeResources no OneDrive. Smart Sync: HLS, marcadores ID3/ICY e estimativa calibrada pelo playhead; sem atraso fixo. Smart Break preservado. Build local e identidade APK validados pelo instalador. Motor JVM: 12 cenarios aprovados; teste fisico pendente. Sem push, deploy ou mudanca no Supabase.
+
+
+## 04/12/2026 — Nexo TV V35 (0.1.68), Interativa
+Base local V34.3/V35 conferida por SHA256. Gradle: saidas e cache de projeto isolados no NexoSDK apos falhas de acesso em BuildConfig e mergeResources no OneDrive. Smart Sync: HLS, marcadores ID3/ICY e estimativa calibrada pelo playhead; sem atraso fixo. Smart Break preservado. Build local e identidade APK validados pelo instalador. Motor JVM: 12 cenarios aprovados; teste fisico pendente. Sem push, deploy ou mudanca no Supabase.
+
+## 04/12/2026 — Consolidação TV V35, Positiva e Interativa
+
+Base 743544818, que contém o merge da PR #357 e os hotfixes posteriores. Escopo: módulo firetv/native-tv e seu workflow. Preservados os arquivos compartilhados, HMD/HMO e Supabase da base. O lote inclui Smart Sync, Smart Break, Smart Background, On Demand, chat, interatividade, navegação, perfis e recursos locais.
+
+Compatibilidade: Smart Sync conserva a referência HLS durante saltos inválidos, reaproveita a medição anterior no reconnect e distingue estimativa de confirmação. Dois testes novos exercitam marcadores antigos e calibração. Teste de chat alinhado à cadência local V35 de sete mensagens, incluindo rotação por ordinal. CI deriva a versão do Gradle e confere código, nome e pacote de cada APK.
+
+Gradle assemble e 42 testes JVM por emissora aprovados. Validada a identidade 69 / 0.1.68-native-preview, arte Leanback e assinatura dos dois APKs locais. Saídas, cache de projeto e cache Kotlin em D:/NexoSDK, usando NEXO_TV_BUILD_DIR, --project-cache-dir e -Pkotlin.project.persistent.dir. Fire TV consultada via ADB somente para identidade da versão instalada anteriormente. Navegação, reprodução, sincronia audível e aceite visual dos novos APKs no aparelho pendentes. Nenhuma instalação, deploy, merge ou alteração no Supabase.

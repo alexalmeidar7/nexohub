@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
 }
 
+// Keep generated resources, classes and APKs out of the synced checkout when requested.
+providers.environmentVariable("NEXO_TV_BUILD_DIR").orNull?.let { path ->
+    layout.buildDirectory.set(file(path))
+}
+
 val referenceResources = layout.buildDirectory.dir("generated/reference-resources")
 val stageReferenceResources by tasks.registering(Sync::class) {
     into(referenceResources)
@@ -53,8 +58,8 @@ android {
         applicationId = "br.com.nexobrasil.nexoplayer.nativepilot"
         minSdk = 26
         targetSdk = 35
-        versionCode = 52
-        versionName = "0.1.51-native-preview"
+        versionCode = 69
+        versionName = "0.1.68-native-preview"
         buildConfigField("String", "SUPABASE_URL", "\"https://qazvgmgdidjhbvcuinpy.supabase.co\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"sb_publishable_BzjxF3H_PSgFYVA3OQIaoA_Pytdg2V3\"")
     }
