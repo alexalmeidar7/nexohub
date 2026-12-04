@@ -32,6 +32,7 @@ export async function localizeXmlImageUrls(
   desktop: DesktopImageFileCache,
   cacheOnly = false,
   fallbacks?: Record<string, string> | Promise<Record<string, string>>,
+  requireAllImages = false,
 ) {
   const images = collectXmlImageUrls(xml);
   const entries = [...images.entries()];
@@ -53,5 +54,6 @@ export async function localizeXmlImageUrls(
     }
   };
   await Promise.all(Array.from({ length: Math.min(4, entries.length) }, worker));
+  if (requireAllImages && [...replacements.values()].some(url => !url)) throw new Error("XML artwork not yet cached");
   return xml.replace(XML_URL_PATTERN, (url) => replacements.has(url) ? replacements.get(url)! : url);
 }
