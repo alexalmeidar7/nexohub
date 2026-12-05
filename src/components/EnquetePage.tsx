@@ -14,8 +14,9 @@ import { getScheduleStatus, isScheduleActive, getBrasiliaDateTime, buildEnqueteX
 import initialEnquetesSync from "@/data/xml_enquetes_sync.json";
 
 const answerLimit=43;
-const segmenter=new Intl.Segmenter("pt-BR",{granularity:"grapheme"});
-const answerCharacters=(s:string)=>Array.from(segmenter.segment(s),x=>x.segment);
+const Segmenter=(Intl as unknown as {Segmenter?:new(locale:string,options:{granularity:"grapheme"})=>{segment:(text:string)=>Iterable<{segment:string}>}}).Segmenter;
+const segmenter=Segmenter?new Segmenter("pt-BR",{granularity:"grapheme"}):null;
+const answerCharacters=(s:string):string[]=>segmenter?Array.from(segmenter.segment(s),x=>x.segment):Array.from(s);
 const limitAnswer=(s:string)=>answerCharacters(s).slice(0,answerLimit).join("");
 function AnswerInput({value,onChange}:{value:string;onChange:(s:string)=>void}){const remaining=Math.max(0,answerLimit-answerCharacters(value).length);return <div className="relative"><Input value={value} onChange={e=>onChange(limitAnswer(e.target.value))} className="rounded-full h-11 bg-[#f8fafc] border-slate-200/90 text-xs font-semibold uppercase pl-5 pr-14 focus:bg-white focus:border-[#0055ff]"/><span tabIndex={0} title="O campo comporta no máximo 43 caracteres" aria-label={`Restam ${remaining} caracteres. O campo comporta no máximo 43 caracteres`} className={`absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold ${remaining===0?"text-red-600":"text-slate-500"}`}>{remaining}</span></div>;}
 
