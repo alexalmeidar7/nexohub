@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           test "$PROJECT_REF" = 'qazvgmgdidjhbvcuinpy'
           test -n "$SUPABASE_ACCESS_TOKEN"
-          for f in social-integrations instagram-callback youtube-callback social-jobs whatsapp-webhook; do
+          for f in social-integrations instagram-callback youtube-callback social-jobs; do
             supabase functions deploy "$f" --project-ref "$PROJECT_REF" --use-api --no-verify-jwt
           done
       - name: Apply reviewed migrations and activate the social worker
@@ -57,16 +57,16 @@ jobs:
           apply() {
             local version="$1" name="$2" file="$3" existing
             test -f "$file"
-            existing="$(psql -v ON_ERROR_STOP=1 -Atc "select 1 from supabase_migrations.schema_migrations where version='$version' limit 1")"
+            existing="$(psql -v ON_ERROR_STOP=1 -Atc "select 1 from supabase_migrations.schema_migrations where version='$version' or name='$name' limit 1")"
             if [ "$existing" != 1 ]; then
               # Apply the migration AND record its version in a single transaction.
               { printf 'BEGIN;\n'; sed -E '/^[[:space:]]*(BEGIN|COMMIT);[[:space:]]*$/Id' "$file"; printf "\ninsert into supabase_migrations.schema_migrations(version,name) values('%s','%s') on conflict(version) do nothing;\nCOMMIT;\n" "$version" "$name"; } | psql -v ON_ERROR_STOP=1
             fi
           }
           apply 20261204110000 housemix_social_integrations supabase/migrations/20261204110000_housemix_social_integrations.sql
+          apply 20261204110100 housemix_interaction_reports supabase/migrations/20261204110100_housemix_interaction_reports.sql
           if [ "$INCLUDE_PRIOR" = 'true' ]; then
             apply 20261203203500 housemix_music_authority supabase/migrations/20261203203500_housemix_music_authority.sql
-            apply 20261204110100 housemix_interaction_reports supabase/migrations/20261204110100_housemix_interaction_reports.sql
           fi
           psql -v ON_ERROR_STOP=1 -c "update public.hm_social_worker_auth set endpoint='https://qazvgmgdidjhbvcuinpy.supabase.co/functions/v1/social-jobs' where id=true and endpoint is null;"
       - name: Publish reviewed music and logo functions

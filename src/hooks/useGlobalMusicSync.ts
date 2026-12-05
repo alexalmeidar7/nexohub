@@ -21,7 +21,7 @@ import {
 import { isJornalFmTxtPayload, jornalFmTxtToPseudoXml } from "@/lib/jornalFmTxt";
 import { isCulturaFmXmlPayload, culturaFmXmlToPseudoXml } from "@/lib/culturaFmXml";
 import { fetchArtistImageCached } from "@/lib/artistImageCache";
-import { includePendingMusicExceptions, matchesMusicException, readCachedMusicExceptions, MUSIC_EXCEPTIONS_CHANGED, type MusicException } from "@/lib/musicExceptions";
+import { combineMusicExceptionSources, includePendingMusicExceptions, matchesMusicException, readCachedMusicExceptions, MUSIC_EXCEPTIONS_CHANGED, type MusicException } from "@/lib/musicExceptions";
 import { isCommercialBreak, musicKey, sourceStartMs, validMusic } from "@/lib/musicAuthority";
 import { CURIOSITY_TTL_MS, trackSignature } from "@/lib/musicTrackUpdate";
 import { fetchTrackCover, getTrackCoverSync } from "@/lib/musicCoverResolver";
@@ -186,7 +186,7 @@ export function useGlobalMusicSync(overrideUserId?: string | null, enabled: bool
     const syncSettings = async () => {
       const before = revision;
       const settings = await db.from("user_settings")
-        .select("music_source_mode,music_xml_url,dashboard_items,infomusic_excecoes_capa_url,infomusic_excecoes_artista_url")
+        .select("music_source_mode,music_xml_url,dashboard_items,infomusic_excecoes,infomusic_excecoes_capa_url,infomusic_excecoes_artista_url")
         .eq("user_id", targetId).maybeSingle();
       if (settings.error) throw settings.error;
       if (disposed) return;
@@ -197,12 +197,12 @@ export function useGlobalMusicSync(overrideUserId?: string | null, enabled: bool
       const config = settings.data;
       mode = config?.music_source_mode || "online";
       url = config?.music_xml_url || "";
-      remoteRules = (rules.data || []).map(rule => ({
+      remoteRules = combineMusicExceptionSources((rules.data || []).map(rule => ({
         ...rule,
         capa_url: rule.capa_url || config?.infomusic_excecoes_capa_url || null,
         artista_url: rule.artista_url || config?.infomusic_excecoes_artista_url || null,
         background_url: rule.background_url || config?.infomusic_excecoes_artista_url || null,
-      }));
+      })),config?.infomusic_excecoes);
       exceptions = includePendingMusicExceptions(targetId, remoteRules);
       settingsReadAt = Date.now();
       if (before === revision) acceptDashboardItems(config?.dashboard_items);

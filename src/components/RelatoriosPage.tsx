@@ -1,5 +1,5 @@
 import InteractionVotesReport from "./InteractionVotesReport";
-import { readLocalVmixInteractions, VMIX_AUDIT_EVENT } from "@/lib/vmixInteractionAudit";
+import { flushVmixInteractions, readLocalVmixInteractions, VMIX_AUDIT_EVENT } from "@/lib/vmixInteractionAudit";
 import SmartBreakReport from './SmartBreakReport';
 import { DateInput } from "@/components/ui/date-input";
 import { useEffect, useMemo, useState } from "react";
@@ -65,7 +65,9 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
   const { user } = useAuth();
   const userId = effectiveUserId || user?.id || "";
   // O relatório da conta principal também inclui cliques do usuário autenticado quando ele opera como subusuário.
-  const reportUserIds = Array.from(new Set([effectiveUserId, user?.id].filter((id): id is string => Boolean(id))));
+  const [stationOperatorIds,setStationOperatorIds]=useState<string[]>([]);
+  useEffect(()=>{let active=true;setStationOperatorIds([]);if(userId&&user?.id===userId){void supabase.from("sub_users").select("auth_user_id").eq("parent_user_id",userId).then(({data,error})=>{if(active&&!error)setStationOperatorIds((data||[]).map(x=>x.auth_user_id).filter((id):id is string=>Boolean(id)));});}return()=>{active=false;};},[userId,user?.id]);
+  const reportUserIds = Array.from(new Set([effectiveUserId, user?.id,...stationOperatorIds].filter((id): id is string => Boolean(id))));
   const reportUserIdsKey = reportUserIds.join(",");
   const [active, setActive] = useState<ReportKey>("audiencia");
   const [prizesMenuOpen, setPrizesMenuOpen] = useState(false);
@@ -103,6 +105,7 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
   const load = async (manual = false) => {
     if (!userId) { setLoading(false); return; }
     if (manual) setRefreshing(true); else setLoading(true);
+    if(user?.id)await flushVmixInteractions(user.id,true).catch(()=>{});
     const [p, d, b, c, v, logos, programRows, audienceHistory] = await Promise.all([
       supabase.from("sorteio_premios").select("*").eq("user_id", userId).order("created_at", { ascending: false }),
       supabase.from("sorteio_sorteios").select("*").eq("user_id", userId).order("data_sorteio", { ascending: false }),

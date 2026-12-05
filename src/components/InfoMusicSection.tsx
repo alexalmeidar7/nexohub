@@ -12,7 +12,7 @@ import { Sparkles, Loader2, Trash2, RefreshCw, Ban, Save, Send, Music, Search, X
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
-import { fetchAllMusicExceptions, invalidateMusicExceptionsCache, includePendingMusicExceptions, matchesMusicException, queueMusicExceptionTerms, readCachedMusicExceptions, storeCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
+import { MUSIC_EXCEPTIONS_CHANGED, fetchAllMusicExceptions, invalidateMusicExceptionsCache, includePendingMusicExceptions, matchesMusicException, queueMusicExceptionTerms, readCachedMusicExceptions, storeCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
 import { fetchAllInfomusic } from "@/lib/missingCuriosities";
 import { latestValidPlays, musicKey, validMusic } from "@/lib/musicAuthority";
 
@@ -269,7 +269,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     const owner = effectiveUserId || user.id;
     setLoadingAllCuriosities(true);
     const [settingsRes, exceptionsRes, curiositiesRes] = await Promise.all([
-      supabase.from("user_settings").select("*").eq("user_id", user.id).maybeSingle(),
+      supabase.from("user_settings").select("*").eq("user_id", owner).maybeSingle(),
       fetchAllMusicExceptions(owner).then(data=>({data,error:null})).catch(error=>({data:null,error})),
       loadCuriosityCatalog(owner).catch(error => {
         console.warn("[InfoMusic] Failed to load curiosity catalog:", error);
@@ -330,7 +330,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       if (error) throw error;
       if (kind === "capa") setDefaultCapaUrl(url); else setDefaultArtistaUrl(url);
       try {
-        invalidateMusicExceptionsCache(user.id);
+        invalidateMusicExceptionsCache(effectiveUserId || user.id);
       } catch {}
       toast.success(kind === "capa" ? "Capa geral das exceções salva!" : "Foto geral do artista salva!");
     } catch (e) {
@@ -348,7 +348,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     if (error) { toast.error("Erro ao remover imagem"); return; }
     if (kind === "capa") setDefaultCapaUrl(null); else setDefaultArtistaUrl(null);
     try {
-      invalidateMusicExceptionsCache(user.id);
+      invalidateMusicExceptionsCache(effectiveUserId || user.id);
     } catch {}
     toast.success("Imagem geral removida");
   };
@@ -652,7 +652,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                 if (!user || !nowPlaying) return;
                 try {
                   const { error } = await supabase.from("infomusic_excecoes").upsert({
-                    user_id: user.id,
+                    user_id: (effectiveUserId || user.id),
                     termo: nowPlaying.artista
                   }, { onConflict: 'user_id,termo' });
                   
@@ -660,7 +660,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                   
                   // Invalidação de cache global
                   try {
-                    invalidateMusicExceptionsCache(user.id);
+                    invalidateMusicExceptionsCache(effectiveUserId || user.id);
                   } catch (e) {
                     console.warn("Could not invalidate music exceptions cache", e);
                   }
@@ -749,14 +749,14 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                               if (!user) return;
                               try {
                                 const { error } = await supabase.from("infomusic_excecoes").upsert({
-                                  user_id: user.id,
+                                  user_id: (effectiveUserId || user.id),
                                   termo: r.artista
                                 }, { onConflict: 'user_id,termo' });
                                 
                                 if (error) throw error;
 
                                 try {
-                                  invalidateMusicExceptionsCache(user.id);
+                                  invalidateMusicExceptionsCache(effectiveUserId || user.id);
                                 } catch (e) {
                                   console.warn("Could not invalidate music exceptions cache", e);
                                 }
@@ -796,10 +796,10 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
             <div className="flex items-center gap-2">
               <div className="w-1 h-4 bg-amber-500 rounded-full" />
               <h4 className="text-xs font-black uppercase tracking-wider">BLOQUEADAS ({excecoes.length})</h4>
-              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={async () => { const owner=effectiveUserId||user?.id||""; if(!owner)return; let rules=excecoes; try{if(navigator.onLine){rules=await fetchAllMusicExceptions(owner);storeCachedMusicExceptions(owner,rules);}}catch{toast.warning("Não foi possível atualizar as palavras; exibindo a lista local.");} const all=includePendingMusicExceptions(owner,rules);setExcecoes(all);setBlockTerms(all.map(e=>e.termo).filter(Boolean).join(", ").toLocaleUpperCase("pt-BR"));setBlockDialog(true); }}><Settings size={16} /></button>
+              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={async () => { const owner=effectiveUserId||user?.id||""; if(!owner)return; let rules=readCachedMusicExceptions(owner); try{if(navigator.onLine){await syncQueuedMusicExceptionTerms(owner).catch(()=>{});rules=await fetchAllMusicExceptions(owner);storeCachedMusicExceptions(owner,rules);}}catch{toast.warning("Não foi possível atualizar as palavras; exibindo a lista local.");} const all=includePendingMusicExceptions(owner,rules);setExcecoes(all);setBlockTerms(all.map(e=>e.termo).filter(Boolean).join(", ").toLocaleUpperCase("pt-BR"));setBlockDialog(true); }}><Settings size={16} /></button>
               <Dialog open={blockDialog} onOpenChange={open=>{if(!blockSaving)setBlockDialog(open);}}>
                 <DialogContent overlayClassName="bg-transparent" style={{top:"50%",maxWidth:"min(760px, 94vw)"}} className="-translate-y-1/2 bg-white text-slate-900">
-                  <DialogHeader><DialogTitle>Bloqueio automático</DialogTitle></DialogHeader>
+                  <DialogHeader><DialogTitle>Bloqueio automático ({excecoes.length} termos)</DialogTitle></DialogHeader>
                   <p className="text-sm text-slate-600">Separe as palavras por vírgula. As palavras existentes serão preservadas; novas palavras serão adicionadas.</p>
                   <textarea aria-label="Palavras-chave de bloqueio" className="w-full min-h-[230px] max-h-[48vh] resize-y overflow-y-auto rounded-xl border border-slate-300 bg-slate-50 p-4 text-sm font-bold uppercase leading-relaxed outline-none focus:border-[#0055ff]" value={blockTerms} onChange={e=>setBlockTerms(e.target.value.toLocaleUpperCase("pt-BR"))} placeholder="VINHETA, COMERCIAL, BREAK" />
                   <DialogFooter><Button className="bg-[#0055ff] hover:bg-[#0044dd] text-white shadow-none" disabled={blockSaving || !blockTerms.trim()} onClick={async()=>{
@@ -813,7 +813,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                       if(terms.length)queueMusicExceptionTerms(owner,terms);
                       setExcecoes(current=>includePendingMusicExceptions(owner,current));
                       if(navigator.onLine){
-                        try { await syncQueuedMusicExceptionTerms(owner); await loadExcecoes(); toast.success("Palavras-chave confirmadas no banco"); }
+                        try { await syncQueuedMusicExceptionTerms(owner); await loadExcecoes(); window.dispatchEvent(new Event(MUSIC_EXCEPTIONS_CHANGED)); toast.success("Palavras-chave confirmadas no banco"); }
                         catch(error){ console.warn("[InfoMusic] Regras aguardando sincronização",error); toast.warning("Palavras salvas localmente. Sincronização online pendente."); }
                       } else {toast.success("Palavras salvas neste dispositivo (offline)");}
                       setBlockDialog(false);
@@ -929,7 +929,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                               .from("infomusic_excecoes")
                               .update({ [column]: url } as any)
                               .eq("id", exc.id)
-                              .eq("user_id", user?.id)
+                              .eq("user_id", (effectiveUserId || user?.id))
                               .select("id")
                               .maybeSingle();
                             if (error) throw error;
@@ -947,7 +947,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                             .from("infomusic_excecoes")
                             .update({ [column]: null } as any)
                             .eq("id", exc.id)
-                            .eq("user_id", user?.id)
+                            .eq("user_id", (effectiveUserId || user?.id))
                             .select("id")
                             .maybeSingle();
                           if (error || !data?.id) { toast.error(error?.message || "O banco não confirmou a remoção."); return; }
@@ -1007,7 +1007,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                         onClick={async () => {
                           try {
                             const { data, error } = await supabase.from("infomusic_excecoes")
-                              .delete().eq("id", exc.id).eq("user_id", user?.id).select("id").maybeSingle();
+                              .delete().eq("id", exc.id).eq("user_id", (effectiveUserId || user?.id)).select("id").maybeSingle();
                             if (error) throw error;
                             if (!data?.id) throw new Error("O banco não confirmou a exclusão da exceção.");
                             loadExcecoes();

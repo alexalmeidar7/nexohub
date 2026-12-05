@@ -14,6 +14,13 @@ const TTL_MS = 30_000;
 const localKey = (id: string) => "nexohub_music_exceptions_" + id;
 export const MUSIC_EXCEPTIONS_CHANGED = "music-exceptions-changed";
 const pendingKey = (id: string) => localKey(id) + "_pending";
+export const normalizeMusicExceptionTerm=(term:string)=>term.normalize("NFC").trim().toLocaleLowerCase("pt-BR").replace(/\s+/g," ");
+export function combineMusicExceptionSources(rows:MusicException[],legacy:string|null|undefined,pending:string[]=[]):MusicException[]{
+  const merged=new Map<string,MusicException>();
+  for(const row of rows){const key=normalizeMusicExceptionTerm(row.termo||"");if(key&&!merged.has(key))merged.set(key,row);}
+  for(const raw of [...(legacy||"").split(","),...pending]){const termo=normalizeMusicExceptionTerm(raw);if(termo&&!merged.has(termo))merged.set(termo,{id:"pending:"+termo,termo,capa_url:null,artista_url:null,background_url:null});}
+  return [...merged.values()];
+}
 
 function readList<T>(key: string): T[] {
   try {
@@ -25,10 +32,7 @@ function readList<T>(key: string): T[] {
 }
 
 export function includePendingMusicExceptions(id: string, list: MusicException[]): MusicException[] {
-  const known = new Set(list.map(rule => rule.termo.trim().toLowerCase()));
-  return [...list, ...readList<string>(pendingKey(id)).filter(term => !known.has(term)).map(termo => ({
-    id: `pending:${termo}`, termo, capa_url: null, artista_url: null, background_url: null,
-  }))];
+  return combineMusicExceptionSources(list,null,readList<string>(pendingKey(id)));
 }
 
 export function readCachedMusicExceptions(id: string): MusicException[] {
@@ -38,7 +42,7 @@ export function readCachedMusicExceptions(id: string): MusicException[] {
 const pendingSync = new Map<string, Promise<void>>();
 
 export function queueMusicExceptionTerms(id: string, terms: string[]) {
-  const list = [...new Set([...readList<string>(pendingKey(id)), ...terms])];
+  const list = [...new Set([...readList<string>(pendingKey(id)), ...terms].map(normalizeMusicExceptionTerm).filter(Boolean))];
   localStorage.setItem(pendingKey(id), JSON.stringify(list));
   invalidateMusicExceptionsCache(id);
   window.dispatchEvent(new Event(MUSIC_EXCEPTIONS_CHANGED));
@@ -47,7 +51,7 @@ export function queueMusicExceptionTerms(id: string, terms: string[]) {
 export function syncQueuedMusicExceptionTerms(id: string): Promise<void> {
   const active = pendingSync.get(id);
   if (active) return active;
-  const terms = readList<string>(pendingKey(id));
+  const terms = [...new Set(readList<string>(pendingKey(id)).map(normalizeMusicExceptionTerm).filter(Boolean))];
   if (!terms.length || !navigator.onLine) return Promise.resolve();
   const sync = (async () => {
     const { error } = await supabase.from("infomusic_excecoes")
@@ -63,6 +67,7 @@ export function syncQueuedMusicExceptionTerms(id: string): Promise<void> {
     const remaining = readList<string>(pendingKey(id)).filter(term => !confirmed.has(term));
     localStorage.setItem(pendingKey(id), JSON.stringify(remaining));
     invalidateMusicExceptionsCache(id);
+    window.dispatchEvent(new Event(MUSIC_EXCEPTIONS_CHANGED));
   })().finally(() => pendingSync.delete(id));
   pendingSync.set(id, sync);
   return sync;
@@ -77,8 +82,11 @@ export async function fetchAllMusicExceptions(userId:string):Promise<MusicExcept
   for(let offset=0;;offset+=500){
     const {data,error}=await supabase.from("infomusic_excecoes").select("*").eq("user_id",userId).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+499);
     if(error)throw error;
-    all.push(...(data||[]));if((data||[]).length<500)return all;
+    all.push(...(data||[]));if((data||[]).length<500)break;
   }
+  const {data:settings,error:settingsError}=await supabase.from("user_settings").select("infomusic_excecoes").eq("user_id",userId).maybeSingle();
+  if(settingsError)throw settingsError;
+  return combineMusicExceptionSources(all,settings?.infomusic_excecoes);
 }
 
 /**
