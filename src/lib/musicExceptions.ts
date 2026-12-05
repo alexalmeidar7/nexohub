@@ -18,7 +18,7 @@ export const normalizeMusicExceptionTerm=(term:string)=>term.normalize("NFC").tr
 export function combineMusicExceptionSources(rows:MusicException[],legacy:string|null|undefined,pending:string[]=[]):MusicException[]{
   const merged=new Map<string,MusicException>();
   for(const row of rows){const key=normalizeMusicExceptionTerm(row.termo||"");if(key&&!merged.has(key))merged.set(key,row);}
-  for(const raw of [...(legacy||"").split(","),...pending]){const termo=normalizeMusicExceptionTerm(raw);if(termo&&!merged.has(termo))merged.set(termo,{id:"pending:"+termo,termo,capa_url:null,artista_url:null,background_url:null});}
+  for(const raw of [...splitMusicExceptionTerms(legacy||""),...pending]){const termo=normalizeMusicExceptionTerm(raw);if(termo&&!merged.has(termo))merged.set(termo,{id:"pending:"+termo,termo,capa_url:null,artista_url:null,background_url:null});}
   return [...merged.values()];
 }
 
@@ -34,6 +34,7 @@ function readList<T>(key: string): T[] {
 export function includePendingMusicExceptions(id: string, list: MusicException[]): MusicException[] {
   return combineMusicExceptionSources(list,null,readList<string>(pendingKey(id)));
 }
+export function splitMusicExceptionTerms(value:string):string[]{return [...new Set(value.split(/[,;\r\n]+/).map(normalizeMusicExceptionTerm).filter(Boolean))];}
 
 export function readCachedMusicExceptions(id: string): MusicException[] {
   return includePendingMusicExceptions(id, readList<MusicException>(localKey(id)));
@@ -64,7 +65,7 @@ export function syncQueuedMusicExceptionTerms(id: string): Promise<void> {
     const merged=new Map(readCachedMusicExceptions(id).map(row=>[row.termo.trim().toLowerCase(),row]));
     for(const row of confirmation.data||[])merged.set(row.termo.trim().toLowerCase(),row);
     storeCachedMusicExceptions(id,[...merged.values()]);
-    const remaining = readList<string>(pendingKey(id)).filter(term => !confirmed.has(term));
+    const remaining = readList<string>(pendingKey(id)).filter(term => !confirmed.has(normalizeMusicExceptionTerm(term)));
     localStorage.setItem(pendingKey(id), JSON.stringify(remaining));
     invalidateMusicExceptionsCache(id);
     window.dispatchEvent(new Event(MUSIC_EXCEPTIONS_CHANGED));

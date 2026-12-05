@@ -13,6 +13,13 @@ import { findClientAccountByEmail, findClientAccountById } from "@/lib/clientAut
 import { getScheduleStatus, isScheduleActive, getBrasiliaDateTime, buildEnqueteXml, getActiveEnquete } from "@/lib/scheduledItemUtils";
 import initialEnquetesSync from "@/data/xml_enquetes_sync.json";
 
+const answerLimit=43;
+const Segmenter=(Intl as unknown as {Segmenter?:new(locale:string,options:{granularity:"grapheme"})=>{segment:(text:string)=>Iterable<{segment:string}>}}).Segmenter;
+const segmenter=Segmenter?new Segmenter("pt-BR",{granularity:"grapheme"}):null;
+const answerCharacters=(s:string):string[]=>segmenter?Array.from(segmenter.segment(s),x=>x.segment):Array.from(s);
+const limitAnswer=(s:string)=>answerCharacters(s).slice(0,answerLimit).join("");
+function AnswerInput({value,onChange}:{value:string;onChange:(s:string)=>void}){const remaining=Math.max(0,answerLimit-answerCharacters(value).length);return <div className="relative"><Input value={value} onChange={e=>onChange(limitAnswer(e.target.value))} className="rounded-full h-11 bg-[#f8fafc] border-slate-200/90 text-xs font-semibold uppercase pl-5 pr-14 focus:bg-white focus:border-[#0055ff]"/><span tabIndex={0} title="O campo comporta no máximo 43 caracteres" aria-label={`Restam ${remaining} caracteres. O campo comporta no máximo 43 caracteres`} className={`absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold ${remaining===0?"text-red-600":"text-slate-500"}`}>{remaining}</span></div>;}
+
 interface EnqueteAgendada {
   id: string;
   pergunta: string;
@@ -175,6 +182,7 @@ export default function EnquetePage({ effectiveUserId }: { effectiveUserId?: str
 
   const handleSave = async () => {
     if (!targetUserId) return;
+    if([formData.resposta1,formData.resposta2,formData.resposta3,formData.resposta4].some(v=>answerCharacters(v).length>answerLimit)){toast.error("Cada resposta deve ter no máximo 43 caracteres.");return;}
     if (!formData.pergunta || !formData.resposta1 || !formData.resposta2) {
       toast.error("Preencha a pergunta e pelo menos as duas primeiras respostas.");
       return;
@@ -344,35 +352,19 @@ export default function EnquetePage({ effectiveUserId }: { effectiveUserId?: str
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748b] block mb-1.5">Resposta 1</label>
-                  <Input 
-                    value={formData.resposta1}
-                    onChange={e => setFormData(prev => ({ ...prev, resposta1: e.target.value }))}
-                    className="rounded-full h-11 bg-[#f8fafc] border-slate-200/90 text-xs font-semibold uppercase px-5 focus:bg-white focus:border-[#0055ff]"
-                  />
+                  <AnswerInput value={formData.resposta1} onChange={value=>setFormData(prev=>({...prev,resposta1:value}))}/>
                 </div>
                 <div>
                   <label className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748b] block mb-1.5">Resposta 2</label>
-                  <Input 
-                    value={formData.resposta2}
-                    onChange={e => setFormData(prev => ({ ...prev, resposta2: e.target.value }))}
-                    className="rounded-full h-11 bg-[#f8fafc] border-slate-200/90 text-xs font-semibold uppercase px-5 focus:bg-white focus:border-[#0055ff]"
-                  />
+                  <AnswerInput value={formData.resposta2} onChange={value=>setFormData(prev=>({...prev,resposta2:value}))}/>
                 </div>
                 <div>
                   <label className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748b] block mb-1.5">Resposta 3 (Opcional)</label>
-                  <Input 
-                    value={formData.resposta3}
-                    onChange={e => setFormData(prev => ({ ...prev, resposta3: e.target.value }))}
-                    className="rounded-full h-11 bg-[#f8fafc] border-slate-200/90 text-xs font-semibold uppercase px-5 focus:bg-white focus:border-[#0055ff]"
-                  />
+                  <AnswerInput value={formData.resposta3} onChange={value=>setFormData(prev=>({...prev,resposta3:value}))}/>
                 </div>
                 <div>
                   <label className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748b] block mb-1.5">Resposta 4 (Opcional)</label>
-                  <Input 
-                    value={formData.resposta4}
-                    onChange={e => setFormData(prev => ({ ...prev, resposta4: e.target.value }))}
-                    className="rounded-full h-11 bg-[#f8fafc] border-slate-200/90 text-xs font-semibold uppercase px-5 focus:bg-white focus:border-[#0055ff]"
-                  />
+                  <AnswerInput value={formData.resposta4} onChange={value=>setFormData(prev=>({...prev,resposta4:value}))}/>
                 </div>
               </div>
             </div>

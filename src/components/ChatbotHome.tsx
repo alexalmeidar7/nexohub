@@ -675,10 +675,13 @@ export function SettingsTab({ userId }: { userId: string }) {
     setError(""); setBusy(true);
     let code = "", waba = "", phoneId = "", coexistence = false, sent = false, expired = false;
     let timer: ReturnType<typeof setTimeout>;
-    const cleanup = () => { clearTimeout(timer); window.removeEventListener("message", onMessage); };
+    let finishTimer: ReturnType<typeof setTimeout>;
+    const cleanup = () => { clearTimeout(timer); clearTimeout(finishTimer); window.removeEventListener("message", onMessage); };
+    const fail = (message:string) => { expired=true; cleanup(); setBusy(false); setError(message); };
     const complete = async () => {
       if (!code || !waba || !phoneId || sent || expired) return;
       sent = true; cleanup();
+      finishTimer=setTimeout(()=>fail("A conexão com o servidor demorou demais. Atualize o status antes de tentar novamente."),30000);
       try {
         const { data, error: connectError } = await supabase.functions.invoke("whatsapp-connect", {
           body: { action: "finish", owner_id: userId, code, waba_id: waba, phone_number_id: phoneId, coexistence },
@@ -692,12 +695,12 @@ export function SettingsTab({ userId }: { userId: string }) {
         await reload();
       } catch (e) {
         setError(e instanceof Error ? e.message : "Não foi possível concluir a conexão.");
-      } finally { setBusy(false); }
+      } finally { clearTimeout(finishTimer); setBusy(false); }
     };
     const onMessage = (event: MessageEvent) => {
       let host = "";
       try { host = new URL(event.origin).hostname.toLowerCase(); } catch { return; }
-      if (host !== "facebook.com" && !host.endsWith(".facebook.com")) return;
+      if (expired || sent || (host !== "facebook.com" && !host.endsWith(".facebook.com"))) return;
       let payload: any;
       try { payload = typeof event.data === "string" ? JSON.parse(event.data) : event.data; } catch { return; }
       if (payload?.type !== "WA_EMBEDDED_SIGNUP") return;
@@ -707,18 +710,16 @@ export function SettingsTab({ userId }: { userId: string }) {
         coexistence = payload.event === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING";
         void complete();
       } else if (payload.event === "CANCEL" || payload.event === "ERROR") {
-        cleanup(); setBusy(false);
-        setError("A autorização foi cancelada ou não foi concluída. Você pode tentar novamente.");
+        fail("A autorização foi cancelada ou não foi concluída. Você pode tentar novamente.");
       }
     };
     window.addEventListener("message", onMessage);
-    timer = setTimeout(() => { expired = true; cleanup(); setBusy(false); setError("A Meta não retornou todos os dados de autorização. Feche a janela de autorização e tente novamente."); }, 120000);
+    timer = setTimeout(() => { expired = true; cleanup(); setBusy(false); setError("A Meta não retornou todos os dados de autorização. Feche a janela de autorização e tente novamente."); }, 60000);
     try { fb.login((response: any) => {
-      if (expired) return;
+      if (expired || sent) return;
       code = String(response?.authResponse?.code || "");
       if (!code && !sent) {
-        cleanup(); setBusy(false);
-        setError("A Meta não autorizou o acesso. Tente novamente.");
+        fail("A Meta não autorizou o acesso. Tente novamente.");
         return;
       }
       void complete();
@@ -777,7 +778,7 @@ export function SettingsTab({ userId }: { userId: string }) {
           {!status?.connected && !status?.pending_activation &&
             <button type="button" disabled={loading || busy || !status?.ready || !canConfigure}
               onClick={launch} className="flex min-h-11 items-center gap-2 rounded-xl bg-[#0055ff] px-5 text-sm font-bold text-white hover:bg-[#0047d7] disabled:cursor-not-allowed disabled:opacity-40">
-              {busy ? <Loader2 size={16} className="animate-spin"/> : <MessageCircle size={16}/>} Conectar WhatsApp
+              {busy ? <Loader2 size={16} className="animate-spin"/> : <MessageCircle size={16}/>} {busy?"Aguardando autorização…":"Conectar WhatsApp"}
             </button>}
           {status?.pending_activation && <button type="button" disabled={busy || !canConfigure}
             onClick={() => void manage("activate")} className="rounded-xl bg-[#0055ff] px-5 py-3 text-xs font-bold text-white disabled:opacity-50">
