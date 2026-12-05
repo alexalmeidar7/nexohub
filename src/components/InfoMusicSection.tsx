@@ -12,7 +12,7 @@ import { Sparkles, Loader2, Trash2, RefreshCw, Ban, Save, Send, Music, Search, X
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
-import { MUSIC_EXCEPTIONS_CHANGED, fetchAllMusicExceptions, invalidateMusicExceptionsCache, includePendingMusicExceptions, matchesMusicException, queueMusicExceptionTerms, readCachedMusicExceptions, storeCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
+import { splitMusicExceptionTerms, MUSIC_EXCEPTIONS_CHANGED, fetchAllMusicExceptions, invalidateMusicExceptionsCache, includePendingMusicExceptions, matchesMusicException, queueMusicExceptionTerms, readCachedMusicExceptions, storeCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
 import { fetchAllInfomusic } from "@/lib/missingCuriosities";
 import { latestValidPlays, musicKey, validMusic } from "@/lib/musicAuthority";
 
@@ -800,7 +800,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
               <Dialog open={blockDialog} onOpenChange={open=>{if(!blockSaving)setBlockDialog(open);}}>
                 <DialogContent overlayClassName="bg-transparent" style={{top:"50%",maxWidth:"min(760px, 94vw)"}} className="-translate-y-1/2 bg-white text-slate-900">
                   <DialogHeader><DialogTitle>Bloqueio automático ({excecoes.length} termos)</DialogTitle></DialogHeader>
-                  <p className="text-sm text-slate-600">Separe as palavras por vírgula. As palavras existentes serão preservadas; novas palavras serão adicionadas.</p>
+                  <p className="text-sm text-slate-600">Separe as palavras por vírgula, ponto e vírgula ou quebra de linha. As palavras existentes serão preservadas; novas palavras serão adicionadas.</p>
                   <textarea aria-label="Palavras-chave de bloqueio" className="w-full min-h-[230px] max-h-[48vh] resize-y overflow-y-auto rounded-xl border border-slate-300 bg-slate-50 p-4 text-sm font-bold uppercase leading-relaxed outline-none focus:border-[#0055ff]" value={blockTerms} onChange={e=>setBlockTerms(e.target.value.toLocaleUpperCase("pt-BR"))} placeholder="VINHETA, COMERCIAL, BREAK" />
                   <DialogFooter><Button className="bg-[#0055ff] hover:bg-[#0044dd] text-white shadow-none" disabled={blockSaving || !blockTerms.trim()} onClick={async()=>{
                     if(!user || blockSaving)return;
@@ -808,7 +808,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                     setBlockSaving(true);
                     try {
                       const known = new Set(excecoes.filter(e=>!String(e.id).startsWith("pending:")).map(e=>String(e.termo||"").trim().toLowerCase()));
-                      const terms=[...new Set(blockTerms.split(",").map(t=>t.trim().toLowerCase()).filter(Boolean))].filter(t=>!known.has(t));
+                      const terms=splitMusicExceptionTerms(blockTerms).filter(t=>!known.has(t));
                       ++exceptionsLoadRevision.current;
                       if(terms.length)queueMusicExceptionTerms(owner,terms);
                       setExcecoes(current=>includePendingMusicExceptions(owner,current));
