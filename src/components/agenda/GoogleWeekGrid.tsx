@@ -285,7 +285,7 @@ function GoogleWeekGridComponent<T>({
                       }}
                       title={`${ev.title}${ev.subtitle ? ` — ${ev.subtitle}` : ""}${ev.note ? `\n${ev.note}` : ""}`}
                     >
-                      {hasTime && ev.subtitle && (
+                      {ev.key.startsWith("google:") ? <span className="flex items-center gap-1 text-[9px] font-bold" style={{color:"#4285f4"}}><svg aria-label="Google Agenda" role="img" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M21.35 12.24c0-.71-.06-1.39-.18-2.04H12v3.87h5.24a4.48 4.48 0 0 1-1.94 2.94v2.44h3.14c1.84-1.69 2.91-4.18 2.91-7.21zM12 22c2.7 0 4.97-.9 6.63-2.45l-3.14-2.44c-.87.58-1.98.93-3.49.93-2.61 0-4.82-1.76-5.61-4.13H3.15v2.52A10 10 0 0 0 12 22zM6.39 13.91a6 6 0 0 1 0-3.82V7.57H3.15a10 10 0 0 0 0 8.86zM12 5.96c1.47 0 2.79.51 3.83 1.51l2.87-2.87A9.61 9.61 0 0 0 12 2a10 10 0 0 0-8.85 5.57l3.24 2.52C7.18 7.72 9.39 5.96 12 5.96z"/></svg>{ev.subtitle==="Dia inteiro"?"Dia inteiro":null}</span> : hasTime && ev.subtitle && (
                         <span
                           className="block text-[9px] font-bold uppercase tracking-wide truncate"
                           style={{ color: ev.color }}
