@@ -72,6 +72,15 @@ export function storeCachedMusicExceptions(id: string, list: MusicException[]) {
   try { localStorage.setItem(localKey(id), JSON.stringify(list)); } catch {}
 }
 
+export async function fetchAllMusicExceptions(userId:string):Promise<MusicException[]> {
+  const all:MusicException[]=[];
+  for(let offset=0;;offset+=500){
+    const {data,error}=await supabase.from("infomusic_excecoes").select("*").eq("user_id",userId).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+499);
+    if(error)throw error;
+    all.push(...(data||[]));if((data||[]).length<500)return all;
+  }
+}
+
 /**
  * Busca exceções de música (artistas ou títulos) com metadados (capa/fundo).
  */
@@ -84,7 +93,7 @@ export async function getMusicExceptions(userId: string | null | undefined): Pro
   
   try {
     const [{ data, error }, { data: settings }] = await Promise.all([
-      supabase.from("infomusic_excecoes").select("*").eq("user_id", userId),
+      fetchAllMusicExceptions(userId).then(data=>({data,error:null})),
       supabase
         .from("user_settings")
         .select("infomusic_excecoes_capa_url, infomusic_excecoes_artista_url")

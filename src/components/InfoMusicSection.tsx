@@ -12,7 +12,7 @@ import { Sparkles, Loader2, Trash2, RefreshCw, Ban, Save, Send, Music, Search, X
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
-import { invalidateMusicExceptionsCache, includePendingMusicExceptions, matchesMusicException, queueMusicExceptionTerms, readCachedMusicExceptions, storeCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
+import { fetchAllMusicExceptions, invalidateMusicExceptionsCache, includePendingMusicExceptions, matchesMusicException, queueMusicExceptionTerms, readCachedMusicExceptions, storeCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
 import { fetchAllInfomusic } from "@/lib/missingCuriosities";
 import { latestValidPlays, musicKey, validMusic } from "@/lib/musicAuthority";
 
@@ -79,6 +79,8 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   const [isOpen, setIsOpen] = useState(false); // Forced closed by default per user request
   const [rows, setRows] = useState<InfoMusicRow[]>([]);
   const [historyRows, setHistoryRows] = useState<HistoryRow[]>([]);
+  const [playedCatalog,setPlayedCatalog]=useState<HistoryRow[]>([]);
+  const playedCatalogRef=useRef<{owner:string;latest:string;rows:Map<string,HistoryRow>}|null>(null);
   const authorityLoadRevision=useRef(0);
   const [loading, setLoading] = useState(true);
   const [testArtista, setTestArtista] = useState("");
@@ -223,8 +225,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     if(!append)setLoading(true);else setLoadingMore(true);
     setHistoryRows(latestValidPlays(withLocalMusicHistory(owner,readCachedMusicHistory(owner)),readCachedMusicExceptions(owner),50));
     try{
-      const blocked=await supabase.from("infomusic_excecoes").select("*").eq("user_id",owner);
-      const terms=blocked.error?readCachedMusicExceptions(owner):includePendingMusicExceptions(owner,blocked.data||[]);
+      const terms=includePendingMusicExceptions(owner,await fetchAllMusicExceptions(owner).catch(()=>readCachedMusicExceptions(owner)));
       const raw:HistoryRow[]=[];let latest:HistoryRow[]=[];
       for(let offset=0;;offset+=100){
         const r=await supabase.from("musicas_tocadas").select("*").eq("user_id",owner).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+99);
@@ -235,6 +236,19 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       }
       cacheMusicHistory(owner,latest);
       setHistoryRows(latestValidPlays(withLocalMusicHistory(owner,latest),terms,50));
+      const previous=playedCatalogRef.current?.owner===owner?playedCatalogRef.current:null;
+      const catalog=new Map(previous?.rows||[]);
+      let newest=previous?.latest||"";
+      for(let offset=0;;offset+=500){
+        let query=supabase.from("musicas_tocadas").select("*").eq("user_id",owner);
+        if(previous?.latest)query=query.gte("created_at",previous.latest);
+        const page=await query.order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+499);
+        if(page.error)throw page.error;
+        if(revision!==authorityLoadRevision.current)return;
+        for(const row of page.data||[]){const key=musicKey(row.artista,row.musica);const old=catalog.get(key);if(!old||row.created_at>old.created_at)catalog.set(key,row);if(row.created_at>newest)newest=row.created_at;}
+        if((page.data||[]).length<500)break;
+      }
+      playedCatalogRef.current={owner,latest:newest,rows:catalog};setPlayedCatalog([...catalog.values()]);
       const currentRows=await fetchAllInfomusic<InfoMusicRow>(async(from,to)=>{
         const r=await supabase.from("infomusic").select("*").eq("user_id",owner).order("created_at",{ascending:false}).order("id",{ascending:false}).range(from,to);if(r.error)throw r.error;return r;
       });
@@ -256,7 +270,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     setLoadingAllCuriosities(true);
     const [settingsRes, exceptionsRes, curiositiesRes] = await Promise.all([
       supabase.from("user_settings").select("*").eq("user_id", user.id).maybeSingle(),
-      supabase.from("infomusic_excecoes").select("*").eq("user_id", owner).order("created_at", { ascending: false }),
+      fetchAllMusicExceptions(owner).then(data=>({data,error:null})).catch(error=>({data:null,error})),
       loadCuriosityCatalog(owner).catch(error => {
         console.warn("[InfoMusic] Failed to load curiosity catalog:", error);
         return null;
@@ -267,6 +281,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       if (!exceptionsRes.error) storeCachedMusicExceptions(owner, exceptions);
       setExcecoes(includePendingMusicExceptions(owner, exceptions));
     }
+    if (revision !== exceptionsLoadRevision.current) return;
     if (curiositiesRes) setAllCuriosities(curiositiesRes);
     setLoadingAllCuriosities(false);
 
@@ -350,6 +365,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   useEffect(()=>{
     if(!user)return;
     const owner=effectiveUserId||user.id;
+    setPlayedCatalog([]);
     let timer:ReturnType<typeof setTimeout>|undefined;
     const schedule=()=>{clearTimeout(timer);timer=setTimeout(()=>void load(),400);};
     const localHistoryChanged=()=>{setHistoryRows(latestValidPlays(withLocalMusicHistory(owner,readCachedMusicHistory(owner)),readCachedMusicExceptions(owner),50));};
@@ -358,6 +374,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     const channel=supabase.channel("info-music-authority-"+owner)
       .on("postgres_changes",{event:"INSERT",schema:"public",table:"musicas_tocadas",filter:"user_id=eq."+owner},schedule)
       .on("postgres_changes",{event:"*",schema:"public",table:"infomusic",filter:"user_id=eq."+owner},schedule)
+      .on("postgres_changes",{event:"*",schema:"public",table:"infomusic_excecoes",filter:"user_id=eq."+owner},()=>{void loadExcecoes();schedule();})
       .subscribe();
     const fallback=setInterval(schedule,30000);
     return()=>{authorityLoadRevision.current++;clearTimeout(timer);clearInterval(fallback);window.removeEventListener(MUSIC_JOURNAL_CHANGED,localHistoryChanged);void supabase.removeChannel(channel);};
@@ -367,14 +384,13 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   const pendingCuriosityRows = useMemo(() => {
     const known = new Set([...rows, ...allCuriosities].filter(r => r.curiosidade?.trim()).map(trackKey));
     const pending = new Map<string, InfoMusicRow>();
-    for (const r of [...rows, ...historyRows.map(h => ({ ...h, id: "history:" + h.id, curiosidade: h.curiosidade || "", expires_at: "" }))]) {
+    for (const r of [...rows, ...[...historyRows,...playedCatalog].map(h => ({ ...h, id: "history:" + h.id, curiosidade: h.curiosidade || "", expires_at: "" }))]) {
       const key = trackKey(r);
-      if (!r.artista?.trim() || !r.musica?.trim() || known.has(key) || pending.has(key) ||
-          matchesMusicException([...excecoes, "break"], r.artista, r.musica)) continue;
+      if (!validMusic(r.musica,r.artista,excecoes) || known.has(key) || pending.has(key)) continue;
       pending.set(key, r);
     }
     return Array.from(pending.values());
-  }, [rows, historyRows, allCuriosities, excecoes]);
+  }, [rows, historyRows, playedCatalog, allCuriosities, excecoes]);
 
   const filteredHistoryRows = useMemo(() => {
     let list = historyRows.filter(r => !matchesMusicException(excecoes, r.artista, r.musica));
@@ -780,7 +796,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
             <div className="flex items-center gap-2">
               <div className="w-1 h-4 bg-amber-500 rounded-full" />
               <h4 className="text-xs font-black uppercase tracking-wider">BLOQUEADAS ({excecoes.length})</h4>
-              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={() => { setBlockTerms(includePendingMusicExceptions(effectiveUserId || user?.id || "", excecoes).map(e => e.termo).filter(Boolean).join(", ").toLocaleUpperCase("pt-BR")); setBlockDialog(true); }}><Settings size={16} /></button>
+              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={async () => { const owner=effectiveUserId||user?.id||""; if(!owner)return; let rules=excecoes; try{if(navigator.onLine){rules=await fetchAllMusicExceptions(owner);storeCachedMusicExceptions(owner,rules);}}catch{toast.warning("Não foi possível atualizar as palavras; exibindo a lista local.");} const all=includePendingMusicExceptions(owner,rules);setExcecoes(all);setBlockTerms(all.map(e=>e.termo).filter(Boolean).join(", ").toLocaleUpperCase("pt-BR"));setBlockDialog(true); }}><Settings size={16} /></button>
               <Dialog open={blockDialog} onOpenChange={open=>{if(!blockSaving)setBlockDialog(open);}}>
                 <DialogContent overlayClassName="bg-transparent" style={{top:"50%",maxWidth:"min(760px, 94vw)"}} className="-translate-y-1/2 bg-white text-slate-900">
                   <DialogHeader><DialogTitle>Bloqueio automático</DialogTitle></DialogHeader>

@@ -224,3 +224,7 @@ Integração com main após PR #362: produtor exclusivo de logos.xml preservado,
 
 ## 04/12/2026 — HMO/HMD: ajustes de integrações (parcial)
 Alterações remotas autorizadas: botão Google Agenda azul, contas Instagram/YouTube na aba Configurações e contraste, timeout e tratamento de abertura do Embedded Signup WhatsApp. Sem acesso ao PC local, sem testes executados e sem alteração de produção. Pendências: relatórios vMix, Enquetes e Batalha Musical (migrations, permissões e dados reais), Broadcast A Seguir/Daqui a Pouco (antecedência e duração por emissora, Edge Function/XML), publicação e validação de integrações sociais/WhatsApp. Não considerar resolvido nem fazer merge antes de completar e validar. Nenhuma alteração TV.
+
+
+## 05/12/2026 — House Mix parte 1
+Base remota 43a21d059; alterações autorizadas em branch de revisão, sem acesso ao diretório Windows. Histórico completo de músicas paginado com atualização incremental, regras de bloqueio paginadas e atualizadas ao abrir, identificação Google e desvinculação pelo endpoint existente, ajuste visual de logo e criação de cenário web pelo cabeçalho. Sem migrations, exclusão de dados de produção, merge ou deploy. CI e testes reais HMO/HMD pendentes; recuperação de histórico não registrado anteriormente não é garantida. A edição em massa de bloqueios permanece aditiva para preservar regras existentes.
