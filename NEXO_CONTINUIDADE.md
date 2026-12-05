@@ -228,3 +228,7 @@ Alterações remotas autorizadas: botão Google Agenda azul, contas Instagram/Yo
 
 ## 05/12/2026 — House Mix parte 1
 Base remota 43a21d059; alterações autorizadas em branch de revisão, sem acesso ao diretório Windows. Histórico completo de músicas paginado com atualização incremental, regras de bloqueio paginadas e atualizadas ao abrir, identificação Google e desvinculação pelo endpoint existente, ajuste visual de logo e criação de cenário web pelo cabeçalho. Sem migrations, exclusão de dados de produção, merge ou deploy. CI e testes reais HMO/HMD pendentes; recuperação de histórico não registrado anteriormente não é garantida. A edição em massa de bloqueios permanece aditiva para preservar regras existentes.
+
+
+## 05/12/2026 — House Mix parte 2 (parcial, rascunho)
+Base main após PR #364. Sem acesso ao PC Windows. Interface de seis cores, merge seguro das chaves por emissora, mapeamento das cores no resolvedor web e atualização Realtime quando autorizada. Botões sociais permitem tentativa de autorização e exibem erro; orientação WhatsApp oficial. Pendente: publicação protegida das funções sociais e migrations após backup, credenciais e homologação Meta/Google, QR oficial quando elegível, aplicação completa de cores nos componentes Web e TV nativa, testes físicos e CI. Não fazer merge antes de concluir. Sem alteração de produção.
