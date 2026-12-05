@@ -5,7 +5,7 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: { from: () => ({ upsert, select:()=>({eq:()=>({in:(_column:string,terms:string[])=>Promise.resolve({data:terms.map(termo=>({id:"db:"+termo,termo,capa_url:null,artista_url:null,background_url:null})),error:null})})}) }) },
 }));
 
-import { getMusicExceptions, matchesMusicException, queueMusicExceptionTerms, syncQueuedMusicExceptionTerms } from "./musicExceptions";
+import { combineMusicExceptionSources, getMusicExceptions, matchesMusicException, queueMusicExceptionTerms, syncQueuedMusicExceptionTerms } from "./musicExceptions";
 
 beforeEach(() => {
   localStorage.clear();
@@ -30,4 +30,11 @@ it("applies queued words offline and retries them as a single write on reconnect
     [{ user_id: "station-a", termo: "vinheta" }, { user_id: "station-a", termo: "comercial" }],
     { onConflict: "user_id,termo", ignoreDuplicates: true },
   );
+});
+
+it("combines table, legacy and offline terms without losing metadata or duplicating case variants",()=>{
+ const row={id:"db",termo:"REAL",capa_url:"cover",artista_url:null,background_url:null};
+ const result=combineMusicExceptionSources([row],"real, EBS, ",["ebs","vinheta"]);
+ expect(result.map(r=>r.termo)).toEqual(["REAL","ebs","vinheta"]);
+ expect(result[0]).toEqual(row);
 });
