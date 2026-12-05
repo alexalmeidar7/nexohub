@@ -2506,10 +2506,11 @@ export default function ConfiguracoesPage({
               </Button>
             </div>
           </div>
+          </>}
         </div>
 
         {/* Lista de canais */}
-        {loadingCanais ? (
+        {!showPlayerVisual && (loadingCanais ? (
           <div className="flex items-center gap-2 text-sm mt-6 justify-center py-8" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 50%, transparent)" }}><Loader2 size={16} className="animate-spin" /> Carregando canais...</div>
         ) : canais.length === 0 ? (
           <div className="mt-6 text-center py-8 rounded-2xl" style={{ backgroundColor: "rgba(13,4,70,0.02)", border: "2px dashed color-mix(in srgb, var(--layout-page-text, #1a1a1a) 10%, transparent)" }}>
@@ -2587,8 +2588,8 @@ export default function ConfiguracoesPage({
               </table>
             </div>
           </div>
-        )}
-      </>}</div></div>}
+        ))}
+      </div></div>}
 
       {/* Box 4: Player Layout */}
       {!isAdmin && (section === "all" || section === "player") && <CollapsibleBox title="Layout do Player — Cores e Personalização" icon={<Tv size={16} style={{ opacity: 0.8 }} />}>
