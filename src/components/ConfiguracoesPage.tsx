@@ -286,6 +286,7 @@ export default function ConfiguracoesPage({
   const [canais, setCanais] = useState<Canal[]>([]);
   const [loadingCanais, setLoadingCanais] = useState(true);
   const [canalMode, setCanalMode] = useState<"live" | "catalog">("live");
+  const [showPlayerVisual,setShowPlayerVisual]=useState(false);
   const [canalForm, setCanalForm] = useState({ numero_canal: "", name: "", logo_url: "", cover_url: "", background_url: "", url: "", type: "audio_live", catalog_name: "", is_hd: false, is_stereo: false, classificacao_etaria: "L", estudio: "" });
   const [savingCanal, setSavingCanal] = useState(false);
   const [editingCanal, setEditingCanal] = useState<string | null>(null);
@@ -2080,7 +2081,6 @@ export default function ConfiguracoesPage({
             </div>
           </div>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
-            <PlayerDominantColorField userId={targetUid || null} />
             <div className="flex items-center gap-2">
             <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
             <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Player Config</span>
@@ -2106,7 +2106,7 @@ export default function ConfiguracoesPage({
             </div>
             <div className="flex gap-2">
               <button
-                onClick={() => { setCanalMode("live"); setCanalForm(p => ({ ...p, type: "audio_live" })); }}
+                onClick={() => { setShowPlayerVisual(false); setCanalMode("live"); setCanalForm(p => ({ ...p, type: "audio_live" })); }}
                 className="px-5 py-2.5 text-xs font-bold transition-all flex items-center gap-2 rounded-xl"
                 style={{
                   backgroundColor: canalMode === "live" ? "var(--layout-header-bg, #1a1a1a)" : "var(--layout-page-bg, #ffffff)",
@@ -2119,7 +2119,7 @@ export default function ConfiguracoesPage({
               </button>
               <button
                 onClick={() => {
-                  setCanalMode("catalog");
+                  setShowPlayerVisual(false); setCanalMode("catalog");
                   const catalogCanais = canais.filter(c => c.type === "catalog");
                   const maxNum = catalogCanais.reduce((max, c) => {
                     const n = parseInt(c.numero_canal || "0", 10);
@@ -2137,9 +2137,11 @@ export default function ConfiguracoesPage({
               >
                 📁 Catálogo
               </button>
+              <button type="button" aria-pressed={showPlayerVisual} onClick={()=>setShowPlayerVisual(true)} className={`px-5 py-2.5 text-xs font-bold rounded-xl border ${showPlayerVisual?"bg-[#0055ff] text-white":"bg-white text-[#002132]"}`}>Layout visual do Player</button>
             </div>
           </div>
 
+          {showPlayerVisual?<PlayerDominantColorField key={targetUid||""} userId={targetUid||null}/>:<>
           <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
           {/* ── Seção 1: Informações do Canal ── */}
           <div className="rounded-xl p-5 space-y-4 bg-white border border-slate-200">
@@ -2504,10 +2506,11 @@ export default function ConfiguracoesPage({
               </Button>
             </div>
           </div>
+          </>}
         </div>
 
         {/* Lista de canais */}
-        {loadingCanais ? (
+        {!showPlayerVisual && (loadingCanais ? (
           <div className="flex items-center gap-2 text-sm mt-6 justify-center py-8" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 50%, transparent)" }}><Loader2 size={16} className="animate-spin" /> Carregando canais...</div>
         ) : canais.length === 0 ? (
           <div className="mt-6 text-center py-8 rounded-2xl" style={{ backgroundColor: "rgba(13,4,70,0.02)", border: "2px dashed color-mix(in srgb, var(--layout-page-text, #1a1a1a) 10%, transparent)" }}>
@@ -2585,7 +2588,7 @@ export default function ConfiguracoesPage({
               </table>
             </div>
           </div>
-        )}
+        ))}
       </div></div>}
 
       {/* Box 4: Player Layout */}

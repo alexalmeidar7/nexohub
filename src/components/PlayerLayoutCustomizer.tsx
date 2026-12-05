@@ -64,6 +64,11 @@ export function buildBgStyle(solidColor: string, bgCfg?: ScreenBgConfig): React.
 export interface PlayerColors {
   // Global brand accent used as the source for the Player's red highlights.
   dominantColor: string;
+  badgeBg?: string;
+  badgeText?: string;
+  buttonBg?: string;
+  buttonIcon?: string;
+  buttonText?: string;
   // Loading Screen
   loadingBg: string;
   loadingSpinner: string;
@@ -207,6 +212,12 @@ export function resolvePlayerColors(source?: Partial<PlayerColors> | null): Play
       (resolved as any)[key] = dominant;
     }
   }
+  const isHex=(v:unknown):v is string=>typeof v==="string"&&/^#[0-9a-f]{6}$/i.test(v);
+  if(isHex(source?.badgeBg)){resolved.homeBadgeBg=resolved.liveBadgeBg=resolved.catalogBadgeBg=source.badgeBg;}
+  if(isHex(source?.badgeText)){resolved.homeBadgeText=resolved.liveBadgeText=resolved.catalogBadgeText=source.badgeText;}
+  if(isHex(source?.buttonBg)){resolved.loginButtonBg=resolved.liveControlBg=resolved.catalogPlayBg=source.buttonBg;}
+  if(isHex(source?.buttonIcon))resolved.liveControlIcon=source.buttonIcon;
+  if(isHex(source?.buttonText)){resolved.loginButtonText=resolved.liveControlText=resolved.catalogPlayText=source.buttonText;}
   return resolved;
 }
 
