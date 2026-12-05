@@ -28,7 +28,7 @@ alter table public.vmix_button_interactions enable row level security;
 grant select,insert on public.vmix_button_interactions to authenticated;
 do $$ begin
   if not exists(select 1 from pg_policies where schemaname='public' and tablename='vmix_button_interactions' and policyname='housemix_vmix_owner_read') then
-    create policy housemix_vmix_owner_read on public.vmix_button_interactions for select to authenticated using ((select auth.uid())=user_id);
+    create policy housemix_vmix_owner_read on public.vmix_button_interactions for select to authenticated using ((select auth.uid())=user_id or exists(select 1 from public.sub_users s where s.parent_user_id=(select auth.uid()) and s.auth_user_id=vmix_button_interactions.user_id));
   end if;
   if not exists(select 1 from pg_policies where schemaname='public' and tablename='vmix_button_interactions' and policyname='housemix_vmix_owner_insert') then
     create policy housemix_vmix_owner_insert on public.vmix_button_interactions for insert to authenticated with check ((select auth.uid())=user_id);
@@ -36,6 +36,11 @@ do $$ begin
 end $$;
 
 -- Read-only aggregates, one request per report. Strict station-owner access.
+do $ begin
+  if exists(select 1 from pg_publication where pubname='supabase_realtime') and not exists(select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='vmix_button_interactions') then
+    alter publication supabase_realtime add table public.vmix_button_interactions;
+  end if;
+end $;
 -- Subuser access must be reviewed against the actual authorization relationship.
 create schema if not exists housemix_report_private;
 revoke all on schema housemix_report_private from public;
