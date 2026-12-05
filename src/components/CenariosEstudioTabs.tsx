@@ -13,8 +13,8 @@ export default function CenariosEstudioTabs({ subTab, effectiveUserId }: { subTa
   const tab = subTab || "imagens";
 
   useEffect(() => {
-    registerAddTemplate(() => pageRef.current?.addGrupo?.());
-  }, []);
+    registerAddTemplate(() => {if(tab==="web")window.dispatchEvent(new Event("housemix-new-web-scene"));else pageRef.current?.addGrupo?.();});
+  }, [tab]);
 
   return (
     <Suspense fallback={<ModulePageSkeleton />}>
