@@ -232,3 +232,7 @@ Base remota 43a21d059; alterações autorizadas em branch de revisão, sem acess
 
 ## 05/12/2026 — House Mix parte 2 (parcial, rascunho)
 Base main após PR #364. Sem acesso ao PC Windows. Interface de seis cores, merge seguro das chaves por emissora, mapeamento das cores no resolvedor web e atualização Realtime quando autorizada. Botões sociais permitem tentativa de autorização e exibem erro; orientação WhatsApp oficial. Pendente: publicação protegida das funções sociais e migrations após backup, credenciais e homologação Meta/Google, QR oficial quando elegível, aplicação completa de cores nos componentes Web e TV nativa, testes físicos e CI. Não fazer merge antes de concluir. Sem alteração de produção.
+
+
+## 05/12/2026 — Correções funcionais pendentes (após #365)
+Produção consultada: 95 tabelas públicas, 18 termos (16 Positiva, 2 outra emissora), coluna legada vazia em todas as contas, 125 enquetes/12 votos e 355 batalhas/2 votos. Ausentes tabela vMix, RPC de relatórios e tabelas/funções sociais. Corrigidas fontes de bloqueio e titular, teste de deduplicação, reenvio da fila vMix e leitura de operadores, política de leitura por titular e publicação Realtime na migration ainda não aplicada. Workflow protegido inclui migrations sociais e de relatórios; diagnóstico de configuração OAuth sem segredos. Sem acesso ao PC local ou backup verificável. Não houve execução de migration, publicação de produção, teste físico ou autorização OAuth. QR WhatsApp e termos antigos não persistidos ainda não comprovados. Não considerar concluído antes de homologação.
