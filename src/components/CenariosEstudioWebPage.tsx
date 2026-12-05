@@ -47,6 +47,8 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
     content: { gradient: true, presenter: true, artist: true, sponsors: true },
   });
 
+  useEffect(()=>{const open=()=>setShowWizard(true);window.addEventListener("housemix-new-web-scene",open);return()=>window.removeEventListener("housemix-new-web-scene",open);},[]);
+
   const getLocalStorageKey = (uId: string) => `nexohub_cenarios_web_${uId}`;
 
   const load = useCallback(async () => {
@@ -183,27 +185,6 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
       <div id="module-header-title" style={{ display: "none" }}>
         vMix — Cenário Web
       </div>
-      {/* Header */}
-      <div className="bg-white border-2 border-[#00BFF0] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center gap-4">
-        <div className="flex items-center gap-3 flex-1">
-          <div className="w-10 h-10 rounded-full bg-[#00BFF0] flex items-center justify-center text-white">
-            <MonitorSmartphone className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="text-[#0A2540] text-sm font-bold uppercase tracking-widest leading-none">Cenário Web</h1>
-            <p className="text-[11px] text-[#64748B] mt-1">
-              Páginas web dinâmicas para o navegador do vMix (1920×1080)
-            </p>
-          </div>
-        </div>
-        <Button
-          onClick={() => setShowWizard(true)}
-          className="h-9 px-5 rounded-full bg-[#C6F03C] hover:bg-[#C6F03C]/90 text-[#0A2540] text-[10px] font-bold uppercase tracking-wider shadow-sm"
-        >
-          <Plus className="h-3.5 w-3.5 mr-1.5" /> Novo cenário web
-        </Button>
-      </div>
-
       {/* Wizard */}
       {showWizard && (
         <Card className="p-5 border-2 border-[#00BFF0]/30 space-y-5">
@@ -309,7 +290,7 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
         <Card className="p-10 text-center border-dashed">
           <MonitorSmartphone className="mx-auto h-8 w-8 text-slate-300 mb-3" />
           <p className="text-sm text-slate-500">
-            Nenhum cenário web criado. Clique em <span className="font-semibold text-[#0A2540]">Novo cenário web</span> para começar.
+            Nenhum cenário web criado. Clique em <span className="font-semibold text-[#0A2540]">Novo Template</span> para começar.
           </p>
         </Card>
       )}
