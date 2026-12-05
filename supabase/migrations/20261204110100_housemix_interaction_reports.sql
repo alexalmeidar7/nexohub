@@ -36,11 +36,11 @@ do $$ begin
 end $$;
 
 -- Read-only aggregates, one request per report. Strict station-owner access.
-do $ begin
+do $$ begin
   if exists(select 1 from pg_publication where pubname='supabase_realtime') and not exists(select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='vmix_button_interactions') then
     alter publication supabase_realtime add table public.vmix_button_interactions;
   end if;
-end $;
+end $$;
 -- Subuser access must be reviewed against the actual authorization relationship.
 create schema if not exists housemix_report_private;
 revoke all on schema housemix_report_private from public;
