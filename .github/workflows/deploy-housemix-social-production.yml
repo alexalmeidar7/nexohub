@@ -57,7 +57,7 @@ jobs:
           apply() {
             local version="$1" name="$2" file="$3" existing
             test -f "$file"
-            existing="$(psql -v ON_ERROR_STOP=1 -Atc "select 1 from supabase_migrations.schema_migrations where version='$version' limit 1")"
+            existing="$(psql -v ON_ERROR_STOP=1 -Atc "select 1 from supabase_migrations.schema_migrations where version='$version' or name='$name' limit 1")"
             if [ "$existing" != 1 ]; then
               # Apply the migration AND record its version in a single transaction.
               { printf 'BEGIN;\n'; sed -E '/^[[:space:]]*(BEGIN|COMMIT);[[:space:]]*$/Id' "$file"; printf "\ninsert into supabase_migrations.schema_migrations(version,name) values('%s','%s') on conflict(version) do nothing;\nCOMMIT;\n" "$version" "$name"; } | psql -v ON_ERROR_STOP=1
