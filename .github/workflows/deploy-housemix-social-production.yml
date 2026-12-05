@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           test "$PROJECT_REF" = 'qazvgmgdidjhbvcuinpy'
           test -n "$SUPABASE_ACCESS_TOKEN"
-          for f in social-integrations instagram-callback youtube-callback social-jobs whatsapp-webhook; do
+          for f in social-integrations instagram-callback youtube-callback social-jobs; do
             supabase functions deploy "$f" --project-ref "$PROJECT_REF" --use-api --no-verify-jwt
           done
       - name: Apply reviewed migrations and activate the social worker
@@ -64,9 +64,9 @@ jobs:
             fi
           }
           apply 20261204110000 housemix_social_integrations supabase/migrations/20261204110000_housemix_social_integrations.sql
+          apply 20261204110100 housemix_interaction_reports supabase/migrations/20261204110100_housemix_interaction_reports.sql
           if [ "$INCLUDE_PRIOR" = 'true' ]; then
             apply 20261203203500 housemix_music_authority supabase/migrations/20261203203500_housemix_music_authority.sql
-            apply 20261204110100 housemix_interaction_reports supabase/migrations/20261204110100_housemix_interaction_reports.sql
           fi
           psql -v ON_ERROR_STOP=1 -c "update public.hm_social_worker_auth set endpoint='https://qazvgmgdidjhbvcuinpy.supabase.co/functions/v1/social-jobs' where id=true and endpoint is null;"
       - name: Publish reviewed music and logo functions
