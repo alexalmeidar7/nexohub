@@ -1602,11 +1602,13 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                   <button
                     type="button"
                     disabled={!isProgramSelected}
+                    data-nexo-skip
+                    style={{borderRadius:16}}
                     onClick={() => {
                       if (!isProgramSelected) return;
                       clientLogoInputRef.current?.click();
                     }}
-                    className={`group/ajustar h-[80px] w-[80px] px-2 !rounded-lg flex flex-col gap-1.5 items-center justify-center cursor-pointer transition-colors select-none shrink-0 border ${
+                    className={`group/ajustar h-[80px] w-[80px] px-2 !rounded-2xl flex flex-col gap-1.5 items-center justify-center cursor-pointer transition-colors select-none shrink-0 border ${
                       isProgramSelected
                         ? "!bg-[#0055ff] !border-[#0055ff] !text-white hover:!bg-[#0044dd]"
                         : "bg-[#f8fafc] border-slate-200 text-slate-400 cursor-not-allowed opacity-50"
