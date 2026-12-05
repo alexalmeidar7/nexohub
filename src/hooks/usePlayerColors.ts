@@ -128,12 +128,22 @@ export function usePlayerColors(externalUserId?: string | null, publicSlug?: str
 
   useEffect(() => {
     const handler = () => {
-      setColorsReady(false);
       fetchColors().finally(() => setColorsReady(true));
     };
     window.addEventListener("player-colors-updated", handler);
     return () => window.removeEventListener("player-colors-updated", handler);
   }, [fetchColors]);
+
+  useEffect(()=>{
+    if(!effectiveUserId)return;
+    let previous="";
+    const channel=playerSupabase.channel("player-colors-"+effectiveUserId).on("postgres_changes",{event:"UPDATE",schema:"public",table:"user_settings",filter:"user_id=eq."+effectiveUserId},event=>{
+      const items=(event.new as any)?.dashboard_items;
+      if(!items?.player_colors)return;
+      const key=JSON.stringify([items.player_colors,items.player_bg_configs]);if(key===previous)return;previous=key;
+      const resolved=resolvePlayerColors(items.player_colors);storeTvAccent(resolved);setColors(resolved);if(items.player_bg_configs)setBgConfigs({...defaultBgConfigs,...items.player_bg_configs});setColorsReady(true);
+    }).subscribe();return()=>{void playerSupabase.removeChannel(channel);};
+  },[effectiveUserId,tvAccentKey]);
 
   // Apply CSS custom properties
   useLayoutEffect(() => {
@@ -210,6 +220,14 @@ export function usePlayerColors(externalUserId?: string | null, publicSlug?: str
     root.style.setProperty("--player-live-badge-text", colors.liveBadgeText);
     root.style.setProperty("--player-live-control-bg", colors.liveControlBg);
     root.style.setProperty("--player-live-control-text", colors.liveControlText);
+
+    root.style.setProperty("--player-live-control-icon",colors.liveControlIcon);
+    root.style.setProperty("--player-home-badge-bg",colors.homeBadgeBg);
+    root.style.setProperty("--player-home-badge-text",colors.homeBadgeText);
+    root.style.setProperty("--player-catalog-badge-bg",colors.catalogBadgeBg);
+    root.style.setProperty("--player-catalog-badge-text",colors.catalogBadgeText);
+    root.style.setProperty("--player-catalog-play-bg",colors.catalogPlayBg);
+    root.style.setProperty("--player-catalog-play-text",colors.catalogPlayText);
 
     // Audio channel settings
     root.style.setProperty("--player-live-audio-bg-mode", colors.liveAudioBgMode || "cover");
