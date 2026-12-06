@@ -7,6 +7,7 @@ export interface DesktopRelease {
   changes: string[];
   locutorDownloadUrl?: string;
   locutorSizeBytes?: number;
+  locutorPublishedAt?: string;
 }
 
 export const HMD_LATEST_RELEASE_API =
@@ -84,6 +85,6 @@ export function parseLatestDesktopRelease(value: unknown): DesktopRelease | null
     releaseUrl: `https://github.com/alexalmeidar7/nexohub/releases/tag/v${version}`,
     sizeBytes: asset.size as number,
     changes: getDesktopReleaseChanges(release.body, version),
-    ...(locutor ? { locutorDownloadUrl: locutorUrl, locutorSizeBytes: locutor.size as number } : {}),
+    ...(locutor ? { locutorDownloadUrl: locutorUrl, locutorSizeBytes: locutor.size as number, locutorPublishedAt: typeof locutor.updated_at === "string" && !Number.isNaN(Date.parse(locutor.updated_at)) ? locutor.updated_at : typeof locutor.created_at === "string" && !Number.isNaN(Date.parse(locutor.created_at)) ? locutor.created_at : publishedAt } : {}),
   };
 }

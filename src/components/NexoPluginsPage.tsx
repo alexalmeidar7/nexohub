@@ -115,7 +115,14 @@ export default function NexoPluginsPage() {
           <div className="min-w-0 flex-1">
             <h2 className="text-xl font-bold">House Mix – Locutor</h2>
             <p className="mt-1 text-sm text-slate-600">Aplicativo independente para Windows, com acesso ao módulo de locução.</p>
-            <p className="mt-3 text-sm text-slate-700">{desktopRelease?.locutorDownloadUrl ? `v${desktopRelease.version} · ${formatSize(desktopRelease.locutorSizeBytes || 0)}` : checkingDesktop ? "Consultando..." : "Instalador ainda não publicado."}</p>
+            <dl className="mt-4 grid gap-1.5 text-sm sm:grid-cols-[170px_1fr]">
+              <dt className="font-semibold text-slate-800">Versão disponível</dt>
+              <dd className="text-slate-700">{checkingDesktop ? "Consultando..." : desktopRelease?.locutorDownloadUrl ? `v${desktopRelease.version}` : "Indisponível"}</dd>
+              <dt className="font-semibold text-slate-800">Última atualização</dt>
+              <dd className="text-slate-700">{formatDate(desktopRelease?.locutorPublishedAt || "")} <span className="text-xs text-slate-500">(Brasília)</span></dd>
+              <dt className="font-semibold text-slate-800">Tamanho</dt>
+              <dd className="text-slate-700">{formatSize(desktopRelease?.locutorSizeBytes || 0)}</dd>
+            </dl>
             {desktopRelease?.locutorDownloadUrl && <a href={desktopRelease.locutorDownloadUrl} target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#0055ff] px-6 py-2.5 text-sm font-bold text-white"><Download size={17}/> Baixar</a>}
           </div>
         </div>

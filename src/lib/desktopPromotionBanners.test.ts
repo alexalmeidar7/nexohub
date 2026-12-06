@@ -84,3 +84,13 @@ describe("desktop promotion banners", () => {
     } finally { vi.useRealTimers(); }
   });
 });
+
+
+describe("Banner L placeholder", () => {
+  it("does not warn about blank or unregistered artwork", async () => {
+    const desktop = { getCachedImageFileUrl: vi.fn().mockResolvedValue(null), cacheImageFileUrl: vi.fn().mockResolvedValue(null) };
+    const result = await cachePromotionBanners([{id:"blank",user_id:owner,banner_l_url:"https://example.com/imgblanck.png"},{id:"none",user_id:owner,banner_l_url:null}],owner,"blank-test",desktop);
+    expect(result).toEqual({registered:0,cached:0,failed:[]});
+    expect(desktop.cacheImageFileUrl).not.toHaveBeenCalled();
+  });
+});
