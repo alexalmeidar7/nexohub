@@ -85,51 +85,75 @@ def verify_public(local, cache_bust=False):
         print(f"Public asset OK: {rel}", flush=True)
 
 
-def verify_or_repair(local):
-    # The web server/CDN may temporarily return a cached 404 after FTP SIZE
-    # confirms the upload. Rewriting the same asset repeatedly does not fix that.
-    rel = local.relative_to(ROOT).as_posix()
-    delays = (2, 5, 10, 20, 30, 45)
-    attempts = len(delays) + 1
-    repaired = False
-    for attempt in range(attempts):
-        try:
-            # The real URL must pass; a cache-busted probe alone is not sufficient
-            # because the SPA imports the unmodified URL.
-            verify_public(local)
+def upload_parallel(files, immutable=False):
+    files = list(files)
+    if not files:
+        return
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(upload_batch, files[i::3], immutable) for i in range(min(3, len(files)))]
+        # When fewer than three files exist, the same stride is still correct.
+        for future in concurrent.futures.as_completed(futures):
+            future.result()
+
+
+def verify_assets(files, budget_seconds=300):
+    """Verify every canonical URL, repairing failed files in one batch.
+
+    Do not sleep/reconnect independently for hundreds of assets. A shared
+    retry round lets the web server settle while successful assets stay done.
+    Stop without publishing HTML if any file cannot be verified.
+    """
+    pending = list(files)
+    deadline = time.monotonic() + budget_seconds
+    delays = (0, 3, 10, 20, 30)
+    for attempt, delay in enumerate(delays, start=1):
+        if not pending:
             return
-        except (RuntimeError, OSError, urllib.error.URLError) as exc:
-            print(f"Public validation failed for {rel} ({attempt + 1}/{attempts}): {exc}", flush=True)
-            if attempt == attempts - 1:
-                raise RuntimeError(f"Public asset unavailable: {rel}; SPA entry point not published") from exc
+        if time.monotonic() + delay >= deadline:
+            break
+        if delay:
+            time.sleep(delay)
 
-        try:
-            verify_public(local, cache_bust=True)
-            print(f"Cache-busted probe OK for {rel}; waiting for canonical URL", flush=True)
-        except (RuntimeError, OSError, urllib.error.URLError) as probe_error:
-            print(f"Cache-busted probe failed for {rel}: {probe_error}", flush=True)
-            # Allow propagation before rewriting. At most one repair per asset.
-            if attempt >= 1 and not repaired:
-                print(f"Forcing one re-upload of {rel}", flush=True)
-                upload_batch([local], immutable=False)
-                repaired = True
+        def check(local):
+            if time.monotonic() >= deadline:
+                return local, "validation budget exceeded"
+            try:
+                verify_public(local)
+                return local, None
+            except (RuntimeError, OSError, urllib.error.URLError) as exc:
+                return local, str(exc)
 
-        time.sleep(delays[attempt])
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            failures = [(local, err) for local, err in pool.map(check, pending) if err is not None]
+        pending = [local for local, _ in failures]
+        print(f"Public validation round {attempt}/{len(delays)}: {len(pending)} files pending", flush=True)
+        for local, error in failures[:12]:
+            print(f"Pending {local.relative_to(ROOT)}: {error}", flush=True)
+        if not pending:
+            return
+        # Once, after a complete initial pass and shared propagation delay,
+        # repair only the unresolved files using existing FTPS batch workers.
+        if attempt == 2 and time.monotonic() < deadline:
+            print(f"Re-uploading {len(pending)} unresolved assets in one batch", flush=True)
+            upload_parallel(pending, immutable=False)
+    if pending:
+        examples = ", ".join(str(p.relative_to(ROOT)) for p in pending[:12])
+        raise RuntimeError(f"{len(pending)} public assets unavailable: {examples}; SPA entry point not published")
 
 
 def main():
     assets = sorted((ROOT / "assets").rglob("*"))
     assets = [p for p in assets if p.is_file()]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [pool.submit(upload_batch, assets[i::3], True) for i in range(3)]
-        for future in concurrent.futures.as_completed(futures):
-            future.result()
+    # Publish MIME and negative-cache rules before the asset URLs are probed.
+    rules = ROOT / ".htaccess"
+    if rules.is_file():
+        upload_batch([rules])
+    upload_parallel(assets, immutable=True)
     # Fonts/images/rewrites are ready before the new HTML is made visible.
-    extras = [p for p in ROOT.rglob("*") if p.is_file() and (ROOT / "assets") not in p.parents and p.name not in ("index.html", "deploy-info.json")]
+    extras = [p for p in ROOT.rglob("*") if p.is_file() and (ROOT / "assets") not in p.parents and p.name not in ("index.html", "deploy-info.json") and p != rules]
     upload_batch(sorted(extras))
     critical = [p for p in assets if p.suffix in (".js", ".mjs", ".css", ".wasm")]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        list(pool.map(verify_or_repair, critical))
+    verify_assets(critical)
     upload_batch([ROOT / "index.html"])
     upload_batch([ROOT / "deploy-info.json"])
     print("SPA entry point published after asset validation.", flush=True)

@@ -47,16 +47,34 @@ class StaticDeployTest(unittest.TestCase):
             (root / "assets").mkdir()
             (root / "assets" / "PlayerHub-new.js").write_text("fixture", encoding="utf-8")
             uploaded = []
-            with patch.object(deploy, "ROOT", root), patch.object(deploy, "upload_batch", lambda files, immutable=False: uploaded.extend(files)), patch.object(deploy, "verify_or_repair", side_effect=RuntimeError("unavailable")):
+            with patch.object(deploy, "ROOT", root), patch.object(deploy, "upload_batch", lambda files, immutable=False: uploaded.extend(files)), patch.object(deploy, "verify_assets", side_effect=RuntimeError("unavailable")):
                 with self.assertRaises(RuntimeError): deploy.main()
             self.assertFalse(any(p.name == "index.html" for p in uploaded))
 
-    def test_public_failure_forces_reupload_and_rechecks(self):
-        file = deploy.ROOT / "assets" / "PlayerHub-new.js"
-        with patch.object(deploy, "verify_public", side_effect=[RuntimeError("HTML"), None]) as verify, patch.object(deploy, "upload_batch") as upload, patch.object(deploy.time, "sleep"):
-            deploy.verify_or_repair(file)
-            upload.assert_called_once_with([file], immutable=False)
-            self.assertEqual(verify.call_count, 2)
+    def test_public_failure_repairs_only_pending_assets_in_one_batch(self):
+        ready = deploy.ROOT / "assets" / "ready.js"
+        missing = deploy.ROOT / "assets" / "missing.js"
+        calls = []
+        repaired = []
+        def verify(file):
+            calls.append(file)
+            if file == missing and not repaired:
+                raise RuntimeError("404")
+        def repair(files, immutable=False):
+            self.assertFalse(immutable)
+            repaired.extend(files)
+        with patch.object(deploy, "verify_public", verify), patch.object(deploy, "upload_parallel", repair), patch.object(deploy.time, "sleep"):
+            deploy.verify_assets([ready, missing])
+        self.assertEqual(repaired, [missing])
+        self.assertEqual(calls.count(ready), 1)
+        self.assertEqual(calls.count(missing), 3)
+
+    def test_persistent_mime_error_never_passes(self):
+        file = deploy.ROOT / "assets" / "worker.mjs"
+        with patch.object(deploy, "verify_public", side_effect=RuntimeError("text/plain")), patch.object(deploy, "upload_parallel") as repair, patch.object(deploy.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "SPA entry point not published"):
+                deploy.verify_assets([file])
+        repair.assert_called_once_with([file], immutable=False)
 
     def test_public_content_must_match_uploaded_file(self):
         with tempfile.TemporaryDirectory() as folder:
