@@ -32,6 +32,11 @@ export default defineConfig(({ mode }) => ({
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
       output: {
+        // Hostinger can serve .mjs assets as text/plain. Preserve the module
+        // bytes and hashed URL, but use the established JavaScript extension.
+        assetFileNames: (asset) => asset.name?.endsWith(".mjs")
+          ? "assets/[name]-[hash].js"
+          : "assets/[name]-[hash][extname]",
         manualChunks: {
           supabase: ["@supabase/supabase-js"],
           "react-vendor": ["react", "react-dom", "react-router-dom"],

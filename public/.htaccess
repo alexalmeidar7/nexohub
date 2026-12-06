@@ -1,4 +1,8 @@
 # NexoHub / Antigravity - Web Server Configuration for Hostinger / LiteSpeed / Apache
+# ES modules (including legacy PDF.js worker URLs) require a JavaScript MIME type.
+<IfModule mod_mime.c>
+  AddType text/javascript .mjs
+</IfModule>
 # Always serve the latest SPA entry point. Hashed Vite assets remain cacheable,
 # but stale index.html can keep some users on an old command picker/catalog.
 <IfModule mod_headers.c>
