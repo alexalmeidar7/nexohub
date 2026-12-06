@@ -295,3 +295,7 @@ Base remota c60ee30e. Login compartilhado com HMD, contraste explícito, botão 
 
 ## 06/12/2026 — Lote 12 HMO/HMD (rascunho)
 Base remota afe8748058190bf041d474366536aa1657d15ced; acesso apenas ao GitHub. Remoção de infos_canto no XML, redirecionamento Automation, correção de alerta Banner L e texto de atualização, data do asset Locutor. Revisões por emissora incluem as três chaves da curiosidade manual; migration versionada candidata, sem reintroduzir user_settings na publicação de Postgres Changes. Intervalo de reconciliação de revisões de 15 min, eventos continuam imediatos. Caminhos legados preservados até medir entrega/consumo. Não aplicado no Supabase, não testado no Windows, sem garantia de sincronização de todos os módulos até homologação; revisar SQL/RLS, CI, duas contas e dois HMDs, expiração, reconexão, LAN e latência antes de merge. Sem acesso à pasta local.
+
+
+## 06/12/2026 — Hotfix publicação HMO Hostinger
+Base remota d6bc5cdeb38675fa1dd54ee0660bf3fe505d1993. Logs dos deploys 47701888388 e 47706320397 confirmam bloqueio do index.html por worker PDF.js .mjs servido como text/plain. Corrigido nome do asset Vite para extensão .js mantendo bytes e hash, e MIME .mjs no .htaccess para URLs legadas. Mantida validação HTTP de MIME e SHA-256 antes de publicar HTML; sem remover assets antigos. Build e deploy real pendentes; nenhuma alteração em banco, Windows ou pasta local. Validar abertura de PDF no transformador de logos após publicação.
