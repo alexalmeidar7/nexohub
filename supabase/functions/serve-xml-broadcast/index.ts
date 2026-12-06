@@ -1025,13 +1025,6 @@ serve(async (req) => {
       return `${base}cloud.png`;
     };
 
-    const cantoSlot = Math.floor(Date.now() / 5000) % 5;
-    let infoCantoTitulo = "";
-    let infoCantoDescricao = "";
-    let infoCantoIcoCategoria = "";
-    let infoCantoTempAtual = "";
-    let infoCantoIcoTemp = BLANK_PNG;
-
     // Always fetch current weather (real-time), independent of rotation slot
     let currentTempStr = "";
     let currentTempIcon = BLANK_PNG;
@@ -1052,162 +1045,7 @@ serve(async (req) => {
     } catch { /* silent */ }
 
 
-    if (cantoSlot <= 2) {
-      // Trânsito
-      infoCantoTitulo = "trânsito";
-      infoCantoIcoCategoria = ICO_CANTO.car;
-      infoCantoIcoTemp = BLANK_PNG;
-      try {
-        const lat = settingsRes.data?.weather_lat;
-        const lon = settingsRes.data?.weather_lon;
-        if (lat != null && lon != null) {
-          const pontos: { via: string; desc: string; score: number }[] = [];
 
-          // 1) Waze Live Map (fallback gratuito, sem chave)
-          if (pontos.length === 0) try {
-
-            const d = 0.18;
-            const top = lat + d, bottom = lat - d, left = lon - d, right = lon + d;
-            const wUrl = `https://www.waze.com/live-map/api/georss?top=${top}&bottom=${bottom}&left=${left}&right=${right}&env=row&types=alerts,traffic`;
-            const wRes = await fetchWithTimeout(wUrl, {
-              headers: {
-                "User-Agent": "Mozilla/5.0 (compatible; NexoHub/1.0)",
-                "Referer": "https://www.waze.com/live-map",
-                "Accept": "application/json",
-              },
-            });
-            if (wRes.ok) {
-              const wData = await wRes.json();
-              const jams: any[] = Array.isArray(wData?.jams) ? wData.jams : [];
-              const alerts: any[] = Array.isArray(wData?.alerts) ? wData.alerts : [];
-
-              const alertTypeMap: Record<string, string> = {
-                ACCIDENT: "acidente",
-                JAM: "congestionamento",
-                HAZARD: "risco na via",
-                ROAD_CLOSED: "via fechada",
-                CONSTRUCTION: "obras",
-                POLICE: "blitz",
-                WEATHERHAZARD: "risco climático",
-              };
-
-              for (const j of jams) {
-                const via = (j?.street || j?.city || "").toString().trim();
-                if (!via) continue;
-                const delay = typeof j?.delay === "number" ? j.delay : 0;
-                const length = typeof j?.length === "number" ? j.length : 0;
-                const speed = typeof j?.speedKMH === "number" ? j.speedKMH : 999;
-                // considerar crítico: atraso >= 3min OU extensão >= 800m OU velocidade < 15 km/h
-                if (delay >= 180 || length >= 800 || speed < 15) {
-                  const mins = Math.round(delay / 60);
-                  const km = length >= 1000 ? `${(length / 1000).toFixed(1)} km` : `${length} m`;
-                  const desc = `congestionamento — ${km}${mins > 0 ? ` • ~${mins} min de atraso` : ""}`;
-                  pontos.push({ via, desc, score: delay * 10 + length });
-                }
-              }
-              for (const a of alerts) {
-                const via = (a?.street || a?.city || "").toString().trim();
-                if (!via) continue;
-                const type = (a?.type || "").toString().toUpperCase();
-                const label = alertTypeMap[type] || (a?.subtype ? a.subtype.toString().toLowerCase().replace(/_/g, " ") : "ocorrência");
-                // priorizar acidentes/vias fechadas/riscos
-                const priority = type === "ACCIDENT" ? 100000 : type === "ROAD_CLOSED" ? 90000 : type === "HAZARD" ? 50000 : type === "CONSTRUCTION" ? 20000 : 0;
-                if (priority > 0) {
-                  pontos.push({ via, desc: label, score: priority });
-                }
-              }
-              pontos.sort((a, b) => b.score - a.score);
-            } else {
-              console.warn(`[serve-xml-broadcast] Waze status=${wRes.status}`);
-            }
-          } catch (e) {
-            console.warn("[serve-xml-broadcast] Waze fetch exception", e);
-          }
-
-          // 2) TomTom como fallback (se ainda houver crédito na conta)
-          if (pontos.length === 0) {
-            const tomKey = Deno.env.get("TOMTOM_API_KEY") || "";
-            if (tomKey) {
-              try {
-                const d = 0.22;
-                const bbox = `${lon - d},${lat - d},${lon + d},${lat + d}`;
-                const fields = "{incidents{properties{iconCategory,magnitudeOfDelay,from,to,length,delay,roadNumbers,events{description}}}}";
-                const tUrl = `https://api.tomtom.com/traffic/services/5/incidentDetails?bbox=${encodeURIComponent(bbox)}&fields=${encodeURIComponent(fields)}&language=pt-PT&t=1111&timeValidityFilter=present&key=${tomKey}`;
-                const tRes = await fetchWithTimeout(tUrl);
-                if (tRes.ok) {
-                  const tData = await tRes.json();
-                  const incidents: any[] = Array.isArray(tData?.incidents) ? tData.incidents : [];
-                  for (const it of incidents) {
-                    const p = it?.properties || {};
-                    const road = Array.isArray(p.roadNumbers) && p.roadNumbers.length ? p.roadNumbers.join(", ") : "";
-                    const evd = Array.isArray(p.events) && p.events[0]?.description ? p.events[0].description : "";
-                    let via = road || p.from || p.to || evd || "";
-                    if (p.from && p.to && !road) via = `${p.from} → ${p.to}`;
-                    if (!via) continue;
-                    const delay = typeof p.delay === "number" ? p.delay : 0;
-                    pontos.push({ via, desc: evd || "trânsito lento", score: delay });
-                  }
-                  pontos.sort((a, b) => b.score - a.score);
-                }
-              } catch (e) {
-                console.warn("[serve-xml-broadcast] TomTom fetch exception", e);
-              }
-            }
-          }
-
-          const chosen = pontos[cantoSlot];
-          if (chosen) {
-            infoCantoDescricao = `${chosen.via} — ${chosen.desc}`;
-          }
-        }
-      } catch (e) { console.warn("[serve-xml-broadcast] traffic block exception", e); }
-      if (!infoCantoDescricao) {
-        infoCantoDescricao = "trânsito tá de boa agora .... use cinto de segurança!";
-      }
-    } else if (cantoSlot === 3) {
-      // Cotação
-      infoCantoTitulo = "cotação";
-      infoCantoIcoCategoria = ICO_CANTO.dollar;
-      infoCantoIcoTemp = BLANK_PNG;
-      const fmt = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      let usdBrl: number | null = null;
-      let eurBrl: number | null = null;
-      try {
-        const cRes = await fetchWithTimeout("https://economia.awesomeapi.com.br/last/USD-BRL,EUR-BRL");
-        if (cRes.ok) {
-          const cd = await cRes.json();
-          if (cd?.USDBRL?.bid) usdBrl = parseFloat(cd.USDBRL.bid);
-          if (cd?.EURBRL?.bid) eurBrl = parseFloat(cd.EURBRL.bid);
-        }
-      } catch { /* silent */ }
-      // Fallback: open.er-api.com (no key, no quota)
-      if (usdBrl == null || eurBrl == null) {
-        try {
-          const r = await fetchWithTimeout("https://open.er-api.com/v6/latest/USD");
-          if (r.ok) {
-            const j = await r.json();
-            const brl = j?.rates?.BRL;
-            const eur = j?.rates?.EUR;
-            if (usdBrl == null && typeof brl === "number") usdBrl = brl;
-            if (eurBrl == null && typeof brl === "number" && typeof eur === "number" && eur > 0) {
-              eurBrl = brl / eur;
-            }
-          }
-        } catch { /* silent */ }
-      }
-      const linhas: string[] = [];
-      if (usdBrl != null) linhas.push(`Dólar R$ ${fmt(usdBrl)}`);
-      if (eurBrl != null) linhas.push(`Euro R$ ${fmt(eurBrl)}`);
-      infoCantoDescricao = linhas.join("\n");
-
-    } else {
-      // Tempo agora — reuse the always-fetched current weather
-      infoCantoTitulo = "tempo agora";
-      infoCantoIcoCategoria = ICO_CANTO.cloud;
-      infoCantoDescricao = "";
-      infoCantoTempAtual = currentTempStr;
-      infoCantoIcoTemp = currentTempStr ? currentTempIcon : BLANK_PNG;
-    }
 
 
     // Evaluate at render time (after RSS/weather processing), so the XML never
@@ -1268,13 +1106,6 @@ serve(async (req) => {
     lines.push(`    <banner_l>${esc(ensurePngExtension(bannerLUrl))}</banner_l>`);
     lines.push(`    <temperatura>${esc(currentTempStr)}</temperatura>`);
     lines.push(`    <ico_temperatura>${esc(currentTempStr ? ensurePngExtension(currentTempIcon) : "")}</ico_temperatura>`);
-    lines.push("    <infos_canto>");
-    lines.push(`      <titulo>${esc(infoCantoTitulo)}</titulo>`);
-    lines.push(`      <descricao>${esc(infoCantoDescricao)}</descricao>`);
-    lines.push(`      <ico_categoria>${esc(ensurePngExtension(infoCantoIcoCategoria))}</ico_categoria>`);
-    lines.push(`      <temp_atual>${esc(infoCantoTempAtual || currentTempStr)}</temp_atual>`);
-    lines.push(`      <ico_temp_atual>${esc(ensurePngExtension(infoCantoTempAtual ? infoCantoIcoTemp : (currentTempStr ? currentTempIcon : infoCantoIcoTemp)))}</ico_temp_atual>`);
-    lines.push("    </infos_canto>");
     // Direct vMix mappings: ALWAYS exist, even when empty.
     lines.push(`    <aseguir_t1>${esc(aSeguirPulse.t1)}</aseguir_t1>`);
     lines.push(`    <aseguir_t2>${esc(aSeguirPulse.t2)}</aseguir_t2>`);

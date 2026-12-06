@@ -432,7 +432,7 @@ export default function HouseMixHeader({
     } else if (action === "tp") {
       window.open("/tp-externo", "_blank");
     } else if (action === "vmix") {
-      window.open("/vmix-control", "_blank");
+      window.open("/vmix-control/automation", "_blank");
     }
   };
 
@@ -1433,7 +1433,7 @@ export default function HouseMixHeader({
                 {updateStatus.status === "available"
                   ? `Tenho uma nova atualização${updateStatus.version ? ` v${updateStatus.version}` : ""}`
                   : updateStatus.status === "downloaded"
-                    ? `Atualização pronta${updateStatus.version ? ` v${updateStatus.version}` : ""} · instalação automática às ${updateStatus.installAt ? new Date(updateStatus.installAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : "00:30"}`
+                    ? `Atualização pronta${updateStatus.version ? ` v${updateStatus.version}` : ""}`
                     : `Baixando atualização${updateStatus.version ? ` v${updateStatus.version}` : ""} · ${updateStatus.percent || 0}%`}
               </span>
               <button

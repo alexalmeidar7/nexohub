@@ -600,7 +600,7 @@ function openRestoredVmixControl() {
     if (isAllowedExternalUrl(url)) void shell.openExternal(url);
   });
   win.once("ready-to-show", () => { win.show(); win.focus(); });
-  void win.loadURL("housemix://desktop/vmix-control?resumeVmix=1");
+  void win.loadURL("housemix://desktop/vmix-control/automation?resumeVmix=1");
 }
 
 

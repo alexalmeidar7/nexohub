@@ -9,6 +9,17 @@ export interface PromotionBanner {
   data_inicio?: string | null;
   data_fim?: string | null;
 }
+/** Blank/placeholder values are not registered Banner L artwork. */
+export function registeredBannerL(value?: string | null): string {
+  const raw = value?.trim() || "";
+  if (!raw || /^(?:null|undefined|false|0|#)$/i.test(raw)) return "";
+  try {
+    const url = new URL(raw);
+    if (!["http:", "https:"].includes(url.protocol)) return "";
+    if (/\/(?:imgblanck|imgblank|blank|placeholder|default-sponsor-logo)\.(?:png|webp|jpe?g)$/i.test(url.pathname)) return "";
+    return raw;
+  } catch { return ""; }
+}
 interface LocalBanner {
   id: string;
   url: string;
@@ -63,10 +74,11 @@ export async function cachePromotionBanners(
     while (index < rows.length) {
       const promo = rows[index++];
       if (promo.imagem_url?.trim()) await resolve(promo.imagem_url.trim());
-      if (!promo.banner_l_url?.trim()) continue;
-      const localUrl = await resolve(promo.banner_l_url.trim());
+      const source = registeredBannerL(promo.banner_l_url);
+      if (!source) continue;
+      const localUrl = await resolve(source);
       if (localUrl?.startsWith("file://")) {
-        banners.push({ id: promo.id, url: localUrl, source: promo.banner_l_url.trim(), start: promo.data_inicio, end: promo.data_fim });
+        banners.push({ id: promo.id, url: localUrl, source, start: promo.data_inicio, end: promo.data_fim });
       } else {
         // Keep the last downloaded artwork available during a temporary outage.
         const cached = previous.get(promo.id);
@@ -84,7 +96,7 @@ export async function cachePromotionBanners(
     const serialized = JSON.stringify(banners);
     if (localStorage.getItem(key(slug)) !== serialized) localStorage.setItem(key(slug), serialized);
   } catch { /* Keep memory snapshot. */ }
-  return { registered: rows.filter(p => p.banner_l_url?.trim()).length, cached: banners.length, failed };
+  return { registered: rows.filter(p => registeredBannerL(p.banner_l_url)).length, cached: banners.length, failed };
 }
 
 export function applyLocalPromotionBanner(xml: string, slug: string, now = Date.now()) {

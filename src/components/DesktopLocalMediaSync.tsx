@@ -108,10 +108,11 @@ export default function DesktopLocalMediaSync() {
         await desktop.initializeLocalAssets(slug);
         const result = await cachePromotionBanners(promotions, ownerId, slug, desktop);
         if (stopped) return;
-        const warning = result.failed.join(", ");
+        const warning = navigator.onLine && result.registered > 0 ? result.failed.join(", ") : "";
         if (warning && warning !== lastWarning) toast.warning("Alguns banners L precisam de atenção", {
-          description: `Arquivo indisponível na origem: ${warning}. Os demais continuam em rodízio.`, duration: 12000,
+          id: `banner-l-${ownerId}`, description: `Não foi possível baixar o Banner L cadastrado: ${warning}. Os demais continuam em rodízio.`, duration: 12000,
         });
+        if (!warning && lastWarning) toast.dismiss(`banner-l-${ownerId}`);
         lastWarning = warning;
         delay = result.failed.length ? Math.min(delay * 2, 30 * 60_000) : 15 * 60_000;
         await Promise.all(["broadcast.xml", "geral.xml"].map(file => rotateDesktopBanner(desktop, slug, file).catch(() => {})));
@@ -285,7 +286,7 @@ export default function DesktopLocalMediaSync() {
       const detail = (event as CustomEvent<{ userId?: string; data?: Record<string, unknown> }>).detail;
       if (detail?.userId !== ownerId) return;
       const data = detail.data || {};
-      const signature = JSON.stringify([data.titulo, data.artista, data.capa, data.deezer_artist_img]);
+      const signature = JSON.stringify([data.titulo, data.artista, data.capa, data.deezer_artist_img, data.curiosidade]);
       if (signature === lastMusic) return;
       lastMusic = signature; refresh.request();
     };
