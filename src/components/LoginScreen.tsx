@@ -1,6 +1,6 @@
 import { BACKUP_SESSION_KEY, KEEP_CONNECTED_KEY, dashboardAuthStorage } from "@/integrations/supabase/sessionStorage";
 import { useEffect, useState } from "react";
-import { ArrowRight, Loader2, CheckCircle, X } from "lucide-react";
+import { ArrowRight, Loader2, CheckCircle, X, Eye, EyeOff } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import HouseMixBrandLogo from "@/components/HouseMixBrandLogo";
 
@@ -99,12 +99,13 @@ const inputStyle: React.CSSProperties = {
   padding: "0 14px",
   fontFamily: FONT_FAMILY,
   fontSize: 13,
-  color: "#fff",
+  color: "#101827",
   outline: "none",
   transition: "all 0.2s ease",
 };
 
-export default function LoginScreen() {
+export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (authId: string) => Promise<void> } = {}) {
+  const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState(() => {
     try {
       return localStorage.getItem(REMEMBERED_USER_KEY) || "";
@@ -113,8 +114,8 @@ export default function LoginScreen() {
     }
   });
   const [pass, setPass] = useState("");
-  const credentialStore = (window.houseMixDesktop as unknown as { rememberLogin?: (operation: string, credentials?: { email: string; password: string }) => Promise<{ email: string; password: string } | null> } | undefined)?.rememberLogin;
-  const [rememberLogin, setRememberLogin] = useState(() => localStorage.getItem("nexohub_remember_login") === "true");
+  const credentialStore = !onLocutorLogin ? (window.houseMixDesktop as unknown as { rememberLogin?: (operation: string, credentials?: { email: string; password: string }) => Promise<{ email: string; password: string } | null> } | undefined)?.rememberLogin : undefined;
+  const [rememberLogin, setRememberLogin] = useState(() => !onLocutorLogin && localStorage.getItem("nexohub_remember_login") === "true");
   useEffect(() => {
     if (!credentialStore || !rememberLogin) return;
     let active = true;
@@ -191,7 +192,7 @@ export default function LoginScreen() {
     setLoading(true);
     setError("");
     // O bloqueio pós-logout só é removido após confirmação do Supabase.
-    localStorage.setItem(KEEP_CONNECTED_KEY, keepConnected ? "true" : "false");
+    localStorage.setItem(KEEP_CONNECTED_KEY, onLocutorLogin || keepConnected ? "true" : "false");
     if (rememberLogin) {
       localStorage.setItem(REMEMBERED_USER_KEY, email.trim());
     } else {
@@ -237,6 +238,7 @@ export default function LoginScreen() {
         window.history.replaceState({}, "", "/");
       }
       dashboardAuthStorage.setItem(BACKUP_SESSION_KEY, JSON.stringify(data.session));
+      if (onLocutorLogin) { await onLocutorLogin(data.user.id); return; }
       window.location.replace(new URLSearchParams(window.location.search).get("app") === "locutor" ? "/locutor" : "/home");
     } catch (err) {
       const rawMessage = getErrorMessage(err);
@@ -262,7 +264,7 @@ export default function LoginScreen() {
 
   return (
     <div
-      className="min-h-screen flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden"
+      className="nexo-shared-login min-h-screen flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden"
       style={{ backgroundColor: "#080d18", backgroundImage: "radial-gradient(ellipse at 15% 0%, rgba(0,101,249,0.22), transparent 42%), radial-gradient(ellipse at 100% 100%, rgba(0,66,163,0.18), transparent 45%)" }}
     >
       <div className="relative w-full max-w-[360px] z-10">
@@ -273,8 +275,8 @@ export default function LoginScreen() {
         >
           {/* Cabeçalho alinhado ao login do vMix Control */}
           <div className="flex flex-col items-center gap-3 mb-1 text-center">
-            <HouseMixBrandLogo className="h-[42px] w-auto max-w-full object-contain" />
-            <p className="mt-3 text-[8px] font-extrabold uppercase tracking-[1.6px]" style={{ color: "#9AAAC4" }}>Faça login para acessar o controle</p>
+            <HouseMixBrandLogo desktop={onLocutorLogin ? true : undefined} className="h-[42px] w-auto max-w-full object-contain" />
+            <p className="mt-3 text-[8px] font-extrabold uppercase tracking-[1.6px]" style={{ color: "#9AAAC4" }}>{onLocutorLogin ? "Faça login para acessar o Módulo Locutor" : "Faça login para acessar o controle"}</p>
           </div>
 
           <div className="space-y-4">
@@ -289,6 +291,7 @@ export default function LoginScreen() {
                 onChange={(e) => setEmail(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !loading) handleSubmit(); }}
                 disabled={loading}
+                className="login-input"
                 style={inputStyle}
                 onFocus={(e) => {
                   e.currentTarget.style.borderColor = "#0055ff";
@@ -305,8 +308,9 @@ export default function LoginScreen() {
 
             <div>
               <label style={labelStyle}>Senha</label>
+              <div className="relative">
               <input
-                type="password"
+                type={showPassword ? "text" : "password"}
                 name="password"
                 autoComplete={rememberLogin ? "current-password" : "off"}
                 placeholder="••••••••"
@@ -314,6 +318,7 @@ export default function LoginScreen() {
                 onChange={(e) => setPass(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !loading) handleSubmit(); }}
                 disabled={loading}
+                className="login-input"
                 style={inputStyle}
                 onFocus={(e) => {
                   e.currentTarget.style.borderColor = "#0055ff";
@@ -326,6 +331,8 @@ export default function LoginScreen() {
                   e.currentTarget.style.boxShadow = "none";
                 }}
               />
+              <button type="button" aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-600" onClick={() => setShowPassword(v => !v)}>{showPassword ? <EyeOff size={17}/> : <Eye size={17}/>}</button>
+              </div>
             </div>
 
             {error && (
@@ -337,7 +344,7 @@ export default function LoginScreen() {
               </p>
             )}
 
-            <label className="flex items-center gap-2 cursor-pointer select-none py-0.5">
+            {!onLocutorLogin && <label className="flex items-center gap-2 cursor-pointer select-none py-0.5">
               <input type="checkbox" checked={rememberLogin} disabled={loading} className="w-3.5 h-3.5 rounded accent-[#0055ff] cursor-pointer" onChange={e => {
                 const checked = e.target.checked;
                 setRememberLogin(checked);
@@ -348,10 +355,10 @@ export default function LoginScreen() {
                 }
               }} />
               <span style={{ fontFamily: FONT_FAMILY, fontSize: 11, fontWeight: 500, color: "#B9C7DD" }}>Lembrar e-mail e senha</span>
-            </label>
+            </label>}
             {!credentialStore && rememberLogin && <p className="text-xs text-slate-400">Permita salvar a senha no gerenciador do navegador.</p>}
             {/* Mantenha-me conectado */}
-            <label
+            {!onLocutorLogin && <label
               htmlFor="keep-connected"
               className="flex items-center gap-2 cursor-pointer select-none py-0.5"
             >
@@ -376,11 +383,11 @@ export default function LoginScreen() {
               >
                 Mantenha-me conectado
               </span>
-            </label>
+            </label>}
 
             {/* Bottom Actions */}
             <div className="flex justify-between items-center pt-3">
-              <button
+              {!onLocutorLogin && <button
                 type="button"
                 onClick={() => { setShowForgot(!showForgot); setError(""); }}
                 style={{
@@ -394,7 +401,7 @@ export default function LoginScreen() {
                 className="hover:text-[#0055ff] transition-colors cursor-pointer"
               >
                 Esqueci a senha
-              </button>
+              </button>}
 
               <button
                 type="button"
@@ -478,7 +485,8 @@ export default function LoginScreen() {
                   value={forgotEmail}
                   onChange={(e) => setForgotEmail(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleForgot()}
-                  style={inputStyle}
+                  className="login-input"
+                style={inputStyle}
                   onFocus={(e) => {
                     e.currentTarget.style.borderColor = "#0055ff";
                     e.currentTarget.style.backgroundColor = "#ffffff";

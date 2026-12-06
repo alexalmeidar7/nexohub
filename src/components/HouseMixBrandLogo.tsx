@@ -4,11 +4,12 @@ import onlineSeal from "@/assets/house-mix-online.png";
 type HouseMixBrandLogoProps = {
   className?: string;
   variant?: "light" | "dark";
+  desktop?: boolean;
 };
 
 /** Marca específica da edição instalada ou online do House Mix. */
-export default function HouseMixBrandLogo({ className = "", variant = "light" }: HouseMixBrandLogoProps) {
-  const isDesktop = typeof window !== "undefined" && Boolean(window.houseMixDesktop);
+export default function HouseMixBrandLogo({ className = "", variant = "light", desktop }: HouseMixBrandLogoProps) {
+  const isDesktop = desktop ?? (typeof window !== "undefined" && Boolean(window.houseMixDesktop));
 
   return (
     <img

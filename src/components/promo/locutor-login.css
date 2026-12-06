@@ -1,0 +1,5 @@
+.nexo-shared-login input.login-input,.nexo-shared-login input.login-input:focus,.nexo-shared-login input.login-input:active{background-color:#e7eeff!important;color:#101827!important;-webkit-text-fill-color:#101827!important;caret-color:#101827!important}
+.nexo-shared-login input.login-input:focus{background-color:#fff!important}
+.nexo-shared-login input.login-input::placeholder{color:#64748b!important;-webkit-text-fill-color:#64748b!important}
+.nexo-shared-login input.login-input:-webkit-autofill{-webkit-box-shadow:0 0 0 1000px #e7eeff inset!important;-webkit-text-fill-color:#101827!important}
+.nexo-shared-login input[name=password]{padding-right:42px!important}
