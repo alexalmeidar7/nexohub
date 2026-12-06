@@ -240,3 +240,51 @@ Produção consultada: 95 tabelas públicas, 18 termos (16 Positiva, 2 outra emi
 
 ## 05/12/2026 — Lote após #366
 Base remota 7be09a6a; sem acesso ao PC Windows. Ajustes: confirmação padrão Agenda, remoção da seção duplicada do Player, limite de 43 grafemas nas respostas, votação ativa e últimas 20 linhas no relatório sem exclusão de dados, contraste, timeout WhatsApp, diagnóstico OAuth e separadores das palavras bloqueadas. URLs OAuth precisam de autorização nos consoles externos (Meta e Google); não há acesso administrativo a esses consoles. Termos que nunca foram persistidos não podem ser recuperados do banco; ainda não foi demonstrada a lista completa no dispositivo. Testes de CI e operação real pendentes. Não considerar integrações homologadas.
+
+
+## 06/12/2026 — HMO/HMD: PNG, bloqueadas e preview de cores (local)
+Base 4790358d0d7e5f53a6be198e499fd58aad450052. Ajustes em ProgramaExpressInline, roteiroPng, proxy e função roteiro-image, InfoMusicSection, musicExceptions, ConfiguracoesPage e mockup/cores do Player. Verificações locais: TypeScript, regressões independentes PNG e testes Vitest de bloqueadas/PNG aprovados pelo instalador. Correção de compatibilidade: AbortController com temporizador próprio substitui AbortSignal.timeout, que não existe no jsdom do Windows. Build completo e validação visual/vMix/HMD ainda pendentes; proxy remoto alterado apenas no código local, sem publicação. Não houve migração nem edição de registros durante os testes.
+
+
+## 06/12/2026 — HMO/HMD lote 2
+Base 4790358d0d7e5f53a6be198e499fd58aad450052 com V3 validada. Caminho PNG por emissora, conversor remoto WASM (não publicado), limpeza temporária preparada mas não agendada, Worker PDF da versão instalada, importação Excel confirmada, proteção de observações repetidas e dedup de histórico legado. Testes locais do instalador: tipos e Vitest. Validação real do Supabase, fontes de notícias, vMix, formatos além dos decodificados pelo navegador e teste visual pendentes. Não executada alteração no banco.
+
+
+## 06/12/2026 — HMO/HMD lote 3
+Ajustes locais: máscara de logo, prévias de componentes web, cenário contínuo, catálogo completo, importação com confirmação progressiva, descoberta de audiência. Produção consultada em modo leitura: infomusic sem RLS de escrita, catálogo compartilhado ausente, amostras zeradas, cron ativo. Migração de autoridade existente e funções de audiência dependem de publicação e validação.
+
+
+## 2026-12-06 — House Mix Lote 05
+- Base main 4790358d0; correções locais incrementais sobre Lote 04.
+- Preview: proteção do estado comercial nulo, confirmação dos componentes reais; teste visual integral pendente.
+- Cenários: fundo único na prévia e longhands CSS estáveis por TV na saída.
+- Relatórios: seção de encerradas sempre visível, limite 30, sem apagar votos.
+- Curiosidades e audiência: RLS e coletor de produção diagnosticados; backend não publicado, conforme fluxo local.
+- Instalador executa preflight, TypeScript e testes Vitest antes de confirmar. Consultar docs/housemix-lote05-backend.md.
+
+
+## 2026-12-06 — Lote 06
+- Ajustes Locutor, migration RLS já aplicada, audiência ainda sem confirmação de amostras. Veja docs/housemix-lote06.md.
+
+
+## 2026-12-06 — Lote 07
+- Restaurar XML antes de alterar o modo; manter apenas um leitor; não confundir falha de cloud com leitura física. Layout do toolbar versão 01; fluxo de Perfis Web; locutor por emissora. Veja docs/housemix-lote07.md.
+
+
+## 2026-12-06 — Lote 08
+- Login Google Web direto; preservar pareamento TV; camadas de cenário em JSON e renderizador compartilhado; nunca confundir audiência indisponível com zero. Veja docs/housemix-lote08.md.
+
+
+## 2026-12-06 — Lote 09
+- Ranking de curtidas por emissora; chat web direto; presets e animações de cenário; sincronização Locutor por eventos sem atraso programado. Veja docs/housemix-lote09.md.
+
+
+## 2026-12-06 — Lote 10
+- Locutor: entrada e instalador independentes; login real e escopo por emissora. Ranking: carregamento e contraste explícito, canal privado por eventos, sem polling. Ver docs/housemix-lote10.md.
+
+
+## 06/12/2026 — Consolidação House Mix, Lotes 01 a 10
+
+Base local e GitHub main 4790358d0. A PR #368 inclui HMO, HMD, Locutor independente, Player Web compartilhado, testes, workflows Windows e backend Supabase. Os nove stashes foram preservados. XMLs de runtime e backups .tar ficaram fora do commit.
+TypeScript, 240 testes Vitest, 37 testes Node e builds Vite do HMO, HMD e Locutor aprovados. O workflow Deno cobre cinco funções Edge dos lotes, validadas após corrigir o tipo da saída PNG. Homologação do login com duas emissoras, coexistência Windows e validação física de HMD/vMix/Fire TV pendentes.
+Supabase consultado somente em leitura. As duas migrations do Lote 06 e a migration 20261206175226 constam no histórico de produção. A migration do ranking foi recuperada pelo mesmo número e nome. A migration 20261206182429 do Locutor foi validada junto à do ranking em Postgres em memória, incluindo isolamento do ranking e eventos com payload vazio. A migration do Locutor e as funções Edge aguardam publicação protegida e homologação. O histórico de votações permanece em minuta. Nenhum deploy, reaplicação ou merge.

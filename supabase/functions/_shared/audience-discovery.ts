@@ -1,0 +1,10 @@
+// Derive public statistics only on supported streaming hosts. Never follow redirects.
+export function discoveryUrls(raw:string):string[]{try{const u=new URL(raw);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return [];const h=u.hostname.toLowerCase();if(!['brasilstream.com.br','saopaulo01.com.br','logicahost.com.br'].some(d=>h===d||h.endsWith('.'+d)))return [];const sid=u.pathname.match(/^\/stream\/(\d+)\/?$/)?.[1]||'1';return [new URL('/status-json.xsl',u).href,new URL('/stats?sid='+sid+'&json=1',u).href,...(/^\/(?:;|stream(?:\/\d+)?)?\/?$/.test(u.pathname)?[new URL('/stats?sid='+sid,u).href,...(sid==='1'?[new URL('/7.html',u).href]:[])]:[])];}catch{return [];}}
+const count=(x:unknown)=>{const n=typeof x==='number'?x:typeof x==='string'&&/^\d+$/.test(x.trim())?Number(x):NaN;return Number.isSafeInteger(n)&&n>=0&&n<=1000000?n:null;};
+export function discoveredCount(raw:string,endpoint:string,stream:string,kind:'audio'|'video'):number|null{
+ try{const ep=new URL(endpoint),u=new URL(stream);if(ep.origin!==u.origin)return null;const mount=u.pathname.replace(/\/$/,'');const single=kind==='audio'&&/^\/(?:;|stream(?:\/\d+)?)?\/?$/.test(u.pathname);
+ let data:any;try{data=JSON.parse(raw);}catch{/* XML or legacy response */}
+ const source=data?.icestats?.source;if(source){const all=Array.isArray(source)?source:[source];const matches=all.filter((s:any)=>{try{return new URL(s.listenurl).pathname.replace(/\/$/,'')===mount;}catch{return false;}});return matches.length===1?count(matches[0].listeners):null;}
+ if(single&&ep.pathname==='/stats'){const n=count(data?.currentlisteners);if(n!==null)return n;const xml=raw.match(/<CURRENTLISTENERS>\s*(\d+)\s*<\/CURRENTLISTENERS>/i);return count(xml?.[1]);}
+ if(single&&ep.pathname==='/7.html'&&!/\/stream\/[2-9]\d*/.test(u.pathname)){const csv=raw.replace(/^\s*<html[^>]*>\s*<body[^>]*>/i,'').replace(/<\/body>\s*<\/html>\s*$/i,'').trim();const match=csv.match(/^(\d+),(0|1),\d+,\d+,\d+,\d+,/);return match&&match[2]==='1'?count(match[1]):null;}
+ return null;}catch{return null;}}

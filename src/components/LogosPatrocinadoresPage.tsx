@@ -1624,7 +1624,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                     <input
                       ref={clientLogoInputRef}
                       type="file"
-                      accept="image/png,image/jpeg,image/jpg,image/webp,application/pdf,.pdf"
+                      accept="image/*,application/pdf,.pdf,.svg,.bmp,.tif,.tiff,.avif,.heic,.heif,.ico"
                       className="hidden"
                       onChange={handleClientLogoSelected}
                     />

@@ -74,7 +74,7 @@ export function parseLatestDesktopRelease(value: unknown): DesktopRelease | null
       }) as Record<string, unknown> | undefined
     : undefined;
   if (!asset) return null;
-  const locutorName = `House-Mix-Locutor-${version}-Setup.exe`;
+  const locutorName = `House-Mix-Locutor-Standalone-${version}-Setup.exe`;
   const locutorUrl = `https://github.com/alexalmeidar7/nexohub/releases/download/v${version}/${locutorName}`;
   const locutor = (release.assets as Record<string, unknown>[]).find(item => item?.name === locutorName && item.browser_download_url === locutorUrl && typeof item.size === "number" && item.size > 0);
   return {

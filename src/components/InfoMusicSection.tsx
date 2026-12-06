@@ -1,3 +1,5 @@
+import { curiosityState } from "@/lib/curiosityState";
+import { mergeCuriosityRows } from "@/lib/mergeCuriosity";
 // HOUSEMIX_PENDING_20261204
 import { withLocalMusicHistory, readCachedMusicHistory, cacheMusicHistory, MUSIC_JOURNAL_CHANGED } from "@/lib/musicOfflineJournal";
 // HOUSEMIX_MUSIC_AUTHORITY_20261203
@@ -12,7 +14,8 @@ import { Sparkles, Loader2, Trash2, RefreshCw, Ban, Save, Send, Music, Search, X
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
-import { splitMusicExceptionTerms, MUSIC_EXCEPTIONS_CHANGED, fetchAllMusicExceptions, invalidateMusicExceptionsCache, includePendingMusicExceptions, matchesMusicException, queueMusicExceptionTerms, readCachedMusicExceptions, storeCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
+import { normalizeMusicExceptionTerm, formatMusicExceptionTerms, splitMusicExceptionTerms, MUSIC_EXCEPTIONS_CHANGED, fetchAllMusicExceptions, invalidateMusicExceptionsCache, includePendingMusicExceptions, matchesMusicException, queueMusicExceptionTerms, readCachedMusicExceptions, storeCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
+import { parseCuriositySheet, importTrackKey, retryCuriosity, confirmedBatches } from "@/lib/curiosityImport";
 import { fetchAllInfomusic } from "@/lib/missingCuriosities";
 import { latestValidPlays, musicKey, validMusic } from "@/lib/musicAuthority";
 
@@ -103,6 +106,8 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   const [savingManualCuriosity, setSavingManualCuriosity] = useState(false);
   const [blockDialog, setBlockDialog] = useState(false);
   const [blockTerms, setBlockTerms] = useState("");
+  const [blockDirty, setBlockDirty] = useState(false);
+  useEffect(()=>{ if(blockDialog && !blockDirty) setBlockTerms(formatMusicExceptionTerms(excecoes)); },[blockDialog,blockDirty,excecoes]);
   const [blockSaving, setBlockSaving] = useState(false);
   const exceptionsLoadRevision = useRef(0);
   const [showManualForm, setShowManualForm] = useState(false);
@@ -121,6 +126,11 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   const [loadingMore, setLoadingMore] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
   const [importingXlsx, setImportingXlsx] = useState(false);
+  const importBusyRef=useRef(false);
+  const [importProgress,setImportProgress]=useState("");
+  const [importComplete,setImportComplete]=useState<number|null>(null);
+  const [catalogReadyOwner,setCatalogReadyOwner]=useState("");
+  const [catalogError,setCatalogError]=useState(false);
   const [importSummary, setImportSummary] = useState<{ filled: number; inserted: number; overwritten: number; notFound: string[] } | null>(null);
   const importFileRef = useRef<HTMLInputElement | null>(null);
   const [fetchingIds, setFetchingIds] = useState<string[]>([]);
@@ -218,11 +228,11 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   }, [aiEnabled, rows, fetchingIds, user, fetchSpeed]);
 
 
-  const trackKey = (r: { artista?: string | null; musica?: string | null }) => musicKey(r.artista,r.musica);
+  const trackKey = (r: { artista?: string | null; musica?: string | null }) => importTrackKey(r.artista,r.musica);
   const load = async (append = false) => {
-    if(!user)return;
+    if(!user||importBusyRef.current)return;
     const owner=effectiveUserId||user.id, revision=++authorityLoadRevision.current;
-    if(!append)setLoading(true);else setLoadingMore(true);
+    setCatalogError(false);if(!append)setLoading(true);else setLoadingMore(true);
     setHistoryRows(latestValidPlays(withLocalMusicHistory(owner,readCachedMusicHistory(owner)),readCachedMusicExceptions(owner),50));
     try{
       const terms=includePendingMusicExceptions(owner,await fetchAllMusicExceptions(owner).catch(()=>readCachedMusicExceptions(owner)));
@@ -248,18 +258,18 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
         for(const row of page.data||[]){const key=musicKey(row.artista,row.musica);const old=catalog.get(key);if(!old||row.created_at>old.created_at)catalog.set(key,row);if(row.created_at>newest)newest=row.created_at;}
         if((page.data||[]).length<500)break;
       }
-      playedCatalogRef.current={owner,latest:newest,rows:catalog};setPlayedCatalog([...catalog.values()]);
+      playedCatalogRef.current={owner,latest:newest,rows:catalog};
       const currentRows=await fetchAllInfomusic<InfoMusicRow>(async(from,to)=>{
         const r=await supabase.from("infomusic").select("*").eq("user_id",owner).order("created_at",{ascending:false}).order("id",{ascending:false}).range(from,to);if(r.error)throw r.error;return r;
       });
       const shared=await loadCuriosityCatalog(owner);
       if(revision!==authorityLoadRevision.current)return;
       const known=new Map(shared.map(r=>[musicKey(r.artista,r.musica),r.curiosidade]));
-      setRows(currentRows);setTotalCount(currentRows.length);setAllCuriosities(shared);
+      setPlayedCatalog([...catalog.values()]);setRows(currentRows);setTotalCount(currentRows.length);setAllCuriosities(mergeCuriosityRows(shared,currentRows,true));setCatalogReadyOwner(owner);
       const confirmed=latest.map(r=>({...r,curiosidade:known.get(musicKey(r.artista,r.musica))||""}));
       cacheMusicHistory(owner,confirmed);
       setHistoryRows(latestValidPlays(withLocalMusicHistory(owner,confirmed),terms,50).map(r=>({...r,curiosidade:known.get(musicKey(r.artista,r.musica))||""})));
-    }catch(e){console.warn("[InfoMusic] authoritative load failed",e);}
+    }catch(e){if(revision===authorityLoadRevision.current)setCatalogError(true);console.warn("[InfoMusic] authoritative load failed",e);}
     finally{if(revision===authorityLoadRevision.current){setLoading(false);setLoadingMore(false);}}
   };
 
@@ -282,7 +292,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       setExcecoes(includePendingMusicExceptions(owner, exceptions));
     }
     if (revision !== exceptionsLoadRevision.current) return;
-    if (curiositiesRes) setAllCuriosities(curiositiesRes);
+    // The complete catalog is published only by load().
     setLoadingAllCuriosities(false);
 
     const data = settingsRes.data as any;
@@ -365,9 +375,9 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   useEffect(()=>{
     if(!user)return;
     const owner=effectiveUserId||user.id;
-    setPlayedCatalog([]);
+    setPlayedCatalog([]);setRows([]);setAllCuriosities([]);setCatalogReadyOwner("");setCatalogError(false);
     let timer:ReturnType<typeof setTimeout>|undefined;
-    const schedule=()=>{clearTimeout(timer);timer=setTimeout(()=>void load(),400);};
+    const schedule=()=>{if(importBusyRef.current)return;clearTimeout(timer);timer=setTimeout(()=>{if(!importBusyRef.current)void load();},400);};
     const localHistoryChanged=()=>{setHistoryRows(latestValidPlays(withLocalMusicHistory(owner,readCachedMusicHistory(owner)),readCachedMusicExceptions(owner),50));};
     window.addEventListener(MUSIC_JOURNAL_CHANGED,localHistoryChanged);
     void load();void loadExcecoes();
@@ -381,16 +391,18 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   },[user?.id,effectiveUserId]);
   useEffect(()=>{if(music?.titulo||music?.artista){const t=setTimeout(()=>void load(),750);return()=>clearTimeout(t);}},[music?.titulo,music?.artista]);
 
+  const catalogReady=catalogReadyOwner===(effectiveUserId||user?.id||"")&&!!catalogReadyOwner;
   const pendingCuriosityRows = useMemo(() => {
+    if(!catalogReady)return [];
     const known = new Set([...rows, ...allCuriosities].filter(r => r.curiosidade?.trim()).map(trackKey));
     const pending = new Map<string, InfoMusicRow>();
-    for (const r of [...rows, ...[...historyRows,...playedCatalog].map(h => ({ ...h, id: "history:" + h.id, curiosidade: h.curiosidade || "", expires_at: "" }))]) {
+    for (const r of [...rows, ...playedCatalog.map(h => ({ ...h, id: "history:" + h.id, curiosidade: h.curiosidade || "", expires_at: "" }))]) {
       const key = trackKey(r);
       if (!validMusic(r.musica,r.artista,excecoes) || known.has(key) || pending.has(key)) continue;
       pending.set(key, r);
     }
     return Array.from(pending.values());
-  }, [rows, historyRows, playedCatalog, allCuriosities, excecoes]);
+  }, [rows, playedCatalog, allCuriosities, excecoes,catalogReady]);
 
   const filteredHistoryRows = useMemo(() => {
     let list = historyRows.filter(r => !matchesMusicException(excecoes, r.artista, r.musica));
@@ -433,17 +445,21 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       const payload = { curiosidade: curiosidadeText.trim(), expires_at: expiresAt.toISOString() };
       const owner=effectiveUserId||user.id;
       const existing=rows.find(r=>trackKey(r)===trackKey(editMusic));
-      const {error}=existing
-        ? await supabase.from("infomusic").update(payload).eq("user_id",owner).eq("id",existing.id).select("id").single()
-        : await supabase.from("infomusic").insert({...payload,user_id:owner,artista:editMusic.artista,musica:editMusic.musica}).select("id").single();
+      const {data:confirmed,error}=existing
+        ? await supabase.from("infomusic").update(payload).eq("user_id",owner).eq("id",existing.id).select("*").single()
+        : await supabase.from("infomusic").insert({...payload,user_id:owner,artista:editMusic.artista,musica:editMusic.musica}).select("*").single();
       if (error) throw error;
+      if(!confirmed||confirmed.user_id!==owner||confirmed.curiosidade!==payload.curiosidade)throw Error("Gravação não confirmada");
+      ++authorityLoadRevision.current;
+      setRows(old=>mergeCuriosityRows(old,[confirmed]));setAllCuriosities(old=>mergeCuriosityRows(old,[confirmed],true));
       toast.success("Curiosidade salva!");
       setEditMusic(null);
       setCuriosidadeText("");
       await Promise.all([load(), loadExcecoes()]);
 
     } catch (e) {
-      toast.error("Erro ao salvar");
+      console.error("[InfoMusic] gravação manual",e);
+      toast.error("Não foi possível gravar a curiosidade. O registro não foi confirmado pelo banco.");
     }
   };
 
@@ -472,91 +488,35 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   };
 
   const handleImportExcelNoCuriosity = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !user) return;
-
-    try {
-      setReadingExcel(true);
-      const reader = new FileReader();
-      reader.onload = async (evt) => {
-        try {
-          const bstr = evt.target?.result;
-          const XLSX = await import("xlsx");
-          const wb = XLSX.read(bstr, { type: "binary" });
-          const wsname = wb.SheetNames[0];
-          const ws = wb.Sheets[wsname];
-          const data = XLSX.utils.sheet_to_json(ws) as any[];
-
-          let processed = 0;
-          for (const item of data) {
-            const artista = item.ARTISTA || item.Artista || item.artista || item["ARTISTA"];
-            const musica = item.MUSICA || item.Musica || item.musica || item["MUSICA"];
-            const curiosidade = item.CURIOSIDADE || item.Curiosidade || item.curiosidade || item["CURIOSIDADE"];
-
-            if (artista && musica && curiosidade && String(curiosidade).trim()) {
-              const expiresAt = new Date();
-              expiresAt.setMonth(expiresAt.getMonth() + 6);
-
-              const { data: existing, error: findError } = await supabase
-                .from("infomusic")
-                .select("id")
-                .eq("user_id", user.id)
-                .ilike("artista", String(artista).trim())
-                .ilike("musica", String(musica).trim())
-                .maybeSingle();
-
-              if (findError) {
-                console.error("Error finding record:", findError);
-                continue;
-              }
-
-              if (existing) {
-                const { error: updateError } = await supabase
-                  .from("infomusic")
-                  .update({ 
-                    curiosidade: String(curiosidade).trim(), 
-                    expires_at: expiresAt.toISOString() 
-                  })
-                  .eq("id", existing.id);
-
-                if (!updateError) processed++;
-                else console.error("Update error:", updateError);
-              } else {
-                const { error: insertError } = await supabase
-                  .from("infomusic")
-                  .insert({
-                    user_id: user.id,
-                    artista: String(artista).trim(),
-                    musica: String(musica).trim(),
-                    curiosidade: String(curiosidade).trim(),
-                    expires_at: expiresAt.toISOString()
-                  });
-
-                if (!insertError) processed++;
-                else console.error("Insert error:", insertError);
-              }
-            }
-          }
-
-          if (processed > 0) {
-            toast.success(`${processed} curiosidades importadas com sucesso!`);
-            load();
-            loadExcecoes();
-          } else {
-            toast.info("Nenhuma curiosidade válida encontrada para importar.");
-          }
-        } catch (err) {
-          toast.error("Erro ao processar arquivo Excel");
-        } finally {
-          setReadingExcel(false);
-          if (importNoCuriosityRef.current) importNoCuriosityRef.current.value = "";
-        }
-      };
-      reader.readAsBinaryString(file);
-    } catch (err) {
-      toast.error("Erro ao ler arquivo");
-      setReadingExcel(false);
-    }
+    const file=e.target.files?.[0];if(!file||!user||importBusyRef.current)return;
+    const owner=effectiveUserId||user.id;importBusyRef.current=true;++authorityLoadRevision.current;setReadingExcel(true);setImportProgress('Lendo planilha…');
+    let done=0;let total=0;
+    const confirm=(records:InfoMusicRow[])=>{if(!records.length)return;setRows(old=>mergeCuriosityRows(old,records));setAllCuriosities(old=>mergeCuriosityRows(old,records,true));};
+    try{
+      const XLSX=await import('xlsx');const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});const sheet=wb.Sheets[wb.SheetNames[0]];if(!sheet)throw Error('Planilha vazia');
+      const {items}=parseCuriositySheet(XLSX.utils.sheet_to_json<Record<string,unknown>>(sheet,{defval:''}));if(!items.length){toast.info('Nenhuma curiosidade válida encontrada.');return;}
+      const existing=await fetchAllInfomusic<InfoMusicRow>(async(from,to)=>{const r=await supabase.from('infomusic').select('*').eq('user_id',owner).order('created_at',{ascending:false}).order('id',{ascending:false}).range(from,to);if(r.error)throw r.error;return r;},500);
+      const shared=await loadCuriosityCatalog(owner);const known=new Set([...existing,...shared].filter(r=>r.curiosidade?.trim()).map(r=>importTrackKey(r.artista,r.musica)));
+      const byKey=new Map<string,InfoMusicRow>();for(const row of existing){const key=importTrackKey(row.artista,row.musica);if(!byKey.has(key))byKey.set(key,row);}
+      const expires=new Date();expires.setMonth(expires.getMonth()+6);const expires_at=expires.toISOString();const pending=items.filter(i=>!known.has(importTrackKey(i.artista,i.musica)));total=pending.length;
+      const progress=()=>setImportProgress(`Importando ${done} de ${total}…`);progress();
+      // Probe the first write before submitting hundreds. Existing rows use conditional UPDATE, new rows stable UUIDs.
+      const newRows: Array<{id:string;user_id:string;artista:string;musica:string;curiosidade:string;expires_at:string}>=[];
+      const updates:Array<{row:InfoMusicRow;item:typeof items[number]}>=[];
+      for(const item of pending){const k=importTrackKey(item.artista,item.musica),row=byKey.get(k);if(row){updates.push({row,item});continue;}const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([owner,k]))));digest[6]=(digest[6]&15)|80;digest[8]=(digest[8]&63)|128;const h=Array.from(digest.slice(0,16),v=>v.toString(16).padStart(2,'0')).join('');newRows.push({...item,id:[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20,32)].join('-'),user_id:owner,expires_at});}
+      const writeBatch=async(batch:typeof newRows)=>{const {error}=await supabase.from('infomusic').upsert(batch,{onConflict:'id',ignoreDuplicates:true});if(error)throw error;const r=await supabase.from('infomusic').select('*').eq('user_id',owner).in('id',batch.map(x=>x.id));if(r.error)throw r.error;const confirmed=(r.data||[]).filter(row=>row.curiosidade?.trim());confirm(confirmed);const ids=new Set(confirmed.map(x=>x.id));if(batch.some(x=>!ids.has(x.id)))throw Object.assign(Error('Gravação não confirmada'),{rowSpecific:true});};
+      // First update confirms permission; on a permanent RLS error stop rather than spam requests.
+      const writeUpdate=async({row,item}:typeof updates[number])=>{let q=supabase.from('infomusic').update({curiosidade:item.curiosidade,expires_at}).eq('user_id',owner).eq('id',row.id);q=row.curiosidade==null?q.is('curiosidade',null):q.eq('curiosidade',row.curiosidade);const r=await q.select('*');if(r.error)throw r.error;const confirmed=r.data?.[0]||await (async()=>{const check=await supabase.from('infomusic').select('*').eq('user_id',owner).eq('id',row.id).maybeSingle();if(check.error)throw check.error;return check.data;})();if(!confirmed?.curiosidade?.trim())throw Object.assign(Error('Gravação não autorizada ou não confirmada'),{code:'42501'});confirm([confirmed]);};
+      if(updates.length){await retryCuriosity(()=>writeUpdate(updates[0]));done++;progress();updates.shift();}
+      else if(newRows.length){await retryCuriosity(()=>writeBatch(newRows.slice(0,1)));done++;progress();newRows.shift();}
+      const before=done;const inserted=await confirmedBatches(newRows,writeBatch,n=>{done=before+n;progress();});done=before+inserted.done;progress();
+      if(inserted.interrupted)throw Error('Gravação interrompida');
+      let failed=inserted.failed.length;
+      for(let offset=0;offset<updates.length;offset+=6){const results=await Promise.allSettled(updates.slice(offset,offset+6).map(item=>retryCuriosity(()=>writeUpdate(item))));for(const r of results){if(r.status==='fulfilled')done++;else{failed++;console.warn('[InfoMusic] gravação pendente',r.reason);}}progress();if(results.every(r=>r.status==='rejected'))break;}
+      if(failed||done!==total)throw Error('Há registros sem confirmação');
+      setImportComplete(done);setImportProgress('');
+    }catch(error){console.error('[InfoMusic] importação',error);toast.error(done?`Importação parcial: ${done} curiosidades cadastradas. Reimporte o arquivo para continuar.`:'Não foi possível gravar as curiosidades. Verifique a conexão e a autorização de gravação.');setImportProgress('');}
+    finally{importBusyRef.current=false;setReadingExcel(false);if(importNoCuriosityRef.current)importNoCuriosityRef.current.value='';void load();void loadExcecoes();}
   };
 
   return (
@@ -796,24 +756,24 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
             <div className="flex items-center gap-2">
               <div className="w-1 h-4 bg-amber-500 rounded-full" />
               <h4 className="text-xs font-black uppercase tracking-wider">BLOQUEADAS ({excecoes.length})</h4>
-              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={async () => { const owner=effectiveUserId||user?.id||""; if(!owner)return; let rules=readCachedMusicExceptions(owner); try{if(navigator.onLine){await syncQueuedMusicExceptionTerms(owner).catch(()=>{});rules=await fetchAllMusicExceptions(owner);storeCachedMusicExceptions(owner,rules);}}catch{toast.warning("Não foi possível atualizar as palavras; exibindo a lista local.");} const all=includePendingMusicExceptions(owner,rules);setExcecoes(all);setBlockTerms(all.map(e=>e.termo).filter(Boolean).join(", ").toLocaleUpperCase("pt-BR"));setBlockDialog(true); }}><Settings size={16} /></button>
+              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={() => { setBlockDirty(false); setBlockTerms(formatMusicExceptionTerms(excecoes)); setBlockDialog(true); }}><Settings size={16} /></button>
               <Dialog open={blockDialog} onOpenChange={open=>{if(!blockSaving)setBlockDialog(open);}}>
                 <DialogContent overlayClassName="bg-transparent" style={{top:"50%",maxWidth:"min(760px, 94vw)"}} className="-translate-y-1/2 bg-white text-slate-900">
                   <DialogHeader><DialogTitle>Bloqueio automático ({excecoes.length} termos)</DialogTitle></DialogHeader>
                   <p className="text-sm text-slate-600">Separe as palavras por vírgula, ponto e vírgula ou quebra de linha. As palavras existentes serão preservadas; novas palavras serão adicionadas.</p>
-                  <textarea aria-label="Palavras-chave de bloqueio" className="w-full min-h-[230px] max-h-[48vh] resize-y overflow-y-auto rounded-xl border border-slate-300 bg-slate-50 p-4 text-sm font-bold uppercase leading-relaxed outline-none focus:border-[#0055ff]" value={blockTerms} onChange={e=>setBlockTerms(e.target.value.toLocaleUpperCase("pt-BR"))} placeholder="VINHETA, COMERCIAL, BREAK" />
+                  <textarea aria-label="Palavras-chave de bloqueio" className="w-full min-h-[230px] max-h-[48vh] resize-y overflow-y-auto rounded-xl border border-slate-300 bg-slate-50 p-4 text-sm font-bold uppercase leading-relaxed outline-none focus:border-[#0055ff]" value={blockTerms} onChange={e=>{setBlockDirty(true);setBlockTerms(e.target.value.toLocaleUpperCase("pt-BR"));}} placeholder="VINHETA, COMERCIAL, BREAK" />
                   <DialogFooter><Button className="bg-[#0055ff] hover:bg-[#0044dd] text-white shadow-none" disabled={blockSaving || !blockTerms.trim()} onClick={async()=>{
                     if(!user || blockSaving)return;
                     const owner = effectiveUserId || user.id;
                     setBlockSaving(true);
                     try {
-                      const known = new Set(excecoes.filter(e=>!String(e.id).startsWith("pending:")).map(e=>String(e.termo||"").trim().toLowerCase()));
+                      const known = new Set(excecoes.filter(e=>!String(e.id).startsWith("pending:")).map(e=>normalizeMusicExceptionTerm(String(e.termo||""))));
                       const terms=splitMusicExceptionTerms(blockTerms).filter(t=>!known.has(t));
                       ++exceptionsLoadRevision.current;
                       if(terms.length)queueMusicExceptionTerms(owner,terms);
                       setExcecoes(current=>includePendingMusicExceptions(owner,current));
                       if(navigator.onLine){
-                        try { await syncQueuedMusicExceptionTerms(owner); await loadExcecoes(); window.dispatchEvent(new Event(MUSIC_EXCEPTIONS_CHANGED)); toast.success("Palavras-chave confirmadas no banco"); }
+                        try { await syncQueuedMusicExceptionTerms(owner); ++exceptionsLoadRevision.current; setExcecoes(current=>includePendingMusicExceptions(owner,[...readCachedMusicExceptions(owner),...current])); await loadExcecoes(); window.dispatchEvent(new Event(MUSIC_EXCEPTIONS_CHANGED)); toast.success("Palavras-chave confirmadas no banco"); }
                         catch(error){ console.warn("[InfoMusic] Regras aguardando sincronização",error); toast.warning("Palavras salvas localmente. Sincronização online pendente."); }
                       } else {toast.success("Palavras salvas neste dispositivo (offline)");}
                       setBlockDialog(false);
@@ -913,7 +873,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                       color: "#0A2540"
                     }}
                   >
-                    <td style={{ padding: "12px 14px", fontWeight: 700, fontSize: 13 }}>{exc.termo}</td>
+                    <td style={{ padding: "12px 14px", fontWeight: 700, fontSize: 13 }}>{String(exc.termo||"").toLocaleUpperCase("pt-BR")}</td>
                     <td style={{ padding: "12px 14px", textAlign: "center" }}>
                       {(() => {
                         const ownCapa = exc.capa_url || null;
@@ -1037,7 +997,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
           <div className="flex items-center justify-between flex-shrink-0 h-10">
             <div className="flex items-center gap-2">
               <div className="w-1 h-4 bg-red-500 rounded-full" />
-              <h4 className="text-xs font-black uppercase tracking-wider">MUSICAS SEM CURIOSIDADES ({pendingCuriosityRows.length})</h4>
+              <h4 className="text-xs font-black uppercase tracking-wider">MUSICAS SEM CURIOSIDADES ({catalogReady?pendingCuriosityRows.length:"…"})</h4>
               <div className="flex gap-1 ml-auto">
                 <input 
                   type="file" 
@@ -1055,7 +1015,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                     e.stopPropagation();
                     exportSemCuriosidadesExcel();
                   }}
-                  disabled={exportingXlsx}
+                  disabled={exportingXlsx||!catalogReady||readingExcel}
                 >
                   {exportingXlsx ? <Loader2 size={10} className="animate-spin" /> : <Download size={10} />}
                 </Button>
@@ -1075,6 +1035,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
               </div>
             </div>
           </div>
+          {importProgress && <p role="status" aria-live="polite" className="text-[11px] text-slate-600">{importProgress}</p>}
           <div style={{ overflowX: "auto", borderRadius: 16, border: "1px solid #E5F5FB", flex: 1, backgroundColor: "rgba(255, 255, 255, 0.3)" }}>
             <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, fontSize: 12 }}>
               <thead>
@@ -1124,7 +1085,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                 ))}
                 {pendingCuriosityRows.length === 0 && (
                   <tr>
-                    <td colSpan={2} style={{ padding: "40px 0", textAlign: "center", opacity: 0.4, fontStyle: "italic" }}>Tudo em dia!</td>
+                    <td colSpan={2} style={{ padding: "40px 0", textAlign: "center", opacity: 0.4, fontStyle: "italic" }}>{curiosityState(catalogReady,loading,catalogError,pendingCuriosityRows.length)==="loading"?<span role="status" className="inline-flex items-center gap-2 text-[#0055ff] not-italic"><Loader2 size={15} className="animate-spin"/> Carregando músicas sem curiosidades…</span>:curiosityState(catalogReady,loading,catalogError,0)==="error"?<span role="alert" className="not-italic">Não foi possível carregar. <button type="button" onClick={()=>void load()} className="text-[#0055ff] underline">Tentar novamente</button></span>:"Tudo em dia!"}</td>
                   </tr>
                 )}
               </tbody>
@@ -1139,7 +1100,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="w-1 h-4 bg-emerald-500 rounded-full" />
-            <h4 className="text-xs font-black uppercase tracking-wider">CURIOSIDADES CADASTRADAS ({allCuriosities.length})</h4>
+            <h4 className="text-xs font-black uppercase tracking-wider">CURIOSIDADES CADASTRADAS ({catalogReady||readingExcel?allCuriosities.length:"…"})</h4>
           </div>
           {loadingAllCuriosities && <Loader2 size={14} className="animate-spin text-emerald-500" />}
         </div>
@@ -1229,7 +1190,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
               )) : (
                 <tr>
                   <td colSpan={5} style={{ padding: "40px 0", textAlign: "center", opacity: 0.4, fontStyle: "italic" }}>
-                    Nenhuma curiosidade cadastrada
+                    {catalogReady?"Nenhuma curiosidade cadastrada":"Carregando catálogo completo…"}
                   </td>
                 </tr>
               )}
@@ -1238,6 +1199,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
         </div>
       </div>
       
+      <Dialog open={importComplete!==null} onOpenChange={open=>{if(!open)setImportComplete(null);}}><DialogContent hideCloseButton className="max-w-sm text-center" style={{top:"50%",transform:"translate(-50%,-50%)"}}><DialogHeader><DialogTitle>Importação concluída!</DialogTitle></DialogHeader><p>{importComplete} curiosidades cadastradas com sucesso.</p><Button className="bg-[#0055ff] text-white" onClick={()=>setImportComplete(null)}>OK</Button></DialogContent></Dialog>
       {/* Modal de Edição */}
       <Dialog open={!!editMusic} onOpenChange={() => setEditMusic(null)}>
         <DialogContent>

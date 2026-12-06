@@ -86,8 +86,8 @@ export default function PlayerHub() {
   const skipToHome =
     tvGuestMode ||
     searchParams.get("step") === "home" ||
-    (!tvStartup && typeof window !== "undefined" && window.localStorage.getItem(storageKey) === "1");
-  const [step, setStep] = useState<Step>((internalTv || (webOtt && tvGuestMode)) && searchParams.get("step") === "profiles" ? "welcome" : tvStartup && searchParams.get("step") !== "home" ? "splash" : skipToHome ? "home" : "login");
+    (!webOtt && !tvStartup && typeof window !== "undefined" && window.localStorage.getItem(storageKey) === "1");
+  const [step, setStep] = useState<Step>((internalTv || (webOtt && tvGuestMode)) && searchParams.get("step") === "profiles" ? "welcome" : webOtt && searchParams.get("step") === "profiles" ? "welcome" : webOtt && searchParams.get("step") !== "home" ? "splash" : tvStartup && searchParams.get("step") !== "home" ? "splash" : skipToHome ? "home" : "login");
   const [prepareError, setPrepareError] = useState(false);
   const [radioSource, setRadioSource] = useState<string>(initialCache?.channels?.find((c:any)=>c.type === "audio_live" && c.active !== false)?.url || "");
   useEffect(() => {
@@ -116,6 +116,11 @@ export default function PlayerHub() {
   // A TV mantém seu fluxo próprio de pareamento via tvGuest.
   useEffect(() => {
     if (loading || user || tvGuestMode || tvStartup || (isPlayerTvApp() && searchParams.get("step") === "profiles")) return;
+    if(webOtt){
+      if(step!=="home")return;
+      if(searchParams.get("step")==="home"){const next=new URLSearchParams(searchParams);next.delete("step");setSearchParams(next,{replace:true});}
+      setStep("welcome");return;
+    }
     try { window.localStorage.removeItem(storageKey); } catch {}
     setStep((current) => current === "login" ? current : "login");
     if (searchParams.has("step")) {
@@ -123,7 +128,7 @@ export default function PlayerHub() {
       next.delete("step");
       setSearchParams(next, { replace: true });
     }
-  }, [loading, user, tvGuestMode, storageKey, searchParams, setSearchParams]);
+  }, [loading, user, tvGuestMode, storageKey, searchParams, setSearchParams, webOtt, step, tvStartup]);
 
   useEffect(() => {
     const { data: { subscription } } = playerSupabase.auth.onAuthStateChange((event) => {
@@ -346,20 +351,21 @@ export default function PlayerHub() {
   useEffect(() => {
     // Re-check auth state to skip steps if needed
     if (!loading && user && step === "login") {
-      transitionTo("splash");
+      transitionTo(webOtt ? "welcome" : "splash");
     }
-  }, [loading, user, step, transitionTo]);
+  }, [loading, user, step, transitionTo, webOtt]);
 
 
   const onLoginSuccess = useCallback(() => {
-    if (webOtt && tvGuestMode) {
-      const next = new URLSearchParams(searchParams);
-      next.delete("tvGuest");
-      next.delete("step");
-      setSearchParams(next, { replace: true });
+    if (webOtt) {
+      if(step==='home')return;
+      try { window.localStorage.removeItem(storageKey); } catch {}
+      const next=new URLSearchParams(searchParams);next.delete("tvGuest");next.set("step","profiles");
+      if(next.toString()!==searchParams.toString())setSearchParams(next,{replace:true});
+      setFadeOut(false);setPendingStep(null);setStep(current=>current==='home'?'home':'welcome');return;
     }
     transitionTo("splash");
-  }, [transitionTo, webOtt, tvGuestMode, searchParams, setSearchParams]);
+  }, [transitionTo, webOtt, storageKey, searchParams, setSearchParams, step]);
 
   const [tvSplashExit,setTvSplashExit]=useState<"hidden"|"cover"|"fade">("hidden");
   useEffect(()=>{if(tvSplashExit!=="cover")return; let second=0;const first=requestAnimationFrame(()=>{second=requestAnimationFrame(()=>setTvSplashExit("fade"));});return()=>{cancelAnimationFrame(first);cancelAnimationFrame(second);};},[tvSplashExit]);
@@ -375,15 +381,15 @@ export default function PlayerHub() {
       try { window.localStorage.setItem(storageKey, "1"); } catch {}
     }
     const next = new URLSearchParams(searchParams);
-    if (tvStartup && !user) next.set("tvGuest", "1");
+    if ((tvStartup || webOtt) && !user) next.set("tvGuest", "1");
     next.delete("area");
     setWelcomeAreaOnMount(false);
-    if (next.get("step") !== "home" || searchParams.has("area")) {
+    if (next.toString() !== searchParams.toString() || next.get("step") !== "home") {
       next.set("step", "home");
       setSearchParams(next, { replace: true });
     }
     transitionTo("home");
-  }, [transitionTo, storageKey, searchParams, setSearchParams, tvGuestMode, tvStartup, user]);
+  }, [transitionTo, storageKey, searchParams, setSearchParams, tvGuestMode, tvStartup, webOtt, user]);
 
   // NEXO_V7_15_PRELOAD: pre-carregamento de modulos, sem solicitar audio/video.
   useEffect(() => {
@@ -414,8 +420,8 @@ export default function PlayerHub() {
   // A native TV must finish restoring its verified session before the login route can redirect.
   if (tvStartup && step === "splash" && prepareError && !publicUserId) return <div className="player-scope" data-nexo-startup-surface="retry"> <div className="fixed inset-0 bg-black text-white flex flex-col items-center justify-center gap-4"><p>Não foi possível preparar a rádio.</p><button autoFocus onClick={()=>window.location.reload()}>Tentar novamente</button></div></div>;
   if (step === "login" && tvStartup && user) return <TvSplashVisual logoUrl={logoUrl} />;
-  if (webOtt && loading && !tvGuestMode) return <TvSplashVisual logoUrl={logoUrl} />;
-  if ((step === "login" && !(webOtt && user)) || (!loading && !user && !tvGuestMode && !tvStartup && !(isPlayerTvApp() && searchParams.get("step") === "profiles"))) {
+  if (webOtt && loading && !tvGuestMode && step !== "welcome") return <TvSplashVisual logoUrl={logoUrl} />;
+  if (!webOtt && ((step === "login") || (!loading && !user && !tvGuestMode && !tvStartup && !(isPlayerTvApp() && searchParams.get("step") === "profiles")))) {
     return (
       <div className={wrapperClass} data-nexo-startup-surface={tvStartup ? "login" : undefined}>
         <AccessScreen
@@ -468,7 +474,7 @@ export default function PlayerHub() {
 
   // Se o usuário estiver deslogado, sempre renderiza a WelcomeScreen (que possui
   // os botões entrar/cadastre-se). Nunca redireciona para AccessScreen.
-  if (step === "welcome" || (user && step !== "home")) {
+  if (step === "welcome" || (webOtt && step === "login") || (user && step !== "home")) {
     const userNameDisplay = user?.email?.split("@")[0] || "visitante";
     return (
       <div className={wrapperClass} data-nexo-startup-surface={tvStartup ? "profiles" : undefined}>
@@ -501,12 +507,12 @@ export default function PlayerHub() {
             next.delete("step");
             next.delete("tvGuest");
             setSearchParams(next, { replace: true });
-            transitionTo("login");
+            transitionTo(webOtt ? "welcome" : "login");
           }}
           initialEditOpen={welcomeEditOnMount} initialAreaOpen={welcomeAreaOnMount}
           userSlug={userSlug && userSlug !== ":userSlug" ? userSlug : null}
           publicUserId={publicUserId}
-          guestMode={tvGuestMode}
+          guestMode={tvGuestMode || (webOtt && !user)}
         />
         {tvStartup && tvSplashExit!=="hidden" && <TvSplashVisual logoUrl={logoUrl} leaving={tvSplashExit==="fade"}/>}
 

@@ -167,3 +167,9 @@ verify_jwt = false # Auth/state or worker token validated in handler
 
 [functions.roteiro-image]
 verify_jwt = false # validated by requireUser
+
+[functions.roteiro-smart-png]
+verify_jwt = false # requireUser validates the user JWT
+
+[functions.roteiro-temp-cleanup]
+verify_jwt = false # handler verifies a dedicated server secret

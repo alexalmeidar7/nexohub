@@ -222,7 +222,10 @@ export function useGlobalMusicSync(overrideUserId?: string | null, enabled: bool
       const sourceStart = explicit && Math.abs(now - explicit) < 43_200_000 ? explicit : recentFile ? modified : 0;
       const masked = mask(input);
       const current = readMusicData(targetId) as Track | null;
-      const samePlay = key === observedKey && (!sourceStart || sourceStart <= observedStart + 1_000);
+      // File modification time is not a new play. Require a credible explicit start for a consecutive replay.
+      const credibleStart = explicit && Math.abs(now-explicit)<43_200_000 ? explicit : 0;
+      const minRepeatGap=Math.max(30_000,Math.min(120_000,(current?.duracao||input.duracao||180)*750));
+      const samePlay = key === observedKey && (!credibleStart || credibleStart < observedStart + minRepeatGap);
       const sameMask = (current?.excecao?.id ?? null) === (masked.excecao?.id ?? null);
       if (samePlay && sameMask && current) return false;
       if (sourceStart && sourceStart < observedStart && !samePlay) return false;

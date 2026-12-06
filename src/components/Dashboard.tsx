@@ -642,16 +642,13 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
         !desktopStationRole.ready || autoOpenMusicHandledRef.current) return;
     autoOpenMusicHandledRef.current = true;
     let cancelled = false;
-    void window.houseMixDesktop.getStartWithWindows().then(({ enabled }) => {
-      if (!cancelled) {
-        // Only the station-elected primary may auto-open or start the reader.
-        const shouldAutoOpen = enabled && desktopStationRole.isPrimary;
-        setDesktopStartupEnabled(shouldAutoOpen);
-        if (shouldAutoOpen) setCurrentPage("musica");
-      }
-    }).catch((error) => {
-      console.error("Não foi possível restaurar o módulo Música no Ar na inicialização:", error);
-    });
+    const desktop=window.houseMixDesktop;
+    void Promise.all([desktop.getStartWithWindows(),targetStationUserId?desktop.getLocalMusicSource?.(targetStationUserId).catch(()=>null):Promise.resolve(null)]).then(([startup,source])=>{
+      if(cancelled)return;
+      const shouldAutoOpen=desktopStationRole.isPrimary && (startup.enabled || !!source?.configured);
+      setDesktopStartupEnabled(shouldAutoOpen);
+      if(shouldAutoOpen)setMinimizedModules(prev=>prev.includes('musica')?prev:[...prev,'musica']);
+    }).catch(error=>console.error('Não foi possível restaurar Música no Ar:',error));
     return () => { cancelled = true; };
   }, [user?.id, initialLoading, setCurrentPage, desktopStationRole.ready, desktopStationRole.isPrimary]);
   // Gradiente dinâmico do box "no ar" a partir da foto do locutor
@@ -1301,7 +1298,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
  
   return (
     <div data-app-shell className="h-screen flex flex-col animate-fade-in overflow-hidden relative" style={{ backgroundColor: isAdmin ? "#f4f6fa" : "#080d18", backgroundImage: !isAdmin && currentPage === "dashboard" ? "radial-gradient(ellipse at 15% 0%, rgba(0,101,249,0.22), transparent 42%), radial-gradient(ellipse at 100% 100%, rgba(0,66,163,0.18), transparent 45%)" : "none" }}>
-      <DashboardRuntimeEffects pauseMusicSync={currentPage === "musica"} effectiveUserId={effectiveUserId} />
+      <DashboardRuntimeEffects pauseMusicSync={currentPage === "musica" || minimizedModules.includes("musica") || (!isAdmin && desktopStartupEnabled)} effectiveUserId={effectiveUserId} />
 
       {/* Floating player dock: sits at root level; when currentPage !== 'dashboard', sits behind pages (z-[2]); on dashboard sits at z-30 */}
       {!isAdmin && (
@@ -2166,7 +2163,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
         )}
 
         {/* House Mix Window Mode - Música no Ar */}
-        {!isAdmin && (currentPage === "musica" || (minimizedModules.includes("musica") && (currentPage === "dashboard" || isWindowMode))) && (
+        {!isAdmin && (currentPage === "musica" || minimizedModules.includes("musica") || desktopStartupEnabled) && (
           <HouseMixWindow
             title="HOUSE MIX – MÚSICA NO AR"
             isOpen={currentPage === "musica"}
@@ -2597,7 +2594,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
                         }}
                       >
                         <Music size={20} className="motion-safe:animate-pulse" />
-                        <span className={`absolute bottom-1.5 right-1.5 h-2 w-2 rounded-full ${musicReaderStatus?.healthy && musicReaderStatus.cloudSyncAt && !musicReaderStatus.cloudSyncFailed ? "bg-emerald-400" : "bg-yellow-300"}`} />
+                        <span className={`absolute bottom-1.5 right-1.5 h-2 w-2 rounded-full ${musicReaderStatus?.healthy ? "bg-emerald-400" : musicReaderStatus?.localReadAt && Date.now()-musicReaderStatus.localReadAt>60000 ? "bg-red-500" : "bg-yellow-300"}`} />
                       </button>
                     </TooltipTrigger>
                     <TooltipContent side="top">

@@ -128,15 +128,9 @@ describe("fetchAllInfomusic", () => {
     expect(all[total - 1].artista).toBe(`A${total - 1}`);
   });
 
-  it("stops on error and returns rows collected so far", async () => {
-    const fetchPage = vi
-      .fn()
-      .mockResolvedValueOnce({ data: [{ artista: "A", musica: "M", curiosidade: "", created_at: "x" }], error: null })
-      .mockResolvedValueOnce({ data: null, error: new Error("boom") });
-    // Use a small chunk so the first page is "full" and forces a second call.
-    const all = await fetchAllInfomusic(fetchPage as never, 1);
-    expect(all).toHaveLength(1);
-    expect(fetchPage).toHaveBeenCalledTimes(2);
+  it("rejects a partial result when a page fails", async () => {
+    const fetchPage=async()=>({data:null,error:new Error("network")});
+    await expect(fetchAllInfomusic(fetchPage)).rejects.toThrow("network");
   });
 
   it("regression: track that only lives after the first 1000 rows is still fetched", async () => {

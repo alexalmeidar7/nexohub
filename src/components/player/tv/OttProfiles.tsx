@@ -1,3 +1,4 @@
+import { isPlayerTvApp } from "@/lib/playerTvApp";
 import "./NexoLote16.css";
 import OttMyRadio from "./OttMyRadio";
 import {activeNexoProfile} from "./OttNativeRewards";
@@ -199,7 +200,7 @@ export default function OttProfiles(p: Props) {
           <span className="ott-profile-new-label">Novo perfil</span>
         </div>
       </div>}
-      {!p.authenticated && <button className="ott-profile-entry ott-subprofile ott-profile-connect" onClick={()=>setPairOpen(true)}><span className="ott-avatar ott-add"><GoogleWhiteIcon/></span><span>Conectar minha conta Google</span></button>}
+      {!p.authenticated && <button className="ott-profile-entry ott-subprofile ott-profile-connect" onClick={()=>{if(isPlayerTvApp())setPairOpen(true);else p.onLogin();}}><span className="ott-avatar ott-add"><GoogleWhiteIcon/></span><span>Conectar minha conta Google</span></button>}
     </section> : mode==="add" ? <section className="ott-profile-create" data-ott-scroll>
       <header><button type="button" className="ott-profile-create-back ott-standard-back" aria-label="Voltar" onClick={close}><Undo2 aria-hidden="true"/></button><h2>Criar novo perfil</h2></header>
       <label>Nome do perfil<input data-ott-initial maxLength={60} placeholder="Digite o nome do perfil" value={newProfileName} onChange={e=>setNewProfileName(e.target.value)}/></label>

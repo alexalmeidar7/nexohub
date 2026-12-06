@@ -5,7 +5,7 @@ import { cleanup } from "@testing-library/react";
 vi.mock("@/services/logoTransformService", () => ({
   uploadToPngDataUrl: vi.fn().mockResolvedValue("data:image/png;base64,b3JpZ2luYWw="),
   transformLogoWithBackend: vi.fn().mockResolvedValue({ success: false, error: "Serviço indisponível" }),
-  vectorizeWhiteLogo1080: vi.fn().mockResolvedValue("data:image/png;base64,YWp1c3RhZGE="),
+  createFlatLogoOptions: vi.fn().mockResolvedValue(["data:image/png;base64,YWp1c3RhZGE="]),
   dataUrlToFile: vi.fn(() => new File(["ajustada"], "logo.png", { type: "image/png" })),
 }));
 
@@ -29,7 +29,7 @@ describe("LogoTransformModal", () => {
       />,
     );
 
-    await screen.findByText(/confira a prévia antes de salvar/i);
+    await screen.findByText(/preenchimento sólido/i);
     expect(save).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /aprovar/i }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));

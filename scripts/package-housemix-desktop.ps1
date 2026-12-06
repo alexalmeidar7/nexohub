@@ -43,19 +43,29 @@ if ($hasCertificate) {
 # Build Locutor without the HMD native runtimes (NDI, local API, Node and database provisioner).
 $locutorConfig = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
 $locutorConfig.build.extraResources = @()
+# Dedicated renderer; never copy HMD dist or its main process.
+& npm exec vite -- build --config vite.locutor.config.ts
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path 'dist-locutor/locutor.html')) { throw 'Locutor renderer build failed.' }
+$locutorConfig.build.files = @(@{ from='dist-locutor'; to='dist'; filter=@('**/*') }, 'desktop/locutor-main.cjs', 'desktop/runtime.cjs', 'desktop/assets/locutor.ico', 'package.json')
+$locutorConfig.build.win.icon = 'desktop/assets/locutor.ico'
+$locutorConfig.build.nsis.installerIcon = 'desktop/assets/locutor.ico'
+$locutorConfig.build.nsis.uninstallerIcon = 'desktop/assets/locutor.ico'
+$locutorConfig.build.nsis.installerHeaderIcon = 'desktop/assets/locutor.ico'
 $locutorConfigPath = Join-Path (Get-Location) "electron-builder-locutor.generated.json"
 $locutorConfig.build | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $locutorConfigPath -Encoding utf8
 # Separate app ID, user data, installer and updater channel prevent HMD replacement.
 $locutorArgs = @('exec','electron-builder','--','--config',$locutorConfigPath,'--win','nsis','--x64','--publish','never',
   '-c.appId=br.com.nexobrasil.housemix.locutor','-c.productName=House Mix - Locutor',
-  '-c.directories.output=release-locutor','-c.win.artifactName=House-Mix-Locutor-${version}-Setup.${ext}',
+  '-c.directories.output=release-locutor','-c.win.artifactName=House-Mix-Locutor-Standalone-${version}-Setup.${ext}',
   '-c.nsis.shortcutName=House Mix - Locutor','-c.nsis.include=desktop/locutor-installer.nsh',
-  '-c.publish.channel=locutor','-c.extraMetadata.name=housemix-locutor')
+  '-c.publish.channel=locutor','-c.extraMetadata.name=housemix-locutor','-c.extraMetadata.main=desktop/locutor-main.cjs')
 if ($hasCertificate) { $locutorArgs += '-c.forceCodeSigning=true' }
 try {
   & npm @locutorArgs
   if ($LASTEXITCODE -ne 0) { throw "Locutor packaging failed ($LASTEXITCODE)." }
 } finally { Remove-Item -LiteralPath $locutorConfigPath -ErrorAction SilentlyContinue }
+& node scripts/verify-locutor-package.cjs
+if ($LASTEXITCODE -ne 0) { throw 'Locutor isolation verification failed.' }
 if (Test-Path -LiteralPath "release-locutor/win-unpacked/resources/runtime") { throw "Locutor must not contain HMD native runtimes." }
 $locutor = Get-ChildItem -LiteralPath 'release-locutor' -Filter 'House-Mix-Locutor-*-Setup.exe' -File
 if (-not $locutor) { throw 'Locutor installer missing.' }

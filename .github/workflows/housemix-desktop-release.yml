@@ -123,7 +123,7 @@ jobs:
           $installer = "release/House-Mix-Desktop-$env:VERSION-Setup.exe"
           $blockmap = "$installer.blockmap"
           $metadata = "release/latest.yml"
-          $locutor = "release-locutor/House-Mix-Locutor-$env:VERSION-Setup.exe"
+          $locutor = "release-locutor/House-Mix-Locutor-Standalone-$env:VERSION-Setup.exe"
           $locutorBlockmap = "$locutor.blockmap"
           $locutorMetadata = "release-locutor/locutor.yml"
           foreach ($file in @($installer, $blockmap, $metadata, $locutor, $locutorBlockmap, $locutorMetadata)) {

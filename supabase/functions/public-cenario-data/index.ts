@@ -71,6 +71,17 @@ Deno.serve(async (req) => {
 
   try {
     const url = new URL(req.url);
+    const sceneId=url.searchParams.get("sceneId");
+    if(sceneId!==null){
+      const reply=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...corsHeaders,"Content-Type":"application/json","Cache-Control":"no-store"}});
+      if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(sceneId))return reply({ok:false,error:"invalid_scene"},400);
+      const admin=createClient(Deno.env.get("SUPABASE_URL")!,Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,{auth:{persistSession:false,autoRefreshToken:false}});
+      const {data:scene,error}=await admin.from("cenario_estudio_web").select("id,user_id,orientation,tv_count,content").eq("id",sceneId).maybeSingle();
+      if(error||!scene)return reply({ok:false,error:"scene_not_found"},404);
+      const allowed=["gradient","gradientStart","gradientEnd","gradientAngle","artist","presenter","sponsors","placements","autoGradient","presenterMotion","spectrum","spectrumStyle","spectrumColor","spectrumHeight","spectrumY","programPresets"];
+      const content=Object.fromEntries(Object.entries(scene.content||{}).filter(([key])=>allowed.includes(key)));
+      return reply({ok:true,scene:{...scene,content}});
+    }
     const userId = url.searchParams.get("uid");
     const clientDay = url.searchParams.get("day");
     const clientTime = url.searchParams.get("time");
@@ -410,7 +421,9 @@ Deno.serve(async (req) => {
 
     const accentColor = dashItems?.layout_colors?.accentColor || null;
 
+    const {data:audioChannel}=await supabase.from("streaming_channels").select("url").eq("user_id",userId).eq("type","audio_live").eq("active",true).limit(1).maybeSingle();
     const responsePayload = {
+      audioStreamUrl:audioChannel?.url||null,
       ok: true,
       cenario_config: (settings as any)?.cenario_config || {},
       currentProgram,

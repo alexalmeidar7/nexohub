@@ -1,3 +1,4 @@
+import "./playerColorsOtt.css";
 import NexoLoadingImage from "./NexoLoadingImage";
 import { isPlayerOtt, isPlayerTvApp } from "@/lib/playerTvApp";
 import "@/pages/player/PlayerOttWeb.css";

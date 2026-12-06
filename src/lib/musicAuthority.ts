@@ -13,18 +13,25 @@ export function validMusic(t: unknown, a: unknown, terms: Array<string|{termo?:s
 /** Historical rows have no execution ID. Collapse nearby identical consecutive valid rows only.
  * New canonical rows use the actual source start; an explicitly distinct play is never collapsed. */
 export function latestValidPlays<T extends PlayedRow>(rows: readonly T[], terms: Array<string|{termo?:string}> = [], limit=50): T[] {
-  const out:T[]=[]; const seen=new Set<string>(); let previous:T|undefined;
+  const out:T[]=[]; const seen=new Set<string>(); const recent=new Map<string,T>(); let previous:T|undefined;
   for(const row of rows){
     if(!validMusic(row.musica,row.artista,terms))continue;
     const key=musicKey(row.artista,row.musica), epoch=Number(row.playback_start_ms||0);
     if(epoch>0){if(seen.has(String(epoch)))continue; seen.add(String(epoch));}
+    const last=recent.get(key);
+    if(last){
+      const lastEpoch=Number(last.playback_start_ms||0);
+      const gap=Math.abs(Date.parse(last.created_at||'')-Date.parse(row.created_at||''));
+      // Only ambiguous legacy rows, never two distinct canonical starts.
+      if((!epoch||!lastEpoch)&&Number.isFinite(gap)&&gap<=90_000)continue;
+    }
     if(previous && musicKey(previous.artista,previous.musica)===key){
       const prevEpoch=Number(previous.playback_start_ms||0);
       const delta=Math.abs(Date.parse(previous.created_at||'')-Date.parse(row.created_at||''));
       // Legacy rows around the same song start are display duplicates, not deleted records.
       if((!epoch||!prevEpoch)&&Number.isFinite(delta)&&delta<=300000){previous=row;continue;}
     }
-    out.push(row);previous=row;if(out.length>=limit)break;
+    out.push(row);recent.set(key,row);previous=row;if(out.length>=limit)break;
   }
   return out;
 }

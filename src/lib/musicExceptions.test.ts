@@ -5,7 +5,7 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: { from: () => ({ upsert, select:()=>({eq:()=>({in:(_column:string,terms:string[])=>Promise.resolve({data:terms.map(termo=>({id:"db:"+termo,termo,capa_url:null,artista_url:null,background_url:null})),error:null})})}) }) },
 }));
 
-import { combineMusicExceptionSources, getMusicExceptions, matchesMusicException, queueMusicExceptionTerms, syncQueuedMusicExceptionTerms } from "./musicExceptions";
+import { formatMusicExceptionTerms, readCachedMusicExceptions, combineMusicExceptionSources, getMusicExceptions, matchesMusicException, queueMusicExceptionTerms, syncQueuedMusicExceptionTerms } from "./musicExceptions";
 
 beforeEach(() => {
   localStorage.clear();
@@ -37,4 +37,17 @@ it("combines table, legacy and offline terms without losing metadata or duplicat
  const result=combineMusicExceptionSources([row],"real, EBS, ",["ebs","vinheta"]);
  expect(result.map(r=>r.termo)).toEqual(["REAL","ebs","vinheta"]);
  expect(result[0]).toEqual(row);
+});
+
+
+it("reabre com os mesmos termos, inclusive depois de confirmar o armazenamento", async()=>{
+  vi.spyOn(navigator,"onLine","get").mockReturnValue(true);
+  upsert.mockResolvedValue({error:null});
+  queueMusicExceptionTerms("station-a",["BOM DIA", "bom dia", "EBS"]);
+  expect(formatMusicExceptionTerms(readCachedMusicExceptions("station-a"))).toBe("BOM DIA, EBS");
+  await syncQueuedMusicExceptionTerms("station-a");
+  const reopened=readCachedMusicExceptions("station-a");
+  expect(formatMusicExceptionTerms(reopened)).toBe("BOM DIA, EBS");
+  expect(reopened.every(row=>row.id.startsWith("db:"))).toBe(true);
+  expect(formatMusicExceptionTerms(readCachedMusicExceptions("station-b"))).toBe("");
 });

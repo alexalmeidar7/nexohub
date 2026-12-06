@@ -6,7 +6,7 @@ const IDLE_MS=5000;
 
 /** Only the audio chrome: no state changes to playback, track or profile. */
 export function useNexoAudioIdle(getRoot:()=>HTMLDivElement|null,enabled:boolean,channelKey?:string){
- const latest=useRef({getRoot,enabled});latest.current={getRoot,enabled};
+ const latest=useRef({getRoot,enabled});latest.current={getRoot,enabled:enabled && window.location.pathname!=="/nexo-color-preview"};
  const reset=useRef<()=>void>(()=>{});
  useLayoutEffect(()=>{
   let timer:number|undefined, frame:number|undefined, idle=false, last=0, wasBlocked=false;

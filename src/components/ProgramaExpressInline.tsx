@@ -1,5 +1,5 @@
 import { publishDesktopRoteiro, resolveDesktopRoteiroSlug } from "@/lib/desktopRoteiroPublish";
-import { prepareRoteiroImage, isWebpRoteiroUrl } from "@/lib/roteiroPng";
+import { prepareRoteiroImage, isPreparedRoteiroImage } from "@/lib/roteiroPng";
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from "react";
 import { lazyRetry } from "@/lib/lazyRetry";
 import { createPortal } from "react-dom";
@@ -72,6 +72,7 @@ const nexoPillPrimary: React.CSSProperties = {
 interface NewsItem {
   titulo: string;
   imagemUrl: string;
+  imagemOriginalUrl?: string;
   resumo?: string;
   texto_materia?: string; // Journalistic style text for TP
   escalada: boolean;
@@ -920,14 +921,58 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
   // O envio explícito confirma a persistência antes de atualizar o XML.
   // Não há salvamento paralelo com dados antigos durante a edição.
+  // One conversion pipeline for manual URLs, feed imports and existing roteiro editions.
+  const imageOwner = effectiveUserId || user?.id || "";
+  const originalFor = (raw:string, bs:Bloco[]) => bs.flatMap(b=>b.noticias||[]).find(n=>n.imagemUrl===raw && n.imagemOriginalUrl)?.imagemOriginalUrl;
+  const prepareWithOrigin = async (raw:string, bs:Bloco[]) => {
+    try { return await prepareRoteiroImage(raw,imageOwner,resolveDesktopRoteiroSlug(imageOwner)); }
+    catch(error) { const original=originalFor(raw,bs); if(!original||original===raw)throw error; return await prepareRoteiroImage(original,imageOwner,resolveDesktopRoteiroSlug(imageOwner)); }
+  };
+  const imageUrls = (bs: Bloco[], es: {imagemUrl:string}[]) => Array.from(new Set([
+    ...bs.flatMap(b => (b.noticias || []).map(n => n.imagemUrl)), ...es.map(e => e.imagemUrl)
+  ].map(v => (v || "").trim()).filter(Boolean))).sort();
+  const imageSourceKey = JSON.stringify(imageUrls(blocos, escaladaList));
+  const [imageRevision, setImageRevision] = useState(0);
+  const [imageFailures, setImageFailures] = useState<string[]>([]);
+  const [imageRetry, setImageRetry] = useState(0);
+  useEffect(() => {
+    const retry=()=>setImageRetry(n=>n+1);
+    window.addEventListener("online",retry);
+    return ()=>window.removeEventListener("online",retry);
+  }, []);
+  useEffect(() => {
+    if (!novoRoteiroOpen || !imageOwner || isPodcast) return;
+    let active=true;
+    setImageFailures([]);
+    const timer=setTimeout(async()=>{
+      const sources: string[]=JSON.parse(imageSourceKey);
+      const results=new Map<string,string>(); const failed:string[]=[];
+      for(const source of sources){
+        if(!active)return;
+        if(isPreparedRoteiroImage(source,imageOwner))continue;
+        try{results.set(source,await prepareWithOrigin(source,blocos));}
+        catch(error){failed.push(source);console.warn("[Roteiro] PNG indisponível",error);}
+      }
+      if(!active)return;
+      const replaceUrl=(raw:string)=>results.get((raw||"").trim())||raw;
+      if([...results].some(([raw,png])=>raw!==png)){
+        setBlocos(prev=>prev.map(b=>({...b,noticias:b.noticias.map(n=>({...n,imagemOriginalUrl:replaceUrl(n.imagemUrl)!==n.imagemUrl?(n.imagemOriginalUrl||n.imagemUrl):n.imagemOriginalUrl,imagemUrl:replaceUrl(n.imagemUrl)}))})));
+        setEscaladaList(prev=>prev.map(e=>({...e,imagemUrl:replaceUrl(e.imagemUrl)})));
+      }
+      setImageFailures(failed);
+      setImageRevision(n=>n+1);
+    },800);
+    return()=>{active=false;clearTimeout(timer);};
+  },[imageSourceKey,imageOwner,editingId,novoRoteiroOpen,isPodcast,imageRetry]);
+  const imagesPending = !isPodcast && imageUrls(blocos,escaladaList).some(url=>!isPreparedRoteiroImage(url,imageOwner));
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveInProgressRef = useRef(false);
   const autoSaveInFlightRef = useRef<Promise<void> | null>(null);
   useEffect(() => {
-    if (!editingId || !initialized || !user || !programaId || !novoRoteiroOpen || isPodcast) return;
+    if (!editingId || !initialized || !user || !programaId || !novoRoteiroOpen || isPodcast || imagesPending) return;
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
-      if (saveInProgressRef.current) return;
+      if (saveInProgressRef.current || imageUrls(blocos,escaladaList).some(url=>!isPreparedRoteiroImage(url,imageOwner))) return;
       const autoSave = async () => {
       if (!hasInformationalContent(blocos) && !campoFixo.trim() && !noticiaRemovidaRef.current) return;
       setAutoSaving(true);
@@ -966,7 +1011,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     }, 2000);
     return () => { if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingId, estudio, programaId, blocos, participantes, escaladaList, campoFixo, initialized]);
+  }, [editingId, estudio, programaId, blocos, participantes, escaladaList, campoFixo, initialized, novoRoteiroOpen, imagesPending, imageRevision, imageOwner]);
 
   const handleSelectPrograma = async (selectedProgId: string) => {
     setProgramaId(selectedProgId);
@@ -1172,19 +1217,6 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     }
   }, [externalPasteText]);
 
-  const convertManualRoteiroImage = async (bi: number, ni: number, raw: string) => {
-    const original = raw.trim();
-    if (!user || !/^https?:\/\//i.test(original)) return false;
-    const owner = effectiveUserId || user.id;
-    try {
-      const converted = await prepareRoteiroImage(original, owner, resolveDesktopRoteiroSlug(owner));
-      if (converted !== original) {
-        setBlocos(prev => prev.map((b, i) => i === bi ? {...b, noticias:b.noticias.map((n,j)=>j===ni && n.imagemUrl.trim()===original ? {...n,imagemUrl:converted}:n)}:b));
-        setEscaladaList(prev=>prev.map(item=>item.imagemUrl===original?{...item,imagemUrl:converted}:item));
-      }
-      return true;
-    } catch (error) { console.warn("[Roteiro] Conversão de imagem pendente",error); if (isWebpRoteiroUrl(original)) toast.warning("Não foi possível preparar a imagem PNG. Verifique o link ou a disponibilidade do site."); return false; }
-  };
   const updateNoticia = (bi: number, ni: number, field: keyof NewsItem, value: any) => {
     if (editingId) markEdited(`noticia-${bi}-${ni}-${field}`);
     
@@ -1213,7 +1245,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
     setBlocos(prev => {
       const noticiaAnterior = prev[bi]?.noticias[ni];
-      const updated = prev.map((b, i) => i === bi ? { ...b, noticias: b.noticias.map((n, j) => j === ni ? { ...n, [field]: value } : n) } : b);
+      const updated = prev.map((b, i) => i === bi ? { ...b, noticias: b.noticias.map((n, j) => j === ni ? { ...n, [field]: value, ...(field === "imagemUrl" ? { imagemOriginalUrl: undefined } : {}) } : n) } : b);
 
       if (!noticiaAnterior) return updated;
 
@@ -1333,7 +1365,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
             extractedImage = new URL(extractedImage, url).href;
             if (/^https?:\/\//i.test(extractedImage) && user) {
               const owner = effectiveUserId || user.id;
-              extractedImage = await prepareRoteiroImage(extractedImage, owner, resolveDesktopRoteiroSlug(owner));
+              // A rotina central converte e preserva a URL de origem.
             }
           } catch (error) { console.warn("[Roteiro] Imagem não convertida; mantendo URL original", error); }
         }
@@ -1399,7 +1431,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
   const escXml = (value: string | null | undefined) => String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-  const generateXml = (overrideBlocos?: Bloco[]): string => {
+  const generateXml = (overrideBlocos?: Bloco[], overrideEscalada = escaladaList): string => {
     const activeBlocos = overrideBlocos || blocos;
     const now = new Date();
     const localDateStr = now.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
@@ -1436,7 +1468,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       if (podcastData.apoioVideos.some(u => u.trim())) { xml += `    <apoioVideos>\n`; podcastData.apoioVideos.filter(u => u.trim()).forEach(u => { xml += `      <video>${escXml(u)}</video>\n`; }); xml += `    </apoioVideos>\n`; }
       xml += `  </roteiro>\n`;
     } else {
-      if (escaladaList.length > 0) { xml += `  <escalada>\n`; escaladaList.forEach((e, i) => { xml += `    <item ordem="${i + 1}">\n      <titulo>${escXml(e.titulo)}</titulo>\n      <imagem>${escXml(e.imagemUrl)}</imagem>\n    </item>\n`; }); xml += `  </escalada>\n`; }
+      if (overrideEscalada.length > 0) { xml += `  <escalada>\n`; overrideEscalada.forEach((e, i) => { xml += `    <item ordem="${i + 1}">\n      <titulo>${escXml(e.titulo)}</titulo>\n      <imagem>${escXml(e.imagemUrl)}</imagem>\n    </item>\n`; }); xml += `  </escalada>\n`; }
       activeBlocos.forEach((b, bi) => { xml += `  <bloco numero="${bi + 1}">\n`; noticiasComCampoFixo(b?.noticias || [], campoFixo, bi === 0).forEach((n, ni) => { if (!n?.titulo) return; xml += `    <noticia ordem="${ni + 1}">\n      <titulo>${escXml(n.titulo)}</titulo>\n      <imagem>${escXml(n.imagemUrl)}</imagem>\n      <resumo>${escXml(n.resumo || "")}</resumo>\n      <texto_materia>${escXml(n.texto_materia || "")}</texto_materia>\n      <escalada>${n.escalada}</escalada>\n    </noticia>\n`; }); xml += `  </bloco>\n`; });
     }
     xml += `</programaExpress>`;
@@ -1619,7 +1651,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
   const handleSave = async (schedule?: { data: string; horario: string }, overrideBlocos?: Bloco[]): Promise<boolean> => {
     if (!user || !programaId) return false;
-    const activeBlocos = overrideBlocos || blocos;
+    let activeBlocos = overrideBlocos || blocos;
+    let activeEscalada = escaladaList;
     if (overrideBlocos) {
       setBlocos(overrideBlocos);
     }
@@ -1635,7 +1668,23 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     try {
       if (autoSaveInFlightRef.current) await autoSaveInFlightRef.current;
-      const xmlContent = generateXml(activeBlocos);
+      if (!isPodcast) {
+        const originals=imageUrls(activeBlocos,activeEscalada);
+        const results=new Map<string,string>();
+        try {
+          for(const raw of originals) results.set(raw,await prepareWithOrigin(raw,activeBlocos));
+        } catch (error) {
+          console.warn("[Roteiro] Salvamento aguardando PNG",error);
+          toast.error("Não foi possível preparar todas as imagens PNG. Os links originais foram preservados.");
+          return false;
+        }
+        const pngUrl=(raw:string)=>results.get((raw||"").trim())||raw;
+        activeBlocos=activeBlocos.map(b=>({...b,noticias:b.noticias.map(n=>({...n,imagemOriginalUrl:pngUrl(n.imagemUrl)!==n.imagemUrl?(n.imagemOriginalUrl||n.imagemUrl):n.imagemOriginalUrl,imagemUrl:pngUrl(n.imagemUrl)}))}));
+        activeEscalada=activeEscalada.map(e=>({...e,imagemUrl:pngUrl(e.imagemUrl)}));
+        setBlocos(prev=>prev.map(b=>({...b,noticias:b.noticias.map(n=>({...n,imagemOriginalUrl:pngUrl(n.imagemUrl)!==n.imagemUrl?(n.imagemOriginalUrl||n.imagemUrl):n.imagemOriginalUrl,imagemUrl:pngUrl(n.imagemUrl)}))})));
+        setEscaladaList(prev=>prev.map(e=>({...e,imagemUrl:pngUrl(e.imagemUrl)})));
+      }
+      const xmlContent = generateXml(activeBlocos,activeEscalada);
       let html = `<h2 style="text-align:center;font-weight:bold;">PROGRAMA EXPRESS — ${programaNome}</h2>`;
       if (participantes.length > 0) { html += `<h3 style="font-weight:bold;margin-top:16px;">👥 PARTICIPANTES</h3><ul>`; participantes.forEach(p => { html += `<li><strong>${p.nome}</strong>${p.cargo ? ` — ${p.cargo}` : ""}${p.instagram ? ` (@${p.instagram.replace("@", "")})` : ""}</li>`; }); html += `</ul>`; }
       if (isPodcast) {
@@ -1647,13 +1696,13 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         if (validPerguntas.length > 0) { html += `<h4 style="font-weight:bold;margin-top:12px;">❓ Perguntas</h4><ol>`; validPerguntas.forEach(p => { html += `<li>${p}</li>`; }); html += `</ol>`; }
         if (podcastData.concluindo) html += `<p><strong>Concluindo:</strong> ${podcastData.concluindo}</p>`;
       } else {
-        if (escaladaList.length > 0) { html += `<h3 style="font-weight:bold;margin-top:16px;">📢 ESCALADA</h3><ul>`; escaladaList.forEach(e => { html += `<li><strong>${e.titulo}</strong></li>`; }); html += `</ul>`; }
+        if (activeEscalada.length > 0) { html += `<h3 style="font-weight:bold;margin-top:16px;">📢 ESCALADA</h3><ul>`; activeEscalada.forEach(e => { html += `<li><strong>${e.titulo}</strong></li>`; }); html += `</ul>`; }
         activeBlocos.forEach((b, bi) => { html += `<h3 style="font-weight:bold;margin-top:16px;">📺 BLOCO ${bi + 1}</h3>`; b.noticias.forEach((n, ni) => { if (!n.titulo) return; html += `<div data-news-item="true" style="margin-bottom:12px;"><p><strong>Notícia ${ni + 1}:</strong> ${n.titulo}</p>`; if (n.resumo) html += `<p style="margin-top:4px;font-size:0.9em;opacity:0.9;">${n.resumo}</p>`; if (n.texto_materia) html += `<div style="margin-top:8px;padding:8px;background:#f8fafc;border-left:4px solid #3b82f6;font-size:0.95em;line-height:1.6;">${n.texto_materia.replace(/\n/g, "<br/>")}</div>`; if (n.imagemUrl) html += `<p><em>Imagem:</em> <a href="${n.imagemUrl}">${n.imagemUrl}</a></p></div>`; }); });
       }
 
       const blocosJson = isPodcast
-        ? JSON.stringify({ ...editData?.dadosAdicionais, blocos: activeBlocos, participantes, escaladaList, podcastData, campoFixo })
-        : JSON.stringify({ ...editData?.dadosAdicionais, blocos: activeBlocos, participantes, escaladaList, campoFixo });
+        ? JSON.stringify({ ...editData?.dadosAdicionais, blocos: activeBlocos, participantes, escaladaList: activeEscalada, podcastData, campoFixo })
+        : JSON.stringify({ ...editData?.dadosAdicionais, blocos: activeBlocos, participantes, escaladaList: activeEscalada, campoFixo });
 
       // Generate ticker titles from all news titles
       const allTitles = (activeBlocos || []).flatMap(b => (b?.noticias || []).filter(n => n?.titulo?.trim()).map(n => n.titulo.trim()));
@@ -2049,7 +2098,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           <div>
             <h3 className="text-base font-bold" style={{ letterSpacing: renderAsModal ? 2 : 0, textTransform: renderAsModal ? "uppercase" : "none", color: renderAsModal ? NEXO_DARK : "inherit" }}>{editingId ? "Editar Roteiro" : "Novo Roteiro"}</h3>
             <p className="text-xs flex items-center gap-1.5" style={{ opacity: 1, color: renderAsModal ? "rgba(10,37,64,0.65)" : "rgba(255,255,255,0.92)", textShadow: renderAsModal ? "none" : "0 1px 3px rgba(0,0,0,0.4)" }}>
-              {autoSaving ? <><Loader2 size={10} className="animate-spin" /> Salvando...</> : lastAutoSaved ? <><CheckCircle2 size={10} style={{ color: "#22c55e" }} /> Salvo automaticamente</> : "Monte seu roteiro de forma rápida"}
+              {imagesPending ? (imageFailures.length ? "Imagem PNG pendente — alterações ainda não salvas" : "Preparando imagens PNG…") : autoSaving ? <><Loader2 size={10} className="animate-spin" /> Salvando...</> : lastAutoSaved ? <><CheckCircle2 size={10} style={{ color: "#22c55e" }} /> Salvo automaticamente</> : "Monte seu roteiro de forma rápida"}
             </p>
           </div>
         </div>
@@ -2665,7 +2714,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
                   {!collapsedBlocos.has(bi) && (
                     <div className="space-y-3">
                       {bloco.noticias.map((noticia, ni) => (
-                        <NoticiaItem key={ni} noticia={noticia} bi={bi} ni={ni} inputStyle={inputStyle} fetchingLink={fetchingLink} onUpdate={updateNoticia} onConvertImage={convertManualRoteiroImage} imageOwner={effectiveUserId || user?.id || ""} onRemove={removeNoticia} onFetchLink={fetchFromLink} canRemove editedFields={editingId ? editedFields : undefined} onRegenerateWeather={addWeatherInfo} onRegenerateFinance={addFinanceInfo} addingWeather={addingWeather} addingFinance={addingFinance} isOpen={openNoticia[bi] === ni} onToggleOpen={(open) => setOpenNoticia(prev => ({ ...prev, [bi]: open ? ni : null }))} onAddToEscalada={() => addToEscalada(noticia.titulo, noticia.imagemUrl)} alreadyInEscalada={escaladaList.some(e => e.titulo === noticia.titulo && !!noticia.titulo)} onMove={moveNoticia} canMoveUp={ni > 0} canMoveDown={ni < bloco.noticias.length - 1} />
+                        <NoticiaItem key={ni} noticia={noticia} bi={bi} ni={ni} inputStyle={inputStyle} fetchingLink={fetchingLink} onUpdate={updateNoticia} imagePending={!isPreparedRoteiroImage(noticia.imagemUrl || "",imageOwner)} imageFailed={imageFailures.includes((noticia.imagemUrl||"").trim())} onRemove={removeNoticia} onFetchLink={fetchFromLink} canRemove editedFields={editingId ? editedFields : undefined} onRegenerateWeather={addWeatherInfo} onRegenerateFinance={addFinanceInfo} addingWeather={addingWeather} addingFinance={addingFinance} isOpen={openNoticia[bi] === ni} onToggleOpen={(open) => setOpenNoticia(prev => ({ ...prev, [bi]: open ? ni : null }))} onAddToEscalada={() => addToEscalada(noticia.titulo, noticia.imagemUrl)} alreadyInEscalada={escaladaList.some(e => e.titulo === noticia.titulo && !!noticia.titulo)} onMove={moveNoticia} canMoveUp={ni > 0} canMoveDown={ni < bloco.noticias.length - 1} />
                       ))}
                       <div className="flex flex-wrap gap-2">
                         <button onClick={() => addNoticia(bi)} className="hover:opacity-80" style={nexoPillGhost}>
@@ -2876,12 +2925,12 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
 
 /* Sub-component for each noticia row */
-function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onConvertImage, imageOwner, onRemove, onFetchLink, canRemove, editedFields, onRegenerateWeather, onRegenerateFinance, addingWeather, addingFinance, isOpen, onToggleOpen, onAddToEscalada, alreadyInEscalada, onMove, canMoveUp, canMoveDown }: {
+function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, imagePending, imageFailed, onRemove, onFetchLink, canRemove, editedFields, onRegenerateWeather, onRegenerateFinance, addingWeather, addingFinance, isOpen, onToggleOpen, onAddToEscalada, alreadyInEscalada, onMove, canMoveUp, canMoveDown }: {
   noticia: NewsItem; bi: number; ni: number;
   inputStyle: React.CSSProperties; fetchingLink: string | null;
   onUpdate: (bi: number, ni: number, field: keyof NewsItem, value: any) => void;
-  onConvertImage: (bi: number, ni: number, url: string) => Promise<boolean>;
-  imageOwner: string;
+  imagePending: boolean;
+  imageFailed: boolean;
   onRemove: (bi: number, ni: number) => void;
   onFetchLink: (bi: number, ni: number, url: string, force?: boolean) => void;
   canRemove: boolean;
@@ -2903,16 +2952,6 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onCo
   const setCollapsed = (v: boolean) => onToggleOpen(!v);
   const isFetching = fetchingLink === `${bi}-${ni}`;
   const [failedImageUrl, setFailedImageUrl] = useState("");
-  const [localPngReady, setLocalPngReady] = useState("");
-  const [convertingImage,setConvertingImage]=useState(false);
-  useEffect(() => {
-    const desktop = window.houseMixDesktop; const url = noticia.imagemUrl?.trim();
-    if (!desktop?.isDesktop || !url || !imageOwner || !isWebpRoteiroUrl(url)) return;
-    let active = true;
-    const slug = resolveDesktopRoteiroSlug(imageOwner);
-    void desktop.getCachedImageFileUrl(url, "geral", slug).then(file => { if (active && file) setLocalPngReady(url); }).catch(()=>{});
-    return () => { active=false; };
-  }, [noticia.imagemUrl, imageOwner]);
   useEffect(() => {
     const url = noticia.imagemUrl?.trim();
     if (!url || !/^https?:\/\//i.test(url)) return;
@@ -2923,11 +2962,7 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onCo
     img.src = url;
     return () => { active = false; img.onload = null; img.onerror = null; };
   }, [noticia.imagemUrl]);
-  const imageWarning = !!noticia.titulo?.trim() && !isFetching && (
-    !noticia.imagemUrl?.trim() || (failedImageUrl === noticia.imagemUrl?.trim() && localPngReady !== noticia.imagemUrl?.trim()) ||
-    (isWebpRoteiroUrl(noticia.imagemUrl || "") && localPngReady !== noticia.imagemUrl?.trim())
-  );
-
+  const imageWarning = !!noticia.titulo?.trim() && !isFetching && (!noticia.imagemUrl?.trim() || imageFailed || failedImageUrl === noticia.imagemUrl?.trim());
 
   const handlePasteLink = (url: string) => { setLinkInput(url); if (url.startsWith("http")) onFetchLink(bi, ni, url); };
   const handleKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -3098,9 +3133,10 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, onCo
       </div>
       <div className="w-full min-w-0 max-w-full overflow-hidden">
         <div className="flex items-center gap-1 mb-1"><Image size={10} style={{ color: "var(--layout-icon-color)" }} /><span className="text-[10px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>URL Imagem</span>{editedFields?.has(`noticia-${bi}-${ni}-imagemUrl`) && <EditedCheck />}</div>
-        {imageWarning && <span role="status" className="block mb-1 text-[10px] font-semibold text-red-600">Imagem ausente, indisponível ou WebP: verifique a compatibilidade com vMix.</span>}
-        <div className="flex min-w-0 items-center gap-2"><input value={noticia.imagemUrl} onChange={e => onUpdate(bi, ni, "imagemUrl", e.target.value)} onBlur={e => { const raw=e.currentTarget.value.trim(); void onConvertImage(bi, ni, raw).then(ok=>{if(ok && window.houseMixDesktop?.isDesktop)setLocalPngReady(raw);}); }} placeholder="https://..." className="block w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg text-[11px] outline-none" style={{ ...inputStyle, width: "100%", maxWidth: "100%", boxSizing: "border-box" }} />
-          <button type="button" disabled={convertingImage || !noticia.imagemUrl?.trim()} className="shrink-0 rounded-lg bg-[#0055ff] px-3 py-2 text-[10px] font-bold text-white disabled:opacity-40" onClick={async()=>{const raw=noticia.imagemUrl.trim();setConvertingImage(true);try{const ok=await onConvertImage(bi,ni,raw);if(ok && window.houseMixDesktop?.isDesktop)setLocalPngReady(raw);if(ok)toast.success("Imagem preparada para o vMix");}finally{setConvertingImage(false);}}}>{convertingImage?"Convertendo…":"Converter para PNG"}</button></div>
+        {imageWarning && <span role="status" className="block mb-1 text-[10px] font-semibold text-red-600">{imageFailed ? "Não foi possível confirmar o PNG. Confira o link ou reabra o roteiro para tentar novamente." : "Imagem ausente ou indisponível."}</span>}
+        {imagePending && !imageFailed && noticia.imagemUrl?.trim() && <span role="status" className="block mb-1 text-[10px] text-slate-500">Preparando PNG automaticamente…</span>}
+        <div className="flex min-w-0 items-center gap-2"><input value={noticia.imagemUrl} onChange={e => onUpdate(bi, ni, "imagemUrl", e.target.value)} placeholder="https://..." className="block w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg text-[11px] outline-none" style={{ ...inputStyle, width: "100%", maxWidth: "100%", boxSizing: "border-box" }} />
+        </div>
       </div>
       {noticia.imagemUrl && noticia.imagemUrl.startsWith("http") && <img src={noticia.imagemUrl} alt="" className="w-16 h-10 object-cover rounded" onError={e => (e.currentTarget.style.display = "none")} />}
       <label className="flex items-center gap-2 cursor-pointer select-none">

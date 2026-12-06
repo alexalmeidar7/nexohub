@@ -1,0 +1,7 @@
+/* Use the same saved tokens on the real OTT web player and its read-only preview. */
+.nexo-tv .ott-profile-guest-badge,.nexo-tv .ott-channel-type,.nexo-tv .ott-live-tag,.nexo-tv .ott-now-live-label>span{background-color:var(--player-live-badge-bg,var(--ott-accent))!important;color:var(--player-live-badge-text,#fff)!important}
+.nexo-tv .ott-primary,.nexo-tv .ott-profile-connect .ott-add{background-color:var(--player-login-button-bg,var(--ott-accent))!important;color:var(--player-login-button-text,#fff)!important}
+.nexo-tv .ott-profile-connect>span:not(.ott-add){color:var(--player-login-button-text,#fff)!important}
+.nexo-tv .ott-home-rail-button .ott-home-rail-circle,.nexo-tv .ott-home-interactivity,.nexo-tv .ott-watch-footer .ott-play{background-color:var(--player-live-control-bg,rgba(255,255,255,.12))!important;color:var(--player-live-control-text,#fff)!important}
+.nexo-tv .ott-home-rail-button .ott-home-rail-circle svg,.nexo-tv .ott-home-interactivity svg,.nexo-tv .ott-watch-footer .ott-play svg,.nexo-tv .ott-profile-connect .ott-add svg{color:var(--player-live-control-icon,#fff)!important}
+.nexo-tv .ott-home-rail-name{color:var(--player-live-control-text,#fff)}

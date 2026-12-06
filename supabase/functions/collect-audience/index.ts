@@ -1,3 +1,5 @@
+import { discoverHlsViewers } from "../_shared/video-manifest.ts";
+import { discoveryUrls, discoveredCount } from "../_shared/audience-discovery.ts";
 
 type Row = Record<string, any>;
 const corsHeaders = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-cron-secret" };
@@ -68,6 +70,16 @@ function sources(config: Row, kind: "audio" | "video") {
   return items.filter((s, i, all) => all.findIndex(x => x.url === s.url) === i);
 }
 
+async function discoverStream(raw:string,kind:"audio"|"video"):Promise<number|null>{
+ if(kind==="video"){const n=await discoverHlsViewers(raw);if(n!==null)return n;}
+ for(const endpoint of discoveryUrls(raw))try{
+   const response=await fetch(endpoint,{redirect:"error",signal:AbortSignal.timeout(5000),headers:{Accept:"application/json"}});
+   if(!response.ok||Number(response.headers.get("content-length")||0)>262144)continue;
+   const reader=response.body?.getReader();if(!reader)continue;let length=0,body="";const decoder=new TextDecoder();
+   try{while(true){const chunk=await reader.read();if(chunk.done)break;length+=chunk.value.length;if(length>262144)throw Error("stats too large");body+=decoder.decode(chunk.value,{stream:true});}body+=decoder.decode();}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+   const count=discoveredCount(body,endpoint,raw,kind);if(count!==null)return count;
+ }catch{/* provider does not publish statistics at this endpoint */}return null;
+}
 async function countSource(base: string, serviceKey: string, slug: string, body: Row, field: string): Promise<number | null> {
   try {
     const response = await fetch(`${base}/functions/v1/${slug}`, {
@@ -116,7 +128,12 @@ Deno.serve(async (req: Request) => {
       if (!userId) { skipped++; continue; }
       const audioSources = sources(config, "audio");
       const videoSources = sources(config, "video");
-      if (!audioSources.length && !videoSources.length && !config.youtube && !config.youtube_channel_id) { skipped++; continue; }
+      const streamEndpoint=new URL(base+"/rest/v1/streaming_channels");streamEndpoint.searchParams.set("select","type,url");streamEndpoint.searchParams.set("user_id","eq."+userId);streamEndpoint.searchParams.set("active","eq.true");
+      const streamsResponse=await fetch(streamEndpoint,{headers:{apikey:serviceKey,Authorization:"Bearer "+serviceKey},signal:AbortSignal.timeout(5000)}).catch(()=>null);
+      const streams:Row[]=streamsResponse?.ok?await streamsResponse.json():[];
+      const links=(kind:string)=>[...new Set(streams.filter(c=>[kind,kind+"_live"].includes(String(c.type))).map(c=>String(c.url||"")).filter(url=>/^https?:\/\//i.test(url)))].slice(0,4);
+      if(!streamsResponse?.ok)failures.push(userId+": streaming_channels unavailable");
+      if(!audioSources.length&&!videoSources.length&&!links("audio").length&&!links("video").length&&!config.youtube&&!config.youtube_channel_id){skipped++;failures.push(userId+": no configured supported source");continue;}
 
       const programsUrl = new URL(`${base}/rest/v1/programas`);
       programsUrl.searchParams.set("select", "nome,horario_inicio,horario_fim,dias_semana,ativo");
@@ -138,9 +155,19 @@ Deno.serve(async (req: Request) => {
             ...(config.youtube_channel_id ? { youtubeChannelId: config.youtube_channel_id } : {}),
           }, "viewers")
         : null;
-      const audio = audioResults.length && audioResults.every(n => n !== null) ? audioResults.reduce<number>((sum, n) => sum + (n ?? 0), 0) : null;
+      const sumComplete=(values:(number|null)[])=>values.length&&values.every(n=>n!==null)?values.reduce<number>((sum,n)=>sum+(n??0),0):null;
+      let audio=sumComplete(audioResults);
+      if(audio===null)audio=sumComplete(await Promise.all(links("audio").map(url=>discoverStream(url,"audio"))));
       const videoValues = [...videoResults, ...(config.youtube || config.youtube_channel_id ? [youtubeCount] : [])];
-      const video = videoValues.length && videoValues.every(n => n !== null) ? videoValues.reduce<number>((sum, n) => sum + (n ?? 0), 0) : null;
+      let video=sumComplete(videoValues);
+      if(video===null){
+        const videoLinks=links("video");
+        const isYouTube=(value:string)=>{try{return /(^|\.)youtube\.com$|^youtu\.be$/i.test(new URL(value).hostname);}catch{return false;}};
+        const fallback=await Promise.all(videoLinks.map(url=>isYouTube(url)?countSource(base,serviceKey,"count-video-viewers",{userId,urls:[],youtubeUrl:url,...(config.youtube_api_key?{youtubeApiKey:config.youtube_api_key}:{})},"viewers"):discoverStream(url,"video")));
+        video=sumComplete(fallback);
+      }
+      if(audio===null)failures.push(userId+": audio count unavailable");
+      if(video===null)failures.push(userId+": video count unavailable");
       if (audio === null && video === null) { skipped++; failures.push(`${userId}: no valid streaming sample`); continue; }
 
       // Leitura individual usada para a média do programa; falha aqui não impede o pico diário.

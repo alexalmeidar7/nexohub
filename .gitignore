@@ -48,3 +48,6 @@ tools/NexoHubBridge/obj/
 
 /firetv/native-tv/.gradle/
 /firetv/native-tv/build/
+
+# Locutor renderer output
+dist-locutor/

@@ -85,7 +85,9 @@ export async function fetchAllInfomusic<Row extends InfoMusicInput>(
   const all: Row[] = [];
   for (let from = 0; ; from += chunkSize) {
     const { data, error } = await fetchPage(from, from + chunkSize - 1);
-    if (error || !data || data.length === 0) break;
+    if (error) throw error;
+    if (!data) throw Error("Página sem resposta");
+    if (data.length === 0) break;
     all.push(...data);
     if (data.length < chunkSize) break;
   }

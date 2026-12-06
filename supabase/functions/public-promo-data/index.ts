@@ -113,6 +113,7 @@ Deno.serve(async (req) => {
         : Promise.resolve({ data: null } as any),
     ]);
 
+    const logoRes=await supabase.from("logos_patrocinadores").select("programa_id,programa_nome,logo_url,data_final,ativo,excluido").eq("user_id",finalUserId).eq("ativo",true).eq("excluido",false).order("created_at",{ascending:false});
     const ownTelaPromo = (ownSettingsRes as any)?.data?.cenario_config?.tela_promo_bg || null;
     const parentTelaPromo = settingsRes.data?.cenario_config?.tela_promo_bg || null;
     // Sub-users must NOT inherit parent's tela_promo background — only use their own.
@@ -136,6 +137,8 @@ Deno.serve(async (req) => {
     return new Response(
       JSON.stringify({
         userId,
+        dataOwnerId:finalUserId,
+        programLogos:logoRes.error?null:(logoRes.data||[]).filter(l=>!l.data_final||String(l.data_final).slice(0,10)>=today).map(({programa_id,programa_nome,logo_url})=>({programa_id,programa_nome,logo_url})),
         empresa: empresa,
         promocoes: promoRes.data || [],
         programas: progsRes.data || [],

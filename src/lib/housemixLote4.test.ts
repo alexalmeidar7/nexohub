@@ -1,0 +1,12 @@
+import {describe,it,expect} from 'vitest';
+import {sceneAspect,sceneDimensions,sceneGradientSlice} from './sceneGeometry';
+import {finishedVotes,activeVote,voteStatus,previousDay} from './interactionHistory';
+import {curiosityState} from './curiosityState';
+import {discoveryUrls,discoveredCount} from '../../supabase/functions/_shared/audience-discovery';
+describe('House Mix lote 4',()=>{
+ it('never shows empty before full data or after failure',()=>{expect(curiosityState(false,true,false,0)).toBe('loading');expect(curiosityState(false,false,true,0)).toBe('error');expect(curiosityState(true,false,false,0)).toBe('empty');expect(curiosityState(true,true,false,1546)).toBe('data');});
+ it('portrait TV wall runs horizontally',()=>{expect(sceneAspect('vertical')).toBe('9/16');expect(sceneDimensions('vertical',4)).toEqual({width:4320,height:1920});expect(sceneDimensions('horizontal',4)).toEqual({width:7680,height:1080});expect([0,1,2,3].map(i=>sceneGradientSlice({},'vertical',4,i).backgroundPosition)).toEqual(['0% 0%','33.33333333333333% 0%','66.66666666666666% 0%','100% 0%']);});
+ it('excludes current and future votes and caps history to 30',()=>{const rows=Array.from({length:35},(_,i)=>({id:String(i),date:'2026-12-05',start:'10:00',end:'11:00'}));const live={id:'live',date:'2026-12-06',start:'10:00',end:'12:00'},future={id:'future',date:'2026-12-06',start:'14:00',end:'15:00'};expect(finishedVotes([...rows,live,future],'2026-12-06','11:00')).toHaveLength(30);expect(activeVote([...rows,live,future],'2026-12-06','11:00')?.id).toBe('live');});
+ it('uses verified SHOUTcast counter formats without inferring video counts',()=>{const u='https://radio.saopaulo01.com.br:10895/stream';const endpoints=discoveryUrls(u);expect(discoveredCount('<CURRENTLISTENERS>15</CURRENTLISTENERS>',endpoints[2],u,'audio')).toBe(15);expect(discoveredCount('12,1,30,100,10,128,Song',endpoints[3],u,'audio')).toBe(12);expect(discoveredCount('12,0,30,100,10,128,Song',endpoints[3],u,'audio')).toBeNull();expect(discoveredCount('{"currentlisteners":15}',endpoints[1],u,'video')).toBeNull();});
+ it('handles midnight and the next day',()=>{const row={id:'1',date:'2026-12-05',start:'23:00',end:'02:00'};expect(voteStatus(row,'2026-12-05','01:00')).toBe('scheduled');expect(voteStatus(row,'2026-12-06','01:00')).toBe('active');expect(voteStatus(row,'2026-12-06','02:01')).toBe('finished');expect(previousDay('2026-01-01')).toBe('2025-12-31');});
+});

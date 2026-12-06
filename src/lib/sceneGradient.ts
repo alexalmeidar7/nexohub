@@ -1,0 +1,4 @@
+export type SceneGradient = { gradient?: boolean; gradientStart?:string; gradientEnd?:string; gradientAngle?:number };
+const hex=(v:unknown,fallback:string)=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v)?v:fallback;
+export function sceneGradient(content:SceneGradient={}) {const angle=Number(content.gradientAngle);return `linear-gradient(${Number.isFinite(angle)?((angle%360)+360)%360:90}deg, ${hex(content.gradientStart,'#0A2540')} 0%, ${hex(content.gradientEnd,'#1E3A8A')} 100%)`;}
+export function sceneGradientSlice(content:SceneGradient,orientation:'horizontal'|'vertical',count:number,index:number) {const n=Math.max(1,Math.trunc(count)||1),p=n===1?0:Math.max(0,Math.min(n-1,index))/(n-1)*100;return {background:content.gradient===false?'#000':sceneGradient(content),backgroundSize:orientation==='horizontal'?`${n*100}% 100%`:`100% ${n*100}%`,backgroundPosition:orientation==='horizontal'?`${p}% 0%`:`0% ${p}%`,backgroundRepeat:'no-repeat'};}

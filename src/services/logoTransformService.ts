@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { flatLogoMask } from "@/services/logoMask";
 import { preserveWhiteLogoDetails } from "@/services/whiteLogoPixels";
 
 export interface TransformResult {
@@ -44,50 +45,44 @@ function loadImage(src: string): Promise<HTMLImageElement> {
  */
 export async function pdfToPngDataUrl(file: File): Promise<string> {
   const pdfjs: any = await import("pdfjs-dist");
+  const { default: bundledWorker } = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
   const buffer = await file.arrayBuffer();
-
-  // Carrega o worker da mesma versão do pdfjs-dist diretamente do CDN para
-  // evitar falhas em hosts que publicam o bundle, mas não o asset com hash.
-  pdfjs.GlobalWorkerOptions.workerSrc =
-    "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.3.289/build/pdf.worker.min.mjs";
-
-  let pdf: any;
-  try {
-    pdf = await pdfjs.getDocument({ data: buffer }).promise;
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : "";
-    throw new Error(
-      detail
-        ? `Não foi possível carregar o leitor de PDF. Verifique a conexão e tente novamente. (${detail})`
-        : "Não foi possível carregar o leitor de PDF. Verifique a conexão e tente novamente."
-    );
+  let last: unknown;
+  for(const worker of [bundledWorker, `https://cdn.jsdelivr.net/npm/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`]) {
+    let task:any;
+    try {
+      pdfjs.GlobalWorkerOptions.workerSrc=worker;
+      task=pdfjs.getDocument({data:buffer.slice(0),isEvalSupported:false});
+      const pdf=await task.promise;
+      const page=await pdf.getPage(1);
+      const viewport=page.getViewport({scale:1});
+      const scaled=page.getViewport({scale:Math.min(4,1400/Math.max(viewport.width,viewport.height))});
+      const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(scaled.width));canvas.height=Math.max(1,Math.round(scaled.height));
+      const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas indisponível");
+      await page.render({canvasContext:ctx,viewport:scaled,background:"rgba(0,0,0,0)"}).promise;
+      return canvas.toDataURL("image/png");
+    }catch(e){last=e;console.warn("[Logo PDF] Tentativa de leitura",e);}
+    finally{if(task)await task.destroy().catch(()=>{});}
   }
-
-  const page = await pdf.getPage(1);
-  const viewport = page.getViewport({ scale: 1 });
-  const scale = Math.min(4, Math.max(1, 1400 / Math.max(viewport.width, viewport.height)));
-  const scaled = page.getViewport({ scale });
-
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(scaled.width);
-  canvas.height = Math.round(scaled.height);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Não foi possível preparar o PDF.");
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  await page.render({ canvasContext: ctx, viewport: scaled }).promise;
-  return canvas.toDataURL("image/png");
+  throw Error(`Não foi possível renderizar a primeira página do PDF: ${last instanceof Error?last.message:String(last)}`);
 }
 
-/**
- * Accepts any supported upload (PNG, JPG, WEBP, screenshot or PDF) and returns
- * a PNG data URL preserving every original pixel and color.
- */
+/** Use actual PDF signature; rasterize decoded images before processing the logo. */
 export async function uploadToPngDataUrl(file: File): Promise<string> {
-  if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
-    return await pdfToPngDataUrl(file);
-  }
-  return await fileToDataUrl(file);
+  if(file.size>30*1024*1024)throw Error("Arquivo muito grande (limite 30 MB).");
+  if(file.type.startsWith("video/")||/\.(mp4|mov|mkv|avi|webm|mpeg|mpg)$/i.test(file.name))throw Error("Selecione uma imagem ou PDF, não um vídeo.");
+  const head=new Uint8Array(await file.slice(0,1024).arrayBuffer());
+  if(new TextDecoder().decode(head).includes("%PDF-"))return pdfToPngDataUrl(file);
+  let bitmap:ImageBitmap|undefined;
+  try{
+    let source:CanvasImageSource,w:number,h:number;
+    try{bitmap=await createImageBitmap(file);source=bitmap;w=bitmap.width;h=bitmap.height;}
+    catch{const img=await loadImage(await fileToDataUrl(file));source=img;w=img.naturalWidth;h=img.naturalHeight;}
+    if(!w||!h||w*h>40_000_000)throw Error("Dimensões de imagem não suportadas.");
+    const canvas=document.createElement("canvas");const scale=Math.min(1,2200/Math.max(w,h));canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+    const ctx=canvas.getContext("2d");if(!ctx)throw Error("Canvas indisponível");ctx.drawImage(source,0,0,canvas.width,canvas.height);return canvas.toDataURL("image/png");
+  }catch(error){throw Error(`Formato de imagem não decodificado neste navegador. PNG, JPEG, WebP, SVG, BMP e PDF são aceitos quando válidos. ${error instanceof Error?error.message:""}`);}
+  finally{bitmap?.close();}
 }
 
 /**
@@ -213,6 +208,18 @@ export async function vectorizeWhiteLogo1080(dataUrl: string): Promise<string> {
   if (visible < 100) throw new Error("Não foi possível separar a logo do fundo. Envie uma imagem com maior contraste ou fundo transparente.");
   ctx.putImageData(image, 0, 0);
   return canvas.toDataURL("image/png");
+}
+
+export async function createFlatLogoOptions(dataUrl: string): Promise<string[]> {
+ const img=await loadImage(dataUrl);const canvas=document.createElement('canvas');
+ const ratio=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight));
+ canvas.width=Math.max(1,Math.round(img.naturalWidth*ratio));canvas.height=Math.max(1,Math.round(img.naturalHeight*ratio));
+ const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw Error('Não foi possível preparar a marca.');
+ ctx.drawImage(img,0,0,canvas.width,canvas.height);const original=ctx.getImageData(0,0,canvas.width,canvas.height);
+ const results:string[]=[];
+ for(const mode of ['solid','detail'] as const){try{const pixels=flatLogoMask(original.data,canvas.width,canvas.height,mode);const frame=ctx.createImageData(canvas.width,canvas.height);frame.data.set(pixels);ctx.putImageData(frame,0,0);const result=await normalizeTo1080(canvas.toDataURL('image/png'));await validateTransparentLogo(result);if(!results.includes(result))results.push(result);}catch(error){console.warn('[Logo] alternativa indisponível',error);}}
+ if(!results.length)throw Error('Não foi possível separar a marca do fundo. Envie uma imagem com maior contraste ou transparência.');
+ return results;
 }
 
 export async function normalizeTo1080(dataUrl: string): Promise<string> {
@@ -351,7 +358,7 @@ export async function forceWhiteLogo(dataUrl: string): Promise<string> {
   if (!ctx) throw new Error("Não foi possível converter a logo para branco.");
   ctx.drawImage(img, 0, 0);
   const d = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  preserveWhiteLogoDetails(d.data);
+  for(let i=0;i<d.data.length;i+=4)d.data[i]=d.data[i+1]=d.data[i+2]=255;
   ctx.putImageData(d, 0, 0);
   return canvas.toDataURL("image/png");
 }

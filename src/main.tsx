@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import App from "./App.tsx";
+
 import "./index.css";
 import "./styles/player-tv.css";
 import {
@@ -8,6 +8,8 @@ import {
   purgeStaleLayoutKeys,
 } from "@/lib/layoutVersion";
 
+const isColorPreview = window.location.pathname === "/nexo-color-preview" && window.parent !== window;
+if (!isColorPreview) {
 // Layout cache-bust: single source of truth is src/lib/layoutVersion.ts.
 // On version bump, purge stale layout caches once and reload one time.
 try {
@@ -29,6 +31,7 @@ try {
   }
 } catch {}
 
+}
 // Chunk-error recovery.
 //
 // When a dynamically imported chunk fails (typically because a new deploy has
@@ -89,5 +92,7 @@ window.addEventListener("unhandledrejection", (event) => {
 });
 
 
-createRoot(document.getElementById("root")!).render(<App />);
+const root = createRoot(document.getElementById("root")!);
+if(isColorPreview){void import("./pages/player/PlayerPreviewPage").then(({default:Preview})=>root.render(<Preview/>)).catch(error=>{console.error(error);root.render(<p>Prévia indisponível</p>);});}
+else {void import("./App.tsx").then(({default:App})=>root.render(<App/>)).catch(error=>{console.error(error);recoverFromChunkFailure();root.render(<p>Não foi possível abrir o House Mix.</p>);});}
 
