@@ -101,7 +101,7 @@ function createLocalMusicSourceManager(root, onChange = () => {}, options = {}) 
     }
     if (existing?.content === content) {
       lastRead.set(id, { signature, content });
-      return { name: source.name, changed: false, lastModified: stat.mtimeMs };
+      return { name: source.name, content, changed: false, lastModified: stat.mtimeMs };
     }
     lastRead.set(id, { signature, content });
     return { name: source.name, content, lastModified: stat.mtimeMs, changed: true };

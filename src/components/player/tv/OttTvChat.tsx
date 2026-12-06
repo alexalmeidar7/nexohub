@@ -1,3 +1,5 @@
+import WebLiveChat from "./WebLiveChat";
+import {isPlayerTvApp} from "@/lib/playerTvApp";
 import { OttSkeletonContent } from "./OttSkeleton";
 import NexoLoadingImage from "./NexoLoadingImage";
 import { Fragment } from "react";
@@ -28,7 +30,8 @@ const validRadio = (id?: string | null) => isRadioId(id) ? id : null;
 /** Chat TV: leitura pública e participação apenas pelo celular autenticado.
  * A chave é sempre a rádio, NUNCA o canal, a estação padrão nem o domínio.
  */
-export default function OttTvChat({ radioUserId, onClose }: Props) {
+export default function OttTvChat(props: Props) {return isPlayerTvApp()?<NativeTvChat {...props}/>:<WebLiveChat {...props}/>;}
+function NativeTvChat({ radioUserId, onClose }: Props) {
   const slug = window.location.pathname.split("/").filter(Boolean)[0]?.toLowerCase() || "";
   const [resolvedRadioId, setResolvedRadioId] = useState<string | null>(() => validRadio(radioUserId));
   const [messages, setMessages] = useState<ChatMessage[]>([]);

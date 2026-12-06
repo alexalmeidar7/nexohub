@@ -1,3 +1,6 @@
+import LocutorArt from "@/components/promo/LocutorArt";
+import LocutorInteractivity from "@/components/promo/LocutorInteractivity";
+import "@/components/promo/locutor-footer.css";
 import { BACKUP_SESSION_KEY, dashboardAuthStorage } from "@/integrations/supabase/sessionStorage";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import DOMPurify from "dompurify";
@@ -10,7 +13,7 @@ import { findCurrentProgram } from "@/components/OnAirWidget";
 import { fetchStationDatabaseData, getStationDatabaseSync } from "@/lib/stationDatabaseService";
 import { getSnapshotTable } from "@/lib/supabaseDatabaseSnapshot";
 import { resolvePresenterForProgram, resolveSafePresenterPhoto } from "@/lib/onAirPresenterResolver";
-import { ChevronLeft, ChevronRight, Clock, Radio, Globe, Instagram, Youtube, Phone, MessageCircle, Play, Pause, Facebook, X, Maximize, Minimize, Calendar, ImageIcon, Gift, Pizza, Truck, Star, Trophy, Music, Heart, Sparkles, Beer, ShoppingBag, Ticket, Megaphone, PartyPopper, Plus, Minus, Headphones, MonitorPlay, Users, MessageSquareQuote, Keyboard } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Radio, Globe, Instagram, Youtube, Phone, MessageCircle, Play, Pause, Facebook, X, Maximize, Minimize, Calendar, ImageIcon, Gift, Pizza, Truck, Star, Trophy, Music, Heart, Sparkles, Beer, ShoppingBag, Ticket, Megaphone, PartyPopper, Plus, Minus, Headphones, MonitorPlay, Users, MessageSquareQuote } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import PromoSkeleton from "@/components/skeletons/PromoSkeleton";
 
@@ -397,7 +400,7 @@ function getUniqueBanners(promocoes: Promocao[]) {
   return Array.from(uniqueBanners.values());
 }
 
-export default function PromocoesKiosk() {
+export default function PromocoesKiosk({standaloneOwner,standaloneAuthId}:{standaloneOwner?:string;standaloneAuthId?:string} = {}) {
   const { user } = useAuth();
   const { userSlug } = useParams<{ userSlug?: string }>();
   const validSlug = userSlug && userSlug !== ":userSlug" ? userSlug : undefined;
@@ -420,28 +423,25 @@ export default function PromocoesKiosk() {
   const [apresentadores, setApresentadores] = useState<any[]>([]);
   const [currentBannerIndex, setCurrentBannerIndex] = useState(0);
   const [selectedPromo, setSelectedPromo] = useState<Promocao | null>(null);
+  useEffect(()=>{setSelectedPromo(old=>{if(!old)return null;const next=promocoes.find(p=>p.id===old.id);return next&&JSON.stringify(next)===JSON.stringify(old)?old:next||null})},[promocoes]);
   const [selectedProgram, setSelectedProgram] = useState<ProgramaGrade | null>(null);
   const [programasSectionOpen, setProgramasSectionOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [telaPromoConfig, setTelaPromoConfig] = useState<TelaPromoConfig>(defaultTelaPromoConfig);
-  // Aplica em tempo real o estilo salvo na Configuração da Tela de Promoção
-  useEffect(() => {
-    const apply = (cfg: any) => {
-      if (cfg && typeof cfg === "object") setTelaPromoConfig({ ...defaultTelaPromoConfig, ...cfg });
-    };
-    const onCustom = (e: Event) => apply((e as CustomEvent).detail);
-    const onStorage = (e: StorageEvent) => {
-      if (!e.key || !e.key.startsWith("nexohub_telapromo_") || !e.newValue) return;
-      try { apply(JSON.parse(e.newValue)); } catch {}
-    };
-    window.addEventListener("telapromo-updated", onCustom as EventListener);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener("telapromo-updated", onCustom as EventListener);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
+  const [savedTelaPromoConfig, setTelaPromoConfig] = useState<TelaPromoConfig>(defaultTelaPromoConfig);
+  const locutorPreview = new URLSearchParams(window.location.search).get("locutorPreview")==="1" && window.parent!==window;
+  const [previewConfig,setPreviewConfig]=useState<TelaPromoConfig|null>(null);
+  const telaPromoConfig=locutorPreview&&previewConfig?previewConfig:savedTelaPromoConfig;
+  useEffect(()=>{if(!locutorPreview)return;const receive=(e:MessageEvent)=>{if(e.origin===location.origin&&e.source===window.parent&&e.data?.type==='nexo-locutor-preview'&&e.data.config&&typeof e.data.config==='object')setPreviewConfig({...defaultTelaPromoConfig,...e.data.config});};window.addEventListener('message',receive);window.parent.postMessage({type:'nexo-locutor-preview-ready'},location.origin);return()=>window.removeEventListener('message',receive)},[locutorPreview]);
   const [audienceUserId, setAudienceUserId] = useState<string | null>(null);
+  useEffect(()=>{
+    if(!audienceUserId||locutorPreview)return;
+    const owner=audienceUserId;const key=`nexohub_telapromo_${owner}`;
+    const apply=(cfg:any)=>{if(cfg&&typeof cfg==='object')setTelaPromoConfig({...defaultTelaPromoConfig,...cfg});};
+    const onCustom=(e:Event)=>{const d=(e as CustomEvent).detail;if(d?.owner===owner)apply(d.config);};
+    const onStorage=(e:StorageEvent)=>{if(e.key===key&&e.newValue)try{apply(JSON.parse(e.newValue))}catch{}};
+    window.addEventListener('telapromo-updated',onCustom);window.addEventListener('storage',onStorage);
+    return()=>{window.removeEventListener('telapromo-updated',onCustom);window.removeEventListener('storage',onStorage)};
+  },[audienceUserId,locutorPreview]);
   const [weatherInfo, setWeatherInfo] = useState<{ city: string | null; lat: number | null; lon: number | null }>({ city: null, lat: null, lon: null });
   const [streamCfg, setStreamCfg] = useState<{
     audioSources: StreamAudienceSource[];
@@ -467,8 +467,10 @@ export default function PromocoesKiosk() {
   const [audienceChartLoading, setAudienceChartLoading] = useState(false);
   // Logos oficiais dos programas (tabela logos_patrocinadores) para os botões de citação.
   const [programLogos, setProgramLogos] = useState<Record<string, string>>({});
+  const [syncOwner,setSyncOwner]=useState<string|null>(null);
+  const [assetVersion,setAssetVersion]=useState(0);
+  const versionImage=(value:string)=>{if(!value||!assetVersion)return value;try{const u=new URL(value,window.location.origin);if(u.pathname.includes('/storage/v1/object/public/')&&!u.searchParams.has('token')&&!u.searchParams.has('signature')){u.searchParams.set('nexo_v',String(assetVersion));return u.href}}catch{}return value};
   const [customButtonShortcuts, setCustomButtonShortcuts] = useState<Array<{ id: string; nome: string; shortcut: string; estudio?: string | null }>>([]);
-  const [shortcutsPopoverOpen, setShortcutsPopoverOpen] = useState(false);
 
   // Busca os atalhos cadastrados em /vmix-control/switcher para esta emissora.
   useEffect(() => {
@@ -564,14 +566,14 @@ export default function PromocoesKiosk() {
 
   // Busca as logos cadastradas dos programas para usar nos botões de citação.
   useEffect(() => {
-    if (!audienceUserId) return;
+    if (!audienceUserId || isPublicMode) return;
     let cancelled = false;
     (async () => {
       try {
         const { data } = await supabase
           .from("logos_patrocinadores")
           .select("programa_id, programa_nome, logo_url, data_final, ativo, excluido")
-          .eq("user_id", audienceUserId)
+          .eq("user_id", syncOwner||audienceUserId)
           .order("created_at", { ascending: false });
         if (cancelled || !data) return;
         const now = new Date();
@@ -595,7 +597,7 @@ export default function PromocoesKiosk() {
       } catch { /* fallback: usa o selo do programa */ }
     })();
     return () => { cancelled = true; };
-  }, [audienceUserId]);
+  }, [audienceUserId, syncOwner, isPublicMode, assetVersion]);
 
   // Nos botões de Citações, exibir exclusivamente o selo/logo cadastrado
   // no próprio programa. Capa e thumb são artes promocionais e não devem
@@ -608,8 +610,8 @@ export default function PromocoesKiosk() {
       (programa.id ? programLogos[programa.id] : "") ||
       programLogos[`n:${normalizeProgramName(programa.nome)}`] ||
       "";
-    return resolveSafeProgramSelo(registeredLogo) || resolveSafeProgramSelo(programa.selo);
-  }, [programLogos]);
+    return versionImage(resolveSafeProgramSelo(registeredLogo) || resolveSafeProgramSelo(programa.selo));
+  }, [programLogos,assetVersion]);
 
   // Shared persistent settings
   const getStoredNumber = (key: string, fallback: number, min: number, max: number) => {
@@ -649,17 +651,17 @@ export default function PromocoesKiosk() {
 
   // Persist font size
   useEffect(() => {
-    localStorage.setItem("kiosk-font-size", String(fontSize));
+    if(!locutorPreview)localStorage.setItem("kiosk-font-size", String(fontSize));
   }, [fontSize]);
 
   // Persist scroll speed
   useEffect(() => {
-    localStorage.setItem("promo-scroll-speed", String(scrollSpeed));
+    if(!locutorPreview)localStorage.setItem("promo-scroll-speed", String(scrollSpeed));
   }, [scrollSpeed]);
 
   // Persist auto-play
   useEffect(() => {
-    localStorage.setItem("kiosk-auto-play", String(autoPlay));
+    if(!locutorPreview)localStorage.setItem("kiosk-auto-play", String(autoPlay));
   }, [autoPlay]);
 
   // Fullscreen toggle
@@ -698,15 +700,16 @@ export default function PromocoesKiosk() {
       let data: any = null;
       if (validSlug) {
         try {
-          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3000));
-          const supaPromise = supabase.functions.invoke("public-promo-data", { body: { slug: validSlug } });
-          const res: any = await Promise.race([supaPromise, timeoutPromise]).catch(() => null);
-          if (res?.data && !res.error) data = res.data;
+          for(let attempt=0;attempt<2&&!data;attempt++){
+            const res=await supabase.functions.invoke('public-promo-data',{body:{slug:validSlug}}).catch(()=>null);
+            if(res?.data?.userId&&!res.error&&!res.data.error)data=res.data;
+            else if(attempt===0)await new Promise(resolve=>setTimeout(resolve,700));
+          }
         } catch {}
       }
       // Uma falha temporária não deve substituir a logo do banco por uma arte do fallback.
       if (!data && hadOnlineProgramsRef.current) return;
-      if (data) hadOnlineProgramsRef.current = true;
+      if (data) {hadOnlineProgramsRef.current = true;setSyncOwner(data.dataOwnerId||data.userId||null);if(Array.isArray(data.programLogos)){const map:Record<string,string>={};for(const l of data.programLogos){if(l.programa_id&&!map[l.programa_id])map[l.programa_id]=l.logo_url;if(l.programa_nome&&!map['n:'+normalizeProgramName(l.programa_nome)])map['n:'+normalizeProgramName(l.programa_nome)]=l.logo_url;}setProgramLogos(map);}}
 
       const syncDb = validSlug ? getStationDatabaseSync(validSlug) : null;
 
@@ -785,8 +788,17 @@ export default function PromocoesKiosk() {
       }
       setTestemunhais(activeTestemunhais);
 
-      if (data?.tela_promo_config) {
-        setTelaPromoConfig({ ...defaultTelaPromoConfig, ...data.tela_promo_config });
+      if (data?.userId) {
+        if(data.tela_promo_config){
+          const restored={...defaultTelaPromoConfig,...data.tela_promo_config};
+          setTelaPromoConfig(restored);
+          if(!locutorPreview)try{localStorage.setItem(`nexohub_telapromo_${data.userId}`,JSON.stringify(restored))}catch{}
+        } else {
+          setTelaPromoConfig(defaultTelaPromoConfig);
+        }
+      } else if(syncDb?.userId || isPositivaStation){
+        const owner=syncDb?.userId||(isPositivaStation?POSITIVA_USER_ID:null);
+        if(owner)try{const cached=localStorage.getItem(`nexohub_telapromo_${owner}`);if(cached)setTelaPromoConfig({...defaultTelaPromoConfig,...JSON.parse(cached)})}catch{}
       }
 
       let rawProgs = data?.programas || [];
@@ -841,6 +853,10 @@ export default function PromocoesKiosk() {
         const { data: authData }: any = await Promise.race([authPromise, timeoutPromise]).catch(() => ({ data: null }));
         localUid = authData?.user?.id || null;
       } catch { /* ignore */ }
+      if (standaloneOwner) {
+        if (!localUid || localUid !== standaloneAuthId) return;
+        localUid = standaloneOwner;
+      }
       if (!localUid && typeof window !== "undefined") {
         try {
           localUid = JSON.parse(dashboardAuthStorage.getItem(BACKUP_SESSION_KEY) || "{}")?.user?.id || null;
@@ -852,7 +868,7 @@ export default function PromocoesKiosk() {
 
       // Isolamento de contas: subusuário herda os dados do usuário master.
       let ownerIds: string[] = localUid ? [localUid] : [];
-      if (localUid) {
+      if (localUid && !standaloneOwner) {
         try {
           const { data: prof } = await supabase
             .from("profiles")
@@ -864,6 +880,7 @@ export default function PromocoesKiosk() {
         } catch { /* ignore */ }
       }
 
+      setSyncOwner(ownerIds[ownerIds.length-1]||localUid||null);
       let empresaData: any = null;
       let promoData: any = null;
       let progsData: any = null;
@@ -880,7 +897,7 @@ export default function PromocoesKiosk() {
           .select("user_id, cenario_config, weather_city, weather_lat, weather_lon");
         const safe = (q: any) => Promise.resolve(q).catch(() => ({ data: null })) as Promise<any>;
         const fetches = Promise.all([
-          getEmpresaConfig().catch(() => null),
+          getEmpresaConfig(standaloneOwner||undefined).catch(() => null),
           safe(ownerIds.length ? scopePromos.in("user_id", ownerIds as any) : scopePromos),
           safe(ownerIds.length ? scopeProgs.in("user_id", ownerIds as any) : scopeProgs),
           safe(ownerIds.length ? scopeTests.in("user_id", ownerIds as any) : scopeTests),
@@ -905,6 +922,7 @@ export default function PromocoesKiosk() {
         }
       } catch {}
 
+      if (standaloneOwner && !empresaData) return;
       if (!empresaData && isPositiva) {
         empresaData = DEFAULT_POSITIVA_CONFIG;
       }
@@ -1049,7 +1067,10 @@ export default function PromocoesKiosk() {
 
       let aprs: any[] = [];
       try {
-        if (edgeAprs.length > 0) {
+        if (standaloneOwner) {
+          const {data:staff}=await supabase.from("apresentadores").select("*").eq("user_id",standaloneOwner).eq("ativo",true);
+          aprs=staff||[];
+        } else if (edgeAprs.length > 0) {
           aprs = edgeAprs;
         } else {
           const { getApresentadores } = await import("@/components/ApresentadorForm");
@@ -1070,7 +1091,9 @@ export default function PromocoesKiosk() {
       })));
     };
 
-    const load = isPublicMode ? loadPublic : loadAuth;
+    const loadRaw = isPublicMode ? loadPublic : loadAuth;
+    let alive=true,busy=false,queued=false;
+    const load=async()=>{if(!alive)return;if(busy){queued=true;return}busy=true;try{await loadRaw()}finally{busy=false;if(alive&&queued){queued=false;void load()}}};
     load().finally(() => setLoading(false));
     // Realtime events drive refresh. Ten-minute fallback only while visible
     // protects users if a Realtime notification is missed.
@@ -1078,27 +1101,29 @@ export default function PromocoesKiosk() {
       if (document.visibilityState === "visible") void load();
     }, 10 * 60_000);
     // Atualização instantânea: qualquer alteração nas tabelas da página recarrega do banco.
-    let debounce: ReturnType<typeof setTimeout> | null = null;
-    const trigger = () => { if (debounce) clearTimeout(debounce); debounce = setTimeout(() => { load(); }, 400); };
+    const trigger=()=>{setAssetVersion(Date.now());void load()};
     const channel = supabase
       .channel(`locutor-live-${userSlug || "self"}-${Math.random().toString(36).slice(2, 8)}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "testemunhais" }, trigger)
       .on("postgres_changes", { event: "*", schema: "public", table: "promocoes" }, trigger)
       .on("postgres_changes", { event: "*", schema: "public", table: "programas" }, trigger)
       .on("postgres_changes", { event: "*", schema: "public", table: "logos_patrocinadores" }, trigger)
+      .on("postgres_changes", { event: "*", schema: "public", table: "user_settings" }, trigger)
 
-      .subscribe();
+      .subscribe(status=>{if(status==="SUBSCRIBED")trigger()});
+    const changes=(syncOwner||audienceUserId)?supabase.channel(`housemix-locutor-${syncOwner||audienceUserId}`).on("broadcast",{event:"changed"},trigger).subscribe(status=>{if(status==="SUBSCRIBED")trigger()}):null;
     const onVisible = () => { if (document.visibilityState === "visible") load(); };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
     return () => {
       clearInterval(interval);
-      if (debounce) clearTimeout(debounce);
+      alive=false;
+      if(changes)void supabase.removeChannel(changes);
       supabase.removeChannel(channel);
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [isPublicMode, userSlug]);
+  }, [isPublicMode, userSlug, audienceUserId, syncOwner]);
 
   // Banner auto-rotate with progress tracking
   const BANNER_DURATION = 5000;
@@ -1137,7 +1162,7 @@ export default function PromocoesKiosk() {
   const audioSourcesKey = JSON.stringify(streamCfg.audioSources);
   useEffect(() => {
     const sources = streamCfg.audioSources;
-    if (!audienceUserId) { setAudioCount(null); return; }
+    if (locutorPreview || !audienceUserId || telaPromoConfig.show_audience===false) { setAudioCount(null); return; }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
@@ -1162,7 +1187,7 @@ export default function PromocoesKiosk() {
     };
     void tick();
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
-  }, [audienceUserId, audioSourcesKey]);
+  }, [audienceUserId, audioSourcesKey, locutorPreview, telaPromoConfig.show_audience]);
 
   // Busca espectadores de vídeo usando a URL cadastrada em Configurações.
   // A Edge Function faz a leitura no servidor (evita bloqueio CORS) e tenta
@@ -1172,7 +1197,7 @@ export default function PromocoesKiosk() {
   useEffect(() => {
     const sources = streamCfg.videoSources;
     const hasYoutube = Boolean(streamCfg.youtubeUrl || streamCfg.youtubeChannelId);
-    if (!audienceUserId) { setVideoCount(null); return; }
+    if (locutorPreview || !audienceUserId || telaPromoConfig.show_audience===false) { setVideoCount(null); return; }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
@@ -1217,7 +1242,7 @@ export default function PromocoesKiosk() {
     };
     void tick();
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
-  }, [audienceUserId, videoSourcesKey, youtubeAudienceKey]);
+  }, [audienceUserId, videoSourcesKey, youtubeAudienceKey, locutorPreview, telaPromoConfig.show_audience]);
 
   // Rastreia o pico de audiência do dia
   useEffect(() => {
@@ -1730,7 +1755,7 @@ export default function PromocoesKiosk() {
   };
 
   return (
-    <div className="text-white min-h-screen p-8 flex flex-col items-center animate-fade-in" style={{ ...customBgStyle, ...promoThemeVars, color: telaPromoConfig.header_text_color }}>
+    <div className="text-white min-h-screen p-8 pb-28 flex flex-col items-center" style={{ ...customBgStyle, ...promoThemeVars, color: telaPromoConfig.header_text_color }}>
       <style>{`
         .no-scrollbar::-webkit-scrollbar{display:none}
         .no-scrollbar{-ms-overflow-style:none;scrollbar-width:none}
@@ -1777,7 +1802,7 @@ export default function PromocoesKiosk() {
                     className="w-14 h-14 rounded-full overflow-hidden flex items-center justify-center"
                     style={{ background: telaPromoConfig.btn_color_b }}
                   >
-                    <img src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover" />
+                    <img src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover" style={{objectPosition:"center top"}} />
                   </div>
                   <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 text-[10px] px-2 py-0.5 rounded whitespace-nowrap opacity-0 group-hover/presenter:opacity-100 transition-opacity z-10 font-bold" style={{ background: promoDarkGradient, color: telaPromoConfig.btn_text_color }}>
                     {presenter?.nome}
@@ -1908,45 +1933,15 @@ export default function PromocoesKiosk() {
                     className={`h-14 w-14 sm:h-16 sm:w-16 rounded-lg p-1.5 border-0 shadow-none promo-flat-btn focus-visible:ring-2 ${isOnAir ? "citation-on-air" : ""}`}
                     style={{ background: telaPromoConfig.btn_color_b, color: "var(--promo-text)" }}
                   >
-                    {logo && <img src={logo} alt="" className="w-full h-full object-contain" />}
+                    {logo ? <LocutorArt src={logo} alt={programa.nome} className="w-full h-full object-contain" fallback={programa.nome}/> : <span className="text-[9px] text-center">{programa.nome}</span>}
                   </Button>
                 );
               })}
             </div>
-            <div className="relative shrink-0">
-              <Button
-                type="button"
-                aria-label="Mostrar atalhos dos botões personalizados"
-                title="Atalhos dos botões personalizados"
-                aria-expanded={shortcutsPopoverOpen}
-                onClick={() => setShortcutsPopoverOpen((open) => !open)}
-                className="h-14 w-14 sm:h-16 sm:w-16 rounded-lg border-0 shadow-none focus-visible:ring-2 focus-visible:ring-white/70"
-                style={{ background: "#30343b", color: "#ffffff" }}
-              >
-                <Keyboard className="h-6 w-6" />
-              </Button>
-              {shortcutsPopoverOpen && (
-                <div className="absolute right-0 top-full z-50 mt-2 w-64 max-w-[calc(100vw-32px)] rounded-xl border border-white/10 bg-[#20242b] p-3 text-white shadow-2xl">
-                  <div className="mb-2 text-xs font-bold uppercase tracking-wide text-white/80">Atalhos personalizados</div>
-                  {customButtonShortcuts.length > 0 ? (
-                    <div className="max-h-56 space-y-2 overflow-y-auto">
-                      {customButtonShortcuts.map((item) => (
-                        <div key={item.id} className="flex items-center justify-between gap-3 text-xs">
-                          <span className="min-w-0 truncate text-white/90">{item.nome}</span>
-                          <kbd className="shrink-0 rounded-md border border-white/20 bg-white/10 px-2 py-1 font-mono text-[11px] text-white">{item.shortcut}</kbd>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-xs leading-relaxed text-white/65">Nenhum atalho cadastrado nos botões personalizados do Switcher.</p>
-                  )}
-                </div>
-              )}
-            </div>
         </nav>
 
-        {/* Barra Batalha de Audiência: Áudio (esq) vs Vídeo (dir) - oculta para usuário Positiva */}
-        {(() => {
+        {/* Barra de audiência configurável por emissora */}
+        {telaPromoConfig.show_audience!==false && (() => {
           const a = Math.max(0, audioCount ?? 0);
           const v = Math.max(0, videoCount ?? 0);
           const total = a + v;
@@ -2050,7 +2045,7 @@ export default function PromocoesKiosk() {
               <div className="flex transition-transform duration-700 ease-in-out h-full" style={{ transform: `translateX(-${currentBannerIndex * 100}%)` }}>
                 {banners.map((banner) => (
                   <div key={banner.id} className="w-full h-full flex-shrink-0 flex items-center justify-center" style={{ backgroundColor: "var(--promo-btn-a)" }}>
-                    <img src={banner.imagem_url} alt={banner.nome || "Banner da promoção"} className="w-full h-full object-contain" />
+                    <LocutorArt src={versionImage(banner.imagem_url)} alt={banner.nome || "Banner da promoção"} className="w-full h-full object-contain" fallback={banner.nome || "Banner indisponível"}/>
                   </div>
                 ))}
               </div>
@@ -2174,6 +2169,7 @@ export default function PromocoesKiosk() {
         </DialogContent>
       </Dialog>
 
+      <LocutorInteractivity owner={audienceUserId} preview={locutorPreview} shortcuts={customButtonShortcuts.length?<div className="space-y-2">{customButtonShortcuts.map(item=><div key={item.id} className="flex justify-between gap-3 text-xs"><span>{item.nome}</span><kbd>{item.shortcut}</kbd></div>)}</div>:<p>Nenhum atalho cadastrado.</p>}/>
       <Dialog open={!!selectedPromo} onOpenChange={(open) => { 
         if (!open) closePromoModal(); 
         else {
@@ -2188,7 +2184,7 @@ export default function PromocoesKiosk() {
         <DialogContent className="max-w-3xl w-[calc(100vw-24px)] max-h-[85vh] flex flex-col gap-0 p-0 overflow-hidden border-0" style={{ ...promoThemeVars, backgroundColor: "var(--layout-page-bg)", color: "var(--layout-page-text)" }}>
           <DialogHeader className="flex-shrink-0 px-5 py-5 pr-14" style={{ background: promoAccentGradient, color: "var(--promo-text)" }}>
             <div className="flex items-center gap-4 min-w-0">
-              {selectedPromo?.imagem_url && <img src={selectedPromo.imagem_url} alt="" className="w-16 h-12 object-contain flex-shrink-0 rounded" />}
+              {selectedPromo?.imagem_url && <img src={versionImage(selectedPromo.imagem_url)} alt="" className="w-16 h-12 object-contain flex-shrink-0 rounded" />}
               <div className="min-w-0">
                 <span className="text-xs font-semibold uppercase opacity-80">Promoção</span>
                 <DialogTitle className="text-lg sm:text-xl font-bold leading-tight break-words" style={{ color: "var(--promo-text)" }}>{selectedPromo?.nome || "Detalhes da promoção"}</DialogTitle>
@@ -2200,7 +2196,6 @@ export default function PromocoesKiosk() {
             <Button type="button" variant="ghost" size="icon" onClick={() => setFontSize(s => Math.min(56, s + 2))} aria-label="Aumentar texto" title="Aumentar texto" className="h-9 w-9" style={{ color: "var(--layout-page-text)" }}><Plus size={16} /></Button>
           </div>
           <div ref={modalScrollRef} className="overflow-y-auto min-h-0 flex-1 px-5 sm:px-8 py-6 space-y-5 promo-scroll">
-            {selectedPromo?.imagem_url && <img src={selectedPromo.imagem_url} alt={`Banner de ${selectedPromo.nome || "promoção"}`} className="w-full max-h-[220px] object-contain rounded-md shrink-0" />}
             {(selectedPromo?.data_inicio || selectedPromo?.data_fim) && <div className="text-xs flex items-center gap-1.5 opacity-70"><Calendar size={14} /><span>Período: {selectedPromo?.data_inicio} a {selectedPromo?.data_fim}</span></div>}
             <article className="border-l-4 pl-5 sm:pl-6" style={{ borderColor: "var(--promo-border)" }}>
               <div
@@ -2213,7 +2208,7 @@ export default function PromocoesKiosk() {
               <div className="pt-4 border-t text-center" style={{ borderColor: "var(--promo-border)" }}>
                 <span className="text-xs font-semibold uppercase opacity-70">Oferecimento</span>
                 <div
-                  className="mt-2 promo-html-content whitespace-pre-wrap break-words [&_*]:!bg-transparent"
+                  className="mt-2 promo-html-content whitespace-pre-wrap break-words font-bold [&_*]:!font-bold [&_*]:!bg-transparent"
                   style={{ fontSize: `${fontSize}px`, color: "var(--layout-page-text)", lineHeight: 1.55, overflowWrap: "break-word" }}
                   dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(selectedPromo.oferecimento.replace(/\/\//g, "<br/>").replace(/(?:&nbsp;|\u00a0)/gi, " "), { ALLOWED_TAGS: ["b", "i", "em", "strong", "u", "br", "p", "span", "div", "ul", "ol", "li"] }) }}
                 />

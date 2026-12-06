@@ -2091,9 +2091,6 @@ export default function ConfiguracoesPage({
           {/* ── Header + Mode ── */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4" style={{ borderBottom: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 30%, transparent)" }}>
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl flex items-center justify-center" style={{ background: "linear-gradient(135deg, var(--layout-accent-color, #2563eb), color-mix(in srgb, var(--layout-accent-color, #2563eb) 70%, white 30%))" }}>
-                {editingCanal ? <Pencil size={18} className="text-white" /> : <Plus size={18} className="text-white" />}
-              </div>
               <div>
                 <h3 className="text-base font-bold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>
                   {editingCanal ? "Editar Canal" : "Novo Canal"}

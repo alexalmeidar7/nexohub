@@ -1,0 +1,6 @@
+.nexo-likes-report table tbody td{color:#334155!important;background:#fff!important;border-color:#e2e8f0!important}
+.nexo-likes-report table tbody td:first-child{color:#0055ff!important}
+.nexo-likes-report table tbody td:last-child,.nexo-likes-report table tbody td strong{color:#0f172a!important}
+.nexo-likes-report table tbody td span{color:#475569!important}
+.nexo-likes-report table thead th{color:#64748b!important;background:#f1f5f9!important}
+.nexo-likes-report [role="status"],.nexo-likes-report [role="alert"]{color:#475569!important}

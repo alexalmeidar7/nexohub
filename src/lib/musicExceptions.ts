@@ -41,6 +41,10 @@ export function readCachedMusicExceptions(id: string): MusicException[] {
 }
 
 const pendingSync = new Map<string, Promise<void>>();
+const writeRevision = new Map<string, number>();
+export function formatMusicExceptionTerms(rows: Pick<MusicException,"termo">[]): string {
+  return Array.from(new Set(rows.map(row=>normalizeMusicExceptionTerm(row.termo||"")).filter(Boolean))).map(term=>term.toLocaleUpperCase("pt-BR")).join(", ");
+}
 
 export function queueMusicExceptionTerms(id: string, terms: string[]) {
   const list = [...new Set([...readList<string>(pendingKey(id)), ...terms].map(normalizeMusicExceptionTerm).filter(Boolean))];
@@ -62,8 +66,9 @@ export function syncQueuedMusicExceptionTerms(id: string): Promise<void> {
     if(confirmation.error)throw confirmation.error;
     const confirmed=new Set((confirmation.data||[]).map(row=>String(row.termo).trim().toLowerCase()));
     if(terms.some(term=>!confirmed.has(term)))throw new Error("O banco não confirmou todas as palavras-chave");
-    const merged=new Map(readCachedMusicExceptions(id).map(row=>[row.termo.trim().toLowerCase(),row]));
-    for(const row of confirmation.data||[])merged.set(row.termo.trim().toLowerCase(),row);
+    writeRevision.set(id,(writeRevision.get(id)||0)+1);
+    const merged=new Map(readCachedMusicExceptions(id).map(row=>[normalizeMusicExceptionTerm(row.termo),row]));
+    for(const row of confirmation.data||[])merged.set(normalizeMusicExceptionTerm(row.termo),row);
     storeCachedMusicExceptions(id,[...merged.values()]);
     const remaining = readList<string>(pendingKey(id)).filter(term => !confirmed.has(normalizeMusicExceptionTerm(term)));
     localStorage.setItem(pendingKey(id), JSON.stringify(remaining));
@@ -78,7 +83,8 @@ export function storeCachedMusicExceptions(id: string, list: MusicException[]) {
   try { localStorage.setItem(localKey(id), JSON.stringify(list)); } catch {}
 }
 
-export async function fetchAllMusicExceptions(userId:string):Promise<MusicException[]> {
+export async function fetchAllMusicExceptions(userId:string,retry=true):Promise<MusicException[]> {
+  const revision=writeRevision.get(userId)||0;
   const all:MusicException[]=[];
   for(let offset=0;;offset+=500){
     const {data,error}=await supabase.from("infomusic_excecoes").select("*").eq("user_id",userId).order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+499);
@@ -87,6 +93,10 @@ export async function fetchAllMusicExceptions(userId:string):Promise<MusicExcept
   }
   const {data:settings,error:settingsError}=await supabase.from("user_settings").select("infomusic_excecoes").eq("user_id",userId).maybeSingle();
   if(settingsError)throw settingsError;
+  if(revision!==(writeRevision.get(userId)||0)){
+    if(retry)return fetchAllMusicExceptions(userId,false);
+    throw new Error("Bloqueadas alteradas durante a leitura; mantendo cache confirmado");
+  }
   return combineMusicExceptionSources(all,settings?.infomusic_excecoes);
 }
 
@@ -96,6 +106,7 @@ export async function fetchAllMusicExceptions(userId:string):Promise<MusicExcept
 export async function getMusicExceptions(userId: string | null | undefined): Promise<MusicException[]> {
   if (!userId) return [];
   if (!navigator.onLine) return readCachedMusicExceptions(userId);
+  const revision=writeRevision.get(userId)||0;
   const hit = cache.get(userId);
   const now = Date.now();
   if (hit && now - hit.ts < TTL_MS) return includePendingMusicExceptions(userId, hit.list);
@@ -124,6 +135,7 @@ export async function getMusicExceptions(userId: string | null | undefined): Pro
     }));
 
 
+    if(revision!==(writeRevision.get(userId)||0))return readCachedMusicExceptions(userId);
     cache.set(userId, { list, ts: now });
     storeCachedMusicExceptions(userId, list);
     return includePendingMusicExceptions(userId, list);

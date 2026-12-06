@@ -1,3 +1,5 @@
+import "./housemix-toolbar.css";
+import { Share2, BriefcaseBusiness, Wrench, ChartNoAxesColumn } from "lucide-react";
 import { useState, useRef, useEffect, useMemo, Suspense, lazy, Fragment } from "react";
 import HouseMixBrandLogo from "@/components/HouseMixBrandLogo";
 import {
@@ -478,18 +480,16 @@ export default function HouseMixHeader({
 
   return (
     <TooltipProvider delayDuration={150}>
-      <header className="w-full pt-4 pb-2 px-4 lg:px-8 animate-fade-in font-sans relative z-50">
-      <div className="max-w-[1600px] mx-auto space-y-3">
+      <header className="w-full pb-2 font-sans relative z-50 nexo-software-header">
+      <div className="w-full space-y-3">
         {/* Main Navbar Card (Pure white rounded bar matching Super Admin) */}
         <div
           ref={dropdownContainerRef}
-          className="rounded-full px-2 sm:px-3 lg:px-3 xl:px-4 2xl:px-6 py-2 lg:py-2.5 xl:py-3 flex flex-nowrap items-center justify-between gap-x-1 relative z-40"
+          className="nexo-software-toolbar px-3 lg:px-4 xl:px-6 py-2 flex flex-nowrap items-center justify-between gap-x-2 relative z-40"
           style={{
-            background: "rgba(255,255,255,0.78)",
-            backdropFilter: "blur(20px) saturate(1.8)",
-            WebkitBackdropFilter: "blur(20px) saturate(1.8)",
-            boxShadow: "0 4px 24px rgba(0,0,0,0.06), inset 0 1px 0 rgba(255,255,255,0.9)",
-            border: "1px solid rgba(255,255,255,0.6)",
+            background: "#101a2a",
+            borderBottom: "1px solid #263449",
+            boxShadow: "0 2px 8px rgba(0,0,0,.16)",
           }}
         >
 
@@ -500,10 +500,10 @@ export default function HouseMixHeader({
               className="flex items-center gap-2.5 outline-none focus:opacity-80 transition-opacity cursor-pointer group shrink-0"
               title="House Mix"
             >
-              <HouseMixBrandLogo variant="dark" className="h-8 w-auto max-w-[120px] object-contain shrink-0" />
+              <HouseMixBrandLogo variant="light" className="nexo-software-logo h-8 w-auto max-w-[120px] object-contain shrink-0" />
             </button>
             {(!window.houseMixDesktop || desktopVersion) && (
-              <span className="px-2 py-1 rounded-md border border-slate-300 bg-white/75 text-[10px] font-bold text-slate-700 whitespace-nowrap" title={window.houseMixDesktop ? "Versão instalada do House Mix Desktop" : "Versão publicada do House Mix Online"}>
+              <span className="px-2 py-1 rounded-md border border-white/10 bg-white/10 text-[10px] font-bold text-slate-200 whitespace-nowrap" title={window.houseMixDesktop ? "Versão instalada do House Mix Desktop" : "Versão publicada do House Mix Online"}>
                 V. {(window.houseMixDesktop ? desktopVersion : (import.meta.env.VITE_HMO_VERSION || "1.0.3-dev")).replace(/-dev$/i, "")}
               </span>
             )}
@@ -540,11 +540,11 @@ export default function HouseMixHeader({
                   <button
                     onClick={() => handleNavigate("dashboard")}
                     onMouseEnter={() => { handleDirectItemHover(); prefetchPage("dashboard"); }}
-                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold ${itemPaddingClass} py-1.5 rounded-full cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
-                      currentPage === "dashboard" ? "text-black font-bold bg-slate-100/80" : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold inline-flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      currentPage === "dashboard" ? "nexo-menu-active text-white font-bold bg-[#0846ba]" : "text-slate-200 hover:text-white hover:bg-white/10"
                     }`}
                   >
-                    home
+                    <Home size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>home</span>
                   </button>
                 ),
               },
@@ -560,15 +560,15 @@ export default function HouseMixHeader({
                     <button
                       type="button"
                       onClick={(e) => handleDropdownTriggerClick("cadastros", e)}
-                      className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-full outline-none cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md outline-none cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
                         openDropdown === "cadastros"
-                          ? "bg-black text-white shadow-sm"
+                          ? "nexo-menu-active bg-[#0846ba] text-white"
                           : ["apresentadores", "ouvintes", "programas", "clientes", "previsao"].includes(currentPage)
-                          ? "text-black font-bold bg-slate-100/80"
-                          : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                          ? "nexo-menu-active text-white font-bold bg-[#0846ba]"
+                          : "text-slate-200 hover:text-white hover:bg-white/10"
                       }`}
                     >
-                      <span>cadastros</span>
+                      <User size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>cadastros</span>
                       <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${openDropdown === "cadastros" ? "rotate-180 opacity-100" : "opacity-60"}`} />
                     </button>
 
@@ -651,11 +651,11 @@ export default function HouseMixHeader({
                   <button
                     onClick={() => handleNavigate("sorteios")}
                     onMouseEnter={() => { handleDirectItemHover(); prefetchPage("sorteios"); }}
-                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold ${itemPaddingClass} py-1.5 rounded-full cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
-                      currentPage === "sorteios" ? "text-black font-bold bg-slate-100/80" : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold inline-flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      currentPage === "sorteios" ? "nexo-menu-active text-white font-bold bg-[#0846ba]" : "text-slate-200 hover:text-white hover:bg-white/10"
                     }`}
                   >
-                    sorteios
+                    <Gift size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>sorteios</span>
                   </button>
                 ),
               },
@@ -666,11 +666,11 @@ export default function HouseMixHeader({
                   <button
                     onClick={() => handleNavigate("blitz")}
                     onMouseEnter={() => { handleDirectItemHover(); prefetchPage("blitz"); }}
-                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold ${itemPaddingClass} py-1.5 rounded-full cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
-                      currentPage === "blitz" ? "text-black font-bold bg-slate-100/80" : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold inline-flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      currentPage === "blitz" ? "nexo-menu-active text-white font-bold bg-[#0846ba]" : "text-slate-200 hover:text-white hover:bg-white/10"
                     }`}
                   >
-                    blitz
+                    <Siren size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>blitz</span>
                   </button>
                 ),
               },
@@ -681,11 +681,11 @@ export default function HouseMixHeader({
                   <button
                     onClick={() => handleNavigate("noticias")}
                     onMouseEnter={() => { handleDirectItemHover(); prefetchPage("noticias"); }}
-                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold ${itemPaddingClass} py-1.5 rounded-full cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
-                      currentPage === "noticias" ? "text-black font-bold bg-slate-100/80" : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold inline-flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      currentPage === "noticias" ? "nexo-menu-active text-white font-bold bg-[#0846ba]" : "text-slate-200 hover:text-white hover:bg-white/10"
                     }`}
                   >
-                    roteiro
+                    <FileText size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>roteiro</span>
                   </button>
                 ),
               },
@@ -696,11 +696,11 @@ export default function HouseMixHeader({
                   <button
                     onClick={() => handleNavigate("musica")}
                     onMouseEnter={() => { handleDirectItemHover(); prefetchPage("musica"); }}
-                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold ${itemPaddingClass} py-1.5 rounded-full cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
-                      currentPage === "musica" ? "text-black font-bold bg-slate-100/80" : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold inline-flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      currentPage === "musica" ? "nexo-menu-active text-white font-bold bg-[#0846ba]" : "text-slate-200 hover:text-white hover:bg-white/10"
                     }`}
                   >
-                    música no ar
+                    <Music size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>música no ar</span>
                   </button>
                 ),
               },
@@ -711,11 +711,11 @@ export default function HouseMixHeader({
                   <button
                     onClick={() => handleNavigate("agenda")}
                     onMouseEnter={() => { handleDirectItemHover(); prefetchPage("agenda"); }}
-                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold ${itemPaddingClass} py-1.5 rounded-full cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
-                      currentPage === "agenda" ? "text-black font-bold bg-slate-100/80" : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold inline-flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      currentPage === "agenda" ? "nexo-menu-active text-white font-bold bg-[#0846ba]" : "text-slate-200 hover:text-white hover:bg-white/10"
                     }`}
                   >
-                    agenda
+                    <CalendarIcon size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>agenda</span>
                   </button>
                 ),
               },
@@ -726,11 +726,11 @@ export default function HouseMixHeader({
                   <button
                     onClick={() => handleNavigate("redessociais")}
                     onMouseEnter={() => { handleDirectItemHover();  }}
-                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold ${itemPaddingClass} py-1.5 rounded-full cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
-                      currentPage === "redessociais" ? "text-black font-bold bg-slate-100/80" : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold inline-flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      currentPage === "redessociais" ? "nexo-menu-active text-white font-bold bg-[#0846ba]" : "text-slate-200 hover:text-white hover:bg-white/10"
                     }`}
                   >
-                    redes sociais
+                    <Share2 size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>redes sociais</span>
                   </button>
                 ),
               },
@@ -746,15 +746,15 @@ export default function HouseMixHeader({
                     <button
                       type="button"
                       onClick={(e) => handleDropdownTriggerClick("site", e)}
-                      className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-full outline-none cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md outline-none cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
                         openDropdown === "site"
-                          ? "bg-black text-white shadow-sm"
+                          ? "nexo-menu-active bg-[#0846ba] text-white"
                           : ["site", "playerconfig"].includes(currentPage)
-                          ? "text-black font-bold bg-slate-100/80"
-                          : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                          ? "nexo-menu-active text-white font-bold bg-[#0846ba]"
+                          : "text-slate-200 hover:text-white hover:bg-white/10"
                       }`}
                     >
-                      <span>site</span>
+                      <Globe size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>site</span>
                       <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${openDropdown === "site" ? "rotate-180 opacity-100" : "opacity-60"}`} />
                     </button>
 
@@ -816,15 +816,15 @@ export default function HouseMixHeader({
                     <button
                       type="button"
                       onClick={(e) => handleDropdownTriggerClick("comercial", e)}
-                      className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-full outline-none cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md outline-none cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
                         openDropdown === "comercial"
-                          ? "bg-black text-white shadow-sm"
+                          ? "nexo-menu-active bg-[#0846ba] text-white"
                           : ["preroll", "testemunhais", "promocoes", "logos", "configtelapromo", "shopping"].includes(currentPage)
-                          ? "text-black font-bold bg-slate-100/80"
-                          : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                          ? "nexo-menu-active text-white font-bold bg-[#0846ba]"
+                          : "text-slate-200 hover:text-white hover:bg-white/10"
                       }`}
                     >
-                      <span>comercial</span>
+                      <BriefcaseBusiness size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>comercial</span>
                       <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${openDropdown === "comercial" ? "rotate-180 opacity-100" : "opacity-60"}`} />
                     </button>
 
@@ -933,15 +933,15 @@ export default function HouseMixHeader({
                     <button
                       type="button"
                       onClick={(e) => handleDropdownTriggerClick("vmix", e)}
-                      className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-full outline-none cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md outline-none cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
                         openDropdown === "vmix"
-                          ? "bg-black text-white shadow-sm"
+                          ? "nexo-menu-active bg-[#0846ba] text-white"
                           : ["broadcast", "cenario", "batalha", "enquete", "quiz"].includes(currentPage)
-                          ? "text-black font-bold bg-slate-100/80"
-                          : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                          ? "nexo-menu-active text-white font-bold bg-[#0846ba]"
+                          : "text-slate-200 hover:text-white hover:bg-white/10"
                       }`}
                     >
-                      <span>vmix</span>
+                      <MonitorPlay size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>vmix</span>
                       <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${openDropdown === "vmix" ? "rotate-180 opacity-100" : "opacity-60"}`} />
                     </button>
 
@@ -1039,15 +1039,15 @@ export default function HouseMixHeader({
                     <button
                       type="button"
                       onClick={(e) => handleDropdownTriggerClick("ferramentas", e)}
-                      className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-full outline-none cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md outline-none cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
                         openDropdown === "ferramentas"
-                          ? "bg-black text-white shadow-sm"
+                          ? "nexo-menu-active bg-[#0846ba] text-white"
                           : ["cortevideo", "tp", "nexoplugins", "linkbio"].includes(currentPage)
-                          ? "text-black font-bold bg-slate-100/80"
-                          : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                          ? "nexo-menu-active text-white font-bold bg-[#0846ba]"
+                          : "text-slate-200 hover:text-white hover:bg-white/10"
                       }`}
                     >
-                      <span>ferramentas</span>
+                      <Wrench size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>ferramentas</span>
                       <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-150 ${openDropdown === "ferramentas" ? "rotate-180 opacity-100" : "opacity-60"}`} />
                     </button>
 
@@ -1114,11 +1114,11 @@ export default function HouseMixHeader({
                     onClick={() => handleNavigate("relatorios")}
                     onMouseEnter={() => { handleDirectItemHover(); prefetchPage("relatorios"); }}
                     title="Relatórios"
-                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-full cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
-                      currentPage === "relatorios" ? "text-black font-bold bg-slate-100/80" : "text-slate-700 hover:text-black hover:bg-slate-100/70"
+                    className={`text-[9px] xl:text-[10px] 2xl:text-[11px] font-semibold flex items-center gap-1 ${itemPaddingClass} py-1.5 rounded-md cursor-pointer select-none active:scale-95 transition-colors duration-100 whitespace-nowrap shrink-0 ${
+                      currentPage === "relatorios" ? "nexo-menu-active text-white font-bold bg-[#0846ba]" : "text-slate-200 hover:text-white hover:bg-white/10"
                     }`}
                   >
-                    <span>relatórios</span>
+                    <ChartNoAxesColumn size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>relatórios</span>
                   </button>
                 ),
               },
@@ -1128,7 +1128,7 @@ export default function HouseMixHeader({
                 <Fragment key={item.id}>
                   {index > 0 && (
                     <span
-                      className="h-5 w-px bg-slate-400/70 rounded-full shrink-0 select-none pointer-events-none"
+                      className="h-5 w-px bg-white/15 rounded-full shrink-0 select-none pointer-events-none"
                       aria-hidden="true"
                     />
                   )}
@@ -1283,14 +1283,14 @@ export default function HouseMixHeader({
             </Tooltip>
 
             {/* Server Clock */}
-            <div className="hidden sm:flex items-center pl-1 shrink-0">
+            <div className="nexo-software-clock hidden sm:flex items-center pl-2 ml-1 shrink-0 border-l border-white/10">
               <ServerClock timezone={empresaTimezone} stationId={stationId} />
             </div>
           </div>
         </div>
 
         {/* Date Pill Row + Breadcrumb + User Email */}
-        <div className="flex items-center justify-between gap-3 pl-1 pr-6">
+        <div className="max-w-[1600px] mx-auto flex items-center justify-between gap-3 px-4 lg:px-6">
           <div className="flex items-center gap-3 min-w-0">
             {showBots && (
               <div className="shrink-0 flex items-center">

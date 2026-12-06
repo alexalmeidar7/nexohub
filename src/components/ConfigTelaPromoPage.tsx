@@ -1,3 +1,4 @@
+import LocutorPreview from "./promo/LocutorPreview";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { GradientPicker } from "@/components/ui/GradientPicker";
@@ -8,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { toast } from "sonner";
-import { Palette, Image as ImageIcon, Layers, ExternalLink, Save, Monitor, Type, Square, Sparkles, Sun, Moon } from "lucide-react";
+import { Palette, Image as ImageIcon, Layers, ExternalLink, Save, Monitor, Type, Square, Sparkles } from "lucide-react";
 
 type BgType = "cor" | "imagem" | "degrade";
 type CardStyle = "rounded" | "sharp" | "pill";
@@ -27,6 +28,7 @@ export interface TelaPromoConfig {
   card_style: CardStyle;
   card_border_color: string;
   header_text_color: string;
+  show_audience?: boolean;
 }
 
 export const defaultTelaPromoConfig: TelaPromoConfig = {
@@ -43,6 +45,7 @@ export const defaultTelaPromoConfig: TelaPromoConfig = {
   card_style: "rounded",
   card_border_color: "#ffffff",
   header_text_color: "#ffffff",
+  show_audience: true,
 };
 
 export function buildTelaPromoBgStyle(config: TelaPromoConfig): React.CSSProperties {
@@ -111,7 +114,6 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
   const [uploadStatus, setUploadStatus] = useState<"idle" | "sending" | "done" | "failed">("idle");
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadError, setUploadError] = useState<string>("");
-  const [previewDark, setPreviewDark] = useState(true);
 
   const getLocalStorageKey = (uId: string) => `nexohub_telapromo_${uId}`;
 
@@ -151,20 +153,24 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
     setSaving(true);
     try {
       try {
-        const { data: existing } = await supabase
+        const { data: existing, error: readError } = await supabase
           .from("user_settings")
           .select("cenario_config")
           .eq("user_id", targetUserId)
           .maybeSingle();
 
+        if(readError)throw readError;
         const prev = (existing?.cenario_config as any) || {};
         const updated = { ...prev, tela_promo_bg: config };
 
-        await supabase
+        const {data:confirmed,error:saveError}=await supabase
           .from("user_settings")
-          .upsert({ user_id: targetUserId, cenario_config: updated as any }, { onConflict: "user_id" });
+          .upsert({ user_id: targetUserId, cenario_config: updated as any }, { onConflict: "user_id" }).select("user_id,cenario_config").single();
+        const persisted=(confirmed?.cenario_config as any)?.tela_promo_bg;
+        if(saveError||!confirmed||confirmed.user_id!==targetUserId||!persisted||Object.entries(config).some(([k,v])=>persisted[k]!==v))throw saveError||Error("O servidor não confirmou as configurações gravadas");
       } catch (err) {
         console.warn("Supabase telapromo config save warning:", err);
+        throw err;
       }
 
       try {
@@ -174,7 +180,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
         }
       } catch {}
       try {
-        window.dispatchEvent(new CustomEvent("telapromo-updated", { detail: config }));
+        window.dispatchEvent(new CustomEvent("telapromo-updated", { detail: {owner:targetUserId,config} }));
       } catch {}
 
       toast.success("Configuração da Tela de Promoção salva e aplicada na tela do locutor!");
@@ -209,7 +215,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
       const { data: existing } = await supabase
         .from("user_settings")
         .select("cenario_config")
-        .eq("user_id", user.id)
+        .eq("user_id", targetUserId || user.id)
         .maybeSingle();
 
       const merged = {
@@ -219,7 +225,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
 
       const { error: saveError } = await supabase
         .from("user_settings")
-        .upsert({ user_id: user.id, cenario_config: merged }, { onConflict: "user_id" });
+        .upsert({ user_id: targetUserId || user.id, cenario_config: merged }, { onConflict: "user_id" });
 
       if (saveError) throw saveError;
 
@@ -230,7 +236,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
         }
       } catch {}
       try {
-        window.dispatchEvent(new CustomEvent("telapromo-updated", { detail: nextConfig }));
+        window.dispatchEvent(new CustomEvent("telapromo-updated", { detail: {owner:targetUserId||user.id,config:nextConfig} }));
       } catch {}
 
       setUploadProgress(100);
@@ -248,7 +254,6 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
   }
 
   const update = (partial: Partial<TelaPromoConfig>) => setConfig(c => ({ ...c, ...partial }));
-  const cardRadius = config.card_style === "sharp" ? "4px" : config.card_style === "pill" ? "50px" : "16px";
 
   return (
     <div className="space-y-6 animate-fade-in w-full max-w-none mx-0" style={{ fontFamily: "'Montserrat', sans-serif" }}>
@@ -309,7 +314,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
           <SectionCard icon={Monitor} title="Fundo da Tela">
             <div className="space-y-3">
               <div className="space-y-1">
-                <Label className="text-[11px] font-medium uppercase tracking-wider opacity-70" style={{ color: "var(--layout-text)" }}>Tipo de fundo</Label>
+                <Label className="text-[11px] font-medium uppercase tracking-wider opacity-70" style={{ color: "#64748b" }}>Tipo de fundo</Label>
                 <Select value={config.bg_type} onValueChange={v => update({ bg_type: v as BgType })}>
                   <SelectTrigger className="w-full h-9 text-sm" style={inputStyle}>
                     <SelectValue />
@@ -328,7 +333,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
 
               {config.bg_type === "imagem" && (
                 <div className="space-y-2">
-                  <Label className="text-[11px] font-medium uppercase tracking-wider opacity-70" style={{ color: "var(--layout-text)" }}>Imagem de fundo</Label>
+                  <Label className="text-[11px] font-medium uppercase tracking-wider opacity-70" style={{ color: "#64748b" }}>Imagem de fundo</Label>
                   <Input type="file" accept="image/*" onChange={handleImageUpload} disabled={uploading} className="cursor-pointer h-9 text-sm" style={inputStyle} />
                   {config.bg_image_url && (
                     <div className="overflow-hidden rounded-xl" style={{ border: "1px solid rgba(255,255,255,0.14)", background: "rgba(0,0,0,0.16)" }}>
@@ -337,7 +342,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
                         alt="Preview da imagem de fundo selecionada"
                         className="h-28 w-full object-cover"
                       />
-                      <p className="px-3 py-2 text-[10px] font-medium" style={{ color: "var(--layout-text)" }}>
+                      <p className="px-3 py-2 text-[10px] font-medium" style={{ color: "#64748b" }}>
                         Preview da imagem de fundo selecionada
                       </p>
                     </div>
@@ -358,7 +363,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
                           }}
                         />
                       </div>
-                      <div className="flex items-center justify-between text-[11px]" style={{ color: "var(--layout-text)" }}>
+                      <div className="flex items-center justify-between text-[11px]" style={{ color: "#64748b" }}>
                         <span className="opacity-80">
                           {uploadStatus === "sending" && "Enviando imagem..."}
                           {uploadStatus === "done" && "Upload concluído"}
@@ -385,7 +390,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
               
               <div className="space-y-3 pt-2 border-t border-white/5">
                 <div className="flex items-center justify-between">
-                  <Label className="text-[11px] font-medium uppercase tracking-wider opacity-70" style={{ color: "var(--layout-text)" }}>Opacidade da sobreposição (Overlay)</Label>
+                  <Label className="text-[11px] font-medium uppercase tracking-wider opacity-70" style={{ color: "#64748b" }}>Opacidade da sobreposição (Overlay)</Label>
                   <span className="text-[10px] font-mono opacity-50">{config.bg_opacity}%</span>
                 </div>
                 <Slider
@@ -412,11 +417,12 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
             </div>
           </SectionCard>
 
+          <SectionCard icon={Monitor} title="Audiência dos streamings"><label className="flex items-center justify-between gap-3 text-sm text-slate-700"><span>Exibir audiência dos streamings</span><input type="checkbox" checked={config.show_audience!==false} onChange={e=>update({show_audience:e.target.checked})} className="h-5 w-5 accent-[#0055ff]"/></label></SectionCard>
           {/* Cards section */}
           <SectionCard icon={Square} title="Estilo dos Cards">
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label className="text-[11px] font-medium uppercase tracking-wider opacity-70" style={{ color: "var(--layout-text)" }}>Formato</Label>
+                <Label className="text-[11px] font-medium uppercase tracking-wider opacity-70" style={{ color: "#64748b" }}>Formato</Label>
                 <Select value={config.card_style} onValueChange={v => update({ card_style: v as CardStyle })}>
                   <SelectTrigger className="w-full h-9 text-sm" style={inputStyle}>
                     <SelectValue />
@@ -433,66 +439,9 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
           </SectionCard>
         </div>
 
-        {/* Right: preview */}
-        <div className="flex-1 space-y-2 lg:sticky lg:top-4 lg:self-start">
-          <div className="flex items-center justify-between">
-            <Label className="text-[11px] font-medium uppercase tracking-wider opacity-70" style={{ color: "var(--layout-text)" }}>Pré-visualização</Label>
-            <button
-              onClick={() => setPreviewDark(d => !d)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-semibold uppercase tracking-wider transition-all"
-              style={{
-                background: previewDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
-                color: previewDark ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.6)",
-                border: `1px solid ${previewDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.1)"}`,
-              }}
-            >
-              {previewDark ? <Moon size={12} /> : <Sun size={12} />}
-              {previewDark ? "Escuro" : "Claro"}
-            </button>
-          </div>
-          <div
-            className="relative rounded-2xl border overflow-hidden aspect-video flex flex-col items-center justify-center gap-5 p-8 transition-all duration-500 ease-in-out"
-            style={{
-              ...buildTelaPromoBgStyle(config),
-              borderColor: previewDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.1)",
-              backgroundColor: config.bg_type === "cor" ? config.bg_color : undefined,
-              ...(config.bg_type === "cor" ? {} : {}),
-              boxShadow: previewDark ? "inset 0 0 60px rgba(0,0,0,0.3)" : "inset 0 0 60px rgba(255,255,255,0.1)",
-            }}
-          >
-            <div
-              className="absolute inset-0 pointer-events-none transition-opacity duration-500"
-              style={{ backgroundColor: "#000000", opacity: config.bg_opacity / 100 }}
-            />
-            <span className="relative z-10 text-sm font-bold uppercase tracking-[0.2em]" style={{ color: config.header_text_color }}>Promoções</span>
-            <div className="relative z-10 flex gap-3">
-              {["Promo 1", "Promo 2"].map(label => (
-                <div
-                  key={label}
-                  className="px-5 py-2.5 font-bold text-xs shadow-lg flex items-center gap-2 transition-transform hover:scale-105"
-                  style={{
-                    background: `linear-gradient(135deg, ${config.btn_color_a}, ${config.btn_color_b})`,
-                    color: config.btn_text_color,
-                    borderRadius: cardRadius,
-                    border: `2px solid transparent`,
-                  }}
-                >
-                  {label}
-                </div>
-              ))}
-            </div>
-            <div className="relative z-10 flex gap-3">
-              {[1, 2].map(i => (
-                <div
-                  key={i}
-                  className="w-20 h-28 flex items-center justify-center backdrop-blur-sm"
-                  style={{ backgroundColor: "rgba(255,255,255,0.06)", borderRadius: cardRadius, border: `2px solid rgba(255,255,255,0.1)` }}
-                >
-                  <span style={{ color: config.header_text_color }} className="text-[10px] opacity-60">Card</span>
-                </div>
-              ))}
-            </div>
-          </div>
+        <div className="flex-1 min-w-0 space-y-2 lg:sticky lg:top-4 lg:self-start">
+          <label className="text-xs font-bold text-slate-600 uppercase">Pré-visualização</label>
+          <LocutorPreview owner={targetUserId || undefined} config={config}/>
         </div>
       </div>
     </div>

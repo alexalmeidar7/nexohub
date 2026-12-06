@@ -26,7 +26,7 @@ import {
   transformLogoWithBackend,
   dataUrlToFile,
   uploadToPngDataUrl,
-  vectorizeWhiteLogo1080,
+  createFlatLogoOptions,
 } from "@/services/logoTransformService";
 
 
@@ -145,44 +145,14 @@ export function LogoTransformModal({
           },
         ];
 
-        // Processamento pela API oficial da OpenAI via Edge Function própria.
-        // Não usa o gateway de IA nem os créditos da Lovable.
         setProgress(24);
-        let transformed = await transformLogoWithBackend({
-          originalDataUrl: origUrl,
-          sessionId: sid,
-          version: "version_01",
-        });
-        let usedLocalFallback = false;
-        if (!transformed.success || !transformed.imageBase64) {
-          try {
-            setProgress(60);
-            const localUrl = await vectorizeWhiteLogo1080(origUrl);
-            transformed = { ...transformed, success: true, imageBase64: localUrl, isAiGenerated: false };
-            usedLocalFallback = true;
-          } catch {
-            throw new Error(`${transformed.error || "Não foi possível ajustar a logo pela IA."} A conversão local também falhou.`);
-          }
-        }
-        setProgress(100);
-        if (usedLocalFallback) {
-          setInfoNotice("A IA está indisponível. A conversão local tenta preservar os detalhes em transparência; confira a prévia antes de salvar.");
-        }
-
-        const v1: LogoTransformVersion = {
-          id: "version_01",
-          name: "Versão preparada",
-          dataUrl: transformed.imageBase64,
-          status: "ready",
-          isAiGenerated: transformed.isAiGenerated,
-        };
-
-        setVersions([...initialVersionsList, v1]);
-        setActiveVersionId("version_01");
-        if (autoSave && !usedLocalFallback) {
-          setLoading(false);
-          await saveVersion(v1, cleanName);
-        }
+        let options:string[]=[];
+        try{options=await createFlatLogoOptions(origUrl);}catch(error){console.warn('[Logo] Leitura local',error);}
+        if(options.length<2){try{const alternative=await transformLogoWithBackend({originalDataUrl:origUrl,sessionId:sid,version:'version_02'});if(alternative.success&&alternative.imageBase64){for(const url of await createFlatLogoOptions(alternative.imageBase64))if(!options.includes(url))options.push(url);}}catch(error){console.warn('[Logo] Alternativa',error);}}
+        if(!options.length)throw Error('Não foi possível ajustar a imagem. Confira o arquivo original.');
+        options=options.slice(0,2);
+        const prepared:LogoTransformVersion[]=options.map((dataUrl,i)=>({id:`version_0${i+1}`,name:i===0?'Preenchimento sólido':'Detalhes preservados',dataUrl,status:'ready'}));
+        setVersions([...initialVersionsList,...prepared]);setActiveVersionId(prepared[0].id);setProgress(100);
       } catch (err: any) {
         setTransformFailed(true);
         setErrorMessage(err?.message || "Erro ao processar imagem da logo.");
@@ -198,51 +168,16 @@ export function LogoTransformModal({
 
   // Action: TENTAR OUTRA OPÇÃO (Generates version_02, version_03, always using ORIGINAL image)
   const handleTryAnother = async () => {
-    if (!originalDataUrl || loading) return;
-
-    setLoading(true);
-    setProgress(8);
-    setErrorMessage(null);
-    setInfoNotice(null);
-    setTransformFailed(false);
-
-
-    try {
-      // Calculate next version index based on existing versions
-      const versionCount = versions.filter((v) => v.id.startsWith("version_")).length;
-      const nextIndex = versionCount + 1;
-      const versionKey = `version_${nextIndex.toString().padStart(2, "0")}`;
-      const versionName = `Versão ${nextIndex.toString().padStart(2, "0")}`;
-
-      // Nova tentativa usa novamente a imagem ORIGINAL pela API oficial da OpenAI.
-      // Não usa o gateway de IA nem os créditos da Lovable.
-      const transformed = await transformLogoWithBackend({
-        originalDataUrl,
-        sessionId,
-        version: versionKey,
-        isRetry: true,
-      });
-      if (!transformed.success || !transformed.imageBase64) {
-        throw new Error(transformed.error || "Não foi possível gerar outra opção pela API da OpenAI.");
-      }
-      setProgress(100);
-
-      const newVersion: LogoTransformVersion = {
-        id: versionKey,
-        name: versionName,
-        dataUrl: transformed.imageBase64,
-        status: "ready",
-        isAiGenerated: true,
-      };
-
-      setVersions((prev) => [...prev, newVersion]);
-      setActiveVersionId(versionKey);
-    } catch (err: any) {
-      setTransformFailed(true);
-      setErrorMessage(err?.message || "Erro ao gerar nova opção com a IA.");
-    } finally {
-      setLoading(false);
-    }
+    if(!originalDataUrl||loading)return;setLoading(true);setErrorMessage(null);setTransformFailed(false);
+    try{const result=await transformLogoWithBackend({originalDataUrl,sessionId,version:`version_${Date.now()}`,isRetry:true});
+      if(!result.success||!result.imageBase64)throw Error('Alternativa indisponível');
+      // Normalize the returned artwork with the same polarity-aware mask.
+      const options=await createFlatLogoOptions(result.imageBase64);
+      const unique=options.filter(url=>!versions.some(v=>v.dataUrl===url));
+      if(!unique.length)throw Error('Não foi encontrada outra versão diferente.');
+      const extra:LogoTransformVersion[]=unique.map((dataUrl,i)=>({id:`version_${Date.now()}_${i}`,name:`Alternativa ${i+1}`,dataUrl,status:'ready'}));
+      setVersions(prev=>[...prev,...extra]);setActiveVersionId(extra[0].id);setProgress(100);
+    }catch(error){console.warn('[Logo] Outra opção indisponível',error);setErrorMessage('Não foi possível gerar outra opção. Confira as versões disponíveis.');}finally{setLoading(false);}
   };
 
   // Action: APROVAR — salva direto no(s) programa(s) já escolhido(s) no campo PROGRAMA
@@ -320,6 +255,7 @@ export function LogoTransformModal({
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
+        hideCloseButton
         className="max-w-3xl w-full p-0 overflow-hidden border border-slate-200/90 rounded-3xl bg-white shadow-2xl"
         style={{ maxHeight: "92vh" }}
       >
@@ -342,6 +278,7 @@ export function LogoTransformModal({
           </div>
           <button
             onClick={onClose}
+            aria-label="Fechar"
             type="button"
             className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
           >
@@ -351,13 +288,6 @@ export function LogoTransformModal({
 
         {/* Content Body */}
         <div className="p-6 overflow-y-auto max-h-[calc(92vh-130px)]">
-          {infoNotice && (
-            <div className="mb-4 p-3 rounded-2xl bg-amber-50 border border-amber-200/80 text-amber-900 text-xs flex items-start gap-2.5">
-              <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
-              <div className="flex-1 font-medium">{infoNotice}</div>
-            </div>
-          )}
-
           {errorMessage && (
             <div className="mb-4 p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5">
               <AlertCircle size={16} className="text-rose-600 shrink-0 mt-0.5" />
@@ -368,97 +298,13 @@ export function LogoTransformModal({
           {/* STEP 1: PREVIEW & RETRY */}
           {step === "preview" && (
             <div className="space-y-6">
-              {/* Version Navigation Tabs */}
-              <div className="flex items-center justify-between flex-wrap gap-2 border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1 mr-1">
-                    <Layers size={13} /> Versões:
-                  </span>
-                  {versions.map((ver) => {
-                    const isActive = ver.id === activeVersionId;
-                    const isAppr = ver.status === "approved";
-                    return (
-                      <button
-                        key={ver.id}
-                        type="button"
-                        onClick={() => setActiveVersionId(ver.id)}
-                        className={`px-3 py-1 text-xs font-bold rounded-full transition-all flex items-center gap-1.5 ${
-                          isActive
-                            ? "bg-[#0055ff] text-white shadow-sm"
-                            : "bg-slate-100 hover:bg-slate-200 text-slate-700"
-                        }`}
-                      >
-                        {isAppr && <CheckCircle2 size={12} className="text-emerald-300" />}
-                        {ver.name}
-                        {ver.id === "original" && (
-                          <span className="text-[9px] opacity-70 font-normal">(Base)</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-              </div>
-
-              {/* Large Preview Area */}
-              <div className="flex flex-col items-center">
-                <div
-                  className={`w-full max-w-[300px] sm:max-w-[320px] aspect-square rounded-3xl border-2 flex items-center justify-center p-6 relative overflow-hidden transition-all shadow-md ${
-                    previewBg === "dark"
-                      ? "bg-[#0f172a] border-slate-700"
-                      : previewBg === "black"
-                      ? "bg-black border-slate-800"
-                      : "bg-[linear-gradient(45deg,#f1f5f9_25%,transparent_25%),linear-gradient(-45deg,#f1f5f9_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#f1f5f9_75%),linear-gradient(-45deg,transparent_75%,#f1f5f9_75%)] [background-size:20px_20px] [background-position:0_0,0_10px,10px_-10px,-10px_0px] bg-white border-slate-300"
-                  }`}
-                >
-                  {loading ? (
-                    <div className="flex w-full flex-col items-center text-center gap-3 p-4 text-slate-300">
-                      <div className="relative flex h-16 w-16 items-center justify-center">
-                        <Loader2 className="animate-spin text-blue-400" size={58} strokeWidth={1.5} />
-                        <span className="absolute text-xs font-black text-white">{progress}%</span>
-                      </div>
-                      <span className="text-xs font-black uppercase tracking-wider text-white">
-                        {progress < 20
-                          ? "Preparando a imagem..."
-                          : progress < 70
-                            ? "Convertendo para flat branco..."
-                            : "Finalizando PNG transparente..."}
-                      </span>
-                      <span className="text-[11px] text-slate-400 max-w-xs">
-                        Removendo o fundo e convertendo a arte para branco puro com transparência.
-                      </span>
-                      <div className="h-2 w-full max-w-[220px] overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} aria-label="Progresso do ajuste da logo">
-                        <div
-                          className="h-full rounded-full bg-blue-400 transition-[width] duration-500 ease-out"
-                          style={{ width: `${progress}%` }}
-                        />
-                      </div>
-                    </div>
-                  ) : currentVersion ? (
-                    <img
-                      src={currentVersion.dataUrl}
-                      alt={currentVersion.name}
-                      className="max-w-full max-h-full object-contain filter drop-shadow-sm transition-transform duration-200 hover:scale-105"
-                    />
-                  ) : (
-                    <div className="text-xs text-slate-400">Nenhuma visualização disponível</div>
-                  )}
-
-                  {/* Active version badge */}
-                  <div className="absolute top-3 left-3 bg-black/60 backdrop-blur-md text-white px-2.5 py-1 rounded-full text-[10px] font-bold flex items-center gap-1.5 border border-white/10">
-                    <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                    {currentVersion?.name || "Prévia"}
-                  </div>
-                </div>
-
-                {/* Mandatory Specification Label */}
-                <div className="mt-3 px-4 py-1 rounded-full bg-slate-100 border border-slate-200/80 flex items-center gap-2 shadow-2xs">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-700">
-                    1080 × 1080 • PNG • FUNDO TRANSPARENTE
-                  </span>
-                </div>
-              </div>
-
+              {/* Two independently processed options; never fabricate a second identical image. */}
+              {loading?<div className="h-52 flex flex-col justify-center items-center gap-2 text-slate-600"><Loader2 className="animate-spin"/>Preparando versões… {progress}%</div>:<div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {versions.filter(v=>v.id!=='original').slice(-2).map(ver=><button key={ver.id} type="button" onClick={()=>setActiveVersionId(ver.id)} aria-pressed={activeVersionId===ver.id} className={`rounded-xl border-2 p-3 text-left ${activeVersionId===ver.id?'border-[#0055ff] bg-blue-50':'border-slate-200'}`}><span className="flex items-center gap-2 text-xs font-bold mb-2">{activeVersionId===ver.id&&<Check size={15}/>} {ver.name}</span><div className="aspect-square bg-[#0f172a] rounded-lg flex items-center justify-center"><img className="w-full h-full object-contain" src={ver.dataUrl} alt={ver.name}/></div></button>)}
+              </div>}
+              {!loading&&versions.filter(v=>v.id!=='original').length===1&&<p className="text-xs text-slate-500">Uma versão distinta disponível. Use Tentar outra opção para buscar uma alternativa.</p>}
+              {!loading&&originalDataUrl&&<details className="text-xs text-slate-600"><summary>Comparar com a original</summary><img className="max-h-32 object-contain mt-2 bg-slate-100" src={originalDataUrl} alt="Original"/></details>}
+              <p className="text-center text-[10px] font-bold text-slate-600">1080 × 1080 • PNG • FUNDO TRANSPARENTE</p>
               {/* Action Buttons: [ ✓ APROVAR ] and [ ↻ TENTAR OUTRA OPÇÃO ] */}
               <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-center gap-3">
                 <button
@@ -468,7 +314,7 @@ export function LogoTransformModal({
                   className="w-full sm:w-auto min-w-[190px] h-11 px-6 rounded-full font-black text-xs uppercase tracking-wider border-2 border-slate-300 bg-white hover:bg-slate-50 hover:border-[#0055ff] text-[#002132] transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50 cursor-pointer shadow-xs"
                 >
                   <RotateCw size={14} className={loading ? "animate-spin" : ""} />
-                  ↻ Tentar Outra Opção
+                  Tentar Outra Opção
                 </button>
 
                 <button
@@ -480,7 +326,7 @@ export function LogoTransformModal({
                   className="w-full sm:w-auto min-w-[190px] h-11 px-8 rounded-full font-black text-xs uppercase tracking-wider text-white transition-all duration-200 hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 shadow-[0_4px_16px_rgba(0,85,255,0.35)] disabled:opacity-50 cursor-pointer"
                   style={{ backgroundColor: "#0055ff" }}
                 >
-                  <Check size={15} strokeWidth={3} />✓ Aprovar
+                  <Check size={15} strokeWidth={3} /> Aprovar
                 </button>
               </div>
             </div>

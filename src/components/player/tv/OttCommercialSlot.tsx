@@ -1,3 +1,4 @@
+import {currentCommercialRows} from "./commercialPreviewState";
 import {useEffect,useState,useRef,createContext,useContext,type ReactNode} from "react";
 import {QRCodeSVG} from "qrcode.react";
 import {load,isAdImageReady,type Campaign} from "./OttCommercialHomeBanner";
@@ -19,7 +20,7 @@ export function useCommercialCampaigns(radioId:string|null|undefined){
  useEffect(()=>{if(!radioId)return;let alive=true;let deadline:ReturnType<typeof setTimeout>;let retry:ReturnType<typeof setTimeout>;let retried=false;
  const refresh=()=>{if(document.hidden)return;void load(radioId).then(rows=>{if(alive){setState({id:radioId,rows,at:Date.now()});setSettled(radioId)}}) .catch(()=>{if(!alive)return;if(!retried){retried=true;retry=setTimeout(refresh,500);}else setSettled(radioId)})};
  refresh();deadline=setTimeout(()=>{if(alive)setSettled(radioId)},11000);const t=window.setInterval(refresh,60000);document.addEventListener('visibilitychange',refresh);return()=>{alive=false;clearTimeout(deadline);clearTimeout(retry);clearInterval(t);document.removeEventListener('visibilitychange',refresh)}},[radioId]);
- return {rows:state?.id===radioId&&Date.now()-state.at<315000?state.rows:[],ready:!radioId||settled===radioId};
+ return {rows:currentCommercialRows(state,radioId),ready:!radioId||settled===radioId};
 }
 export function useCommercialMedia(radioId:string|null|undefined,placement:string,programId?:string|null){
  const context=useContext(AdsProgramContext);const {rows}=useCommercialCampaigns(radioId);const [now,setNow]=useState(Date.now);

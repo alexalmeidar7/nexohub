@@ -1,3 +1,6 @@
+import { SceneLayerEditor } from "@/components/SceneLayerCanvas";
+import type { SceneContent } from "@/lib/sceneLayers";
+import { sceneGradientSlice,sceneAspect,sceneDimensions } from "@/lib/sceneGeometry";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Trash2, Copy, ExternalLink, Loader2, MonitorSmartphone, Sparkles, Pencil, Save, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,21 +18,28 @@ interface WebScene {
   nome: string;
   orientation: "horizontal" | "vertical";
   tv_count: number;
-  content: {
-    gradient?: boolean;
-    presenter?: boolean;
-    artist?: boolean;
-    sponsors?: boolean;
-  };
+  content: SceneContent;
   updated_at?: string;
 }
 
-const CONTENT_LABELS: Array<{ key: keyof WebScene["content"]; label: string; hint: string }> = [
+const CONTENT_LABELS: Array<{ key: "gradient"|"presenter"|"artist"|"sponsors"; label: string; hint: string }> = [
   { key: "gradient", label: "Fundo em degradê", hint: "Base elegante quando não há mídia" },
   { key: "presenter", label: "Foto do locutor", hint: "Do apresentador no ar agora" },
   { key: "artist", label: "Imagem do artista", hint: "Capa da música tocando" },
   { key: "sponsors", label: "Logos dos patrocinadores", hint: "Do programa no ar" },
 ];
+
+function SceneGradientControls({content,onChange,orientation,count}:{content:WebScene['content'];onChange:(patch:Partial<WebScene['content']>)=>void;orientation:WebScene['orientation'];count:number}) {
+ if(!content.gradient)return null;
+ return <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+  <div className="grid grid-cols-3 gap-3">
+   <label className="text-xs font-semibold">Cor inicial<input type="color" className="block h-9 w-full" value={content.gradientStart||'#0A2540'} onChange={e=>onChange({gradientStart:e.target.value})}/></label>
+   <label className="text-xs font-semibold">Cor final<input type="color" className="block h-9 w-full" value={content.gradientEnd||'#1E3A8A'} onChange={e=>onChange({gradientEnd:e.target.value})}/></label>
+   <label className="text-xs font-semibold">Ângulo ({content.gradientAngle??90}°)<input type="range" min={0} max={360} value={content.gradientAngle??90} className="block w-full mt-2" onChange={e=>onChange({gradientAngle:Number(e.target.value)})}/></label>
+  </div>
+
+ </div>;
+}
 
 export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
   const { user } = useAuth();
@@ -43,11 +53,11 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
   const [wizard, setWizard] = useState<Omit<WebScene, "id">>({
     nome: "Novo cenário web",
     orientation: "horizontal",
-    tv_count: 2,
-    content: { gradient: true, presenter: true, artist: true, sponsors: true },
+    tv_count: 1,
+    content: { gradient: false, presenter: false, artist: false, sponsors: false, gradientStart:"#0A2540", gradientEnd:"#1E3A8A", gradientAngle:90 },
   });
 
-  useEffect(()=>{const open=()=>setShowWizard(true);window.addEventListener("housemix-new-web-scene",open);return()=>window.removeEventListener("housemix-new-web-scene",open);},[]);
+  useEffect(()=>{const open=()=>{setWizard({nome:"Novo cenário web",orientation:"horizontal",tv_count:1,content:{gradient:false,presenter:false,artist:false,sponsors:false,gradientStart:"#0A2540",gradientEnd:"#1E3A8A",gradientAngle:90}});setShowWizard(true);};window.addEventListener("housemix-new-web-scene",open);return()=>window.removeEventListener("housemix-new-web-scene",open);},[]);
 
   const getLocalStorageKey = (uId: string) => `nexohub_cenarios_web_${uId}`;
 
@@ -105,7 +115,7 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
         return updated;
       });
       setShowWizard(false);
-      setWizard({ nome: "Novo cenário web", orientation: "horizontal", tv_count: 2, content: { gradient: true, presenter: true, artist: true, sponsors: true } });
+      setWizard({ nome: "Novo cenário web", orientation: "horizontal", tv_count: 1, content: { gradient: false, presenter: false, artist: false, sponsors: false, gradientStart:"#0A2540", gradientEnd:"#1E3A8A", gradientAngle:90 } });
       toast.success("Cenário web criado");
     } catch (err: any) {
       console.error("Falha ao criar cenário web:", err);
@@ -212,15 +222,15 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
                   <button
                     key={o}
                     onClick={() => setWizard({ ...wizard, orientation: o })}
-                    className={`p-4 rounded-xl border-2 transition-all text-left ${active ? "border-[#00BFF0] bg-[#D6F4FB]" : "border-slate-200 hover:border-slate-300"}`}
+                    style={{borderRadius:10,minHeight:122}} ref={el=>{if(el)el.style.setProperty("border-radius","10px","important");}} className={`p-4 !rounded-lg border-2 transition-all text-left ${active ? "border-[#0055ff] !bg-[#0055ff] text-white" : "border-slate-200 hover:border-slate-300"}`}
                   >
-                    <div className={`text-xs font-bold uppercase tracking-wider ${active ? "text-[#0A2540]" : "text-slate-600"}`}>
+                    <div className={`text-xs font-bold uppercase tracking-wider ${active ? "!text-white" : "text-slate-600"}`}>
                       {o === "horizontal" ? "Horizontal" : "Vertical"}
                     </div>
-                    <div className="text-[10px] text-slate-500 mt-1">
-                      {o === "horizontal" ? "TVs lado a lado" : "TVs empilhadas"}
+                    <div className={`text-[10px] mt-1 ${active?"!text-white":"text-slate-500"}`}>
+                      {o === "horizontal" ? "TVs lado a lado — 16:9" : "TVs lado a lado — 9:16"}
                     </div>
-                    <div className={`mt-3 rounded-md bg-white border ${active ? "border-[#00BFF0]" : "border-slate-200"}`} style={{ aspectRatio: o === "horizontal" ? "16 / 9" : "9 / 16", height: 60 }} />
+                    <div className="mt-3 flex flex-row gap-1 items-end">{Array.from({length:active?wizard.tv_count:1},(_,i)=><div key={i} ref={el=>{if(el)el.style.setProperty("border-radius","3px","important");}} className="bg-white border border-slate-300" style={{aspectRatio:sceneAspect(o),width:o==="horizontal"?"min(85px, 14%)":"min(38px, 14%)",flexShrink:0}}/>)}</div>
                   </button>
                 );
               })}
@@ -229,7 +239,7 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
 
           {/* 2. Quantas TVs */}
           <div>
-            <Label className="text-xs mb-2 block">2. Quantidade de TVs (base 1920×1080)</Label>
+            <Label className="text-xs mb-2 block">2. Quantidade de TVs (base {wizard.orientation==="vertical"?"1080×1920":"1920×1080"})</Label>
             <div className="flex gap-2 flex-wrap">
               {[1, 2, 3, 4, 6].map((n) => {
                 const active = wizard.tv_count === n;
@@ -237,7 +247,7 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
                   <button
                     key={n}
                     onClick={() => setWizard({ ...wizard, tv_count: n })}
-                    className={`h-11 min-w-[52px] px-4 rounded-full text-sm font-bold transition-all ${active ? "bg-[#0A2540] text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
+                    className={`h-11 min-w-[52px] px-4 rounded-full text-sm font-bold transition-all ${active ? "!bg-[#0055ff] text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}
                   >
                     {n} TV{n > 1 ? "s" : ""}
                   </button>
@@ -273,6 +283,7 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
             </div>
           </div>
 
+          <SceneLayerEditor content={wizard.content} orientation={wizard.orientation} count={wizard.tv_count} uid={targetUserId} onChange={patch=>setWizard(prev=>({...prev,content:{...prev.content,...patch}}))}/>
           <div className="flex justify-end gap-2 pt-2 border-t">
             <Button variant="ghost" onClick={() => setShowWizard(false)}>
               Cancelar
@@ -390,6 +401,7 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
               </div>
             )}
 
+            {editing&&<SceneLayerEditor content={s.content||{}} orientation={s.orientation} count={s.tv_count} uid={targetUserId} onChange={patch=>setScenes(prev=>prev.map(item=>item.id===s.id?{...item,content:{...item.content,...patch}}:item))}/>}
             {/* URL para vMix */}
             <div className="flex items-center gap-2 bg-slate-50 border border-[#00BFF0]/20 rounded-full pl-4 pr-1 py-1">
               <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />

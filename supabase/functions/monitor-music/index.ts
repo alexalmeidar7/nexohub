@@ -194,25 +194,27 @@ Deno.serve(async (req) => {
         // Do not consume stale uploaded files. Local/BOTH mode is collected by the primary HMD.
         const current=(setting.dashboard_items||{}) as Record<string,any>;
         const key=(v:unknown)=>String(v??'').trim().toLowerCase().replace(/\s+/g,' ');
-        if(key(current.music_current_title)===key(titulo)&&key(current.music_current_artist)===key(artista))return;
+        const sameTrack=key(current.music_current_title)===key(titulo)&&key(current.music_current_artist)===key(artista);
         const rawDuration=extractTag(text,'duracao','duration');
         let duracao=0;
         if(rawDuration.includes(':')){const a=rawDuration.split(':').map(Number);if(a.every(Number.isFinite)&&a.length<=3)duracao=a.reduce((s,n)=>s*60+n,0);}
         else {const n=Number(rawDuration.replace(',','.'));if(Number.isFinite(n)&&n>0)duracao=n>60000?n/1000:n;}
         const now=Date.now();
         const rawStart=extractTag(text,'horario','hora','hora_inicio','horainicio','time','start_time','data_hora').trim();
-        let start=now;
+        let start=now;let explicitStart=false;
         if(/^\d{1,2}:\d{2}(:\d{2})?$/.test(rawStart)){
           const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(now));
           const y=parts.find(x=>x.type==='year')?.value,m=parts.find(x=>x.type==='month')?.value,d=parts.find(x=>x.type==='day')?.value;
           const hh=rawStart.padStart(rawStart.includes(':')&&rawStart.split(':')[0].length===1?rawStart.length+1:rawStart.length,'0');
           const value=Date.parse(`${y}-${m}-${d}T${hh.split(':').length===2?hh+':00':hh}-03:00`);
-          if(Number.isFinite(value)){start=value;if(start>now+300000)start-=86400000;}
+          if(Number.isFinite(value)){explicitStart=true;start=value;if(start>now+300000)start-=86400000;}
         }else if(/^\d{4}-\d{2}-\d{2}[T ]/.test(rawStart)){
-          const raw=rawStart.replace(' ','T');const value=Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)?raw:raw+'-03:00');if(Number.isFinite(value))start=value;
+          const raw=rawStart.replace(' ','T');const value=Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)?raw:raw+'-03:00');if(Number.isFinite(value)){start=value;explicitStart=true;}
         }
         if(start>now+300000||now-start>Math.max(600000,(duracao||180)*1000+60000))return;
-        if(Number(current.music_start_time||0)>start)return;
+        const oldStart=Number(current.music_start_time||0);
+        if(oldStart>start)return;
+        if(sameTrack&&(!explicitStart||start-oldStart<Math.max(30000,Math.min(120000,(Number(current.music_current_duration)||duracao||180)*750))))return;
         const {data:blocked,error:blockedError}=await supabase.from('infomusic_excecoes').select('termo,capa_url,artista_url,background_url').eq('user_id',setting.user_id);
         if(blockedError)throw blockedError;
         const realBreak=[titulo,artista].some(v=>['break','intervalo','commercial break','intervalo comercial'].includes(key(v)));

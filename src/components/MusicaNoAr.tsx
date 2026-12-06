@@ -461,6 +461,9 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
 
   const [sourceMode, setSourceModeState] = useState<SourceMode>("online");
   const [sourceModeLoaded, setSourceModeLoaded] = useState(false);
+  const [sourceRestoreReady,setSourceRestoreReady]=useState(false);
+  const [sourceRevision,setSourceRevision]=useState(0);
+  const localModeKey= dataUserId ? `masterview_source_mode::${dataUserId}` : null;
   const [localFileContent, setLocalFileContent] = useState<string | null>(null);
   const localFileContentRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -597,6 +600,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
   const setSourceMode = async (mode: SourceMode) => {
     setSourceModeState(mode);
     localStorage.setItem(SOURCE_MODE_KEY, mode);
+    if(localModeKey)try{localStorage.setItem(localModeKey,mode)}catch{}
     if (dataUserId) {
       await supabase.from("user_settings").upsert({
         user_id: dataUserId,
@@ -724,42 +728,27 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
         }
       }
       // Restore saved source mode
-      const savedMode = (data as any)?.music_source_mode;
+      let savedMode = (data as any)?.music_source_mode;
+      if(localModeKey)try{const remembered=localStorage.getItem(localModeKey);if(remembered&&["pasta","online","both","none"].includes(remembered))savedMode=remembered}catch{}
       if (savedMode === "pasta" || savedMode === "online" || savedMode === "both" || savedMode === "none") {
         setSourceModeState(savedMode);
         localStorage.setItem(SOURCE_MODE_KEY, savedMode);
       }
       setSourceModeLoaded(true);
     };
-    loadData();
+    void loadData().catch(()=>{if(localModeKey)try{const remembered=localStorage.getItem(localModeKey);if(remembered&&["pasta","online","both","none"].includes(remembered))setSourceModeState(remembered as SourceMode)}catch{};setSourceModeLoaded(true)});
   }, [dataUserId]);
 
-  useEffect(() => {
-    if (!sourceModeLoaded) return;
-
-    const normalizedMode = buildSourceMode(
-      hasValidOnlineUrl && isOnlineSelected,
-      hasValidLocalSource && isLocalSelected,
-    );
-
-    if (normalizedMode !== sourceMode) {
-      void setSourceMode(normalizedMode);
+  // Lote 07: a fonte selecionada é intenção do operador; falha transitória não altera a preferência.
+  useEffect(()=>{
+    if(!autoStartReader||!sourceModeLoaded||!sourceRestoreReady||!nativeSourceRef.current)return;
+    let remembered:string|null=null;try{if(localModeKey)remembered=localStorage.getItem(localModeKey)}catch{}
+    if(remembered===null&&(sourceMode==='none'||sourceMode==='online')){
+      const next:SourceMode=sourceMode==='online'&&hasValidOnlineUrl?'both':'pasta';
+      setSourceModeState(next);
+      if(localModeKey)try{localStorage.setItem(localModeKey,next)}catch{}
     }
-  }, [hasValidOnlineUrl, hasValidLocalSource, isLocalSelected, isOnlineSelected, sourceMode, sourceModeLoaded]);
-
-  useEffect(() => {
-    if (!autoStartReader || !sourceModeLoaded || sourceMode !== "none") return;
-    const modeToResume: SourceMode | null = hasValidLocalSource
-      ? "pasta"
-      : hasValidOnlineUrl
-        ? "online"
-        : null;
-    if (!modeToResume) return;
-    // At startup, resume the configured reader locally without overwriting
-    // the station's saved source preference in user_settings.
-    setSourceModeState(modeToResume);
-    try { localStorage.setItem(SOURCE_MODE_KEY, modeToResume); } catch { /* noop */ }
-  }, [autoStartReader, sourceModeLoaded, sourceMode, hasValidLocalSource, hasValidOnlineUrl]);
+  },[autoStartReader,sourceModeLoaded,sourceRestoreReady,sourceMode,hasValidOnlineUrl,localModeKey]);
 
   // Delay detection: warn if a source hasn't responded successfully
   useEffect(() => {
@@ -1367,18 +1356,13 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       let fileModifiedAt = Date.now();
       if (nativeSourceRef.current && window.houseMixDesktop?.readLocalMusicSource && dataUserIdRef.current) {
         const result = await window.houseMixDesktop.readLocalMusicSource(dataUserIdRef.current);
-        if (!result || !result.changed) {
-          const pending = pendingLocalPublishRef.current;
-          if (pending) {
-            await processMusicRef.current(pending.data, "pasta", pending.text, pending.modified);
-            localFileContentRef.current = pending.text;
-            pendingLocalPublishRef.current = null;
-          }
-          if (result) {
-            lastLocalSuccessRef.current = Date.now();
-            setLocalError(null);
-          }
-          readingRef.current = false;
+        if(!result)throw Error('Arquivo local não configurado');
+        if(!result.changed&&!result.content){
+          if(!localFileContentRef.current)throw Error('Aguardando primeira leitura completa do XML');
+          localFailCountRef.current=0;lastLocalSuccessRef.current=Date.now();
+          setLocalLastReadAt(Date.now());setLocalDelay(false);setLocalError(null);setLocalActivating(false);
+          const pending=pendingLocalPublishRef.current;
+          if(pending){await processMusicRef.current(pending.data,'pasta',pending.text,pending.modified);localFileContentRef.current=pending.text;pendingLocalPublishRef.current=null;}
           return;
         }
         rawText = result.content || "";
@@ -1415,6 +1399,8 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
 
 
       // Success — reset health trackers
+      const parsed = parseXmlString(text);
+      if(!parsed&&!isStoppedXmlPayload(text))throw Error("Arquivo de automação inválido ou incompleto");
       localFailCountRef.current = 0;
       lastLocalSuccessRef.current = Date.now();
       setLocalDelay(false);
@@ -1425,7 +1411,6 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
         localStorage.setItem("masterview_local_reader_active", Date.now().toString());
       } catch {}
 
-      const parsed = parseXmlString(text);
       if (text === localFileContentRef.current) {
         // Conteúdo idêntico: nenhuma gravação, upload ou atualização de histórico.
         readingRef.current = false;
@@ -1451,9 +1436,10 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
 
 
     } catch (error) {
+      localFailCountRef.current++;
+      if(localFailCountRef.current>=3)setLocalError(error instanceof Error?error.message:"Leitura temporariamente indisponível");
       console.warn("[MusicaNoAr] local read/publish failed", error);
-    }
-    readingRef.current = false;
+    } finally { readingRef.current = false; }
   }, [syncToStorage]); // stable deps
 
   // Reconecta com 1 clique o FileSystemFileHandle salvo no IndexedDB caso a permissão esteja em "prompt"
@@ -1484,20 +1470,23 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
   // Restaura FileSystemFileHandle do IndexedDB para continuar lendo após refresh/navegação
   useEffect(() => {
     let isCancelled = false;
+    let restoring=false;
+    setSourceRestoreReady(false);
     const restoreHandle = async () => {
+      if (restoring||isCancelled)return;restoring=true;
+      try {
       if (window.houseMixDesktop?.getLocalMusicSource && dataUserId) {
-        nativeSourceRef.current = false;
         try {
           const local = await window.houseMixDesktop.getLocalMusicSource(dataUserId);
           if (isCancelled || !local.configured) return;
+          if(!nativeSourceRef.current)setSourceRevision(v=>v+1);
           nativeSourceRef.current = true;
           setLocalFileName(local.name);
           setNeedsFilePermission(false);
           setLocalMonitoring(true);
-          // O Windows mantém a associação autorizada; não pedir permissão do Chrome.
-          void readLocalFile();
+          // A leitura só começa após a restauração da preferência da fonte.
         } catch (err) {
-          if (!isCancelled) setLocalError("Arquivo local indisponível. Selecione novamente em Arquivo.");
+          if (!isCancelled) setLocalError("Arquivo local indisponível. Tentando recuperar automaticamente.");
         }
         return;
       }
@@ -1505,7 +1494,6 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       const keysToTry = [
         dataUserId,
         clientAcc?.slug,
-        "current_station",
       ].filter(Boolean) as string[];
 
       let handle: FileSystemFileHandle | null = null;
@@ -1527,7 +1515,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
           setLocalFileName(handle.name);
           setLocalMonitoring(true);
           setNeedsFilePermission(false);
-          void readLocalFile();
+          setSourceRevision(v=>v+1);
         } else {
           setLocalFileName(handle.name);
           setNeedsFilePermission(true);
@@ -1535,10 +1523,14 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       } catch (err) {
         console.warn("[MusicaNoAr] Error checking handle permission:", err);
       }
+      } finally {restoring=false;if(!isCancelled)setSourceRestoreReady(true)}
     };
 
-    restoreHandle();
-    return () => { isCancelled = true; };
+    void restoreHandle();
+    const timer=window.setInterval(()=>{if(!nativeSourceRef.current&&!fileHandleRef.current)void restoreHandle()},5000);
+    const wake=()=>{if(!nativeSourceRef.current&&!fileHandleRef.current)void restoreHandle()};
+    window.addEventListener("focus",wake);window.addEventListener("online",wake);
+    return () => { isCancelled = true;clearInterval(timer);window.removeEventListener("focus",wake);window.removeEventListener("online",wake); };
   }, [dataUserId, clientAcc?.slug, readLocalFile]);
 
   // Handle file select
@@ -1659,8 +1651,9 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
   // HMD: alteração por evento de arquivo do Windows; safety check apenas local.
   // Navegador comum mantém o antigo FileSystemFileHandle.
   useEffect(() => {
+    if(!sourceModeLoaded||!sourceRestoreReady)return;
     if (window.houseMixDesktop?.readLocalMusicSource) {
-      if (!dataUserId || !isLocalSelected || !localMonitoring) return;
+      if (!dataUserId || !isLocalSelected || !localMonitoring || !nativeSourceRef.current) return;
       void readLocalFile();
       const off = window.houseMixDesktop.onLocalMusicChanged?.(stationId => {
         if (stationId === dataUserId) void readLocalFile();
@@ -1683,12 +1676,12 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       worker.removeEventListener("message", handler);
       worker.postMessage({ cmd: "stop", id: "localPoll" });
     };
-  }, [dataUserId, isLocalSelected, localMonitoring, readLocalFile]);
+  }, [dataUserId, isLocalSelected, localMonitoring, readLocalFile, sourceModeLoaded, sourceRestoreReady, sourceRevision]);
 
   // Remote storage polling via Worker (para máquinas secundárias sem arquivo físico)
   useEffect(() => {
     const worker = workerRef.current;
-    if (!worker || !dataUserId) return;
+    if (!worker || !dataUserId || !sourceRestoreReady) return;
     if (nativeSourceRef.current || fileHandleRef.current || localFileRef.current) return;
 
     const pollStorage = async () => {
@@ -1742,7 +1735,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       worker.removeEventListener("message", handler);
       worker.postMessage({ cmd: "stop", id: "storagePoll" });
     };
-  }, [dataUserId, clientAcc?.slug]);
+  }, [dataUserId, clientAcc?.slug, sourceRestoreReady]);
 
   // Staleness check via Worker
   useEffect(() => {
@@ -2087,7 +2080,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
     return () => clearInterval(id);
   }, []);
 
-  const localReadHealthy = Boolean(isLocalSelected && localMonitoring && !localError && localLastReadAt && nowTick - localLastReadAt < 15000);
+  const localReadHealthy = Boolean(isPhysicalLocalReader() && isLocalSelected && localMonitoring && !localError && localLastReadAt && nowTick - localLastReadAt < 15000);
   useEffect(() => {
     onReaderStatus?.({ localReadAt: localLastReadAt, cloudSyncAt, cloudSyncFailed, healthy: localReadHealthy });
   }, [onReaderStatus, localLastReadAt, cloudSyncAt, cloudSyncFailed, localReadHealthy]);

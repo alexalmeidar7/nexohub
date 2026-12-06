@@ -7,6 +7,10 @@ on:
     paths:
       - 'scripts/package-housemix-desktop.ps1'
       - 'desktop/**'
+      - 'src/locutor-entry.tsx'
+      - 'locutor.html'
+      - 'vite.locutor.config.ts'
+      - 'scripts/verify-locutor-package.cjs'
       - 'src/components/ProgramaExpressInline.tsx'
       - 'src/components/vmix/**'
       - '.github/workflows/build-house-mix-desktop.yml'

@@ -407,7 +407,7 @@ function HomeMockup({ c, bg }: { c: PlayerColors; bg?: ScreenBgConfig }) {
   );
 }
 
-function LiveMockup({ c, bg }: { c: PlayerColors; bg?: ScreenBgConfig }) {
+function LiveMockup({ c, bg, colorPreview = false }: { c: PlayerColors; bg?: ScreenBgConfig; colorPreview?: boolean }) {
   const bgMode = c.liveAudioBgMode || "cover";
   return (
     <div className="absolute inset-0 flex flex-col" style={buildBgStyle(c.liveBg, bg)}>
@@ -431,7 +431,7 @@ function LiveMockup({ c, bg }: { c: PlayerColors; bg?: ScreenBgConfig }) {
         {/* Spectrum bars */}
         <div className="absolute bottom-0 left-1/2 -translate-x-1/2 flex items-end gap-[2px]" style={{ height: "30%", width: "60%" }}>
           {Array.from({ length: 16 }).map((_, i) => {
-            const h = 20 + Math.sin(i * 0.8) * 40 + Math.random() * 30;
+            const h = colorPreview ? 30 + (Math.sin(i * 0.8) + 1) * 30 : 20 + Math.sin(i * 0.8) * 40 + Math.random() * 30;
             return (
               <div key={i} className="flex-1 rounded-t-sm" style={{ height: `${h}%`, backgroundColor: c.spectrumColor || c.liveAccent, opacity: 0.7 }} />
             );
@@ -451,13 +451,21 @@ function LiveMockup({ c, bg }: { c: PlayerColors; bg?: ScreenBgConfig }) {
         <div className="flex gap-1">
           {[1, 2, 3].map(i => (
             <div key={i} className="w-4 h-4 rounded-full flex items-center justify-center" style={{ backgroundColor: c.liveCardBg }}>
-              <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: c.liveControlIcon }} />
+              {colorPreview ? (i===1?<Play size={10} color={c.liveControlIcon}/>:i===2?<Music size={10} color={c.liveControlIcon}/>:<Tv size={10} color={c.liveControlIcon}/>) : <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: c.liveControlIcon }} />}
             </div>
           ))}
         </div>
       </div>
     </div>
   );
+}
+
+export function PlayerColorPreview({ colors }: { colors: Partial<PlayerColors> }) {
+  const resolved=resolvePlayerColors(colors);
+  return <div className="space-y-2 max-w-[780px] mx-auto w-full" aria-label="Pré-visualização das cores do Player">
+    <MockupFrame label="Nexo Player — Ao Vivo"><LiveMockup c={resolved} colorPreview /></MockupFrame>
+    <p className="text-center text-xs text-slate-500">Prévia ilustrativa · as seis cores são atualizadas em tempo real</p>
+  </div>;
 }
 
 function CatalogMockup({ c, bg }: { c: PlayerColors; bg?: ScreenBgConfig }) {

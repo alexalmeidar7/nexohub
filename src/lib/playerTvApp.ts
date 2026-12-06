@@ -19,5 +19,5 @@ export function isPlayerTvApp() {
 /** The public station player shares the OTT experience with the TV app. */
 export function isPlayerOtt() {
   if (typeof window === "undefined") return false;
-  return isPlayerTvApp() || /^\/[^/]+\/player(?:\/watch)?\/?$/i.test(window.location.pathname);
+  return (window.location.pathname === "/nexo-color-preview" && window.parent !== window) || isPlayerTvApp() || /^\/[^/]+\/player(?:\/watch)?\/?$/i.test(window.location.pathname);
 }

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2, Save } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { mergeUserDashboardItems } from "@/lib/userSettings";
+import RealPlayerPreview from "@/components/RealPlayerPreview";
 import { resolvePlayerColors } from "@/components/PlayerLayoutCustomizer";
 import { toast } from "sonner";
 
@@ -52,6 +53,7 @@ export default function PlayerDominantColorField({ userId }: { userId: string | 
         <input type="color" aria-label={"Selecionar "+label} value={valid(normalize(draft[key]))?normalize(draft[key]):initial[key]} disabled={saving} onChange={e=>setDraft(p=>({...p,[key]:e.target.value.toUpperCase()}))} className="h-8 w-9 rounded-lg border bg-white p-1"/>
         <input id={"player-color-"+key} value={draft[key]} disabled={saving} maxLength={7} onChange={e=>setDraft(p=>({...p,[key]:e.target.value}))} className="h-8 w-[92px] rounded-lg border bg-white px-2 font-mono text-xs uppercase"/>
       </div>)}</div>
+      <RealPlayerPreview userId={userId} colors={Object.fromEntries(fields.map(([key])=>[key,valid(normalize(draft[key]))?normalize(draft[key]):initial[key]]))} />
       <button type="button" disabled={saving||fields.some(([key])=>!valid(normalize(draft[key])))||fields.every(([key])=>normalize(draft[key])===initial[key])} onClick={()=>void save()} className="flex items-center gap-2 rounded-lg bg-[#0055ff] px-4 py-2 text-white disabled:opacity-50">{saving?<Loader2 size={14} className="animate-spin"/>:<Save size={14}/>} Salvar cores</button>
     </>}
   </section>;
