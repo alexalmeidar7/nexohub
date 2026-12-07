@@ -23,6 +23,7 @@ async function trackedLocalInvoke(operation, channel, ...args) {
   }
 }
 contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
+  listLiveVideos: url => ipcRenderer.invoke("housemix:list-live-videos", url),
   smartCut: request => ipcRenderer.invoke("housemix:smart-cut", request),
   onSmartCutProgress: callback => {
     const listener = (_event, phase) => callback(phase);
