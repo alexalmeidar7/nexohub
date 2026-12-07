@@ -1444,7 +1444,7 @@ export default function HouseMixHeader({
                 }}
                 className="rounded-full bg-blue-800/80 px-3 py-1 text-[10px] font-bold whitespace-nowrap transition hover:bg-blue-900 disabled:cursor-wait disabled:opacity-70"
               >
-                {updateStatus.status === "available" ? "download automático" : updateStatus.status === "downloaded" ? "instalar agora" : "baixando..."}
+                {updateStatus.status === "available" ? "download automático" : updateStatus.status === "downloaded" ? "Instalar agora" : "baixando..."}
               </button>
             </div>
           )}

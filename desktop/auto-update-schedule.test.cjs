@@ -3,17 +3,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { nextDailyInstallAt, saveVmixUpdateRestore, takeVmixUpdateRestore } = require("./auto-update-schedule.cjs");
-test("daily automatic installation defaults to 00:30 in the machine's local time", () => {
-  const before = new Date(2026, 10, 23, 0, 10, 0);
-  const sameDay = nextDailyInstallAt(before);
-  assert.equal(sameDay.getHours(), 0);
-  assert.equal(sameDay.getMinutes(), 30);
-  assert.equal(sameDay.getDate(), 23);
-  const after = nextDailyInstallAt(new Date(2026, 10, 23, 0, 31));
-  assert.equal(after.getHours(), 0);
-  assert.equal(after.getMinutes(), 30);
-  assert.equal(after.getDate(), 24);
+const { saveVmixUpdateRestore, takeVmixUpdateRestore } = require("./auto-update-schedule.cjs");
+test("installation is manual, even on normal app exit", () => {
+  const main=fs.readFileSync(path.join(__dirname,"main.cjs"),"utf8");
+  assert.match(main,/autoInstallOnAppQuit = false/);
+  assert.doesNotMatch(main,/nextDailyInstallAt|scheduleAutomaticInstall/);
+  const header=fs.readFileSync(path.join(__dirname,"../src/components/HouseMixHeader.tsx"),"utf8");
+  assert.doesNotMatch(header,/Instalação automática às|00:30/);
 });
 test("vMix restart marker is version-bound, one-shot and contains no credentials", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "hm-updater-"));
