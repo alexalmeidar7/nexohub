@@ -1,0 +1,81 @@
+name: House Mix - implantação de revisões por eventos
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261206213000_housemix_event_revisions.sql'
+      - 'scripts/ci/housemix-revisions/**'
+      - '.github/workflows/deploy-housemix-revisions.yml'
+      - 'src/lib/housemixRevisionTransport.ts'
+  workflow_dispatch:
+    inputs:
+      confirm_project_ref:
+        description: 'Projeto oficial Supabase'
+        required: true
+        type: string
+      confirm_backup_and_review:
+        description: 'Backup recente confirmado e migration revisada'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+          POSTGRES_DB: isolated
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d isolated"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Testar migration real e isolamento em PostgreSQL descartável
+        env:
+          PGPASSWORD: local-ci-only
+        run: |
+          set -euo pipefail
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          for file in scripts/ci/housemix-revisions/fixture.sql supabase/migrations/20261206213000_housemix_event_revisions.sql scripts/ci/housemix-revisions/test.sql scripts/ci/housemix-revisions/verify.sql; do
+            psql -h localhost -U postgres -d isolated -v ON_ERROR_STOP=1 -f "$file"
+          done
+  production:
+    needs: isolated
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_backup_and_review && inputs.confirm_project_ref == 'qazvgmgdidjhbvcuinpy'
+    environment: production
+    runs-on: ubuntu-latest
+    concurrency:
+      group: housemix-revisions-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Aplicar somente a migration de revisões e verificar
+        env:
+          DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          test "$PROJECT_REF" = 'qazvgmgdidjhbvcuinpy'
+          test -n "$DB_PASSWORD"
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          export PGPASSWORD="$DB_PASSWORD"
+          export PGHOST=aws-1-sa-east-1.pooler.supabase.com PGPORT=5432 PGDATABASE=postgres PGUSER=postgres.qazvgmgdidjhbvcuinpy PGSSLMODE=require
+          version=20261206213000
+          existing="$(psql -v ON_ERROR_STOP=1 -Atc "select 1 from supabase_migrations.schema_migrations where version='$version' limit 1")"
+          if [ "$existing" != 1 ]; then
+            {
+              printf 'BEGIN;\nSET LOCAL lock_timeout = '\''5s'\'';\nSET LOCAL statement_timeout = '\''60s'\'';\n'
+              sed -E '/^[[:space:]]*(BEGIN|COMMIT);[[:space:]]*$/Id' supabase/migrations/20261206213000_housemix_event_revisions.sql
+              cat scripts/ci/housemix-revisions/verify.sql
+              printf "\ninsert into supabase_migrations.schema_migrations(version,name) values('%s','housemix_event_revisions');\nCOMMIT;\n" "$version"
+            } | psql -v ON_ERROR_STOP=1
+          fi
+          psql -v ON_ERROR_STOP=1 -f scripts/ci/housemix-revisions/verify.sql
+          echo 'Migration e catálogo confirmados; entrega real HMO/HMD ainda exige homologação autenticada.'

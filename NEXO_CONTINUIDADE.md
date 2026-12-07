@@ -305,3 +305,8 @@ Base remota 9ceb764 (PR #373 mergeada). Logs Supabase às 07:29 BRT confirmaram 
 ## 07/12/2026 — Incidente selo HMO → HMD
 
 Base remota a5b8741. Produção consultada diretamente: migration 20261206213000 ausente, tabela de revisões ausente, trigger de programas ausente e programas fora da publicação supabase_realtime. RLS de programas ativa com tenant_owner_programas. Aplicada migration aditiva housemix_restore_programas_realtime, versão real 20261207105059; consulta posterior confirmou programas na publicação. A PR registra essa migration e reconcilia snapshot local na reconexão. Não houve alteração de registros nem de políticas. A migration ampla de revisões ainda exige homologação isolada; não aplicada. Sem acesso ao HMD físico; entrega de evento, download de selo e XML local ainda não validados na rádio.
+
+
+## 07/12/2026 — Implantação controlada das revisões por eventos
+
+Base e595cb9. PR #375 mergeada; programas_realtime restaurado em produção anteriormente. Esta PR adiciona validação isolada da migration 20261206213000 com 13 gatilhos, políticas e nove domínios; verificação de catálogo em transação e workflow protegido de publicação, restrito à main e à confirmação de backup/revisão. Reduz recuperação de revisões críticas para 60s, sem substituir eventos imediatos. A migration geral ainda NÃO está aplicada nem homologada. O transporte real Supabase e o HMD físico não são substituídos pelo fixture PostgreSQL. Não declarar implantação concluída até confirmar execução de produção e entrega real entre duas estações da mesma emissora.

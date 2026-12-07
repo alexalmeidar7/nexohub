@@ -1,0 +1,26 @@
+-- Isolated disposable PostgreSQL only. Never run against production.
+CREATE ROLE anon NOLOGIN;
+CREATE ROLE authenticated NOLOGIN;
+CREATE SCHEMA auth;
+CREATE SCHEMA realtime;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULLIF(current_setting('test.user_id',true),'')::uuid $$;
+CREATE FUNCTION public.current_tenant_user_id() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT auth.uid() $$;
+CREATE FUNCTION realtime.topic() RETURNS text LANGUAGE sql STABLE AS $$ SELECT current_setting('test.topic',true) $$;
+CREATE TABLE realtime.messages(topic text, event text, payload jsonb, private boolean);
+ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY;
+GRANT USAGE ON SCHEMA auth,realtime TO authenticated;
+GRANT SELECT,INSERT ON realtime.messages TO authenticated;
+CREATE FUNCTION realtime.send(payload jsonb,event text,topic text,private boolean) RETURNS void LANGUAGE sql AS $$ INSERT INTO realtime.messages VALUES(topic,event,payload,private) $$;
+CREATE TABLE public.user_settings(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
+CREATE TABLE public.roteiros(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
+CREATE TABLE public.cenario_estudio_grupos(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
+CREATE TABLE public.cenario_estudio_tvs(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
+CREATE TABLE public.programas(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
+CREATE TABLE public.logos_patrocinadores(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
+CREATE TABLE public.promocoes(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
+CREATE TABLE public.agenda_eventos(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
+CREATE TABLE public.empresa_config(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
+CREATE TABLE public.apresentadores(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
+CREATE TABLE public.enquetes_agendadas(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
+CREATE TABLE public.quiz_agendados(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
+CREATE TABLE public.batalhas_agendadas(id integer PRIMARY KEY,user_id uuid NOT NULL,value text,updated_at timestamptz, dashboard_items jsonb);
