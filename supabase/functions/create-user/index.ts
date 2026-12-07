@@ -48,6 +48,22 @@ Deno.serve(async (req) => {
 
     const callerId = callerUser.id;
 
+    // Session access check is available to the authenticated caller only.
+    const body = await req.json();
+    const { action } = body;
+    if (action === "housemix_check_access") {
+      const service = createClient(supabaseUrl, serviceRoleKey);
+      const {data: sub,error: subError} = await service.from("sub_users").select("parent_user_id,ativo").eq("auth_user_id",callerId).maybeSingle();
+      if(subError) throw subError;
+      const {data: company,error: companyError} = await service.from("empresa_config").select("ativo").eq("user_id",sub?.parent_user_id || callerId).maybeSingle();
+      if(companyError) throw companyError;
+      const {data: auth,error: authError} = await service.auth.admin.getUserById(callerId);
+      if(authError) throw authError;
+      const bannedUntil = auth.user?.banned_until;
+      const allowed = company?.ativo !== false && sub?.ativo !== false && !(bannedUntil && Date.parse(bannedUntil)>Date.now());
+      return new Response(JSON.stringify({allowed}),{status:200,headers:{...corsHeaders,"Content-Type":"application/json"}});
+    }
+
     // Check admin role
 
     const adminClient = createClient(supabaseUrl, serviceRoleKey);
@@ -64,8 +80,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    const body = await req.json();
-    const { action } = body;
+
 
 
     if (action === "housemix_provision" || action === "housemix_access") {
