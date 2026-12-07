@@ -47,7 +47,7 @@ export function watchHouseMixRevisions(owner: string, modules: readonly HouseMix
         return result.data as Revision[];
       },
       online: () => navigator.onLine,
-      criticalIntervalMs: 15 * 60_000,
+      criticalIntervalMs: 60_000,
       normalIntervalMs: 15 * 60_000,
       onError: error => console.warn("House Mix revision reconciliation", error),
     });
