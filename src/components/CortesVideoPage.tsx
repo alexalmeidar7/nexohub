@@ -181,6 +181,20 @@ export default function CortesVideoPage() {
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [isUploadingLibrary, setIsUploadingLibrary] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [cutUrl, setCutUrl] = useState("");
+  const [cutStart, setCutStart] = useState("00:00:00");
+  const [cutEnd, setCutEnd] = useState("00:01:00");
+  const [cutBusy, setCutBusy] = useState(false);
+  const [cutPhase, setCutPhase] = useState("");
+  const cutBridge = (window as unknown as {houseMixDesktop?: {
+    smartCut?: (request: {url: string; start: number; end: number}) => Promise<{name: string; bytes: Uint8Array}>;
+    onSmartCutProgress?: (callback: (phase: string) => void) => () => void;
+  }}).houseMixDesktop;
+  useEffect(() => cutBridge?.onSmartCutProgress?.(setCutPhase), [cutBridge]);
+  const parseCutTime = (value: string) => {
+    if (!/^\d{1,2}:[0-5]\d:[0-5]\d$/.test(value)) return NaN;
+    return value.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+  };
   const libraryInputRef = useRef<HTMLInputElement>(null);
 
   // Timeline State
@@ -405,6 +419,36 @@ export default function CortesVideoPage() {
     setClips(prev => [...prev, newClip]);
     setSelectedClipId(newClip.id);
     toast.success(`Adicionado à timeline: ${asset.name}`);
+  };
+
+  const handleSmartCut = async () => {
+    if (cutBusy || !cutBridge?.smartCut) return;
+    const start = parseCutTime(cutStart), end = parseCutTime(cutEnd);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 600) {
+      toast.error("Use HH:MM:SS e selecione até 10 minutos."); return;
+    }
+    setCutBusy(true); setCutPhase("Preparando…");
+    try {
+      const result = await cutBridge.smartCut({url: cutUrl.trim(), start, end});
+      const file = new File([new Uint8Array(result.bytes).buffer], result.name, {type: "video/mp4"});
+      const url = URL.createObjectURL(file);
+      const video = document.createElement("video");
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(() => reject(new Error("Tempo limite ao ler o vídeo.")), 15000);
+          video.onloadedmetadata = () => { clearTimeout(timer); resolve(); };
+          video.onerror = () => { clearTimeout(timer); reject(new Error("Não foi possível ler o corte.")); };
+          video.preload = "metadata"; video.src = url;
+        });
+        if (!Number.isFinite(video.duration) || Math.abs(video.duration - (end-start)) > 1) throw new Error("Duração do corte incorreta.");
+        const asset: MediaAsset = { id: "asset_" + crypto.randomUUID(), type: "video", name: file.name, url, duration: video.duration, width: video.videoWidth, height: video.videoHeight, file };
+        setMediaAssets(prev => [asset, ...prev]);
+        setClips(prev => [...prev, {id: "clip_" + crypto.randomUUID(), mediaId: asset.id, type: "video", name: asset.name, url, start: prev.reduce((max, clip) => Math.max(max, clip.start + clip.duration), 0), duration: asset.duration, mediaStart: 0, color: CLIP_COLORS[prev.length % CLIP_COLORS.length]}]);
+        toast.success("Corte importado à timeline.");
+      } catch (error) { URL.revokeObjectURL(url); throw error; }
+      finally { video.removeAttribute("src"); video.load(); }
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Falha ao importar corte."); }
+    finally { setCutBusy(false); setCutPhase(""); }
   };
 
   const handleLibraryUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -1269,6 +1313,18 @@ export default function CortesVideoPage() {
                 </button>
               </div>
 
+              <div className="border border-slate-200 rounded-lg p-3 space-y-2">
+                <div className="font-bold text-xs text-blue-600">Smart Corte — importar por link</div>
+                {cutBridge?.smartCut ? <>
+                  <input aria-label="Link do YouTube" placeholder="Link do YouTube" value={cutUrl} onChange={e => setCutUrl(e.target.value)} disabled={cutBusy} className="w-full border rounded p-2 text-xs text-slate-800" />
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="text-xs text-slate-600">Início<input value={cutStart} onChange={e => setCutStart(e.target.value)} disabled={cutBusy} className="w-full border rounded p-1 text-slate-800" /></label>
+                    <label className="text-xs text-slate-600">Fim<input value={cutEnd} onChange={e => setCutEnd(e.target.value)} disabled={cutBusy} className="w-full border rounded p-1 text-slate-800" /></label>
+                  </div>
+                  <button type="button" disabled={cutBusy || !cutUrl.trim()} onClick={() => void handleSmartCut()} className="w-full rounded bg-blue-600 text-white text-xs font-bold p-2 disabled:opacity-50">{cutBusy ? cutPhase || "Processando…" : "Importar corte"}</button>
+                  <p className="text-[10px] text-slate-500">Somente conteúdo autorizado. Até 10 minutos.</p>
+                </> : <p className="text-xs text-slate-500">Abra o Editor de Vídeo no House Mix Desktop para importar por link.</p>}
+              </div>
               {/* Carregar Mídia - Paleta Nexo azul/branca */}
               <input
                 ref={fileInputRef}

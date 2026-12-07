@@ -315,3 +315,7 @@ Base e595cb9. PR #375 mergeada; programas_realtime restaurado em produção ante
 ## 07/12/2026 — Falha recorrente de deploy Hostinger
 
 Run 47835434994 da PR #376 falhou antes de publicar index.html: 249 reenvios individuais, 503 falhas de validação, worker PDF .mjs servido text/plain mesmo após retries. FTP SIZE não comprova disponibilidade pública. Correção: worker PDF emitido .js e MIME .mjs explícito, reparação em lote com até três sessões FTP, validação canônica de MIME/hash preservada, testes do publicador e artefato no CI obrigatório. Não deletar releases anteriores. Produção ainda não validada; exigir deploy público e SHA correto. Sem alterações no banco nesta PR. A migration 20261206213000 foi aplicada separadamente em produção, 13 gatilhos confirmados; homologação operacional ainda pendente.
+
+
+## 07/12/2026 — Smart Corte (rascunho)
+Base remota f6f23a5; importação por link no editor existente, IPC restrito ao renderer confiável, corte parcial com fallback completo, conversão H264/AAC, arquivos temporários e limite de 10 minutos/150 MB. Requer yt-dlp, FFmpeg e Deno no PATH; provisionamento automático, cache persistente, cancelamento e ponte HMO navegador ainda pendentes. Sem acesso ao Windows local ou execução de testes neste ambiente; não homologado. Sem alterações de banco ou TV.
