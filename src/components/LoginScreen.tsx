@@ -94,12 +94,12 @@ const inputStyle: React.CSSProperties = {
   width: "100%",
   height: 44,
   borderRadius: 10,
-  background: "#E7EEFF",
+  background: "#172640",
   border: "1px solid #344664",
   padding: "0 14px",
   fontFamily: FONT_FAMILY,
   fontSize: 13,
-  color: "#101827",
+  color: "#ffffff",
   outline: "none",
   transition: "all 0.2s ease",
 };
@@ -114,8 +114,8 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
     }
   });
   const [pass, setPass] = useState("");
-  const credentialStore = !onLocutorLogin ? (window.houseMixDesktop as unknown as { rememberLogin?: (operation: string, credentials?: { email: string; password: string }) => Promise<{ email: string; password: string } | null> } | undefined)?.rememberLogin : undefined;
-  const [rememberLogin, setRememberLogin] = useState(() => !onLocutorLogin && localStorage.getItem("nexohub_remember_login") === "true");
+  const credentialStore = (window.houseMixDesktop as unknown as { rememberLogin?: (operation: string, credentials?: { email: string; password: string }) => Promise<{ email: string; password: string } | null> } | undefined)?.rememberLogin;
+  const [rememberLogin, setRememberLogin] = useState(() => localStorage.getItem("nexohub_remember_login") === "true");
   useEffect(() => {
     if (!credentialStore || !rememberLogin) return;
     let active = true;
@@ -296,11 +296,13 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
                 onFocus={(e) => {
                   e.currentTarget.style.borderColor = "#0055ff";
                   e.currentTarget.style.backgroundColor = "#ffffff";
+                  e.currentTarget.style.color = "#101827";
                   e.currentTarget.style.boxShadow = "0 0 0 3px rgba(0,85,255,0.15)";
                 }}
                 onBlur={(e) => {
                   e.currentTarget.style.borderColor = "#344664";
-                  e.currentTarget.style.backgroundColor = "#E7EEFF";
+                  e.currentTarget.style.backgroundColor = "#172640";
+                  e.currentTarget.style.color = "#ffffff";
                   e.currentTarget.style.boxShadow = "none";
                 }}
               />
@@ -323,11 +325,13 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
                 onFocus={(e) => {
                   e.currentTarget.style.borderColor = "#0055ff";
                   e.currentTarget.style.backgroundColor = "#ffffff";
+                  e.currentTarget.style.color = "#101827";
                   e.currentTarget.style.boxShadow = "0 0 0 3px rgba(0,85,255,0.15)";
                 }}
                 onBlur={(e) => {
                   e.currentTarget.style.borderColor = "rgba(226, 232, 240, 0.9)";
-                  e.currentTarget.style.backgroundColor = "#ededed";
+                  e.currentTarget.style.backgroundColor = "#172640";
+                  e.currentTarget.style.color = "#ffffff";
                   e.currentTarget.style.boxShadow = "none";
                 }}
               />
@@ -344,7 +348,7 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
               </p>
             )}
 
-            {!onLocutorLogin && <label className="flex items-center gap-2 cursor-pointer select-none py-0.5">
+            {<label className="flex items-center gap-2 cursor-pointer select-none py-0.5">
               <input type="checkbox" checked={rememberLogin} disabled={loading} className="w-3.5 h-3.5 rounded accent-[#0055ff] cursor-pointer" onChange={e => {
                 const checked = e.target.checked;
                 setRememberLogin(checked);
@@ -490,11 +494,13 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
                   onFocus={(e) => {
                     e.currentTarget.style.borderColor = "#0055ff";
                     e.currentTarget.style.backgroundColor = "#ffffff";
+                  e.currentTarget.style.color = "#101827";
                     e.currentTarget.style.boxShadow = "0 0 0 3px rgba(0,85,255,0.15)";
                   }}
                   onBlur={(e) => {
                     e.currentTarget.style.borderColor = "rgba(226, 232, 240, 0.9)";
-                    e.currentTarget.style.backgroundColor = "#ededed";
+                    e.currentTarget.style.backgroundColor = "#172640";
+                  e.currentTarget.style.color = "#ffffff";
                     e.currentTarget.style.boxShadow = "none";
                   }}
                 />
