@@ -295,7 +295,14 @@ export default function DesktopLocalMediaSync() {
       const handler = ["programas", "cenario_estudio_grupos", "cenario_estudio_tvs"].includes(table) ? () => { void onAir.refresh(); onChange(); } : onChange;
       channel.on("postgres_changes", { event: "*", schema: "public", table, filter: `user_id=eq.${ownerId}` }, handler);
     }
-    channel.subscribe(status => { if (status === "SUBSCRIBED") refresh.request(); });
+    channel.subscribe(status => {
+      if (status === "SUBSCRIBED") {
+        // Events missed while disconnected (or before publication was restored)
+        // must also refresh the authoritative local program/scene snapshot.
+        void onAir.refresh();
+        refresh.request();
+      }
+    });
     const releasePilot = watchHouseMixRevisions(ownerId, Object.keys(DOMAIN_FEEDS) as HouseMixDomain[], async module => {
       if (stopped) return false;
       if ((module === "scenes" || module === "programs") && !await onAir.refresh()) return false;
