@@ -188,22 +188,52 @@ export default function CortesVideoPage() {
   const [channelError, setChannelError] = useState("");
   const [channelLoading, setChannelLoading] = useState(false);
   const [previewId, setPreviewId] = useState("");
+  const previewFrame = useRef<HTMLIFrameElement>(null);
+  const [previewTime, setPreviewTime] = useState<number | null>(null);
+  const [previewDuration, setPreviewDuration] = useState<number | null>(null);
+  const channelRequest = useRef(false);
+  const formatPreviewTime = (seconds: number) => {
+    const n = Math.max(0, Math.floor(seconds));
+    return [Math.floor(n/3600), Math.floor(n/60)%60, n%60].map(v=>String(v).padStart(2,"0")).join(":");
+  };
+  useEffect(() => {
+    setPreviewTime(null); setPreviewDuration(null);
+    if (!previewId) return;
+    const origin = "https://www.youtube.com";
+    const receive = (event: MessageEvent) => {
+      if (event.origin !== origin || event.source !== previewFrame.current?.contentWindow) return;
+      try {
+        const msg = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+        if (msg.event !== "infoDelivery" && msg.event !== "initialDelivery") return;
+        if (Number.isFinite(msg.info?.currentTime)) setPreviewTime(msg.info.currentTime);
+        if (Number.isFinite(msg.info?.duration)) setPreviewDuration(msg.info.duration);
+      } catch { /* ignore malformed messages */ }
+    };
+    window.addEventListener("message", receive);
+    const timer = window.setInterval(() => {
+      previewFrame.current?.contentWindow?.postMessage(JSON.stringify({event:"listening",id:"smart-cut-preview"}),origin);
+      previewFrame.current?.contentWindow?.postMessage(JSON.stringify({event:"command",func:"addEventListener",args:["onStateChange"],id:"smart-cut-preview"}),origin);
+    }, 750);
+    return () => {window.removeEventListener("message", receive);window.clearInterval(timer);};
+  }, [previewId]);
   const channelKey = "housemix.smartcut.channel." + (user?.id || "");
   useEffect(() => { setChannelUrl(localStorage.getItem(channelKey) || ""); setChannelVideos([]); }, [channelKey]);
   const loadChannel = async () => {
-    if (!cutBridge?.listLiveVideos || !channelUrl.trim()) return;
+    if (!cutBridge?.listLiveVideos || !channelUrl.trim() || channelRequest.current) return;
+    channelRequest.current = true;
     setChannelLoading(true); setChannelError("");
     try {
       const videos = await cutBridge.listLiveVideos(channelUrl.trim());
       setChannelVideos(videos);
       localStorage.setItem(channelKey, channelUrl.trim());
     } catch (e) { setChannelError(e instanceof Error ? e.message : "Falha ao consultar canal."); }
-    finally { setChannelLoading(false); }
+    finally { channelRequest.current = false; setChannelLoading(false); }
   };
   useEffect(() => {
     if (cutMode !== "channel" || !channelUrl.trim()) return;
+    const initial = window.setTimeout(() => { void loadChannel(); }, 650);
     const timer = window.setInterval(() => { void loadChannel(); }, 120000);
-    return () => window.clearInterval(timer);
+    return () => {window.clearTimeout(initial);window.clearInterval(timer);};
   }, [cutMode, channelUrl, channelKey]);
   const openCutPreview = (url: string) => {
     try {
@@ -1405,7 +1435,7 @@ export default function CortesVideoPage() {
                     <select aria-label="Últimas transmissões" value={previewId} onChange={e => {const id=e.target.value;setPreviewId(id);setCutUrl(id ? "https://www.youtube.com/watch?v="+id : "");}} className="w-full border rounded p-2 text-xs text-slate-800"><option value="">Selecione uma transmissão</option>{channelVideos.map(v => <option key={v.id} value={v.id}>{v.title}</option>)}</select>
                   </>}
                   {channelError && <p role="alert" className="text-xs text-red-600">{channelError}</p>}
-                  {previewId && <iframe title="Preview YouTube" src={"https://www.youtube.com/embed/"+previewId} className="w-full aspect-video rounded" allow="encrypted-media; fullscreen" allowFullScreen />}
+                  {previewId && <><iframe ref={previewFrame} id="smart-cut-preview" key={previewId} title="Preview YouTube" src={"https://www.youtube.com/embed/"+previewId+"?enablejsapi=1&playsinline=1"} className="w-full aspect-video rounded" allow="encrypted-media; fullscreen" allowFullScreen /><div className="text-xs text-slate-600">{previewTime === null ? "Aguardando reprodução…" : formatPreviewTime(previewTime)}{previewDuration !== null ? " / "+formatPreviewTime(previewDuration) : ""}</div><div className="grid grid-cols-2 gap-1"><button type="button" disabled={previewTime===null || cutBusy} onClick={()=>{if(previewTime!==null)setCutStart(formatPreviewTime(previewTime));}} className="rounded border p-1 text-xs text-blue-600 disabled:opacity-40">I · Marcar início</button><button type="button" disabled={previewTime===null || cutBusy} onClick={()=>{if(previewTime!==null)setCutEnd(formatPreviewTime(previewTime));}} className="rounded border p-1 text-xs text-blue-600 disabled:opacity-40">O · Marcar fim</button></div><p className="text-[10px] text-slate-500">Em transmissões ao vivo, o retrocesso depende do DVR disponível.</p></>}
                   <div className="grid grid-cols-2 gap-2">
                     <label className="text-xs text-slate-600">Início<input value={cutStart} onChange={e => setCutStart(e.target.value)} disabled={cutBusy} className="w-full border rounded p-1 text-slate-800" /></label>
                     <label className="text-xs text-slate-600">Fim<input value={cutEnd} onChange={e => setCutEnd(e.target.value)} disabled={cutBusy} className="w-full border rounded p-1 text-slate-800" /></label>
