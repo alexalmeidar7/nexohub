@@ -181,12 +181,13 @@ export async function upsertOuvinteRecord(input: UpsertOuvinteInput): Promise<{ 
     if (telefone) identifierFilters.push({ col: "telefone", val: telefone });
 
     for (const f of identifierFilters) {
-      const { data } = await (playerSupabase as any)
+      const { data, error } = await (playerSupabase as any)
         .from("ouvintes")
         .select("*")
         .eq("user_id", radioUserId)
         .eq(f.col, f.val)
         .maybeSingle();
+      if (error) return { ok: false, error: error.message };
       if (data) { existing = data as Record<string, any>; break; }
     }
 
@@ -287,15 +288,15 @@ export async function upsertOuvinteRecord(input: UpsertOuvinteInput): Promise<{ 
     if (existing) {
       const { error } = await (playerSupabase as any).from("ouvintes").update(payload).eq("id", existing.id);
       if (error) {
-        console.warn("Supabase ouvinte update warning:", error.message);
+        return { ok: false, error: error.message };
       }
       return { ok: true, id: existing.id as string };
     } else {
       const { data, error } = await (playerSupabase as any).from("ouvintes").insert(payload).select("id").maybeSingle();
       if (error) {
-        console.warn("Supabase ouvinte insert warning (saved locally):", error.message);
+        return { ok: false, error: error.message };
       }
-      return { ok: true, id: (data as any)?.id || localId };
+      return data?.id ? { ok: true, id: data.id } : { ok: false, error: "Gravação não confirmada" };
     }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };

@@ -187,6 +187,7 @@ export default function OuvintesPage({ effectiveUserId }: { effectiveUserId?: st
     setLoading(true);
     const ownerId = targetUserId || user?.id;
     let serverOuvintes: Ouvinte[] = [];
+    let confirmed = false;
     try {
       let query = supabase
         .from("ouvintes")
@@ -200,6 +201,7 @@ export default function OuvintesPage({ effectiveUserId }: { effectiveUserId?: st
         console.warn("Supabase fetch ouvintes aviso (usando cache local):", error.message);
       } else if (data) {
         serverOuvintes = data as Ouvinte[];
+        confirmed = true;
       }
     } catch (e) {
       console.warn("Supabase fetch ouvintes exceção:", e);
@@ -210,7 +212,7 @@ export default function OuvintesPage({ effectiveUserId }: { effectiveUserId?: st
     // Primeiramente adiciona os dados vindos do servidor
     serverOuvintes.forEach((o) => map.set(o.id, o));
     // Sobrepõe os dados locais (que incluem cadastros e edições recentes)
-    localList.forEach((o) => map.set(o.id, o));
+    if (!confirmed) localList.forEach((o) => { if (!map.has(o.id)) map.set(o.id, o); });
 
     const merged = Array.from(map.values()).sort((a, b) => {
       const ta = new Date(a.created_at || 0).getTime();
@@ -219,7 +221,7 @@ export default function OuvintesPage({ effectiveUserId }: { effectiveUserId?: st
     });
 
     setOuvintes(merged);
-    if (merged.length > 0 && ownerId) {
+    if (confirmed && ownerId) {
       saveStoredOuvintes(ownerId, merged);
     }
     setLoading(false);
@@ -227,6 +229,13 @@ export default function OuvintesPage({ effectiveUserId }: { effectiveUserId?: st
 
   useEffect(() => {
     load();
+    const ownerId = targetUserId || user?.id;
+    if (!ownerId) return;
+    const refresh = () => { void load(); };
+    const channel = supabase.channel(`ouvintes-admin-${ownerId}`).on("postgres_changes", {event:"*",schema:"public",table:"ouvintes",filter:`user_id=eq.${ownerId}`},refresh).subscribe();
+    window.addEventListener("focus",refresh);
+    window.addEventListener("online",refresh);
+    return () => {window.removeEventListener("focus",refresh);window.removeEventListener("online",refresh);void supabase.removeChannel(channel);};
   }, [targetUserId, user?.id]);
 
   const resetForm = () => {

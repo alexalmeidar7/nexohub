@@ -54,8 +54,11 @@ export function hasRotatingPromotionBanners(slug: string, now = Date.now()) {
 export async function cachePromotionBanners(
   promotions: PromotionBanner[], ownerId: string, slug: string,
   desktop: Pick<Desktop, "cacheImageFileUrl" | "getCachedImageFileUrl">,
+  now = Date.now(),
 ) {
-  const rows = promotions.filter(p => p.user_id === ownerId).sort((a, b) => a.id.localeCompare(b.id));
+  const today = new Intl.DateTimeFormat("en-CA", {timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+  const eligible = (p: PromotionBanner) => (!p.data_inicio || p.data_inicio <= today) && (!p.data_fim || p.data_fim >= today);
+  const rows = promotions.filter(p => p.user_id === ownerId && (!p.data_fim || p.data_fim >= today)).sort((a, b) => a.id.localeCompare(b.id));
   const previous = new Map(readBanners(slug).map(b => [b.id, b]));
   const banners: LocalBanner[] = [];
   const failed: string[] = [];
@@ -86,7 +89,7 @@ export async function cachePromotionBanners(
           const existing = await desktop.getCachedImageFileUrl(cached.source, "banners", slug).catch(() => null);
           if (existing?.startsWith("file://")) banners.push({ ...cached, url: existing, start: promo.data_inicio, end: promo.data_fim });
         }
-        failed.push(promo.nome || promo.id);
+        if (eligible(promo) && !banners.some(b => b.id === promo.id)) failed.push(promo.nome || promo.id);
       }
     }
   }));

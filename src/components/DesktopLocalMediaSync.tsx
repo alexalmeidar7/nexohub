@@ -74,6 +74,7 @@ export default function DesktopLocalMediaSync() {
     let refreshTimer: ReturnType<typeof setTimeout>;
     let rotationTimer: ReturnType<typeof setTimeout>;
     let lastWarning = "";
+    let consecutiveFailures = 0;
     const rotate = async () => {
       try {
         if (hasRotatingPromotionBanners(slug)) {
@@ -109,12 +110,13 @@ export default function DesktopLocalMediaSync() {
         const result = await cachePromotionBanners(promotions, ownerId, slug, desktop);
         if (stopped) return;
         const warning = navigator.onLine && result.registered > 0 ? result.failed.join(", ") : "";
-        if (warning && warning !== lastWarning) toast.warning("Alguns banners L precisam de atenção", {
+        consecutiveFailures = warning ? consecutiveFailures + 1 : 0;
+        if (warning && consecutiveFailures >= 2 && warning !== lastWarning) toast.warning("Alguns banners L precisam de atenção", {
           id: `banner-l-${ownerId}`, description: `Não foi possível baixar o Banner L cadastrado: ${warning}. Os demais continuam em rodízio.`, duration: 12000,
         });
         if (!warning && lastWarning) toast.dismiss(`banner-l-${ownerId}`);
-        lastWarning = warning;
-        delay = result.failed.length ? Math.min(delay * 2, 30 * 60_000) : 15 * 60_000;
+        if (!warning || consecutiveFailures >= 2) lastWarning = warning;
+        delay = result.failed.length ? (consecutiveFailures === 1 ? 30_000 : Math.min(Math.max(delay * 2, 60_000), 30 * 60_000)) : 15 * 60_000;
         await Promise.all(["broadcast.xml", "geral.xml"].map(file => rotateDesktopBanner(desktop, slug, file).catch(() => {})));
       } catch (error) {
         delay = Math.min(delay * 2, 30 * 60_000);
