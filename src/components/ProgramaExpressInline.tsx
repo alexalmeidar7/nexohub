@@ -1,3 +1,4 @@
+import { cleanRoteiroId, roteiroContentMatches } from "@/lib/roteiroPersistence";
 import { publishDesktopRoteiro, resolveDesktopRoteiroSlug } from "@/lib/desktopRoteiroPublish";
 import { prepareRoteiroImage, isPreparedRoteiroImage } from "@/lib/roteiroPng";
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from "react";
@@ -1650,7 +1651,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
   };
 
   const handleSave = async (schedule?: { data: string; horario: string }, overrideBlocos?: Bloco[]): Promise<boolean> => {
-    if (!user || !programaId) return false;
+    if (!user || !programaId || saveInProgressRef.current) return false;
     let activeBlocos = overrideBlocos || blocos;
     let activeEscalada = escaladaList;
     if (overrideBlocos) {
@@ -1720,30 +1721,25 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       const targetDataPrograma = localDateStr;
       const targetHorario = selectedProg?.horario_inicio?.slice(0, 5) || editData?.horario?.slice(0, 5) || localTimeStr;
 
-      let roteiroId = editingId ? editingId.replace(/^express_/, "").replace(/^rot_/, "") : null;
-      const isCleanUuid = (id: string | null): id is string => !!id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-      if (!isCleanUuid(roteiroId)) {
-        roteiroId = null;
-      }
+      let roteiroId = cleanRoteiroId(editingId);
 
       if (!roteiroId) {
         // Try finding existing record in DB for this program & studio (strictly this account)
-        try {
-          const { data: existingProg } = await supabase
-            .from("roteiros")
-            .select("id")
-            .eq("user_id", ownerId)
-            .eq("programa_nome", programaNome)
-            .eq("estudio", estudio)
-            .is("agendado_para_envio", null)
-            .order("updated_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
-          if (existingProg?.id && isCleanUuid(existingProg.id)) {
-            roteiroId = existingProg.id;
-            setEditingId(roteiroId);
-          }
-        } catch {}
+        const { data: existingProg, error: lookupError } = await supabase
+          .from("roteiros")
+          .select("id")
+          .eq("user_id", ownerId)
+          .eq("programa_nome", programaNome)
+          .eq("estudio", estudio)
+          .is("agendado_para_envio", null)
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (lookupError) throw lookupError;
+        if (existingProg?.id && cleanRoteiroId(existingProg.id)) {
+          roteiroId = existingProg.id;
+          setEditingId(roteiroId);
+        }
       }
 
 
@@ -1814,56 +1810,18 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         updated_at: nowIso,
       };
 
-      // Persist to DB and CONFIRM the write landed (0 rows updated = silent data loss)
+      // Update only the resolved record. Never turn a denied write into a
+      // broad update or another insert, which can overwrite history or duplicate drafts.
       try {
-        let saved = false;
-        if (isCleanUuid(roteiroId)) {
-          const upd = await supabase
-            .from("roteiros")
-            .update(baseUpdatePayload)
-            .eq("id", roteiroId)
-            .eq("user_id", ownerId)
-            .select("id");
-          saved = !upd.error && !!upd.data && upd.data.length > 0;
-        }
-        if (!saved) {
-          // Fallback: match the same program/studio of this account
-          const upd2 = await supabase
-            .from("roteiros")
-            .update(baseUpdatePayload)
-            .eq("user_id", ownerId)
-            .eq("programa_nome", programaNome)
-            .eq("estudio", estudio)
-            .is("agendado_para_envio", null)
-            .select("id");
-          if (!upd2.error && upd2.data && upd2.data.length > 0) {
-            saved = true;
-            roteiroId = upd2.data[0].id;
-            setEditingId(roteiroId);
-          }
-        }
-        if (!saved) {
-          // Last resort: create the record so the content is never lost
-          const ins = await supabase
-            .from("roteiros")
-            .insert({ ...baseUpdatePayload, user_id: ownerId, created_at: nowIso } as any)
-            .select("id")
-            .single();
-          if (ins.data?.id) {
-            saved = true;
-            roteiroId = ins.data.id;
-            setEditingId(roteiroId);
-          } else throw ins.error || new Error("Não foi possível confirmar a gravação do roteiro");
-        }
-        if (!saved) throw new Error("Não foi possível confirmar a gravação do roteiro");
-        const confirmed = await supabase.from("roteiros")
-          .select("id, updated_at, participantes")
-          .eq("id", roteiroId).eq("user_id", ownerId).maybeSingle();
-        const persistedParts = typeof confirmed.data?.participantes === "string"
-          ? JSON.parse(confirmed.data.participantes)
-          : confirmed.data?.participantes;
-        if (confirmed.error || !confirmed.data || JSON.stringify(persistedParts) !== JSON.stringify(JSON.parse(blocosJson))) {
-          throw confirmed.error || new Error("O conteúdo salvo não corresponde ao roteiro enviado");
+        if (!roteiroId) throw new Error("Roteiro não identificado");
+        const updated = await supabase.from("roteiros")
+          .update(baseUpdatePayload)
+          .eq("id", roteiroId).eq("user_id", ownerId)
+          .select("id, participantes").maybeSingle();
+        if (updated.error) throw updated.error;
+        if (!updated.data) throw new Error("Roteiro não encontrado ou sem permissão de edição");
+        if (!roteiroContentMatches(updated.data.participantes, blocosJson)) {
+          throw new Error("O conteúdo salvo não corresponde ao roteiro enviado");
         }
       } catch (updErr: any) {
         throw new Error(`Não foi possível gravar o roteiro no servidor: ${updErr?.message || updErr}`);
@@ -1879,8 +1837,13 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       };
 
       const storageKey = `nexohub_roteiros_${ownerId}`;
-      const existing = JSON.parse(localStorage.getItem(storageKey) || "[]");
-      const list = Array.isArray(existing) ? existing : [];
+      let list: any[] = [];
+      try {
+        const existing = JSON.parse(localStorage.getItem(storageKey) || "[]");
+        if (Array.isArray(existing)) list = existing;
+      } catch (cacheError) {
+        console.warn("[Roteiro] Cache local indisponível:", cacheError);
+      }
       const idx = list.findIndex((r: any) => r.id === roteiroId || (r.programa_nome === programaNome && r.estudio === estudio && !r.agendado_para_envio));
       if (idx >= 0) {
         list[idx] = { ...list[idx], ...fullBaseRecord };
@@ -1926,17 +1889,27 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         list.unshift(fullSchedRecord);
       }
 
-      localStorage.setItem(storageKey, JSON.stringify(list));
-      if (user?.id && user.id !== ownerId) {
-        localStorage.setItem(`nexohub_roteiros_${user.id}`, JSON.stringify(list));
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(list));
+        if (user?.id && user.id !== ownerId) {
+          localStorage.setItem(`nexohub_roteiros_${user.id}`, JSON.stringify(list));
+        }
+      } catch (cacheError) {
+        console.warn("[Roteiro] Roteiro salvo no servidor, mas cache local indisponível:", cacheError);
       }
       window.dispatchEvent(new CustomEvent("nexohub:roteiros-updated", { detail: { roteiro: fullBaseRecord } }));
 
       // The local cache has just been committed. Publish this edition directly to
       // the same file vMix reads, before any optional cloud generation.
+      let xmlPublicationFailed = false;
       if (!schedule || isPodcast) {
-        await publishDesktopRoteiro(resolveDesktopRoteiroSlug(ownerId), estudio,
-          xmlContent, nowIso, html, targetHorario);
+        try {
+          await publishDesktopRoteiro(resolveDesktopRoteiroSlug(ownerId), estudio,
+            xmlContent, nowIso, html, targetHorario);
+        } catch (xmlError) {
+          xmlPublicationFailed = true;
+          console.warn("[Roteiro] Salvamento confirmado, falha na publicação local:", xmlError);
+        }
       }
 
       // Push to XML on "Salvar" and always on Podcast "Agendar e salvar"
@@ -1946,11 +1919,17 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           const projectId = urlMatch ? urlMatch[1] : "";
           if (projectId && roteiroId) {
             const fnUrl = `https://${projectId}.supabase.co/functions/v1/roteiro-xml?id=${roteiroId}&force=1&persist=1&t=${Date.now()}`;
-            const push = fetch(fnUrl, { method: "GET" });
-            if (window.houseMixDesktop) void push.catch(console.warn);
+            const push = fetch(fnUrl, { method: "GET" }).then(response => {
+              if (!response.ok) throw new Error(`XML HTTP ${response.status}`);
+            });
+            if (window.houseMixDesktop) void push.catch(error => {
+              console.warn("[Roteiro] XML remoto pendente:", error);
+              toast.warning("Roteiro salvo. Não foi possível confirmar o XML remoto.");
+            });
             else await push;
           }
         } catch (eXmlFn) {
+          xmlPublicationFailed = true;
           console.warn("[ProgramaExpress] roteiro-xml invoke error:", eXmlFn);
         }
       }
@@ -2020,10 +1999,12 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       }
 
       try { sessionStorage.removeItem("roteiro_auto_generated"); } catch {}
-      toast.success(
+      if (xmlPublicationFailed) {
+        toast.warning("Roteiro salvo no servidor. A publicação do XML não foi confirmada.", { duration: 8000 });
+      } else toast.success(
         schedule
           ? "Roteiro agendado e salvo em cadastrados ✨"
-          : "Roteiro salvo e enviado para o XML ✨",
+          : window.houseMixDesktop ? "Roteiro salvo ✨" : "Roteiro salvo e enviado para o XML ✨",
         { duration: 3500, style: { background: "#22c55e", color: "#fff", fontWeight: 600, borderRadius: "12px", boxShadow: "0 8px 32px rgba(34,197,94,0.35)" } }
       );
       if (schedule) await fetchScheduledRoteiros();
