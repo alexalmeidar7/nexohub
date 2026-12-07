@@ -1,3 +1,4 @@
+import { imageForRoteiroSave, restorePendingRoteiroImage, type RoteiroImageFields } from "@/lib/roteiroImagePersistence";
 import { cleanRoteiroId, roteiroContentMatches } from "@/lib/roteiroPersistence";
 import { publishDesktopRoteiro, resolveDesktopRoteiroSlug } from "@/lib/desktopRoteiroPublish";
 import { prepareRoteiroImage, isPreparedRoteiroImage } from "@/lib/roteiroPng";
@@ -74,6 +75,7 @@ interface NewsItem {
   titulo: string;
   imagemUrl: string;
   imagemOriginalUrl?: string;
+  imagemPngPendente?: boolean;
   resumo?: string;
   texto_materia?: string; // Journalistic style text for TP
   escalada: boolean;
@@ -112,7 +114,7 @@ export interface ExpressEditData {
   programaNome?: string;
   blocos: Bloco[];
   participantes?: Participante[];
-  escaladaList?: {titulo: string; imagemUrl: string}[];
+  escaladaList?: ({titulo: string} & RoteiroImageFields)[];
   dadosAdicionais?: Record<string, unknown>;
   existingXmlPath?: string;
   podcastData?: PodcastData;
@@ -165,7 +167,7 @@ function normalizeBlocos(data: unknown): Bloco[] {
     const noticias = Array.isArray((bloco as Bloco | null)?.noticias)
       ? (bloco as Bloco).noticias
           .filter(Boolean)
-          .map((noticia) => ({
+          .map((noticia) => restorePendingRoteiroImage({
             ...noticia,
             titulo: typeof noticia?.titulo === "string" ? noticia.titulo : "",
             imagemUrl: typeof noticia?.imagemUrl === "string" ? noticia.imagemUrl : "",
@@ -514,7 +516,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
   }, []);
 
   const [participantes, setParticipantes] = useState<Participante[]>([]);
-  const [escaladaList, setEscaladaList] = useState<{titulo: string; imagemUrl: string}[]>([]);
+  const [escaladaList, setEscaladaList] = useState<({titulo: string} & RoteiroImageFields)[]>([]);
   const [campoFixo, setCampoFixo] = useState("");
   const [noticiaParaRemover, setNoticiaParaRemover] = useState<{ bi: number; ni: number } | null>(null);
   const noticiaRemovidaRef = useRef(false);
@@ -830,7 +832,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
       setEscaladaList(
         Array.isArray(editData.escaladaList)
-          ? editData.escaladaList.filter(Boolean).map((item) => ({
+          ? editData.escaladaList.filter(Boolean).map((item) => restorePendingRoteiroImage({
+              ...item,
               titulo: typeof item?.titulo === "string" ? item.titulo : "",
               imagemUrl: typeof item?.imagemUrl === "string" ? item.imagemUrl : "",
             }))
@@ -957,8 +960,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       if(!active)return;
       const replaceUrl=(raw:string)=>results.get((raw||"").trim())||raw;
       if([...results].some(([raw,png])=>raw!==png)){
-        setBlocos(prev=>prev.map(b=>({...b,noticias:b.noticias.map(n=>({...n,imagemOriginalUrl:replaceUrl(n.imagemUrl)!==n.imagemUrl?(n.imagemOriginalUrl||n.imagemUrl):n.imagemOriginalUrl,imagemUrl:replaceUrl(n.imagemUrl)}))})));
-        setEscaladaList(prev=>prev.map(e=>({...e,imagemUrl:replaceUrl(e.imagemUrl)})));
+        setBlocos(prev=>prev.map(b=>({...b,noticias:b.noticias.map(n=>({...n,imagemOriginalUrl:replaceUrl(n.imagemUrl)!==n.imagemUrl?(n.imagemOriginalUrl||n.imagemUrl):n.imagemOriginalUrl,imagemPngPendente:results.has((n.imagemUrl||"").trim())?false:n.imagemPngPendente,imagemUrl:replaceUrl(n.imagemUrl)}))})));
+        setEscaladaList(prev=>prev.map(e=>results.has((e.imagemUrl||"").trim())?imageForRoteiroSave(e,results,new Set<string>()):e));
       }
       setImageFailures(failed);
       setImageRevision(n=>n+1);
@@ -1246,7 +1249,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
     setBlocos(prev => {
       const noticiaAnterior = prev[bi]?.noticias[ni];
-      const updated = prev.map((b, i) => i === bi ? { ...b, noticias: b.noticias.map((n, j) => j === ni ? { ...n, [field]: value, ...(field === "imagemUrl" ? { imagemOriginalUrl: undefined } : {}) } : n) } : b);
+      const updated = prev.map((b, i) => i === bi ? { ...b, noticias: b.noticias.map((n, j) => j === ni ? { ...n, [field]: value, ...(field === "imagemUrl" ? { imagemOriginalUrl: undefined, imagemPngPendente: false } : {}) } : n) } : b);
 
       if (!noticiaAnterior) return updated;
 
@@ -1669,21 +1672,22 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     try {
       if (autoSaveInFlightRef.current) await autoSaveInFlightRef.current;
+      const failedImages = new Set<string>();
       if (!isPodcast) {
         const originals=imageUrls(activeBlocos,activeEscalada);
         const results=new Map<string,string>();
-        try {
-          for(const raw of originals) results.set(raw,await prepareWithOrigin(raw,activeBlocos));
-        } catch (error) {
-          console.warn("[Roteiro] Salvamento aguardando PNG",error);
-          toast.error("Não foi possível preparar todas as imagens PNG. Os links originais foram preservados.");
-          return false;
+        // Process all images, not just those before the first failed conversion.
+        // A failed photo must not prevent saving the news or publishing verified artwork.
+        for (const raw of originals) {
+          try { results.set(raw, await prepareWithOrigin(raw, activeBlocos)); }
+          catch (error) {
+            failedImages.add(raw);
+            console.warn("[Roteiro] PNG pendente:", error);
+          }
         }
-        const pngUrl=(raw:string)=>results.get((raw||"").trim())||raw;
-        activeBlocos=activeBlocos.map(b=>({...b,noticias:b.noticias.map(n=>({...n,imagemOriginalUrl:pngUrl(n.imagemUrl)!==n.imagemUrl?(n.imagemOriginalUrl||n.imagemUrl):n.imagemOriginalUrl,imagemUrl:pngUrl(n.imagemUrl)}))}));
-        activeEscalada=activeEscalada.map(e=>({...e,imagemUrl:pngUrl(e.imagemUrl)}));
-        setBlocos(prev=>prev.map(b=>({...b,noticias:b.noticias.map(n=>({...n,imagemOriginalUrl:pngUrl(n.imagemUrl)!==n.imagemUrl?(n.imagemOriginalUrl||n.imagemUrl):n.imagemOriginalUrl,imagemUrl:pngUrl(n.imagemUrl)}))})));
-        setEscaladaList(prev=>prev.map(e=>({...e,imagemUrl:pngUrl(e.imagemUrl)})));
+        activeBlocos = activeBlocos.map(b => ({ ...b, noticias: b.noticias.map(n => imageForRoteiroSave(n, results, failedImages)) }));
+        activeEscalada = activeEscalada.map(e => imageForRoteiroSave(e, results, failedImages));
+
       }
       const xmlContent = generateXml(activeBlocos,activeEscalada);
       let html = `<h2 style="text-align:center;font-weight:bold;">PROGRAMA EXPRESS — ${programaNome}</h2>`;
@@ -1999,8 +2003,10 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       }
 
       try { sessionStorage.removeItem("roteiro_auto_generated"); } catch {}
-      if (xmlPublicationFailed) {
-        toast.warning("Roteiro salvo no servidor. A publicação do XML não foi confirmada.", { duration: 8000 });
+      if (failedImages.size || xmlPublicationFailed) {
+        const imageNotice = failedImages.size ? ` ${failedImages.size} imagem(ns) pendente(s) de PNG; links preservados para nova tentativa.` : "";
+        const xmlNotice = xmlPublicationFailed ? " Publicação do XML não confirmada." : "";
+        toast.warning(`Roteiro salvo no servidor.${imageNotice}${xmlNotice}`, { duration: 8000 });
       } else toast.success(
         schedule
           ? "Roteiro agendado e salvo em cadastrados ✨"
@@ -2079,7 +2085,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           <div>
             <h3 className="text-base font-bold" style={{ letterSpacing: renderAsModal ? 2 : 0, textTransform: renderAsModal ? "uppercase" : "none", color: renderAsModal ? NEXO_DARK : "inherit" }}>{editingId ? "Editar Roteiro" : "Novo Roteiro"}</h3>
             <p className="text-xs flex items-center gap-1.5" style={{ opacity: 1, color: renderAsModal ? "rgba(10,37,64,0.65)" : "rgba(255,255,255,0.92)", textShadow: renderAsModal ? "none" : "0 1px 3px rgba(0,0,0,0.4)" }}>
-              {imagesPending ? (imageFailures.length ? "Imagem PNG pendente — alterações ainda não salvas" : "Preparando imagens PNG…") : autoSaving ? <><Loader2 size={10} className="animate-spin" /> Salvando...</> : lastAutoSaved ? <><CheckCircle2 size={10} style={{ color: "#22c55e" }} /> Salvo automaticamente</> : "Monte seu roteiro de forma rápida"}
+              {imagesPending ? (imageFailures.length ? "Imagem PNG pendente — use Salvar para guardar o texto e os links" : "Preparando imagens PNG…") : autoSaving ? <><Loader2 size={10} className="animate-spin" /> Salvando...</> : lastAutoSaved ? <><CheckCircle2 size={10} style={{ color: "#22c55e" }} /> Salvo automaticamente</> : "Monte seu roteiro de forma rápida"}
             </p>
           </div>
         </div>
