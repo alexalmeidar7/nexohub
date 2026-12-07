@@ -3,6 +3,7 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE public.player_listener_profiles ADD COLUMN IF NOT EXISTS crm_origin text CHECK (crm_origin IN ('player_site','app'));
+CREATE INDEX IF NOT EXISTS housemix_ouvintes_owner_email_idx ON public.ouvintes(user_id,lower(trim(email)));
 CREATE SCHEMA IF NOT EXISTS housemix_listener_internal;
 REVOKE ALL ON SCHEMA housemix_listener_internal FROM PUBLIC,anon,authenticated;
 CREATE FUNCTION housemix_listener_internal.sync_profile(p public.player_listener_profiles)
@@ -17,14 +18,9 @@ BEGIN
  SELECT count(*),(array_agg(o.id ORDER BY o.created_at,o.id))[1] INTO matches,existing_id FROM public.ouvintes o
  WHERE o.user_id=p.radio_user_id AND lower(trim(o.email))=verified_email;
  IF matches>1 THEN RETURN; END IF;
- IF matches=0 THEN
-  -- Only link an email-less legacy record by a unique matching CPF or phone.
-  SELECT count(*),(array_agg(o.id ORDER BY o.created_at,o.id))[1] INTO matches,existing_id FROM public.ouvintes o
-  WHERE o.user_id=p.radio_user_id AND nullif(trim(o.email),'') IS NULL AND (
-   (nullif(regexp_replace(coalesce(p.cpf,''),'[^0-9]','','g'),'') IS NOT NULL AND regexp_replace(coalesce(o.cpf,''),'[^0-9]','','g')=regexp_replace(p.cpf,'[^0-9]','','g')) OR
-   (nullif(regexp_replace(coalesce(p.whatsapp,''),'[^0-9]','','g'),'') IS NOT NULL AND regexp_replace(coalesce(o.telefone,''),'[^0-9]','','g')=regexp_replace(p.whatsapp,'[^0-9]','','g')));
-  IF matches>1 THEN RETURN; END IF;
- END IF;
+ -- Do not claim an email-less CRM record using self-reported CPF/phone.
+ -- Verified email is the only automatic identity link; ambiguous legacy rows
+ -- stay intact for the station administrator to reconcile.
  IF existing_id IS NOT NULL THEN
   UPDATE public.ouvintes o SET nome=coalesce(nullif(trim(o.nome),''),nullif(trim(p.nome),''),split_part(verified_email,'@',1)),
    email=coalesce(nullif(trim(o.email),''),verified_email),cpf=coalesce(nullif(trim(o.cpf),''),nullif(trim(p.cpf),'')),telefone=coalesce(nullif(trim(o.telefone),''),nullif(trim(p.whatsapp),'')),

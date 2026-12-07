@@ -120,6 +120,7 @@ export default function OuvintesPage({ effectiveUserId }: { effectiveUserId?: st
   const targetUserId = effectiveUserId || user?.id;
   const { toast } = useToast();
   const formRef = useRef<HTMLElement | null>(null);
+  const listRequest = useRef(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [ouvintes, setOuvintes] = useState<Ouvinte[]>([]);
@@ -184,8 +185,10 @@ export default function OuvintesPage({ effectiveUserId }: { effectiveUserId?: st
 
 
   const load = async () => {
+    const request = ++listRequest.current;
     setLoading(true);
     const ownerId = targetUserId || user?.id;
+    if (!ownerId) { setOuvintes([]); setLoading(false); return; }
     let serverOuvintes: Ouvinte[] = [];
     let confirmed = false;
     try {
@@ -207,6 +210,7 @@ export default function OuvintesPage({ effectiveUserId }: { effectiveUserId?: st
       console.warn("Supabase fetch ouvintes exceção:", e);
     }
 
+    if (request !== listRequest.current) return;
     const localList = getStoredOuvintes(ownerId);
     const map = new Map<string, Ouvinte>();
     // Primeiramente adiciona os dados vindos do servidor
@@ -235,7 +239,7 @@ export default function OuvintesPage({ effectiveUserId }: { effectiveUserId?: st
     const channel = supabase.channel(`ouvintes-admin-${ownerId}`).on("postgres_changes", {event:"*",schema:"public",table:"ouvintes",filter:`user_id=eq.${ownerId}`},refresh).subscribe();
     window.addEventListener("focus",refresh);
     window.addEventListener("online",refresh);
-    return () => {window.removeEventListener("focus",refresh);window.removeEventListener("online",refresh);void supabase.removeChannel(channel);};
+    return () => {listRequest.current++;window.removeEventListener("focus",refresh);window.removeEventListener("online",refresh);void supabase.removeChannel(channel);};
   }, [targetUserId, user?.id]);
 
   const resetForm = () => {

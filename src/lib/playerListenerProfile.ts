@@ -93,13 +93,20 @@ export async function upsertPlayerListenerProfile(
   patch: Partial<PlayerListenerProfile>,
   origem: "player_site" | "app" = "player_site",
 ) {
-  const result = await playerSupabase.from("player_listener_profiles").upsert({
+  const payload = {
     auth_user_id: authUserId,
     radio_user_id: radioUserId,
     ...patch,
     crm_origin: origem,
     updated_at: new Date().toISOString(),
-  } as any, { onConflict: "auth_user_id,radio_user_id" });
+  };
+  let result = await playerSupabase.from("player_listener_profiles").upsert(payload as any, { onConflict: "auth_user_id,radio_user_id" });
+  // During staged deployments, keep the canonical profile recoverable even if the
+  // new column has not reached PostgREST yet. The migration backfill recovers it.
+  if (result.error && ["PGRST204","42703"].includes(result.error.code) && result.error.message.includes("crm_origin")) {
+    const { crm_origin: _origin, ...legacyPayload } = payload;
+    result = await playerSupabase.from("player_listener_profiles").upsert(legacyPayload as any, { onConflict: "auth_user_id,radio_user_id" });
+  }
 
   // CRM is synchronized atomically by the database trigger on profile save.
   // Never attempt a cross-tenant browser write or report local-only success.

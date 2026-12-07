@@ -1,5 +1,10 @@
 name: House Mix - publicar sincronização de ouvintes e cenário
 on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261207181200_housemix_listener_crm.sql'
+      - 'scripts/ci/listener-crm/**'
+      - '.github/workflows/deploy-housemix-listener-scenes.yml'
   workflow_dispatch:
     inputs:
       confirm_backup_and_review:
@@ -10,8 +15,34 @@ on:
 permissions:
   contents: read
 jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+          POSTGRES_DB: isolated
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d isolated"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate backfill, tenant identity and repeat saves on disposable database
+        env:
+          PGPASSWORD: local-ci-only
+        run: |
+          set -euo pipefail
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          for file in scripts/ci/listener-crm/fixture.sql supabase/migrations/20261207181200_housemix_listener_crm.sql scripts/ci/listener-crm/test.sql; do
+            psql -h localhost -U postgres -d isolated -v ON_ERROR_STOP=1 -f "$file"
+          done
   production:
-    if: github.ref == 'refs/heads/main' && inputs.confirm_backup_and_review
+    needs: isolated
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_backup_and_review
     environment: production
     runs-on: ubuntu-latest
     steps:
@@ -25,6 +56,7 @@ jobs:
           set -euo pipefail
           test "$PROJECT_REF" = 'qazvgmgdidjhbvcuinpy'
           test -n "$DB_PASSWORD"
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
           export PGPASSWORD="$DB_PASSWORD" PGHOST=aws-1-sa-east-1.pooler.supabase.com PGPORT=5432 PGDATABASE=postgres PGUSER=postgres.qazvgmgdidjhbvcuinpy PGSSLMODE=require
           version=20261207181200
           if [ "$(psql -Atc "select 1 from supabase_migrations.schema_migrations where version='$version'")" != 1 ]; then

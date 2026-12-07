@@ -269,6 +269,8 @@ export async function upsertOuvinteRecord(input: UpsertOuvinteInput): Promise<{ 
       banido_motivo: existing?.banido_motivo ?? null,
     };
 
+    const rememberConfirmed = (confirmedId: string) => {
+    localRecord.id = confirmedId;
     try {
       const storedList = getStoredOuvintes(radioUserId);
       const existingIdx = storedList.findIndex(o =>
@@ -284,19 +286,24 @@ export async function upsertOuvinteRecord(input: UpsertOuvinteInput): Promise<{ 
       }
       saveStoredOuvintes(radioUserId, storedList);
     } catch { /* ignore local save errors */ }
+    };
 
     if (existing) {
-      const { error } = await (playerSupabase as any).from("ouvintes").update(payload).eq("id", existing.id);
+      const { data, error } = await (playerSupabase as any).from("ouvintes").update(payload).eq("id", existing.id).eq("user_id", radioUserId).select("id").maybeSingle();
       if (error) {
         return { ok: false, error: error.message };
       }
-      return { ok: true, id: existing.id as string };
+      if (!data?.id) return {ok:false,error:"Gravação não confirmada"};
+      rememberConfirmed(data.id);
+      return { ok: true, id: data.id };
     } else {
       const { data, error } = await (playerSupabase as any).from("ouvintes").insert(payload).select("id").maybeSingle();
       if (error) {
         return { ok: false, error: error.message };
       }
-      return data?.id ? { ok: true, id: data.id } : { ok: false, error: "Gravação não confirmada" };
+      if (!data?.id) return { ok: false, error: "Gravação não confirmada" };
+      rememberConfirmed(data.id);
+      return { ok: true, id: data.id };
     }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };

@@ -1852,7 +1852,7 @@ export default function CortesVideoPage() {
 
             <button
               type="button"
-              onClick={() => setIsPlaying(!isPlaying)}
+              onClick={() => { if (!isPlaying && currentTime >= totalDuration) setCurrentTime(0); if (totalDuration > 0) setIsPlaying(!isPlaying); }}
               className="w-7 h-7 rounded-full bg-slate-900 hover:bg-blue-600 text-white flex items-center justify-center transition-colors shadow-xs"
               title={isPlaying ? "Pausar (Espaço)" : "Reproduzir (Espaço)"}
             >
