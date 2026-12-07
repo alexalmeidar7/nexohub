@@ -23,6 +23,12 @@ async function trackedLocalInvoke(operation, channel, ...args) {
   }
 }
 contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
+  smartCut: request => ipcRenderer.invoke("housemix:smart-cut", request),
+  onSmartCutProgress: callback => {
+    const listener = (_event, phase) => callback(phase);
+    ipcRenderer.on("housemix:smart-cut-progress", listener);
+    return () => ipcRenderer.removeListener("housemix:smart-cut-progress", listener);
+  },
   onLocalActivity: (callback) => {
     if (typeof callback !== "function") return () => {};
     activitySubscribers.add(callback);
