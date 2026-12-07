@@ -21,7 +21,12 @@ function connect(owner: string, entry: Entry) {
     channel.on("broadcast", { event: "changed" }, () => {
       if (entry.channel === channel) entry.coordinator.wake();
     }).subscribe(status => {
-      if (entry.channel === channel && status === "SUBSCRIBED") entry.coordinator.wake();
+      if (entry.channel !== channel) return;
+      if (status === "SUBSCRIBED") entry.coordinator.wake();
+      else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        // Reconcile without waiting for the normal safety interval.
+        entry.coordinator.wake();
+      }
     });
   } catch (error) {
     console.warn("House Mix revision Realtime unavailable", error);

@@ -300,3 +300,8 @@ Base remota afe8748058190bf041d474366536aa1657d15ced; acesso apenas ao GitHub. R
 ## 07/12/2026 — Roteiro, bloqueio de imagens PNG
 
 Base remota 9ceb764 (PR #373 mergeada). Logs Supabase às 07:29 BRT confirmaram OPTIONS HTTP 404 em roteiro-image e roteiro-smart-png, ausentes da produção. Ambas publicadas diretamente no projeto oficial e verificadas ACTIVE v1, com autenticação interna requireUser preservada. Nova PR separa falhas de imagem do salvamento: texto e URL original persistidos, XML recebe somente imagens preparadas e aviso de pendência, reabertura restaura o link para tentar novamente. Workflow verifica preflight em produção e teste de regressão adicionado. CI e validação autenticada real pendentes; sem mudanças de schema/dados existentes ou TV. PC local não acessível.
+
+
+## 07/12/2026 — Incidente selo HMO → HMD
+
+Base remota a5b8741. Produção consultada diretamente: migration 20261206213000 ausente, tabela de revisões ausente, trigger de programas ausente e programas fora da publicação supabase_realtime. RLS de programas ativa com tenant_owner_programas. Aplicada migration aditiva housemix_restore_programas_realtime, versão real 20261207105059; consulta posterior confirmou programas na publicação. A PR registra essa migration e reconcilia snapshot local na reconexão. Não houve alteração de registros nem de políticas. A migration ampla de revisões ainda exige homologação isolada; não aplicada. Sem acesso ao HMD físico; entrega de evento, download de selo e XML local ainda não validados na rádio.
