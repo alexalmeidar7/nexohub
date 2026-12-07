@@ -310,3 +310,8 @@ Base remota a5b8741. Produção consultada diretamente: migration 20261206213000
 ## 07/12/2026 — Implantação controlada das revisões por eventos
 
 Base e595cb9. PR #375 mergeada; programas_realtime restaurado em produção anteriormente. Esta PR adiciona validação isolada da migration 20261206213000 com 13 gatilhos, políticas e nove domínios; verificação de catálogo em transação e workflow protegido de publicação, restrito à main e à confirmação de backup/revisão. Reduz recuperação de revisões críticas para 60s, sem substituir eventos imediatos. A migration geral ainda NÃO está aplicada nem homologada. O transporte real Supabase e o HMD físico não são substituídos pelo fixture PostgreSQL. Não declarar implantação concluída até confirmar execução de produção e entrega real entre duas estações da mesma emissora.
+
+
+## 07/12/2026 — Falha recorrente de deploy Hostinger
+
+Run 47835434994 da PR #376 falhou antes de publicar index.html: 249 reenvios individuais, 503 falhas de validação, worker PDF .mjs servido text/plain mesmo após retries. FTP SIZE não comprova disponibilidade pública. Correção: worker PDF emitido .js e MIME .mjs explícito, reparação em lote com até três sessões FTP, validação canônica de MIME/hash preservada, testes do publicador e artefato no CI obrigatório. Não deletar releases anteriores. Produção ainda não validada; exigir deploy público e SHA correto. Sem alterações no banco nesta PR. A migration 20261206213000 foi aplicada separadamente em produção, 13 gatilhos confirmados; homologação operacional ainda pendente.
