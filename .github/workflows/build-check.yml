@@ -71,8 +71,21 @@ jobs:
       - name: Testar transporte remoto do Desktop
         run: node --test desktop/runtime.test.cjs desktop/vmix-api.test.cjs desktop/ndi-bridge.test.cjs
 
+      - name: Testar publicação Hostinger antes do merge
+        run: python3 -m unittest discover -s scripts/ci -p 'test_hostinger_static_deploy.py'
+
       - name: Montar a prévia
         run: bun run build
+
+      - name: Verificar worker PDF no artefato real
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          workers = list(Path("dist/assets").glob("pdf.worker*.js"))
+          assert workers, "PDF worker .js missing"
+          assert not list(Path("dist/assets").glob("pdf.worker*.mjs")), "PDF worker .mjs incompatible with Hostinger"
+          assert any(p.stat().st_size > 100000 for p in workers), "PDF worker incomplete"
+          PY
 
       - name: Validar compilação do NexoHub Bridge
         uses: actions/setup-dotnet@v4

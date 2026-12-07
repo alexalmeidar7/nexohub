@@ -32,6 +32,14 @@ export default defineConfig(({ mode }) => ({
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
       output: {
+        // PDF.js loads this asset as a module Worker. Hostinger has served .mjs
+        // as text/plain; use the same .js extension as Vite's other ESM chunks.
+        assetFileNames: (asset) => {
+          const names = asset.names || [];
+          return names.some(name => /(?:^|\/)pdf\.worker(?:\.min)?\.mjs$/i.test(name))
+            ? "assets/[name]-[hash].js"
+            : "assets/[name]-[hash][extname]";
+        },
         manualChunks: {
           supabase: ["@supabase/supabase-js"],
           "react-vendor": ["react", "react-dom", "react-router-dom"],

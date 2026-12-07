@@ -85,51 +85,57 @@ def verify_public(local, cache_bust=False):
         print(f"Public asset OK: {rel}", flush=True)
 
 
-def verify_or_repair(local):
-    # The web server/CDN may temporarily return a cached 404 after FTP SIZE
-    # confirms the upload. Rewriting the same asset repeatedly does not fix that.
-    rel = local.relative_to(ROOT).as_posix()
-    delays = (2, 5, 10, 20, 30, 45)
-    attempts = len(delays) + 1
-    repaired = False
-    for attempt in range(attempts):
+def public_failures(files):
+    """Probe all canonical URLs first. Do not open an FTP session for each 404."""
+    def check(local):
         try:
-            # The real URL must pass; a cache-busted probe alone is not sufficient
-            # because the SPA imports the unmodified URL.
             verify_public(local)
-            return
+            return None
         except (RuntimeError, OSError, urllib.error.URLError) as exc:
-            print(f"Public validation failed for {rel} ({attempt + 1}/{attempts}): {exc}", flush=True)
-            if attempt == attempts - 1:
-                raise RuntimeError(f"Public asset unavailable: {rel}; SPA entry point not published") from exc
+            print(f"Public asset needs repair: {local.relative_to(ROOT)}: {exc}", flush=True)
+            return local
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        return [p for p in pool.map(check, files) if p is not None]
 
-        try:
-            verify_public(local, cache_bust=True)
-            print(f"Cache-busted probe OK for {rel}; waiting for canonical URL", flush=True)
-        except (RuntimeError, OSError, urllib.error.URLError) as probe_error:
-            print(f"Cache-busted probe failed for {rel}: {probe_error}", flush=True)
-            # Allow propagation before rewriting. At most one repair per asset.
-            if attempt >= 1 and not repaired:
-                print(f"Forcing one re-upload of {rel}", flush=True)
-                upload_batch([local], immutable=False)
-                repaired = True
 
-        time.sleep(delays[attempt])
+def transfer_assets(files, immutable):
+    # Reuse at most three FTP sessions for the entire batch.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        futures = [pool.submit(upload_batch, files[i::3], immutable)
+                   for i in range(min(3, len(files)))]
+        for future in concurrent.futures.as_completed(futures):
+            future.result()
+
+
+def verify_and_repair(files):
+    missing = public_failures(files)
+    if not missing:
+        return
+    # FTP SIZE alone cannot prove that Hostinger serves a file publicly.
+    # Repair the entire set using persistent FTP sessions, not hundreds of logins.
+    print(f"Repairing {len(missing)} public assets in batches", flush=True)
+    transfer_assets(missing, False)
+    for delay in (2, 5, 10, 20, 30):
+        time.sleep(delay)
+        missing = public_failures(missing)
+        if not missing:
+            return
+    raise RuntimeError(
+        "Public assets unavailable; SPA entry point not published: "
+        + ", ".join(str(p.relative_to(ROOT)) for p in missing[:15])
+        + f" (total: {len(missing)})"
+    )
 
 
 def main():
     assets = sorted((ROOT / "assets").rglob("*"))
     assets = [p for p in assets if p.is_file()]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        futures = [pool.submit(upload_batch, assets[i::3], True) for i in range(3)]
-        for future in concurrent.futures.as_completed(futures):
-            future.result()
+    transfer_assets(assets, True)
     # Fonts/images/rewrites are ready before the new HTML is made visible.
     extras = [p for p in ROOT.rglob("*") if p.is_file() and (ROOT / "assets") not in p.parents and p.name not in ("index.html", "deploy-info.json")]
     upload_batch(sorted(extras))
     critical = [p for p in assets if p.suffix in (".js", ".mjs", ".css", ".wasm")]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        list(pool.map(verify_or_repair, critical))
+    verify_and_repair(critical)
     upload_batch([ROOT / "index.html"])
     upload_batch([ROOT / "deploy-info.json"])
     print("SPA entry point published after asset validation.", flush=True)

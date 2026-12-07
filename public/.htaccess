@@ -1,4 +1,8 @@
 # NexoHub / Antigravity - Web Server Configuration for Hostinger / LiteSpeed / Apache
+# ES modules must have JavaScript MIME even on hosts lacking a .mjs mapping.
+<IfModule mod_mime.c>
+  AddType application/javascript .js .mjs
+</IfModule>
 # Always serve the latest SPA entry point. Hashed Vite assets remain cacheable,
 # but stale index.html can keep some users on an old command picker/catalog.
 <IfModule mod_headers.c>
