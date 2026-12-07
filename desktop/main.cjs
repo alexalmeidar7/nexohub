@@ -365,6 +365,12 @@ async function initializeLocalAssetFolders() {
 }
 
 function configureDesktopIpc() {
+  ipcMain.handle("housemix:smart-cut", (event, request) => {
+    if (!isTrustedDesktopRenderer(event)) throw new Error("untrusted_renderer");
+    return require("./smart-corte.cjs").cutVideo(request, phase => {
+      if (!event.sender.isDestroyed()) event.sender.send("housemix:smart-cut-progress", phase);
+    });
+  });
   ipcMain.handle("housemix:open-external", async (_event, rawUrl) => {
     try {
       const url = new URL(rawUrl);
