@@ -345,11 +345,17 @@ export default function HouseMixAcessoUsuario() {
     }
   };
 
+  const authAction = async (body: Record<string, unknown>) => {
+    const {data,error} = await supabase.functions.invoke("create-user", {body});
+    if (error || !data?.success) throw new Error(data?.error || error?.message || "Não foi possível atualizar o acesso.");
+    return data;
+  };
   // Toggle Client Access Status (Liberar / Negar)
-  const handleToggleClientAccess = (id: string) => {
+  const handleToggleClientAccess = async (id: string) => {
     const target = acessos.find(a => a.id === id);
     if (!target) return;
     const newStatus = target.ativo === false ? true : false;
+    try { await authAction({action:"housemix_access",email:target.emailAcesso,ativo:newStatus}); } catch(e) { toast.error(e instanceof Error ? e.message : "Falha no acesso"); return; }
     const updated = acessos.map(a => a.id === id ? { ...a, ativo: newStatus, updatedAt: new Date().toISOString() } : a);
     saveAcessos(updated);
     if (newStatus) {
@@ -576,7 +582,7 @@ export default function HouseMixAcessoUsuario() {
   };
 
   // Save Submission
-  const handleSubmitForm = (e: React.FormEvent) => {
+  const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!selectedClienteNome.trim()) {
@@ -607,6 +613,7 @@ export default function HouseMixAcessoUsuario() {
     const foundPacote = planosDisponiveis.find(p => p.id === pacoteId);
     const pacoteNome = foundPacote ? foundPacote.name : "House Mix Standard";
 
+    try { await authAction({action:"housemix_provision",email:emailAcesso.trim(),password:senhaAcesso.trim(),nome:selectedClienteNome,ativo:formClienteAtivo,plano:pacoteNome}); } catch(e) { toast.error(e instanceof Error ? e.message : "Falha ao cadastrar acesso"); return; }
     if (editingId) {
       const updated = acessos.map(a => {
         if (a.id === editingId) {
