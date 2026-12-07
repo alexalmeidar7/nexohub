@@ -67,6 +67,42 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const { action } = body;
 
+
+    if (action === "housemix_provision" || action === "housemix_access") {
+      const reply = (data: Record<string, unknown>, status = 200) => new Response(JSON.stringify(data), {status, headers: {...corsHeaders,"Content-Type":"application/json"}});
+      const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+      if (!email || typeof body.ativo !== "boolean") return reply({error:"Dados inválidos"},400);
+      let existing: {id:string;email?:string} | undefined;
+      for (let page=1; ; page++) {
+        const {data,error} = await adminClient.auth.admin.listUsers({page,perPage:100});
+        if(error) return reply({error:error.message},400);
+        existing=data.users.find(u=>u.email?.toLowerCase()===email);
+        if(existing || data.users.length<100) break;
+      }
+      if (existing) {
+        if(existing.id===callerId) return reply({error:"Não é permitido alterar o próprio acesso"},403);
+        const {data: targetRoles,error: roleError} = await adminClient.from("user_roles").select("role").eq("user_id",existing.id);
+        if(roleError || targetRoles?.some(r=>r.role==="admin")) return reply({error:"Conta administrativa protegida"},403);
+        const {data: config,error: configError} = await adminClient.from("empresa_config").select("user_id").eq("user_id",existing.id).maybeSingle();
+        if(configError || !config) return reply({error:"Conta existente sem vínculo de emissora; revise o cadastro."},409);
+        const {error: banError}=await adminClient.auth.admin.updateUserById(existing.id,{ban_duration:body.ativo?"none":"876000h"});
+        if(banError) return reply({error:banError.message},400);
+        const {error: updateError}=await adminClient.from("empresa_config").update({ativo:body.ativo}).eq("user_id",existing.id);
+        if(updateError) return reply({error:updateError.message},400);
+        return reply({success:true,user_id:existing.id});
+      }
+      if(action==="housemix_access") return reply({error:"Usuário ainda não cadastrado. Edite e salve o cadastro."},404);
+      if(typeof body.password!=="string" || body.password.length<8 || typeof body.nome!=="string" || !body.nome.trim()) return reply({error:"Informe nome e senha de pelo menos 8 caracteres"},400);
+      const {data: created,error: createError}=await adminClient.auth.admin.createUser({email,password:body.password,email_confirm:true,ban_duration:body.ativo?"none":"876000h"});
+      if(createError || !created.user) return reply({error:createError?.message || "Falha ao criar conta"},400);
+      const id=created.user.id;
+      const {error: configError}=await adminClient.from("empresa_config").upsert({user_id:id,nome:body.nome.trim(),ativo:body.ativo,...(typeof body.plano==="string"?{plano:body.plano}:{})},{onConflict:"user_id"});
+      if(configError) return reply({error:configError.message},400);
+      const {error: roleError}=await adminClient.from("user_roles").upsert({user_id:id,role:"user"},{onConflict:"user_id,role",ignoreDuplicates:true});
+      if(roleError) return reply({error:roleError.message},400);
+      return reply({success:true,user_id:id});
+    }
+
     // CREATE USER
     if (action === "create") {
       const { email, password, nome, plano, modules, cnpj, telefone, endereco, cliente_desde, executiva_venda } = body;
