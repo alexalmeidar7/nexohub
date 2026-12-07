@@ -295,3 +295,8 @@ Base remota c60ee30e. Login compartilhado com HMD, contraste explícito, botão 
 
 ## 06/12/2026 — Lote 12 HMO/HMD (rascunho)
 Base remota afe8748058190bf041d474366536aa1657d15ced; acesso apenas ao GitHub. Remoção de infos_canto no XML, redirecionamento Automation, correção de alerta Banner L e texto de atualização, data do asset Locutor. Revisões por emissora incluem as três chaves da curiosidade manual; migration versionada candidata, sem reintroduzir user_settings na publicação de Postgres Changes. Intervalo de reconciliação de revisões de 15 min, eventos continuam imediatos. Caminhos legados preservados até medir entrega/consumo. Não aplicado no Supabase, não testado no Windows, sem garantia de sincronização de todos os módulos até homologação; revisar SQL/RLS, CI, duas contas e dois HMDs, expiração, reconexão, LAN e latência antes de merge. Sem acesso à pasta local.
+
+
+## 07/12/2026 — Roteiro, bloqueio de imagens PNG
+
+Base remota 9ceb764 (PR #373 mergeada). Logs Supabase às 07:29 BRT confirmaram OPTIONS HTTP 404 em roteiro-image e roteiro-smart-png, ausentes da produção. Ambas publicadas diretamente no projeto oficial e verificadas ACTIVE v1, com autenticação interna requireUser preservada. Nova PR separa falhas de imagem do salvamento: texto e URL original persistidos, XML recebe somente imagens preparadas e aviso de pendência, reabertura restaura o link para tentar novamente. Workflow verifica preflight em produção e teste de regressão adicionado. CI e validação autenticada real pendentes; sem mudanças de schema/dados existentes ou TV. PC local não acessível.

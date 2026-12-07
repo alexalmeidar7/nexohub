@@ -1,0 +1,27 @@
+name: House Mix - verificar conversores do Roteiro
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/roteiro-image/**'
+      - 'supabase/functions/roteiro-smart-png/**'
+      - 'supabase/functions/_shared/auth.ts'
+      - 'src/lib/roteiroPng.ts'
+      - 'src/lib/roteiroImagePersistence.ts'
+      - '.github/workflows/verify-roteiro-production.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verificar endpoints de produção e preflight CORS
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in roteiro-image roteiro-smart-png; do
+            endpoint="https://qazvgmgdidjhbvcuinpy.supabase.co/functions/v1/$f"
+            status="$(curl -sS --retry 2 --max-time 20 -o /dev/null -w '%{http_code}' -X OPTIONS -H 'Origin: https://housemix.nexobrasil.net' -H 'Access-Control-Request-Method: POST' -H 'Access-Control-Request-Headers: authorization,apikey,content-type' "$endpoint")"
+            case "$status" in 200|204) echo "$f: preflight HTTP $status";; *) echo "::error::$f indisponível: HTTP $status"; exit 1;; esac
+          done
