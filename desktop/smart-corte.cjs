@@ -61,4 +61,16 @@ async function cutVideo(request,progress=()=>{}) {
     return {name:id+"-"+start+"-"+end+".mp4",bytes:new Uint8Array(await fs.readFile(output))};
   } finally {try{if(dir)await fs.rm(dir,{recursive:true,force:true});}finally{busy=false;}}
 }
-module.exports={validate,cutVideo};
+async function listLiveVideos(raw) {
+  const u = new URL(raw);
+  if (u.protocol !== "https:" || u.username || u.password || u.port || !["youtube.com","www.youtube.com","m.youtube.com"].includes(u.hostname)) throw Error("Canal inválido.");
+  const channel = u.pathname.replace(/\/(streams|live|videos)\/?$/, "").replace(/\/$/, "");
+  if (!/^\/(?:@[\w.%-]+|channel\/[\w-]+|c\/[\w.%-]+|user\/[\w.%-]+)$/.test(channel)) throw Error("Informe o link do canal.");
+  const entries=[];
+  await run("yt-dlp", ["--ignore-config","--flat-playlist","--playlist-end","10","--no-warnings","--print","%(id)s\t%(title)s","--","https://www.youtube.com"+channel+"/streams"], os.tmpdir(), line=>{
+    const [id,...title]=line.split("\t");
+    if (/^[\w-]{11}$/.test(id) && title.length && entries.length<10) entries.push({id,title:title.join("\t")});
+  });
+  return entries;
+}
+module.exports={validate,cutVideo,listLiveVideos};
