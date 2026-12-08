@@ -5,3 +5,5 @@
 @media(prefers-reduced-motion:reduce){.nexo-live-vote-dot{animation:none}}
 
 .nexo-locutor-panel-body>h3{font-weight:700;margin-bottom:12px}.nexo-locutor-choice strong{font-weight:400!important}.nexo-locutor-choice p{font-weight:300!important;margin-top:3px}
+
+.nexo-locutor-chat-avatar{flex:0 0 36px;width:36px;height:36px;border-radius:50%;overflow:hidden;display:grid;place-items:center;background:#343943;color:#fff}.nexo-locutor-chat-avatar img{width:100%;height:100%;border-radius:50%;object-fit:cover}.nexo-locutor-message-content{flex:1;min-width:0;color:#fff}.nexo-locutor-message-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px}.nexo-locutor-message-heading strong{font-weight:700;color:#fff}.nexo-locutor-message-heading time,.nexo-locutor-message-location{font-size:10px;color:#bdc7d5;display:block;font-weight:400}.nexo-locutor-message-content p{margin-top:5px;color:#fff;font-weight:400;white-space:pre-wrap}

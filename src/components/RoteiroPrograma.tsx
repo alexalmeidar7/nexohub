@@ -1,3 +1,4 @@
+import { cleanRoteiroId } from "@/lib/roteiroPersistence";
 import { publishDesktopRoteiro, resolveDesktopRoteiroSlug } from "@/lib/desktopRoteiroPublish";
 import { useState, useEffect, Suspense, useMemo, useCallback, useRef } from "react";
 import { lazyRetry } from "@/lib/lazyRetry";
@@ -335,30 +336,31 @@ export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId }
     // Confirma que a linha foi realmente atualizada. Sem o .select(), um update
     // que não encontra a linha (id local/antigo) retorna sucesso e o XML continua
     // com os dados antigos.
-    let { data: updatedRows, error } = await supabase
-      .from("roteiros")
-      .update(updatePayload)
-      .eq("id", txtEditRoteiroId)
-      .eq("user_id", roteiro?.user_id || resolvedUserId || propEffectiveUserId || user?.id)
-      .select("id");
-
-    if (!error && (!updatedRows || updatedRows.length === 0) && roteiro?.programa_nome) {
-      const ownerId = roteiro.user_id || resolvedUserId || propEffectiveUserId || user?.id;
-      if (ownerId) {
-        const retry = await supabase
-          .from("roteiros")
-          .update(updatePayload)
-          .eq("user_id", ownerId)
-          .eq("programa_nome", roteiro.programa_nome)
-          .select("id");
-        updatedRows = retry.data;
-        error = retry.error;
+    const ownerId = roteiro?.user_id || resolvedUserId || propEffectiveUserId || user?.id;
+    let targetId = cleanRoteiroId(txtEditRoteiroId);
+    let updatedRows: { id: string }[] | null = null;
+    let error: { message: string } | null = null;
+    try {
+      if (!ownerId) throw new Error("Conta do roteiro não identificada");
+      if (!targetId && roteiro?.programa_nome && roteiro?.estudio) {
+        const lookup = await supabase.from("roteiros").select("id")
+          .eq("user_id", ownerId).eq("programa_nome", roteiro.programa_nome)
+          .eq("estudio", roteiro.estudio).is("agendado_para_envio", null)
+          .limit(2);
+        if (lookup.error) throw lookup.error;
+        if (lookup.data?.length !== 1) throw new Error("Não foi possível identificar uma única edição do roteiro");
+        targetId = cleanRoteiroId(lookup.data[0].id);
       }
-    }
-
-    if (error || !updatedRows || updatedRows.length === 0) {
+      if (!targetId) throw new Error("Roteiro não identificado");
+      const result = await supabase.from("roteiros").update(updatePayload)
+        .eq("id", targetId).eq("user_id", ownerId).select("id");
+      updatedRows = result.data;
+      if (result.error) throw result.error;
+      if (updatedRows?.length !== 1) throw new Error("Roteiro não encontrado ou sem permissão de edição");
+    } catch (failure: any) {
+      error = { message: failure?.message || String(failure) };
       setTxtSaving(false);
-      toast.error(`Não foi possível salvar este roteiro no servidor: ${error?.message || "registro não encontrado"}`);
+      toast.error(`Não foi possível salvar este roteiro no servidor: ${error.message}`);
       return;
     }
 

@@ -18,7 +18,7 @@ const bridge = () => ({
 describe("desktop promotion banners", () => {
   it("downloads all ten Banner L and normal banners and loops through every local image at five-second boundaries", async () => {
     const desktop = bridge();
-    const result = await cachePromotionBanners(promos(10), owner, "all-ten", desktop);
+    const result = await cachePromotionBanners(promos(10), owner, "all-ten", desktop, date);
     expect(result).toEqual({ registered: 10, cached: 10, failed: [] });
     expect(desktop.cacheImageFileUrl).toHaveBeenCalledTimes(20);
     const frames = Array.from({ length: 10 }, (_, i) => applyLocalPromotionBanner("<items><banner_l/></items>", "all-ten", date + i * 5000));
@@ -32,9 +32,9 @@ describe("desktop promotion banners", () => {
     const desktop = bridge();
     await cachePromotionBanners([], owner, "empty-rotation", desktop);
     expect(hasRotatingPromotionBanners("empty-rotation", date)).toBe(false);
-    await cachePromotionBanners(promos(1), owner, "single-rotation", desktop);
+    await cachePromotionBanners(promos(1), owner, "single-rotation", desktop, date);
     expect(hasRotatingPromotionBanners("single-rotation", date)).toBe(false);
-    await cachePromotionBanners(promos(2), owner, "multi-rotation", desktop);
+    await cachePromotionBanners(promos(2), owner, "multi-rotation", desktop, date);
     expect(hasRotatingPromotionBanners("multi-rotation", date)).toBe(true);
   });
 
@@ -44,7 +44,7 @@ describe("desktop promotion banners", () => {
     const rows = promos(4);
     rows[2].user_id = "other-station";
     rows[3].data_fim = "2026-01-01";
-    const result = await cachePromotionBanners(rows, owner, "missing", desktop);
+    const result = await cachePromotionBanners(rows, owner, "missing", desktop, date);
     expect(result.failed).toEqual(["Promotion 0"]);
     for (let i = 0; i < 8; i++) {
       expect(applyLocalPromotionBanner("<banner_l></banner_l>", "missing", date + i * 5000)).toContain("banner-l-1.png");
@@ -52,10 +52,18 @@ describe("desktop promotion banners", () => {
     expect(desktop.cacheImageFileUrl.mock.calls.some(([url]) => url.includes("-2.png"))).toBe(false);
   });
 
+  it("does not flag expired, future, or still-cached Banner L artwork", async () => {
+    const desktop=bridge(); desktop.cacheImageFileUrl.mockResolvedValue(null);
+    const rows=promos(2); rows[0].data_fim="2026-01-01"; rows[1].data_inicio="2026-12-31";
+    const result=await cachePromotionBanners(rows,owner,"ineligible",desktop,date);
+    expect(result.failed).toEqual([]);
+    expect(desktop.cacheImageFileUrl.mock.calls.some(([url])=>url.includes("banner-l-0"))).toBe(false);
+  });
+
   it("reuses downloaded files instead of fetching successfully cached images again", async () => {
     const desktop = bridge();
     desktop.getCachedImageFileUrl.mockImplementation(async (url: string) => fileUrl(url));
-    await cachePromotionBanners(promos(10), owner, "cached", desktop);
+    await cachePromotionBanners(promos(10), owner, "cached", desktop, date);
     expect(desktop.cacheImageFileUrl).not.toHaveBeenCalled();
   });
 
@@ -82,5 +90,15 @@ describe("desktop promotion banners", () => {
       expect(xml).not.toBe(first);
       expect(xml).toContain("<titulo>new</titulo>");
     } finally { vi.useRealTimers(); }
+  });
+});
+
+
+describe("Banner L placeholder", () => {
+  it("does not warn about blank or unregistered artwork", async () => {
+    const desktop = { getCachedImageFileUrl: vi.fn().mockResolvedValue(null), cacheImageFileUrl: vi.fn().mockResolvedValue(null) };
+    const result = await cachePromotionBanners([{id:"blank",user_id:owner,banner_l_url:"https://example.com/imgblanck.png"},{id:"none",user_id:owner,banner_l_url:null}],owner,"blank-test",desktop);
+    expect(result).toEqual({registered:0,cached:0,failed:[]});
+    expect(desktop.cacheImageFileUrl).not.toHaveBeenCalled();
   });
 });

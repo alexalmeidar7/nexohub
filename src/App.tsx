@@ -340,7 +340,7 @@ const App = () => (
             <Route path="/player/catalog" element={<PlayerCatalog />} />
             <Route path="/player/app" element={<PlayerApp />} />
             <Route path="/tp-externo" element={<TpExterno />} />
-            <Route path="/vmix-control" element={<VmixControl cleanLayout={true} />} />
+            <Route path="/vmix-control" element={<Navigate to={{ pathname: "/vmix-control/automation", search: window.location.search }} replace />} />
             <Route path="/vmix-control/switcher" element={<Navigate to="/vmix-control/automation" replace />} />
             <Route path="/vmix-control/automation" element={<VmixControl forcedConnected={true} automationMode={true} />} />
             <Route path="/cenario-tela" element={<CenarioTela />} />

@@ -9,6 +9,17 @@ export interface PromotionBanner {
   data_inicio?: string | null;
   data_fim?: string | null;
 }
+/** Blank/placeholder values are not registered Banner L artwork. */
+export function registeredBannerL(value?: string | null): string {
+  const raw = value?.trim() || "";
+  if (!raw || /^(?:null|undefined|false|0|#)$/i.test(raw)) return "";
+  try {
+    const url = new URL(raw);
+    if (!["http:", "https:"].includes(url.protocol)) return "";
+    if (/\/(?:imgblanck|imgblank|blank|placeholder|default-sponsor-logo)\.(?:png|webp|jpe?g)$/i.test(url.pathname)) return "";
+    return raw;
+  } catch { return ""; }
+}
 interface LocalBanner {
   id: string;
   url: string;
@@ -43,8 +54,11 @@ export function hasRotatingPromotionBanners(slug: string, now = Date.now()) {
 export async function cachePromotionBanners(
   promotions: PromotionBanner[], ownerId: string, slug: string,
   desktop: Pick<Desktop, "cacheImageFileUrl" | "getCachedImageFileUrl">,
+  now = Date.now(),
 ) {
-  const rows = promotions.filter(p => p.user_id === ownerId).sort((a, b) => a.id.localeCompare(b.id));
+  const today = new Intl.DateTimeFormat("en-CA", {timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+  const eligible = (p: PromotionBanner) => (!p.data_inicio || p.data_inicio <= today) && (!p.data_fim || p.data_fim >= today);
+  const rows = promotions.filter(p => p.user_id === ownerId && (!p.data_fim || p.data_fim >= today)).sort((a, b) => a.id.localeCompare(b.id));
   const previous = new Map(readBanners(slug).map(b => [b.id, b]));
   const banners: LocalBanner[] = [];
   const failed: string[] = [];
@@ -63,10 +77,11 @@ export async function cachePromotionBanners(
     while (index < rows.length) {
       const promo = rows[index++];
       if (promo.imagem_url?.trim()) await resolve(promo.imagem_url.trim());
-      if (!promo.banner_l_url?.trim()) continue;
-      const localUrl = await resolve(promo.banner_l_url.trim());
+      const source = registeredBannerL(promo.banner_l_url);
+      if (!source) continue;
+      const localUrl = await resolve(source);
       if (localUrl?.startsWith("file://")) {
-        banners.push({ id: promo.id, url: localUrl, source: promo.banner_l_url.trim(), start: promo.data_inicio, end: promo.data_fim });
+        banners.push({ id: promo.id, url: localUrl, source, start: promo.data_inicio, end: promo.data_fim });
       } else {
         // Keep the last downloaded artwork available during a temporary outage.
         const cached = previous.get(promo.id);
@@ -74,7 +89,7 @@ export async function cachePromotionBanners(
           const existing = await desktop.getCachedImageFileUrl(cached.source, "banners", slug).catch(() => null);
           if (existing?.startsWith("file://")) banners.push({ ...cached, url: existing, start: promo.data_inicio, end: promo.data_fim });
         }
-        failed.push(promo.nome || promo.id);
+        if (eligible(promo) && !banners.some(b => b.id === promo.id)) failed.push(promo.nome || promo.id);
       }
     }
   }));
@@ -84,7 +99,7 @@ export async function cachePromotionBanners(
     const serialized = JSON.stringify(banners);
     if (localStorage.getItem(key(slug)) !== serialized) localStorage.setItem(key(slug), serialized);
   } catch { /* Keep memory snapshot. */ }
-  return { registered: rows.filter(p => p.banner_l_url?.trim()).length, cached: banners.length, failed };
+  return { registered: rows.filter(p => registeredBannerL(p.banner_l_url)).length, cached: banners.length, failed };
 }
 
 export function applyLocalPromotionBanner(xml: string, slug: string, now = Date.now()) {

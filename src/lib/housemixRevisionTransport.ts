@@ -2,8 +2,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { createHouseMixRevisionCoordinator, type HouseMixDomain, type Revision } from "./housemixRevisionSync";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
-/** Explicit pilot switch. Old clients and production builds retain the legacy safety paths. */
-export const houseMixRevisionPilotEnabled = () => import.meta.env.VITE_HOUSEMIX_SMART_SYNC_PILOT === "true";
+/** Enabled after the revision migration; explicit false is an emergency rollback switch. */
+export const houseMixRevisionPilotEnabled = () => import.meta.env.VITE_HOUSEMIX_SMART_SYNC_PILOT !== "false";
 type Entry = {
   coordinator: ReturnType<typeof createHouseMixRevisionCoordinator>;
   references: number;
@@ -21,7 +21,12 @@ function connect(owner: string, entry: Entry) {
     channel.on("broadcast", { event: "changed" }, () => {
       if (entry.channel === channel) entry.coordinator.wake();
     }).subscribe(status => {
-      if (entry.channel === channel && status === "SUBSCRIBED") entry.coordinator.wake();
+      if (entry.channel !== channel) return;
+      if (status === "SUBSCRIBED") entry.coordinator.wake();
+      else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        // Reconcile without waiting for the normal safety interval.
+        entry.coordinator.wake();
+      }
     });
   } catch (error) {
     console.warn("House Mix revision Realtime unavailable", error);
@@ -42,6 +47,8 @@ export function watchHouseMixRevisions(owner: string, modules: readonly HouseMix
         return result.data as Revision[];
       },
       online: () => navigator.onLine,
+      criticalIntervalMs: 60_000,
+      normalIntervalMs: 15 * 60_000,
       onError: error => console.warn("House Mix revision reconciliation", error),
     });
     entry = { coordinator, references: 0, closing: false, online: coordinator.wake };

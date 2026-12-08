@@ -453,13 +453,6 @@ function generateFallbackBroadcast(st: StationConfig): string {
     <banner_l></banner_l>
     <temperatura>${st.tempDefault}</temperatura>
     <ico_temperatura>sun</ico_temperatura>
-    <infos_canto>
-      <titulo>${escapeXml(st.name)}</titulo>
-      <descricao>${escapeXml(st.city)}</descricao>
-      <ico_categoria>radio</ico_categoria>
-      <temp_atual>${st.tempDefault}</temp_atual>
-      <ico_temp_atual>sun</ico_temp_atual>
-    </infos_canto>
     <a_seguir>
       <ativo>1</ativo>
       <programa_nome>${escapeXml(aSeguirNome)}</programa_nome>

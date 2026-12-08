@@ -1685,7 +1685,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
                 </div>
               )}
               {currentPage === "backup" && <BackupPage effectiveUserId={effectiveUserId} />}
-              {currentPage === "vmix" && <VmixPage />}
+              {currentPage === "vmix" && <VmixPage forcedConnected automationMode />}
               {currentPage === "propostas" && <PropostasPage effectiveUserId={effectiveUserId} />}
               {currentPage === "tp" && <TeleprompterPage />}
               {isAdmin && (currentPage === "cenario" || (minimizedModules.includes("cenario") && currentPage === "dashboard")) && (

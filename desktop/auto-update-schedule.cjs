@@ -2,19 +2,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const DEFAULT_HOUR = 0;
-const DEFAULT_MINUTE = 30;
 const RESTART_FILE = "vmix-restore-after-update.json";
 const RESTORE_VALID_MS = 72 * 60 * 60 * 1000;
 
-function nextDailyInstallAt(now = new Date(), hour = DEFAULT_HOUR, minute = DEFAULT_MINUTE) {
-  if (!(now instanceof Date) || !Number.isFinite(now.valueOf())) throw new TypeError("invalid_date");
-  if (!Number.isInteger(hour) || hour < 0 || hour > 23 ||
-      !Number.isInteger(minute) || minute < 0 || minute > 59) throw new TypeError("invalid_update_time");
-  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute, 0, 0);
-  if (target.getTime() <= now.getTime()) target.setDate(target.getDate() + 1);
-  return target;
-}
 function restartStatePath(root) { return path.join(root, RESTART_FILE); }
 function saveVmixUpdateRestore(root, version, isVmixOpen, now = Date.now()) {
   const target = restartStatePath(root);
@@ -40,4 +30,4 @@ function takeVmixUpdateRestore(root, runningVersion, now = Date.now()) {
     typeof record.savedAt === "number" && record.savedAt <= now &&
     now - record.savedAt < RESTORE_VALID_MS);
 }
-module.exports = { DEFAULT_HOUR, DEFAULT_MINUTE, nextDailyInstallAt, saveVmixUpdateRestore, takeVmixUpdateRestore };
+module.exports = { saveVmixUpdateRestore, takeVmixUpdateRestore };

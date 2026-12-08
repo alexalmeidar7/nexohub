@@ -101,6 +101,7 @@ export default function DesktopLocalMediaSync() {
     let refreshTimer: ReturnType<typeof setTimeout>;
     let rotationTimer: ReturnType<typeof setTimeout>;
     let lastWarning = "";
+    let consecutiveFailures = 0;
     const rotate = async () => {
       try {
         if (hasRotatingPromotionBanners(slug)) {
@@ -135,12 +136,14 @@ export default function DesktopLocalMediaSync() {
         await desktop.initializeLocalAssets(slug);
         const result = await cachePromotionBanners(promotions, ownerId, slug, desktop);
         if (stopped) return;
-        const warning = result.failed.join(", ");
-        if (warning && warning !== lastWarning) toast.warning("Alguns banners L precisam de atenção", {
-          description: `Arquivo indisponível na origem: ${warning}. Os demais continuam em rodízio.`, duration: 12000,
+        const warning = navigator.onLine && result.registered > 0 ? result.failed.join(", ") : "";
+        consecutiveFailures = warning ? consecutiveFailures + 1 : 0;
+        if (warning && consecutiveFailures >= 2 && warning !== lastWarning) toast.warning("Alguns banners L precisam de atenção", {
+          id: `banner-l-${ownerId}`, description: `Não foi possível baixar o Banner L cadastrado: ${warning}. Os demais continuam em rodízio.`, duration: 12000,
         });
-        lastWarning = warning;
-        delay = result.failed.length ? Math.min(delay * 2, 30 * 60_000) : 15 * 60_000;
+        if (!warning && lastWarning) toast.dismiss(`banner-l-${ownerId}`);
+        if (!warning || consecutiveFailures >= 2) lastWarning = warning;
+        delay = result.failed.length ? (consecutiveFailures === 1 ? 30_000 : Math.min(Math.max(delay * 2, 60_000), 30 * 60_000)) : 15 * 60_000;
         await Promise.all(["broadcast.xml", "geral.xml"].map(file => rotateDesktopBanner(desktop, slug, file).catch(() => {})));
       } catch (error) {
         delay = Math.min(delay * 2, 30 * 60_000);
@@ -324,7 +327,7 @@ export default function DesktopLocalMediaSync() {
       const detail = (event as CustomEvent<{ userId?: string; data?: Record<string, unknown> }>).detail;
       if (detail?.userId !== ownerId) return;
       const data = detail.data || {};
-      const signature = JSON.stringify([data.titulo, data.artista, data.capa, data.deezer_artist_img]);
+      const signature = JSON.stringify([data.titulo, data.artista, data.capa, data.deezer_artist_img, data.curiosidade]);
       if (signature === lastMusic) return;
       lastMusic = signature; onMusicChange();
     };
@@ -335,7 +338,14 @@ export default function DesktopLocalMediaSync() {
           : onChange;
       channel.on("postgres_changes", { event: "*", schema: "public", table, filter: `user_id=eq.${ownerId}` }, handler);
     }
-    channel.subscribe(status => { if (status === "SUBSCRIBED") refresh.request(); });
+    channel.subscribe(status => {
+      if (status === "SUBSCRIBED") {
+        // Events missed while disconnected (or before publication was restored)
+        // must also refresh the authoritative local program/scene snapshot.
+        void onAir.refresh();
+        refresh.request();
+      }
+    });
     const releasePilot = watchHouseMixRevisions(ownerId, Object.keys(DOMAIN_FEEDS) as HouseMixDomain[], async module => {
       if (stopped) return false;
       if ((module === "scenes" || module === "programs") && !await onAir.refresh()) return false;

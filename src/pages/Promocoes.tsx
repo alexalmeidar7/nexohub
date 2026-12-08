@@ -400,7 +400,7 @@ function getUniqueBanners(promocoes: Promocao[]) {
   return Array.from(uniqueBanners.values());
 }
 
-export default function PromocoesKiosk({standaloneOwner,standaloneAuthId}:{standaloneOwner?:string;standaloneAuthId?:string} = {}) {
+export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standaloneSettings}:{standaloneOwner?:string;standaloneAuthId?:string;standaloneSettings?:import("react").ReactNode} = {}) {
   const { user } = useAuth();
   const { userSlug } = useParams<{ userSlug?: string }>();
   const validSlug = userSlug && userSlug !== ":userSlug" ? userSlug : undefined;
@@ -1895,6 +1895,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId}:{stand
 
           {/* Logo + Fullscreen */}
           <div className="flex items-center gap-3">
+            {standaloneSettings}
             <button
               onClick={toggleFullscreen}
               className="w-8 h-8 rounded-full bg-black/40 hover:bg-black/70 text-white flex items-center justify-center transition-colors"

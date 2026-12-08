@@ -1,6 +1,5 @@
 import type { User } from "@supabase/supabase-js";
 import { playerSupabase } from "@/integrations/supabase/playerClient";
-import { readLinkedTv } from "@/lib/nexoTvDevice";
 
 export const PLAYER_DEFAULT_AVATAR = "/avatars/usr-default.png";
 
@@ -94,43 +93,23 @@ export async function upsertPlayerListenerProfile(
   patch: Partial<PlayerListenerProfile>,
   origem: "player_site" | "app" = "player_site",
 ) {
-  const result = await playerSupabase.from("player_listener_profiles").upsert({
+  const payload = {
     auth_user_id: authUserId,
     radio_user_id: radioUserId,
     ...patch,
+    crm_origin: origem,
     updated_at: new Date().toISOString(),
-  } as any, { onConflict: "auth_user_id,radio_user_id" });
+  };
+  let result = await playerSupabase.from("player_listener_profiles").upsert(payload as any, { onConflict: "auth_user_id,radio_user_id" });
+  // During staged deployments, keep the canonical profile recoverable even if the
+  // new column has not reached PostgREST yet. The migration backfill recovers it.
+  if (result.error && ["PGRST204","42703"].includes(result.error.code) && result.error.message.includes("crm_origin")) {
+    const { crm_origin: _origin, ...legacyPayload } = payload;
+    result = await playerSupabase.from("player_listener_profiles").upsert(legacyPayload as any, { onConflict: "auth_user_id,radio_user_id" });
+  }
 
-  // A linked TV edits presentation profiles. Its registration is completed
-  // through the mobile enrollment endpoint, which owns field-credit accounting.
-  if (readLinkedTv()?.userId === authUserId) return result;
-
-  // Reflete o cadastro na tabela `ouvintes` (CRM) — sem interromper o fluxo
-  // caso o upsert do CRM falhe. Origem preserva a fonte original quando o
-  // ouvinte já existir (definido em upsertOuvinteRecord).
-  try {
-    const { upsertOuvinteRecord } = await import("./ouvintesUpsert");
-    // Separa cidade/UF quando o profile persistir campos separados.
-    const cidade = (patch as any).cidade || "";
-    const estado = (patch as any).estado || "";
-    const cidade_uf = cidade
-      ? (estado ? `${String(cidade).trim()}/${String(estado).trim()}` : String(cidade).trim())
-      : null;
-    void upsertOuvinteRecord({
-      radioUserId,
-      origem,
-      fields: {
-        nome: (patch as any).nome || null,
-        email: (patch as any).email || null,
-        cpf: (patch as any).cpf || null,
-        telefone: (patch as any).whatsapp || null,
-        sexo: (patch as any).sexo || null,
-        data_nascimento: (patch as any).data_nascimento || null,
-        setor: (patch as any).setor || null,
-        cidade_uf,
-      },
-    });
-  } catch { /* ignore — CRM é best-effort */ }
+  // CRM is synchronized atomically by the database trigger on profile save.
+  // Never attempt a cross-tenant browser write or report local-only success.
 
   return result;
 }

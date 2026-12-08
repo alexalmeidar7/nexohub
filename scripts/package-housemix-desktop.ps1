@@ -46,7 +46,7 @@ $locutorConfig.build.extraResources = @()
 # Dedicated renderer; never copy HMD dist or its main process.
 & npm exec vite -- build --config vite.locutor.config.ts
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path 'dist-locutor/locutor.html')) { throw 'Locutor renderer build failed.' }
-$locutorConfig.build.files = @(@{ from='dist-locutor'; to='dist'; filter=@('**/*') }, 'desktop/locutor-main.cjs', 'desktop/runtime.cjs', 'desktop/assets/locutor.ico', 'package.json')
+$locutorConfig.build.files = @(@{ from='dist-locutor'; to='dist'; filter=@('**/*') }, 'desktop/locutor-main.cjs', 'desktop/locutor-preload.cjs', 'desktop/runtime.cjs', 'desktop/assets/locutor.ico', 'package.json')
 $locutorConfig.build.win.icon = 'desktop/assets/locutor.ico'
 $locutorConfig.build.nsis.installerIcon = 'desktop/assets/locutor.ico'
 $locutorConfig.build.nsis.uninstallerIcon = 'desktop/assets/locutor.ico'
@@ -72,7 +72,9 @@ if (-not $locutor) { throw 'Locutor installer missing.' }
 $desktopInstaller = Get-ChildItem -LiteralPath 'release' -Filter 'House-Mix-Desktop-*-Setup.exe' -File | Select-Object -First 1
 if (-not $desktopInstaller -or ($locutor | Select-Object -First 1).Length -ge $desktopInstaller.Length) { throw 'Locutor installer must be smaller than the HMD installer.' }
 if ($hasCertificate) {
-  foreach ($file in $locutor) {
+  $locutorExecutable = Get-ChildItem -LiteralPath 'release-locutor/win-unpacked' -Filter 'House Mix - Locutor.exe' -File
+  if (@($locutorExecutable).Count -ne 1) { throw 'Locutor executable missing for signature verification.' }
+  foreach ($file in @($locutor) + @($locutorExecutable)) {
     $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
     if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) { throw "Invalid Locutor signature: $file" }
   }

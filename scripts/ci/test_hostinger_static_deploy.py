@@ -47,16 +47,33 @@ class StaticDeployTest(unittest.TestCase):
             (root / "assets").mkdir()
             (root / "assets" / "PlayerHub-new.js").write_text("fixture", encoding="utf-8")
             uploaded = []
-            with patch.object(deploy, "ROOT", root), patch.object(deploy, "upload_batch", lambda files, immutable=False: uploaded.extend(files)), patch.object(deploy, "verify_or_repair", side_effect=RuntimeError("unavailable")):
+            with patch.object(deploy, "ROOT", root), patch.object(deploy, "upload_batch", lambda files, immutable=False: uploaded.extend(files)), patch.object(deploy, "verify_and_repair", side_effect=RuntimeError("unavailable")):
                 with self.assertRaises(RuntimeError): deploy.main()
             self.assertFalse(any(p.name == "index.html" for p in uploaded))
 
-    def test_public_failure_forces_reupload_and_rechecks(self):
-        file = deploy.ROOT / "assets" / "PlayerHub-new.js"
-        with patch.object(deploy, "verify_public", side_effect=[RuntimeError("HTML"), None]) as verify, patch.object(deploy, "upload_batch") as upload, patch.object(deploy.time, "sleep"):
-            deploy.verify_or_repair(file)
-            upload.assert_called_once_with([file], immutable=False)
-            self.assertEqual(verify.call_count, 2)
+    def test_public_failures_are_repaired_in_one_batch(self):
+        files = [deploy.ROOT / "assets" / f"module-{i}.js" for i in range(12)]
+        with patch.object(deploy, "public_failures", side_effect=[files, []]) as probe, patch.object(deploy, "transfer_assets") as upload, patch.object(deploy.time, "sleep"):
+            deploy.verify_and_repair(files)
+            upload.assert_called_once_with(files, False)
+            self.assertEqual(probe.call_count, 2)
+
+    def test_permanent_mime_failure_blocks_publish(self):
+        files = [deploy.ROOT / "assets" / "worker.mjs"]
+        with patch.object(deploy, "public_failures", return_value=files), patch.object(deploy, "transfer_assets") as upload, patch.object(deploy.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "SPA entry point not published"):
+                deploy.verify_and_repair(files)
+            upload.assert_called_once_with(files, False)
+
+    def test_pdf_module_plain_text_is_rejected(self):
+        class Response:
+            status = 200
+            headers = {"Content-Type": "text/plain"}
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+        with patch.object(deploy.urllib.request, "urlopen", return_value=Response()):
+            with self.assertRaisesRegex(RuntimeError, "not JavaScript"):
+                deploy.verify_public(deploy.ROOT / "assets" / "pdf.worker.mjs")
 
     def test_public_content_must_match_uploaded_file(self):
         with tempfile.TemporaryDirectory() as folder:

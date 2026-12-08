@@ -181,6 +181,25 @@ export default function CortesVideoPage() {
   const [libraryLoading, setLibraryLoading] = useState(false);
   const [isUploadingLibrary, setIsUploadingLibrary] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [cutUrl, setCutUrl] = useState("");
+  const [cutStart, setCutStart] = useState("00:00:00");
+  const [cutEnd, setCutEnd] = useState("00:01:00");
+  const [cutBusy, setCutBusy] = useState(false);
+  const [cutPhase, setCutPhase] = useState("");
+  const [cutPercent, setCutPercent] = useState<number | null>(null);
+  const cutBridge = (window as unknown as {houseMixDesktop?: {
+    smartCut?: (request: {url: string; start: number; end: number}) => Promise<{name: string; bytes: Uint8Array}>;
+    onSmartCutProgress?: (callback: (phase: string) => void) => () => void;
+  }}).houseMixDesktop;
+  useEffect(() => cutBridge?.onSmartCutProgress?.(message => {
+    const match = /^(.*)\|progress:(\d+(?:\.\d+)?)$/.exec(message);
+    setCutPhase(match ? match[1] : message);
+    setCutPercent(match ? Math.max(0, Math.min(100, Number(match[2]))) : null);
+  }), [cutBridge]);
+  const parseCutTime = (value: string) => {
+    if (!/^\d{1,2}:[0-5]\d:[0-5]\d$/.test(value)) return NaN;
+    return value.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+  };
   const libraryInputRef = useRef<HTMLInputElement>(null);
 
   // Timeline State
@@ -210,6 +229,8 @@ export default function CortesVideoPage() {
   const audioSourcesRef = useRef<Map<string, MediaElementAudioSourceNode>>(new Map());
   const [exportStart, setExportStart] = useState(0);
   const [exportEnd, setExportEnd] = useState(0);
+  const previousDuration = useRef(0);
+  const pausedFrameRef = useRef<() => void>(() => {});
 
   // Canvas & Preview Refs
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -224,18 +245,43 @@ export default function CortesVideoPage() {
   const contentDuration = useMemo(() => {
     let maxTime = 0;
     clips.forEach(clip => { maxTime = Math.max(maxTime, clip.start + clip.duration); });
-    textOverlays.forEach(item => { maxTime = Math.max(maxTime, item.start + item.duration); });
+    if (!clips.length) textOverlays.forEach(item => { maxTime = Math.max(maxTime, item.start + item.duration); });
     return maxTime;
   }, [clips, textOverlays]);
 
-  const totalDuration = useMemo(() => {
-    return Math.ceil(Math.max(60, contentDuration) / 6) * 6;
+  const totalDuration = contentDuration;
+  useEffect(() => {
+    const oldDuration = previousDuration.current;
+    previousDuration.current = contentDuration;
+    setCurrentTime(prev => Math.min(prev, contentDuration));
+    setExportStart(prev => Math.min(Math.max(0, prev), Math.max(0, contentDuration - 0.001)));
+    setExportEnd(prev => prev === oldDuration || prev === 0 ? contentDuration : Math.min(Math.max(0, prev), contentDuration));
   }, [contentDuration]);
 
+  const markIn = () => {
+    const next = Math.max(0, Math.min(currentTime, Math.max(0, contentDuration - 0.001)));
+    setExportStart(next);
+    if (exportEnd <= next) setExportEnd(contentDuration);
+  };
+  const markOut = () => {
+    const next = Math.max(0, Math.min(currentTime, contentDuration));
+    if (next <= 0) return;
+    if (exportStart >= next) setExportStart(0);
+    setExportEnd(next);
+  };
   useEffect(() => {
-    setExportStart(prev => Math.min(Math.max(0, prev), contentDuration));
-    setExportEnd(prev => prev === 0 ? contentDuration : Math.min(Math.max(0, prev), contentDuration));
-  }, [contentDuration]);
+    const handle = (event: KeyboardEvent) => {
+      if (event.repeat || event.ctrlKey || event.altKey || event.metaKey || isExporting || isNameDialogOpen ||
+          (event.target instanceof HTMLElement && (event.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)))) return;
+      const key = event.key.toLowerCase();
+      if (key !== "i" && key !== "o") return;
+      if (!canvasRef.current?.isConnected || !canvasRef.current.getClientRects().length || !contentDuration) return;
+      event.preventDefault();
+      if (key === "i") markIn(); else markOut();
+    };
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  }, [currentTime, contentDuration, exportStart, exportEnd, isExporting, isNameDialogOpen]);
 
   // Load this user's saved video library from private Supabase Storage.
   useEffect(() => {
@@ -284,13 +330,16 @@ export default function CortesVideoPage() {
     clips.forEach(clip => {
       if (clip.type === "video" && !videoElementsRef.current.has(clip.url)) {
         const v = document.createElement("video");
-        v.src = clip.url;
         v.crossOrigin = "anonymous";
+        v.src = clip.url;
+        v.addEventListener("loadeddata", () => pausedFrameRef.current());
+        v.addEventListener("seeked", () => pausedFrameRef.current());
         v.preload = "auto";
         v.muted = false;
         videoElementsRef.current.set(clip.url, v);
       } else if (clip.type === "image" && !imageElementsRef.current.has(clip.url)) {
         const img = new Image();
+        img.onload = () => pausedFrameRef.current();
         img.src = clip.url;
         imageElementsRef.current.set(clip.url, img);
       }
@@ -405,6 +454,37 @@ export default function CortesVideoPage() {
     setClips(prev => [...prev, newClip]);
     setSelectedClipId(newClip.id);
     toast.success(`Adicionado à timeline: ${asset.name}`);
+  };
+
+  const handleSmartCut = async () => {
+    if (cutBusy || !cutBridge?.smartCut) return;
+    const start = parseCutTime(cutStart), end = parseCutTime(cutEnd);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 600) {
+      toast.error("Use HH:MM:SS e selecione até 10 minutos."); return;
+    }
+    setCutBusy(true); setCutPhase("Preparando…"); setCutPercent(null);
+    try {
+      const result = await cutBridge.smartCut({url: cutUrl.trim(), start, end});
+      setCutPhase("Importando para timeline…"); setCutPercent(null);
+      const file = new File([new Uint8Array(result.bytes).buffer], result.name, {type: "video/mp4"});
+      const url = URL.createObjectURL(file);
+      const video = document.createElement("video");
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(() => reject(new Error("Tempo limite ao ler o vídeo.")), 15000);
+          video.onloadedmetadata = () => { clearTimeout(timer); resolve(); };
+          video.onerror = () => { clearTimeout(timer); reject(new Error("Não foi possível ler o corte.")); };
+          video.preload = "metadata"; video.src = url;
+        });
+        if (!Number.isFinite(video.duration) || Math.abs(video.duration - (end-start)) > 1) throw new Error("Duração do corte incorreta.");
+        const asset: MediaAsset = { id: "asset_" + crypto.randomUUID(), type: "video", name: file.name, url, duration: video.duration, width: video.videoWidth, height: video.videoHeight, file };
+        setMediaAssets(prev => [asset, ...prev]);
+        setClips(prev => [...prev, {id: "clip_" + crypto.randomUUID(), mediaId: asset.id, type: "video", name: asset.name, url, start: prev.reduce((max, clip) => Math.max(max, clip.start + clip.duration), 0), duration: asset.duration, mediaStart: 0, color: CLIP_COLORS[prev.length % CLIP_COLORS.length]}]);
+        toast.success("Corte importado à timeline.");
+      } catch (error) { URL.revokeObjectURL(url); throw error; }
+      finally { video.removeAttribute("src"); video.load(); }
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Falha ao importar corte."); }
+    finally { setCutBusy(false); setCutPhase(""); setCutPercent(null); }
   };
 
   const handleLibraryUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -623,23 +703,31 @@ export default function CortesVideoPage() {
       canvas.height = height;
     }
 
-    // 1. Clear with background color
+    // Keep the last decoded frame while the decoder seeks. Never clear to black
+    // merely because the user is dragging faster than the decoder can respond.
+    const previewTime = Math.max(0, Math.min(time, Math.max(0, contentDuration - 0.001)));
+    const activeClip = clips.find(c => previewTime >= c.start && previewTime < c.start + c.duration);
+    if (!exportingRef.current && activeClip?.type === "video") {
+      const video = videoElementsRef.current.get(activeClip.url);
+      if (!video || video.readyState < 2 || video.seeking) return;
+      const target = Math.max(0, activeClip.mediaStart + previewTime - activeClip.start);
+      if (Math.abs(video.currentTime - target) > (video.paused ? 0.04 : 0.25)) {
+        video.currentTime = target;
+        if (video.paused) return;
+      }
+    }
     ctx.fillStyle = bgColor;
     ctx.fillRect(0, 0, width, height);
-
-    // 2. Find active clip at current time
-    const activeClip = clips.find(c => time >= c.start && time < c.start + c.duration);
     if (activeClip) {
       if (activeClip.type === "video") {
         const vid = videoElementsRef.current.get(activeClip.url);
         if (vid && vid.readyState >= 2) {
-          const clipInternalTime = activeClip.mediaStart + (time - activeClip.start);
+          const clipInternalTime = activeClip.mediaStart + (previewTime - activeClip.start);
           // Sync video time if not actively playing or slightly off
           // During export the source video must play continuously so its audio remains
           // synchronized; the export loop performs larger seeks only at clip boundaries.
-          if (!exportingRef.current && Math.abs(vid.currentTime - clipInternalTime) > 0.15) {
-            vid.currentTime = clipInternalTime;
-          }
+          // Seeks are handled above; paint only the decoded frame.
+          void clipInternalTime;
 
           // Fill the selected canvas like Premiere's "Scale to Fill":
           // scale by height/width as needed and crop overflow instead of shrinking the whole frame.
@@ -712,7 +800,12 @@ export default function CortesVideoPage() {
         ctx.restore();
       }
     });
-  }, [selectedAspect, bgColor, clips, textOverlays]);
+  }, [selectedAspect, bgColor, clips, textOverlays, contentDuration]);
+
+  useEffect(() => {
+    pausedFrameRef.current = () => { if (!isPlaying && !exportingRef.current) renderCanvasFrame(currentTime); };
+    pausedFrameRef.current();
+  }, [isPlaying, currentTime, renderCanvasFrame]);
 
   // Main playback loop
   useEffect(() => {
@@ -734,7 +827,8 @@ export default function CortesVideoPage() {
         const nextTime = prevTime + dt;
         if (nextTime >= totalDuration) {
           setIsPlaying(false);
-          return 0;
+          renderCanvasFrame(totalDuration);
+          return totalDuration;
         }
 
         // Sync active video playback
@@ -1269,6 +1363,19 @@ export default function CortesVideoPage() {
                 </button>
               </div>
 
+              <div className="border border-slate-200 rounded-lg p-3 space-y-2">
+                <div className="font-bold text-xs text-blue-600">Smart Corte — importar por link</div>
+                {cutBridge?.smartCut ? <>
+                  <input aria-label="Link do YouTube" placeholder="Link do YouTube" value={cutUrl} onChange={e => setCutUrl(e.target.value)} disabled={cutBusy} className="w-full border rounded p-2 text-xs text-slate-800" />
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="text-xs text-slate-600">Início<input value={cutStart} onChange={e => setCutStart(e.target.value)} disabled={cutBusy} className="w-full border rounded p-1 text-slate-800" /></label>
+                    <label className="text-xs text-slate-600">Fim<input value={cutEnd} onChange={e => setCutEnd(e.target.value)} disabled={cutBusy} className="w-full border rounded p-1 text-slate-800" /></label>
+                  </div>
+                  <button type="button" disabled={cutBusy || !cutUrl.trim()} onClick={() => void handleSmartCut()} className="w-full rounded bg-blue-600 text-white text-xs font-bold p-2 disabled:opacity-50">{cutBusy ? cutPhase || "Processando…" : "Importar corte"}</button>
+                  {cutBusy && <div className="space-y-1" aria-live="polite"><div role="progressbar" aria-label={cutPhase || "Importação"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={cutPercent ?? undefined} className="h-1.5 w-full overflow-hidden rounded-full bg-blue-100"><div className={"h-full rounded-full bg-[#0055ff] " + (cutPercent === null ? "w-1/3 animate-pulse" : "transition-[width] duration-200")} style={cutPercent === null ? undefined : {width: `${cutPercent}%`}}/></div>{cutPercent !== null && <div className="text-right text-[10px] text-blue-700 font-semibold">{Math.round(cutPercent)}%</div>}</div>}
+                  <p className="text-[10px] text-slate-500">Somente conteúdo autorizado. Até 10 minutos.</p>
+                </> : <p className="text-xs text-slate-500">Abra o Editor de Vídeo no House Mix Desktop para importar por link.</p>}
+              </div>
               {/* Carregar Mídia - Paleta Nexo azul/branca */}
               <input
                 ref={fileInputRef}
@@ -1745,7 +1852,7 @@ export default function CortesVideoPage() {
 
             <button
               type="button"
-              onClick={() => setIsPlaying(!isPlaying)}
+              onClick={() => { if (!isPlaying && currentTime >= totalDuration) setCurrentTime(0); if (totalDuration > 0) setIsPlaying(!isPlaying); }}
               className="w-7 h-7 rounded-full bg-slate-900 hover:bg-blue-600 text-white flex items-center justify-center transition-colors shadow-xs"
               title={isPlaying ? "Pausar (Espaço)" : "Reproduzir (Espaço)"}
             >
@@ -1771,11 +1878,7 @@ export default function CortesVideoPage() {
 
             <div className="flex items-center gap-2 ml-3 pl-3 border-l border-slate-200">
               <label className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                <button type="button" onClick={() => {
-                  const next = Math.max(0, Math.min(currentTime, Math.max(0, contentDuration - 0.1)));
-                  setExportStart(next);
-                  if (exportEnd <= next) setExportEnd(Math.min(contentDuration, next + 1));
-                }} className="rounded bg-blue-50 px-1.5 py-1 text-blue-700 hover:bg-blue-100" title="Marcar entrada na posição atual">I</button>
+                <button type="button" onClick={markIn} className="rounded bg-blue-50 px-1.5 py-1 text-blue-700 hover:bg-blue-100" title="Marcar entrada na posição atual">I</button>
                 Início
                 <input
                   type="number"
@@ -1792,11 +1895,7 @@ export default function CortesVideoPage() {
                 />
               </label>
               <label className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                <button type="button" onClick={() => {
-                  const next = Math.max(exportStart + 0.1, Math.min(currentTime, contentDuration));
-                  setExportEnd(next);
-                  if (exportStart >= next) setExportStart(0);
-                }} className="rounded bg-blue-50 px-1.5 py-1 text-blue-700 hover:bg-blue-100" title="Marcar saída na posição atual">O</button>
+                <button type="button" onClick={markOut} className="rounded bg-blue-50 px-1.5 py-1 text-blue-700 hover:bg-blue-100" title="Marcar saída na posição atual">O</button>
                 Fim
                 <input
                   type="number"
@@ -1862,7 +1961,7 @@ export default function CortesVideoPage() {
             style={{ width: `${totalDuration * zoom + 120}px` }}
           >
             <div className="absolute top-0 bottom-0 bg-blue-100/70 border-l border-r border-blue-300 pointer-events-none" style={{ left: `${exportStart * zoom}px`, width: `${Math.max(0, exportEnd - exportStart) * zoom}px` }} title="Intervalo de renderização In/Out" />
-            {Array.from({ length: Math.ceil(totalDuration / 6) + 1 }).map((_, i) => {
+            {Array.from({ length: Math.floor(totalDuration / 6) + 1 }).map((_, i) => {
               const sec = i * 6;
               const left = sec * zoom;
               return (
