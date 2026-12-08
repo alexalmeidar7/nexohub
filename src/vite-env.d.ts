@@ -49,6 +49,11 @@ interface Window {
     readLocalMusicSource?: (stationId: string) => Promise<{ changed: boolean; name: string; content?: string; lastModified: number } | null>;
     onLocalMusicChanged?: (callback: (stationId: string) => void) => () => void;
     initializeLocalAssets: (slug: string) => Promise<string>;
+    readSharedWeather?: (stationId: string, slug: string) => Promise<string | null>;
+    publishSharedWeather?: (stationId: string, slug: string, xml: string) => Promise<boolean | null>;
+    readSharedXml?: (stationId: string, slug: string, filename: string) => Promise<string | null>;
+    publishSharedXml?: (stationId: string, slug: string, filename: string, xml: string) => Promise<boolean | null>;
+    getNativeConsumption?: () => Promise<Record<string, number>>;
     getXmlPath: (slug: string, filename: string) => Promise<string>;
     saveXml: (slug: string, filename: string, content: string) => Promise<string>;
     readXml: (slug: string, filename: string) => Promise<string | null>;

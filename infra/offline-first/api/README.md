@@ -1,6 +1,6 @@
-# Local API prototype
+# House Mix local API
 
-This is an isolated, loopback-only development prototype. It is not connected to the current House Mix Web app or Lovable Cloud.
+The Desktop can opt in to the local snapshot API. The default listener binds to loopback and the API is independent of House Mix Web and Lovable Cloud.
 
 ## Run locally
 
@@ -13,15 +13,15 @@ $env:DATABASE_URL = "postgres://housemix_dev:YOUR_DB_PASSWORD@127.0.0.1:55432/ho
 node infra/offline-first/api/server.mjs
 ```
 
-Apply schema migrations in order (001, then 002) before starting the API. The service binds only to 127.0.0.1. LAN access is deliberately hard-disabled in code.
+Apply local schema migrations 001 through 003 in order before testing the complete API, including offline operators.
 
 ## Network exposure safety gate
 
-The API currently accepts only `127.0.0.1`. Any other `HOUSEMIX_API_HOST` value causes startup to fail, including private LAN addresses and `0.0.0.0`. Setting `HOUSEMIX_ALLOW_LAN=true` does not bypass this guard.
+The main listener always uses `127.0.0.1`. Any other `HOUSEMIX_API_HOST` value causes startup to fail, including private LAN addresses and `0.0.0.0`. Setting `HOUSEMIX_ALLOW_LAN=true` does not bypass this guard.
 
 Optional HTTPS transport can now be exercised on loopback only by setting `HOUSEMIX_API_TLS=true`, `HOUSEMIX_TLS_CERT_FILE` and `HOUSEMIX_TLS_KEY_FILE` to a matching PEM certificate/private-key pair. TLS enforces a minimum of TLS 1.2. With TLS unset, the existing loopback-only HTTP development mode remains unchanged. Invalid or incomplete TLS configuration fails startup.
 
-**This does not enable LAN access.** `network-config.mjs` still hard-rejects every non-loopback bind, regardless of TLS settings or `HOUSEMIX_ALLOW_LAN`. Do not expose this prototype to another computer or use customer data. Server-certificate trust/hostname validation on the future Desktop client, firewall restrictions and the complete LAN acceptance suite remain required before any LAN pilot.
+The separate snapshot listener stays disabled by default. Its network acceptance includes trusted server certificates, firewall restrictions and verification on distinct devices. See the [LAN security gate](../LAN-SECURITY-GATE.md) before enabling it. The main listener retains enrollment, operator sessions and the general journal.
 
 ## Issue a one-time enrollment token
 
@@ -52,8 +52,14 @@ The revoke command requires both the tenant slug and device UUID, rejects cross-
 - `GET /health`: process/database health; no customer data.
 - `POST /v1/devices/enroll`: body includes `enrollment_token`, a client-generated cryptographically random `device_key` (32+ chars), and `label`. Tenant and role are taken from the grant, never from client-supplied fields.
 - `GET /v1/me`: requires `Authorization: Bearer <device_key>`.
-- `POST /v1/sync/outbox`: writes events only under the authenticated device's tenant; repeated idempotency keys do not create duplicate events.
-- `GET /v1/sync/changes`: paginates the authenticated tenant's change feed with an opaque cursor; page size is limited to 1–250.
+- `POST /v1/sync/outbox`: writes events under the authenticated device's tenant. The same device receives the existing acknowledgement when it repeats an identical event with the same key. A conflicting reuse returns 409. Success acknowledges a committed journal entry.
+- `GET /v1/sync/changes`: paginates the authenticated tenant's change feed with an opaque cursor; page size is limited to 1–250. Persist `checkpoint_cursor` after applying an entire page, even when `has_more` is false. `next_cursor` remains the pagination signal for existing callers. An empty response echoes the last checkpoint.
+- With `wait_ms=1..25000`, an empty page can wait for a committed event for that tenant and then re-check authorization. A timed-out wait returns an empty page. On 429, honor `Retry-After`. The bounded wait uses a single API process; other writers become visible on the next read. Keep cursors and acknowledgements per device and tenant.
+- `POST /v1/weather-snapshot` accepts a bounded weather XML snapshot from an enrolled primary for its own tenant. A repeated key acknowledges the identical snapshot. `GET /v1/weather-snapshot?station=...` returns a recent snapshot from an active primary to a device enrolled in that tenant. A missing or stale snapshot returns 404. These snapshots use the existing journal and remain separate from the general change feed.
+- `POST /v1/xml-snapshot` and `GET /v1/xml-snapshot?station=...&filename=...` extend that contract to a fixed, allowlisted set of feeds. The filename is part of the journal key and each snapshot expires after 10 seconds. During a repair, a reader can set `wait_ms=600` to briefly wait for a commit from the primary. Revocation is checked again before reading after a wait.
+- For the gated deployment, the candidate TLS snapshot listener has separate settings for its assigned private address, admitted CIDRs, certificate and key. The default remains loopback-only. Follow [LAN acceptance](../LAN-SECURITY-GATE.md) before configuring the private listener.
+- Exactly one active primary is authoritative for snapshots per station in a local database. The oldest active enrolled primary wins, with ID as the tie breaker. Revoking the current primary is an explicit administrative operation. The newly eligible primary's snapshots become available after it publishes, and the revoked primary's previous payloads remain in the journal.
+- The Desktop retains definite payload rejections and idempotency conflicts in its encrypted outbox. The queue continues processing later snapshots. Transport failures, access failures and clock skew remain pending. The diagnostic snapshot exposes the rejection count. Preserve the encrypted file and its original device configuration for recovery.
 
 Enrollment tokens are single-use, expire, can be revoked by setting `revoked_at`, and cannot enroll a second device. If the enrollment response is lost, the same token + same device key safely returns the already-created device; a different key is rejected.
 

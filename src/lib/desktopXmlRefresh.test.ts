@@ -34,4 +34,25 @@ describe("desktop XML refresh", () => {
     refresh.stop();
   });
 
+  it("merges partial refreshes and lets a repair supersede pending subsets", async () => {
+    vi.useFakeTimers(); vi.setSystemTime(0);
+    const sync = vi.fn().mockResolvedValue(undefined);
+    const refresh = createDesktopXmlRefresh(sync, 60_000, 60_000);
+    try {
+      refresh.request(["musica.xml", "broadcast.xml"]);
+      refresh.request(["broadcast.xml", "vmix-live.xml"]);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(sync).toHaveBeenLastCalledWith(["musica.xml", "broadcast.xml", "vmix-live.xml"], false);
+      refresh.request(["musica.xml"]);
+      refresh.request();
+      await vi.advanceTimersByTimeAsync(250);
+      expect(sync).toHaveBeenLastCalledWith(undefined, false);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sync).toHaveBeenCalledTimes(3);
+      expect(sync).toHaveBeenLastCalledWith(undefined, true);
+    } finally {
+      refresh.stop();
+    }
+  });
+
 });

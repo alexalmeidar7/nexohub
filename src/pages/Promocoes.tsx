@@ -1914,6 +1914,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId}:{stand
           weatherLat={weatherInfo.lat}
           weatherLon={weatherInfo.lon}
           userId={audienceUserId}
+          stationSlug={validSlug}
         />
 
         {/* Citações disponíveis nos programas cadastrados para esta emissora. */}

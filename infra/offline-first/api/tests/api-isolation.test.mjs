@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import postgres from "postgres";
 
-const port = 18787 + Math.floor(Math.random() * 1000);
+const port = Number(process.env.HOUSEMIX_API_TEST_PORT || 18787 + Math.floor(Math.random() * 1000));
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
 const sql = postgres(databaseUrl, { max: 5 });
@@ -20,7 +20,7 @@ const post = (path, body, headers = {}) => fetch(baseUrl + path, {
 });
 
 async function waitForServer() {
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 180; i++) {
     if (server.exitCode !== null) throw new Error(`API exited early: ${server.exitCode}`);
     try { if ((await fetch(baseUrl + "/health")).ok) return; } catch {}
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -149,6 +149,66 @@ try {
   assert.equal(page2Response.status, 200);
   assert.equal(page2.changes.length, 1);
   assert.equal(page2.changes[0].payload.name, "Alpha page two");
+  assert.equal(typeof page2.checkpoint_cursor, "string");
+  const foreignCursor = await fetch(baseUrl + "/v1/sync/changes?cursor=" + encodeURIComponent(page2.checkpoint_cursor), { headers: auth(keyB) });
+  assert.equal(foreignCursor.status, 400);
+  const collision = await post("/v1/sync/outbox", { ...event, payload: { name: "Collision" } }, auth(keyA));
+  assert.equal(collision.status, 409);
+  const peerKey = randomKey();
+  const peerEnrollment = await post("/v1/devices/enroll", {
+    enrollment_token: await issueGrant(idA, "workstation"), device_key: peerKey, label: "Alpha workstation",
+  });
+  assert.equal(peerEnrollment.status, 201);
+  const weather = { station: tenantA, xml: "<previsao><cidade>Alpha</cidade></previsao>",
+    observed_at: new Date().toISOString(), idempotency_key: crypto.randomUUID() };
+  assert.equal((await post("/v1/weather-snapshot", weather, auth(peerKey))).status, 403);
+  assert.equal((await post("/v1/weather-snapshot", weather, auth(keyA))).status, 202);
+  assert.equal((await post("/v1/weather-snapshot", weather, auth(keyA))).status, 200);
+  assert.equal((await post("/v1/weather-snapshot", { ...weather, xml: "<previsao>Different</previsao>" }, auth(keyA))).status, 409);
+  const weatherUrl = baseUrl + "/v1/weather-snapshot?station=" + encodeURIComponent(tenantA);
+  assert.equal((await fetch(weatherUrl, { headers: auth(keyB) })).status, 403);
+  const sharedWeather = await fetch(weatherUrl, { headers: auth(peerKey) });
+  assert.equal(sharedWeather.status, 200);
+  assert.equal((await sharedWeather.json()).xml, weather.xml);
+  const quizSnapshot = {
+    station: tenantA, filename: "quiz.xml", xml: "<items><dados><pergunta>Questão</pergunta></dados></items>",
+    observed_at: new Date().toISOString(), idempotency_key: crypto.randomUUID(),
+  };
+  assert.equal((await post("/v1/xml-snapshot", quizSnapshot, auth(peerKey))).status, 403);
+  assert.equal((await post("/v1/xml-snapshot", { ...quizSnapshot, filename: "broadcast.xml" }, auth(keyA))).status, 400);
+  assert.equal((await post("/v1/xml-snapshot", quizSnapshot, auth(keyA))).status, 202);
+  assert.equal((await post("/v1/xml-snapshot", quizSnapshot, auth(keyA))).status, 200);
+  const xmlUrl = baseUrl + "/v1/xml-snapshot?station=" + encodeURIComponent(tenantA);
+  assert.equal((await fetch(xmlUrl + "&filename=quiz.xml", { headers: auth(keyB) })).status, 403);
+  assert.equal((await fetch(xmlUrl + "&filename=roteiro.xml", { headers: auth(peerKey) })).status, 404);
+  const quizResponse = await fetch(xmlUrl + "&filename=quiz.xml", { headers: auth(peerKey) });
+  assert.equal(quizResponse.status, 200);
+  assert.equal((await quizResponse.json()).xml, quizSnapshot.xml);
+  let repairReturned = false;
+  const awaitingScript = fetch(xmlUrl + "&filename=roteiro.xml&wait_ms=650", { headers: auth(peerKey) })
+    .then(response => { repairReturned = true; return response; });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(repairReturned, false);
+  const scriptSnapshot = {
+    ...quizSnapshot, filename: "roteiro.xml", xml: "<programaExpress><programa>Local</programa></programaExpress>",
+    observed_at: new Date().toISOString(), idempotency_key: crypto.randomUUID(),
+  };
+  assert.equal((await post("/v1/xml-snapshot", scriptSnapshot, auth(keyA))).status, 202);
+  const scriptResponse = await awaitingScript;
+  assert.equal(scriptResponse.status, 200);
+  assert.equal((await scriptResponse.json()).xml, scriptSnapshot.xml);
+  const checkpointUrl = baseUrl + "/v1/sync/changes?cursor=" + encodeURIComponent(page2.checkpoint_cursor);
+  const waiting = fetch(checkpointUrl + "&wait_ms=2000", { headers: auth(peerKey) });
+  const third = await post("/v1/sync/outbox", {
+    ...event, idempotency_key: crypto.randomUUID(), payload: { name: "Alpha resumed" },
+  }, auth(keyA));
+  assert.equal(third.status, 202);
+  const resumed = await (await waiting).json();
+  assert.equal(resumed.changes.length, 1);
+  assert.equal(resumed.changes[0].payload.name, "Alpha resumed");
+  const drained = await (await fetch(baseUrl + "/v1/sync/changes?cursor=" + encodeURIComponent(resumed.checkpoint_cursor), { headers: auth(keyA) })).json();
+  assert.equal(drained.changes.length, 0);
+  assert.equal(drained.checkpoint_cursor, resumed.checkpoint_cursor);
   assert.equal(page2.has_more, false);
   const betaChanges = await fetch(baseUrl + "/v1/sync/changes", { headers: auth(keyB) });
   const betaBody = await betaChanges.json();
@@ -194,12 +254,26 @@ try {
     WHERE tenant_id = ${idB} AND device_id = ${bodyB.device.id} AND event_type = 'device.revoked'
   `).length, 1, "repeated revocation does not duplicate audit events");
 
+  const reserveKey = randomKey();
+  const reserve = await post("/v1/devices/enroll", {
+    enrollment_token: await issueGrant(idA, "primary_server"), device_key: reserveKey, label: "Second authorized primary",
+  });
+  assert.equal(reserve.status, 201);
+  const replacement = { ...weather, observed_at: new Date().toISOString(), idempotency_key: crypto.randomUUID() };
+  assert.equal((await post("/v1/weather-snapshot", replacement, auth(reserveKey))).status, 403);
   await sql`UPDATE local_devices SET status = 'revoked' WHERE id = ${bodyA.device.id}`;
   const revokedA = await fetch(baseUrl + "/v1/me", { headers: auth(keyA) });
   assert.equal(revokedA.status, 401, "revoked device credentials stop working immediately");
+  assert.equal((await fetch(weatherUrl, { headers: auth(peerKey) })).status, 404, "no snapshot from the revoked primary is reused");
+  assert.equal((await post("/v1/weather-snapshot", replacement, auth(reserveKey))).status, 202);
+  assert.equal((await fetch(weatherUrl, { headers: auth(peerKey) })).status, 200);
   console.log("PASS: enrollment, authentication, tenant isolation, revocation, idempotency, pagination and HTTP input boundaries");
 } finally {
-  server.kill("SIGTERM");
-  await new Promise((resolve) => server.once("exit", resolve));
+  if (server.exitCode === null && server.signalCode === null) {
+    await new Promise(resolve => {
+      server.once("exit", resolve);
+      server.kill("SIGTERM");
+    });
+  }
   await sql.end();
 }

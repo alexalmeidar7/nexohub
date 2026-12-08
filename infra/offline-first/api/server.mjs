@@ -1,11 +1,14 @@
 import crypto from "node:crypto";
+import { networkInterfaces } from "node:os";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import express from "express";
 import postgres from "postgres";
 import { registerLocalOperatorRoutes } from "./local-operator-routes.mjs";
-import { resolveApiHost } from "./network-config.mjs";
+import { resolveApiHost, resolveSnapshotLan } from "./network-config.mjs";
 import { resolveTlsOptions } from "./tls-config.mjs";
+import { createSnapshotLanServer } from "./snapshot-lan.mjs";
+import replicaPolicy from "../../../desktop/xml-replica-policy.cjs";
 
 const required = ["DATABASE_URL"];
 for (const key of required) {
@@ -14,8 +17,16 @@ for (const key of required) {
 
 const host = resolveApiHost(process.env);
 const port = Number(process.env.HOUSEMIX_API_PORT || 8787);
+const lan = resolveSnapshotLan(process.env, networkInterfaces());
+const lanTls = lan ? resolveTlsOptions({
+  HOUSEMIX_API_TLS: "true",
+  HOUSEMIX_TLS_CERT_FILE: process.env.HOUSEMIX_SNAPSHOT_LAN_CERT_FILE,
+  HOUSEMIX_TLS_KEY_FILE: process.env.HOUSEMIX_SNAPSHOT_LAN_KEY_FILE,
+}) : null;
 const db = postgres(process.env.DATABASE_URL, { max: 10, idle_timeout: 20, connect_timeout: 5 });
 const app = express();
+const changeWaiters = new Map();
+let waitersCount = 0;
 app.disable("x-powered-by");
 app.use(express.json({ limit: "64kb", strict: true }));
 
@@ -122,9 +133,110 @@ app.get("/v1/me", authenticateDevice, (req, res) => {
   res.json({ device: req.device });
 });
 
+const WEATHER_AGGREGATE = "desktop_weather_snapshot";
+const XML_AGGREGATE = "desktop_xml_snapshot";
+
+function snapshotPrimary(sql, tenantId) {
+  return sql`
+    SELECT id FROM local_devices
+    WHERE tenant_id = ${tenantId} AND device_role = 'primary_server' AND status = 'active'
+    ORDER BY created_at, id LIMIT 1
+  `;
+}
+
+app.post(["/v1/weather-snapshot", "/v1/xml-snapshot"], authenticateDevice, async (req, res) => {
+  const { station, xml, observed_at, idempotency_key } = req.body || {};
+  const weather = req.path === "/v1/weather-snapshot";
+  const filename = weather ? "tempo.xml" : req.body?.filename;
+  const aggregate = weather ? WEATHER_AGGREGATE : XML_AGGREGATE;
+  if (station !== req.device.tenant_slug || req.device.device_role !== "primary_server") {
+    return res.status(403).json({ error: "weather_publisher_not_authorized" });
+  }
+  const observed = typeof observed_at === "string" ? Date.parse(observed_at) : NaN;
+  if ((!weather && filename === "tempo.xml") || !replicaPolicy.validReplicaXml(filename, xml) ||
+      !Number.isFinite(observed) ||
+      typeof idempotency_key !== "string" || !/^[a-f0-9-]{36}$/i.test(idempotency_key)) {
+    return res.status(400).json({ error: "invalid_weather_snapshot" });
+  }
+  if (observed > Date.now() + 5000) return res.status(400).json({ error: "snapshot_clock_ahead" });
+  try {
+    const payload = { xml, observed_at: new Date(observed).toISOString() };
+    const status = await db.begin(async tx => {
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${req.device.tenant_id}::text, 73415))`;
+      const primary = await snapshotPrimary(tx, req.device.tenant_id);
+      if (primary[0]?.id !== req.device.id) return 403;
+      const rows = await tx`
+        INSERT INTO sync_outbox
+          (tenant_id, origin_device_id, aggregate_type, aggregate_id, operation, payload, idempotency_key, created_at)
+        VALUES (${req.device.tenant_id}, ${req.device.id}, ${aggregate}, ${filename},
+          'upsert', ${tx.json(payload)}, ${idempotency_key}, greatest(clock_timestamp(),
+            (SELECT max(created_at) + interval '1 microsecond' FROM sync_outbox WHERE tenant_id = ${req.device.tenant_id})))
+        ON CONFLICT (tenant_id, idempotency_key) DO NOTHING RETURNING id
+      `;
+      if (rows.length) return 202;
+      const prior = await tx`
+        SELECT 1 FROM sync_outbox WHERE tenant_id = ${req.device.tenant_id} AND idempotency_key = ${idempotency_key}
+          AND origin_device_id = ${req.device.id} AND aggregate_type = ${aggregate} AND aggregate_id = ${filename}
+          AND payload = ${tx.json(payload)}::jsonb
+      `;
+      return prior.length ? 200 : 409;
+    });
+    if (status === 403) return res.status(status).json({ error: "weather_publisher_not_authorized" });
+    if (status === 409) return res.status(status).json({ error: "idempotency_conflict" });
+    if (status === 202) {
+      for (const wake of changeWaiters.get(`xml:${req.device.tenant_id}:${filename}`) || []) wake();
+    }
+    return res.status(status).json({ accepted: true, idempotency_key });
+  } catch {
+    return res.status(503).json({ error: "weather_journal_unavailable" });
+  }
+});
+
+app.get(["/v1/weather-snapshot", "/v1/xml-snapshot"], authenticateDevice, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (req.query.station !== req.device.tenant_slug) return res.status(403).json({ error: "station_mismatch" });
+  const weather = req.path === "/v1/weather-snapshot";
+  const filename = weather ? "tempo.xml" : req.query.filename;
+  if (typeof filename !== "string" || (!weather && filename === "tempo.xml") || !Object.hasOwn(replicaPolicy.roots, filename)) {
+    return res.status(400).json({ error: "invalid_snapshot_feed" });
+  }
+  const aggregate = weather ? WEATHER_AGGREGATE : XML_AGGREGATE;
+  const wait = req.query.wait_ms ?? "0";
+  if (typeof wait !== "string" || !/^\d{1,3}$/.test(wait) || Number(wait) > 650) {
+    return res.status(400).json({ error: "invalid_wait_duration" });
+  }
+  let waiter;
+  try {
+    if (Number(wait) > 0) {
+      waiter = waitForTenantChange(`xml:${req.device.tenant_id}:${filename}`, res, Number(wait));
+      if (!waiter) return res.set("Retry-After", "2").status(429).json({ error: "too_many_change_waiters" });
+    }
+    const load = () => db`
+      SELECT o.payload FROM sync_outbox o
+      WHERE o.tenant_id = ${req.device.tenant_id} AND o.aggregate_type = ${aggregate} AND o.aggregate_id = ${filename}
+        AND o.origin_device_id = (${snapshotPrimary(db, req.device.tenant_id)})
+        AND o.created_at >= now() - interval '100 seconds'
+        AND o.payload->>'observed_at' >= ${new Date(Date.now() - replicaPolicy.snapshotMaxAge(filename)).toISOString()}
+      ORDER BY o.payload->>'observed_at' DESC, o.created_at DESC LIMIT 1
+    `;
+    let rows = await load();
+    if (!rows.length && waiter) {
+      await waiter.ready;
+      if (res.destroyed) return;
+      if (!await isActiveRequestDevice(req)) return res.status(401).json({ error: "invalid_device_credentials" });
+      rows = await load();
+    }
+    return rows.length ? res.json(rows[0].payload) : res.status(404).json({ error: "weather_snapshot_unavailable" });
+  } catch {
+    if (!res.destroyed) return res.status(503).json({ error: "weather_journal_unavailable" });
+  } finally {
+    waiter?.finish();
+  }
+});
+
 app.post("/v1/sync/outbox", authenticateDevice, async (req, res) => {
   const { aggregate_type, aggregate_id, operation, payload, idempotency_key } = req.body || {};
-  if (typeof aggregate_type !== "string" || aggregate_type.length < 1 || aggregate_type.length > 80 ||
+  if (typeof aggregate_type !== "string" || [WEATHER_AGGREGATE, XML_AGGREGATE].includes(aggregate_type) || aggregate_type.length < 1 || aggregate_type.length > 80 ||
       typeof aggregate_id !== "string" || aggregate_id.length < 1 || aggregate_id.length > 160 ||
       !["upsert", "delete"].includes(operation) ||
       typeof idempotency_key !== "string" || idempotency_key.length < 8 || idempotency_key.length > 160 ||
@@ -133,24 +245,39 @@ app.post("/v1/sync/outbox", authenticateDevice, async (req, res) => {
     return res.status(400).json({ error: "invalid_outbox_event" });
   }
   try {
-    const rows = await db`
+    const result = await db.begin(async tx => {
+      // Serialize appends per tenant so a cursor cannot advance past an
+      // earlier timestamp whose transaction has yet to commit.
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${req.device.tenant_id}::text, 73415))`;
+      const rows = await tx`
       INSERT INTO sync_outbox
-        (tenant_id, origin_device_id, aggregate_type, aggregate_id, operation, payload, idempotency_key)
+        (tenant_id, origin_device_id, aggregate_type, aggregate_id, operation, payload, idempotency_key, created_at)
       VALUES
         (${req.device.tenant_id}, ${req.device.id}, ${aggregate_type}, ${aggregate_id},
-         ${operation}, ${operation === "upsert" ? db.json(payload) : null}, ${idempotency_key})
+         ${operation}, ${operation === "upsert" ? tx.json(payload) : null}, ${idempotency_key},
+         greatest(clock_timestamp(), (
+           SELECT max(created_at) + interval '1 microsecond' FROM sync_outbox
+           WHERE tenant_id = ${req.device.tenant_id}
+         )))
       ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
       RETURNING id, tenant_id, aggregate_type, aggregate_id, operation, created_at
-    `;
-    if (rows.length === 0) {
-      const existing = await db`
+      `;
+      if (rows.length) return { duplicate: false, event: rows[0] };
+      const existing = await tx`
         SELECT id, tenant_id, aggregate_type, aggregate_id, operation, created_at
         FROM sync_outbox
         WHERE tenant_id = ${req.device.tenant_id} AND idempotency_key = ${idempotency_key}
+          AND origin_device_id = ${req.device.id} AND aggregate_type = ${aggregate_type}
+          AND aggregate_id = ${aggregate_id} AND operation = ${operation}
+          AND payload IS NOT DISTINCT FROM ${operation === "upsert" ? tx.json(payload) : null}::jsonb
       `;
-      return res.status(200).json({ accepted: true, duplicate: true, event: existing[0] });
+      return existing.length ? { duplicate: true, event: existing[0] } : null;
+    });
+    if (!result) return res.status(409).json({ error: "idempotency_conflict" });
+    if (!result.duplicate) {
+      for (const wake of changeWaiters.get(req.device.tenant_id) || []) wake();
     }
-    return res.status(202).json({ accepted: true, duplicate: false, event: rows[0] });
+    return res.status(result.duplicate ? 200 : 202).json({ accepted: true, ...result });
   } catch {
     return res.status(500).json({ error: "outbox_write_failed" });
   }
@@ -162,6 +289,7 @@ function encodeCursor(row) {
     version: 2,
     created_at_us: row.created_at_cursor_us,
     id: row.id,
+    tenant: row.tenant_id,
   })).toString("base64url");
 }
 function decodeCursor(value) {
@@ -174,49 +302,116 @@ function decodeCursor(value) {
         !/^-?\d{1,20}$/.test(parsed.created_at_us) ||
         typeof parsed.id !== "string" ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.id)) return undefined;
-    return { created_at_us: parsed.created_at_us, id: parsed.id };
+    const micros = BigInt(parsed.created_at_us);
+    if (micros < -(2n ** 63n) || micros >= 2n ** 63n) return undefined;
+    return { created_at_us: parsed.created_at_us, id: parsed.id, tenant: parsed.tenant };
   } catch {
     return undefined;
   }
 }
 
+function waitForTenantChange(tenant, res, milliseconds) {
+  let listeners = changeWaiters.get(tenant);
+  if (waitersCount >= 64 || (listeners?.size ?? 0) >= 16) return null;
+  if (!listeners) {
+    listeners = new Set();
+    changeWaiters.set(tenant, listeners);
+  }
+  let wake;
+  const ready = new Promise(resolve => { wake = resolve; });
+  const finish = () => {
+    if (!listeners.delete(finish)) return;
+    waitersCount--;
+    if (!listeners.size) changeWaiters.delete(tenant);
+    clearTimeout(timer);
+    res.off("close", finish);
+    wake();
+  };
+  const timer = setTimeout(finish, milliseconds);
+  waitersCount++;
+  listeners.add(finish);
+  res.once("close", finish);
+  return { ready, finish };
+}
+
+async function isActiveRequestDevice(req) {
+  const active = await db`
+    SELECT 1 FROM local_devices d JOIN tenants t ON t.id = d.tenant_id
+    WHERE d.id = ${req.device.id} AND d.tenant_id = ${req.device.tenant_id}
+      AND d.status = 'active' AND t.status = 'active'
+      AND d.device_key_hash = ${hash(req.get("authorization").slice(7))}
+  `;
+  return active.length > 0;
+}
+
 app.get("/v1/sync/changes", authenticateDevice, async (req, res) => {
   const cursor = decodeCursor(req.query.cursor);
-  if (cursor === undefined) return res.status(400).json({ error: "invalid_sync_cursor" });
+  if (cursor === undefined || (cursor?.tenant !== undefined && cursor.tenant !== req.device.tenant_id)) {
+    return res.status(400).json({ error: "invalid_sync_cursor" });
+  }
   const rawLimit = req.query.limit === undefined ? 100 : Number(req.query.limit);
   if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 250) {
     return res.status(400).json({ error: "invalid_page_limit" });
   }
+  const rawWait = req.query.wait_ms ?? "0";
+  if (typeof rawWait !== "string" || !/^\d{1,5}$/.test(rawWait) || Number(rawWait) > 25_000) {
+    return res.status(400).json({ error: "invalid_wait_duration" });
+  }
+  res.set("Cache-Control", "no-store");
+  let waiter;
   try {
-    const rows = cursor
+    if (cursor && cursor.tenant === undefined) {
+      const found = await db`
+        SELECT 1 FROM sync_outbox WHERE tenant_id = ${req.device.tenant_id} AND id = ${cursor.id}
+          AND (extract(epoch FROM created_at) * 1000000)::bigint = ${cursor.created_at_us}::bigint
+      `;
+      if (!found.length) return res.status(400).json({ error: "invalid_sync_cursor" });
+    }
+    // Register before querying so an append during the first query cannot
+    // be missed. Only committed events wake readers.
+    if (Number(rawWait) > 0) {
+      waiter = waitForTenantChange(req.device.tenant_id, res, Number(rawWait));
+      if (!waiter) return res.set("Retry-After", "2").status(429).json({ error: "too_many_change_waiters" });
+    }
+    const load = async () => cursor
       ? await db`
-          SELECT id, origin_device_id, aggregate_type, aggregate_id, operation, payload, created_at,
+          SELECT id, tenant_id, origin_device_id, aggregate_type, aggregate_id, operation, payload, created_at,
                  (extract(epoch FROM created_at) * 1000000)::bigint::text AS created_at_cursor_us
           FROM sync_outbox
-          WHERE tenant_id = ${req.device.tenant_id}
+          WHERE tenant_id = ${req.device.tenant_id} AND aggregate_type NOT IN (${WEATHER_AGGREGATE}, ${XML_AGGREGATE})
             AND ((extract(epoch FROM created_at) * 1000000)::bigint, id) >
                 (${cursor.created_at_us}::bigint, ${cursor.id}::uuid)
           ORDER BY created_at ASC, id ASC
           LIMIT ${rawLimit + 1}
         `
       : await db`
-          SELECT id, origin_device_id, aggregate_type, aggregate_id, operation, payload, created_at,
+          SELECT id, tenant_id, origin_device_id, aggregate_type, aggregate_id, operation, payload, created_at,
                  (extract(epoch FROM created_at) * 1000000)::bigint::text AS created_at_cursor_us
           FROM sync_outbox
-          WHERE tenant_id = ${req.device.tenant_id}
+          WHERE tenant_id = ${req.device.tenant_id} AND aggregate_type NOT IN (${WEATHER_AGGREGATE}, ${XML_AGGREGATE})
           ORDER BY created_at ASC, id ASC
           LIMIT ${rawLimit + 1}
         `;
+    let rows = await load();
+    if (waiter && !rows.length) {
+      await waiter.ready;
+      if (res.destroyed) return;
+      if (!await isActiveRequestDevice(req)) return res.status(401).json({ error: "invalid_device_credentials" });
+      rows = await load();
+    }
     const hasMore = rows.length > rawLimit;
     const page = hasMore ? rows.slice(0, rawLimit) : rows;
     const last = page[page.length - 1];
     return res.json({
-      changes: page,
+      changes: page.map(({ tenant_id, ...event }) => event),
       has_more: hasMore,
       next_cursor: hasMore && last ? encodeCursor(last) : null,
+      checkpoint_cursor: last ? encodeCursor(last) : req.query.cursor ?? null,
     });
   } catch {
-    return res.status(500).json({ error: "sync_pull_failed" });
+    if (!res.destroyed) return res.status(500).json({ error: "sync_pull_failed" });
+  } finally {
+    waiter?.finish();
   }
 });
 
@@ -238,8 +433,14 @@ const server = tlsOptions
 server.listen(port, host, () => {
   console.log(`House Mix local API listening on ${protocol}://${host}:${port}`);
 });
+let lanServer;
+if (lan) {
+  lanServer = createSnapshotLanServer({ tls: lanTls, allows: lan.allows, handle: app });
+  lanServer.listen(port, lan.host);
+}
 async function shutdown() {
   server.close();
+  lanServer?.close();
   await db.end({ timeout: 5 });
 }
 process.on("SIGINT", shutdown);

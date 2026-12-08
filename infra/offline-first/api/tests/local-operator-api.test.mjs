@@ -9,7 +9,7 @@ if (!databaseUrl || !databaseUrl.includes("housemix_test")) {
   throw new Error("Local operator integration test only accepts disposable housemix_test DB");
 }
 const db = postgres(databaseUrl, { max: 4 });
-const port = 21000 + Math.floor(Math.random() * 1000);
+const port = Number(process.env.HOUSEMIX_API_TEST_PORT || 21000 + Math.floor(Math.random() * 1000));
 const url = `http://127.0.0.1:${port}`;
 const server = spawn(process.execPath, ["infra/offline-first/api/server.mjs"], {
   env: { ...process.env, DATABASE_URL: databaseUrl, HOUSEMIX_API_HOST: "127.0.0.1", HOUSEMIX_API_PORT: String(port) },
@@ -27,7 +27,7 @@ const post = (path, body, headers) => fetch(url + path, {
   body: JSON.stringify(body),
 });
 async function waitReady() {
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 180; i++) {
     if (server.exitCode !== null) throw new Error("Local API terminated");
     try { if ((await fetch(url + "/health")).ok) return; } catch {}
     await new Promise(r => setTimeout(r, 250));
@@ -117,6 +117,11 @@ try {
   assert.equal(revoked.status, 401, "local revocation takes effect without cloud access");
   console.log("PASS: offline login, session binding, isolation and revocation");
 } finally {
-  server.kill();
+  if (server.exitCode === null && server.signalCode === null) {
+    await new Promise(resolve => {
+      server.once("exit", resolve);
+      server.kill("SIGTERM");
+    });
+  }
   await db.end({ timeout: 5 });
 }

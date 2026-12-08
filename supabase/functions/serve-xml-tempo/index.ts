@@ -10,6 +10,35 @@ const corsHeaders = {
 const fastSupabaseFetch: typeof fetch = (input, init = {}) =>
   fetch(input, { ...init, signal: init.signal ?? AbortSignal.timeout(8000) });
 
+const weatherCache = new Map<string, { xml: string; expiresAt: number }>();
+const pendingDownloads = new Map<string, Promise<string | null>>();
+
+async function loadWeatherXml(userId: string): Promise<string | null> {
+  const cached = weatherCache.get(userId);
+  if (cached && cached.expiresAt > Date.now()) return cached.xml;
+  const pending = pendingDownloads.get(userId);
+  if (pending) return pending;
+  const job = (async () => {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!supabaseUrl || !serviceRoleKey) throw new Error("Configuração do serviço indisponível");
+    const supabase = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: fastSupabaseFetch }, auth: { persistSession: false, autoRefreshToken: false } });
+    const { data, error } = await supabase.storage.from("xml-files").download(`xml-tempo-${userId}.xml`);
+    if (error || !data) return null;
+    const xml = await data.text();
+    if (xml && xml.length <= 131_072) {
+      if (weatherCache.size >= 128) {
+        const oldest = weatherCache.keys().next();
+        if (!oldest.done) weatherCache.delete(oldest.value);
+      }
+      weatherCache.set(userId, { xml, expiresAt: Date.now() + 10_000 });
+    }
+    return xml;
+  })().finally(() => pendingDownloads.delete(userId));
+  pendingDownloads.set(userId, job);
+  return job;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -44,23 +73,15 @@ serve(async (req) => {
   }
 
   try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    if (!supabaseUrl || !serviceRoleKey) throw new Error("Configuração do serviço indisponível");
-
-    const supabase = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: fastSupabaseFetch }, auth: { persistSession: false, autoRefreshToken: false } });
-    const { data, error } = await supabase.storage
-      .from("xml-files")
-      .download(`xml-tempo-${userId}.xml`);
-
-    if (error || !data) {
+    const xml = await loadWeatherXml(userId);
+    if (xml === null) {
       return new Response(
         '<?xml version="1.0" encoding="UTF-8"?><previsao><disponivel>0</disponivel></previsao>',
         { status: 404, headers: { ...corsHeaders, "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "no-store" } },
       );
     }
 
-    return new Response(await data.text(), {
+    return new Response(xml, {
       headers: {
         ...corsHeaders,
         "Content-Type": "application/xml; charset=utf-8",

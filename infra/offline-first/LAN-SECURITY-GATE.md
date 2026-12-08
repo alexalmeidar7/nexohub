@@ -9,6 +9,10 @@ O protótipo permanece em loopback (127.0.0.1). Não alterar HOUSEMIX_API_HOST, 
 
 A LAN só poderá ser habilitada em uma implementação posterior, depois de todos os critérios deste documento serem testados e aprovados. Este documento não autoriza piloto com dados reais nem deploy de produção.
 
+O servidor possui um listener candidato para **snapshots de XML**, desabilitado por padrão. Ele mantém `HOUSEMIX_API_HOST` no loopback e só admite um endereço IPv4 privado realmente atribuído, sub-redes explícitas, TLS e aprovação do piloto. A interface privada oferece apenas leitura e publicação autenticadas de snapshots. Enrolamento, saúde, sessões de operador e journal geral continuam em loopback. A aprovação operacional depende da matriz abaixo, incluindo o firewall, o certificado validado pelo cliente e os testes em duas máquinas. A presença do listener no código não habilita o piloto.
+
+O ensaio local exercita o mesmo listener HTTPS em loopback, incluindo certificado confiável, bloqueio de rotas administrativas, endereço real do socket e orçamento de requisições. A seleção de um único principal foi exercitada em PostgreSQL descartável. A revogação explícita torna elegível o próximo principal ativo no mesmo banco e nenhuma réplica de um principal revogado é usada. Failover entre servidores PostgreSQL exige autoridade comum ou procedimento manual validado antes da implantação.
+
 ## Topologia pretendida
 
 - **Servidor principal:** executa a API local e o PostgreSQL; é o único nó que aceita conexões de estações.

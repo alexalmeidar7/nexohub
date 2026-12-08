@@ -16,6 +16,28 @@ import { expireAseguirXml, readAseguirPulseTimes } from "@/lib/desktopAseguirPul
 import { missingXmlPlaceholder, isUsableXml } from "@/lib/desktopXmlHealth";
 import { MUSIC_DATA_EVENT } from "@/lib/musicStorageKeys";
 import { toast } from "sonner";
+import { measuredSupabaseFetch, recordLocalReuse } from "@/integrations/supabase/consumption";
+
+const pendingXmlReads = new Map<string, Promise<string>>();
+
+function readCloudXml(url: string, filename: string, afterPending = false): Promise<string> {
+  const pending = pendingXmlReads.get(url);
+  if (pending) {
+    // A just-triggered pulse may not be visible to a request already sent.
+    if (afterPending) return pending.catch(() => {}).then(() => readCloudXml(url, filename, true));
+    recordLocalReuse(new URL(url).pathname, true);
+    return pending;
+  }
+  const job = (async () => {
+    const response = await measuredSupabaseFetch(url, { cache: "no-store", signal: AbortSignal.timeout(12000) });
+    if (!response.ok) throw Object.assign(new Error(`${filename}: HTTP ${response.status}`), { status: response.status });
+    const xml = (await response.text()).trim();
+    if (!isUsableXml(xml)) throw new Error(`${filename}: XML inválido ou indisponível`);
+    return xml;
+  })().finally(() => pendingXmlReads.delete(url));
+  pendingXmlReads.set(url, job);
+  return job;
+}
 
 const XML_FEEDS = [
   ["geral.xml", "serve-xml-geral"], ["tempo.xml", "serve-xml-tempo"],
@@ -25,6 +47,11 @@ const XML_FEEDS = [
   ["cenarios-estudio.xml", "serve-xml-cenarios-estudio"], ["quiz.xml", "serve-xml-quiz"],
   ["tclock-shows.xml", "serve-xml-tclock-shows"], ["vmix-live.xml", "serve-xml-vmix-live"],
 ] as const;
+
+const MUSIC_XML_FEEDS = ["musica.xml", "broadcast.xml", "geral.xml", "vmix-live.xml"] as const;
+const REPLICATED_XML_FEEDS = new Set<string>([
+  "roteiro.xml", "enquete.xml", "batalha.xml", "quiz.xml", "cenarios-estudio.xml", "tclock-shows.xml",
+]);
 
 // Keep the broad repair path during the pilot.
 const DOMAIN_FEEDS: Partial<Record<HouseMixDomain, readonly string[]>> = {
@@ -163,7 +190,7 @@ export default function DesktopLocalMediaSync() {
     };
     const onAir = startLocalOnAir(desktop, ownerId, slug, file => refreshLocalOnAirFile(desktop, slug, file));
 
-    const sync = async (selected?: readonly string[]): Promise<boolean> => {
+    const sync = async (selected?: readonly string[], allowReplica = false): Promise<boolean> => {
       if (stopped || !navigator.onLine) return false;
       try {
         await desktop.initializeLocalAssets(slug);
@@ -176,6 +203,8 @@ export default function DesktopLocalMediaSync() {
             const generation = (generations.get(filename) || 0) + 1;
             generations.set(filename, generation);
             const params = new URLSearchParams({ user_id: ownerId });
+            const preferVmixArtwork = filename === "vmix-live.xml";
+            if (preferVmixArtwork) params.set("hmd_assets", "1");
             if (fn === "serve-xml-geral" || fn === "serve-xml-enquete" || fn === "serve-xml-quiz") params.set("slug", slug);
             if (fn === "serve-xml-cenarios-estudio") { params.delete("user_id"); params.set("uid", ownerId); }
             if (extra) new URLSearchParams(extra).forEach((value, key) => params.set(key, value));
@@ -186,13 +215,22 @@ export default function DesktopLocalMediaSync() {
               for (let attempt = 0; attempt < 3; attempt++) {
                 if (stopped) return false;
                 try {
-                  const response = await fetch(`${supabaseBase}/functions/v1/${fn}?${params}`, { cache: "no-store", signal: AbortSignal.timeout(12000) });
-                  if (!response.ok) throw new Error(`${filename}: HTTP ${response.status}`);
-                  xml = (await response.text()).trim();
-                  if (!isUsableXml(xml)) throw new Error(`${filename}: XML inválido ou indisponível`);
+                  let shared = null;
+                  if (attempt === 0 && filename === "tempo.xml") {
+                    shared = await desktop.readSharedWeather?.(ownerId, slug).catch(() => null);
+                  } else if (attempt === 0 && allowReplica && REPLICATED_XML_FEEDS.has(filename)) {
+                    shared = await desktop.readSharedXml?.(ownerId, slug, filename).catch(() => null);
+                  }
+                  xml = shared || await readCloudXml(`${supabaseBase}/functions/v1/${fn}?${params}`, filename);
+                  if (!shared && filename === "tempo.xml") {
+                    void desktop.publishSharedWeather?.(ownerId, slug, xml).catch(() => {});
+                  } else if (!shared && REPLICATED_XML_FEEDS.has(filename)) {
+                    void desktop.publishSharedXml?.(ownerId, slug, filename, xml).catch(() => {});
+                  }
                   break;
                 } catch (error) {
-                  if (attempt === 2) throw error;
+                  const status = (error as { status?: number } | null)?.status;
+                  if (attempt === 2 || status === 402 || status === 429) throw error;
                   await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 500));
                 }
               }
@@ -200,7 +238,7 @@ export default function DesktopLocalMediaSync() {
                 // Publish current text immediately using already-cached artwork.
                 // Slow/missing image downloads must never hold back program changes.
                 const strictScene = Boolean(selected && filename === "cenarios-estudio.xml");
-                const localXml = await localizeXmlImageUrls(xml, slug, desktop, !strictScene, undefined, strictScene);
+                const localXml = await localizeXmlImageUrls(xml, slug, desktop, !strictScene, undefined, strictScene, preferVmixArtwork);
                 if (stopped) return false;
                 const savedPath = await saveDesktopXml(desktop, slug, filename, localXml);
                 if (!savedPath) throw new Error("Local XML write not confirmed");
@@ -208,7 +246,7 @@ export default function DesktopLocalMediaSync() {
                   window.dispatchEvent(new CustomEvent("broadcast:xml-local-updated", { detail: { userId: ownerId, xml: localXml } }));
                 }
                 if (!strictScene) void (async () => {
-                  const downloaded = await localizeXmlImageUrls(xml, slug, desktop);
+                  const downloaded = await localizeXmlImageUrls(xml, slug, desktop, false, undefined, false, preferVmixArtwork);
                   if (downloaded === localXml || stopped) return;
                   await queueFeed(filename, async () => {
                     if (stopped || generations.get(filename) !== generation) return;
@@ -278,8 +316,9 @@ export default function DesktopLocalMediaSync() {
 
     // Supabase Realtime signals refresh immediately. Avoid 12 XML downloads per minute
     // when the station is idle; keep a 15-minute repair pass for lost events/weather.
-    const refresh = createDesktopXmlRefresh(async () => { await sync(); }, 15 * 60_000, 15 * 60_000);
+    const refresh = createDesktopXmlRefresh(async (feeds, allowReplica) => { await sync(feeds, allowReplica); }, 15 * 60_000, 15 * 60_000);
     const onChange = () => refresh.request();
+    const onMusicChange = () => refresh.request(MUSIC_XML_FEEDS);
     let lastMusic = "";
     const onMusic = (event: Event) => {
       const detail = (event as CustomEvent<{ userId?: string; data?: Record<string, unknown> }>).detail;
@@ -287,11 +326,13 @@ export default function DesktopLocalMediaSync() {
       const data = detail.data || {};
       const signature = JSON.stringify([data.titulo, data.artista, data.capa, data.deezer_artist_img]);
       if (signature === lastMusic) return;
-      lastMusic = signature; refresh.request();
+      lastMusic = signature; onMusicChange();
     };
     const channel = createOwnedRealtimeChannel(supabase.realtime, `desktop-local-xml-${ownerId}`);
     for (const table of ["programas", "roteiros", "agenda_eventos", "apresentadores", "empresa_config", "user_settings", "logos_patrocinadores", "promocoes", "enquetes_agendadas", "quiz_agendados", "batalhas_agendadas", "musicas_tocadas", "cenario_estudio_grupos", "cenario_estudio_tvs"]) {
-      const handler = ["programas", "cenario_estudio_grupos", "cenario_estudio_tvs"].includes(table) ? () => { void onAir.refresh(); onChange(); } : onChange;
+      const handler = table === "musicas_tocadas" ? onMusicChange
+        : ["programas", "cenario_estudio_grupos", "cenario_estudio_tvs"].includes(table) ? () => { void onAir.refresh(); onChange(); }
+          : onChange;
       channel.on("postgres_changes", { event: "*", schema: "public", table, filter: `user_id=eq.${ownerId}` }, handler);
     }
     channel.subscribe(status => { if (status === "SUBSCRIBED") refresh.request(); });
@@ -366,12 +407,8 @@ export default function DesktopLocalMediaSync() {
       try {
         const base = import.meta.env.VITE_SUPABASE_URL;
         if (!base) return;
-        const response = await fetch(`${base}/functions/v1/serve-xml-broadcast?user_id=${encodeURIComponent(ownerId)}`, {
-          cache: "no-store", signal: AbortSignal.timeout(12000),
-        });
-        if (!response.ok) throw new Error("Broadcast HTTP " + response.status);
-        const xml = (await response.text()).trim();
-        if (!isUsableXml(xml)) throw new Error("Broadcast XML indisponível");
+        const params = new URLSearchParams({ user_id: ownerId });
+        const xml = await readCloudXml(`${base}/functions/v1/serve-xml-broadcast?${params}`, "broadcast.xml", true);
         const localXml = await localizeXmlImageUrls(xml, slug, desktop, true);
         if (stopped) return;
         await saveDesktopXml(desktop, slug, "broadcast.xml", localXml);
