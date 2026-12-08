@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { ensureVmixPngUrl } from "../_shared/vmixPng.ts";
+import { createArtistArtworkLookup, preferredDesktopArtwork } from "../_shared/vmixDesktopArtwork.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -31,8 +32,7 @@ const isTimeInRange = (start: string, end: string, current: string) => {
   return currentSeconds >= startSeconds && currentSeconds < endSeconds;
 };
 
-async function fetchDeezerArtistImage(artist: string): Promise<string> {
-  if (!artist) return "";
+const fetchDeezerArtistImage = createArtistArtworkLookup(async (artist: string): Promise<string> => {
   // Pega apenas o primeiro artista (antes de /, &, feat, ,)
   const primary = artist
     .split(/[\/&,]| feat\.?| ft\.?| with /i)[0]
@@ -49,7 +49,7 @@ async function fetchDeezerArtistImage(artist: string): Promise<string> {
   } catch {
     return "";
   }
-}
+});
 
 const serve = Deno.serve;
 
@@ -242,6 +242,12 @@ serve(async (req) => {
     ]);
     if (!capa && itunesCover) capa = itunesCover;
 
+    const desktopArtwork = new URL(req.url).searchParams.get("hmd_assets") === "1";
+    const alternative = (value: string, png: string) => {
+      const source = desktopArtwork && png ? preferredDesktopArtwork(value) : "";
+      return source && source !== png ? ` hmd-source="${esc(source)}"` : "";
+    };
+
     const [programCoverPng, presenterPhotoPng, musicCoverPng, artistImagePng, sponsorLogoPng] = await Promise.all([
       ensureVmixPngUrl(supabase, (onAir as any)?.capa || (onAir as any)?.thumb || "", `vmix-live/${userId}`),
       ensureVmixPngUrl(supabase, apresentadorFoto, `vmix-live/${userId}`),
@@ -266,8 +272,8 @@ serve(async (req) => {
   <musica>
     <titulo>${esc(titulo)}</titulo>
     <artista>${esc(artista)}</artista>
-    <capa>${esc(musicCoverPng)}</capa>
-    <artista_imagem>${esc(artistImagePng)}</artista_imagem>
+    <capa${alternative(capa, musicCoverPng)}>${esc(musicCoverPng)}</capa>
+    <artista_imagem${alternative(artistaImg, artistImagePng)}>${esc(artistImagePng)}</artista_imagem>
   </musica>
   <patrocinador>
     <nome>${esc(patrocinadorNome)}</nome>

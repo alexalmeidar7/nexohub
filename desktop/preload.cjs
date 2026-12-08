@@ -80,6 +80,11 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     return () => ipcRenderer.removeListener("housemix:music-changed", listener);
   },
   initializeLocalAssets: (slug) => ipcRenderer.invoke("housemix:assets-init", slug),
+  readSharedWeather: (stationId, slug) => ipcRenderer.invoke("housemix:weather-replica", "read", stationId, slug),
+  publishSharedWeather: (stationId, slug, xml) => ipcRenderer.invoke("housemix:weather-replica", "publish", stationId, slug, xml),
+  readSharedXml: (stationId, slug, filename) => ipcRenderer.invoke("housemix:weather-replica", "read", stationId, slug, null, filename),
+  publishSharedXml: (stationId, slug, filename, xml) => ipcRenderer.invoke("housemix:weather-replica", "publish", stationId, slug, xml, filename),
+  getNativeConsumption: () => ipcRenderer.invoke("housemix:native-consumption"),
   getXmlPath: (slug, filename) => ipcRenderer.invoke("housemix:xml-path", slug, filename),
   saveXml: (slug, filename, content) => ipcRenderer.invoke("housemix:xml-save", slug, filename, content),
   readXml: (slug, filename) => trackedLocalInvoke("read", "housemix:xml-read", slug, filename),

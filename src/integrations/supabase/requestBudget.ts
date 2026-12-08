@@ -60,6 +60,7 @@ function describeRequest(input: RequestInfo | URL, init: RequestInit) {
 export function createCostAwareFetch(
   transport: typeof fetch,
   now: () => number = () => Date.now(),
+  onReuse?: (resource: string, joined: boolean) => void,
 ): typeof fetch {
   const cache = new Map<string, CacheEntry>();
   const pending = new Map<string, { resource: string; promise: Promise<Response> }>();
@@ -85,11 +86,17 @@ export function createCostAwareFetch(
     if (!read) return transport(input, init);
     const cached = cache.get(read.key);
     if (cached) {
-      if (cached.expires > now()) return cached.response.clone();
+      if (cached.expires > now()) {
+        onReuse?.(read.resource, false);
+        return cached.response.clone();
+      }
       cache.delete(read.key);
     }
     const existing = pending.get(read.key);
-    if (existing) return (await existing.promise).clone();
+    if (existing) {
+      onReuse?.(read.resource, true);
+      return (await existing.promise).clone();
+    }
     const version = versions.get(read.resource) || 0;
     const operation = transport(input, init).then((response) => {
       const bytes = Number(response.headers.get("content-length") || "0");

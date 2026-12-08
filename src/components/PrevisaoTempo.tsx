@@ -430,9 +430,12 @@ export default function PrevisaoTempo({ effectiveUserId }: PrevisaoTempoProps = 
 
       // 3) Check public weather XML for this station
       try {
-        const xmlRes = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/serve-xml-tempo?user_id=${encodeURIComponent(ownerId)}&t=${Date.now()}`, { cache: "no-store" });
-        if (xmlRes.ok) {
-          const xmlText = await xmlRes.text();
+        let xmlText = await window.houseMixDesktop?.readSharedWeather?.(ownerId, resolvedSlug).catch(() => null);
+        if (!xmlText) {
+          const xmlRes = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/serve-xml-tempo?user_id=${encodeURIComponent(ownerId)}&t=${Date.now()}`, { cache: "no-store" });
+          if (xmlRes.ok) xmlText = await xmlRes.text();
+        }
+        if (xmlText) {
           const match = xmlText.match(/<cidade>(.*?)<\/cidade>/);
           if (match?.[1] && isMounted) {
             const cityName = match[1].trim();
@@ -472,7 +475,7 @@ export default function PrevisaoTempo({ effectiveUserId }: PrevisaoTempoProps = 
       isMounted = false;
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
-  }, [ownerId, stationDefaultCity, fetchWeather, fetchWeatherByCoords]);
+  }, [ownerId, resolvedSlug, stationDefaultCity, fetchWeather, fetchWeatherByCoords]);
 
   useEffect(() => {
     if (intervalRef.current) clearInterval(intervalRef.current);

@@ -33,7 +33,7 @@ jobs:
         run: bunx vitest run src/lib/linkBioImages.test.ts src/lib/linkBio.test.ts
 
       - name: Testar controle de consumo do Supabase
-        run: bunx vitest run src/integrations/supabase/requestBudget.test.ts
+        run: bunx vitest run src/integrations/supabase/requestBudget.test.ts src/integrations/supabase/consumption.test.ts src/lib/sceneLiveFeed.test.ts src/components/player/tv/WebLiveChat.test.tsx src/lib/desktopLocalXml.test.ts
 
       - name: Validar criptografia e sintaxe do login local (HMD)
         run: |

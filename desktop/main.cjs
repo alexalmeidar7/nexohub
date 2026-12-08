@@ -6,6 +6,8 @@ const { app, BrowserWindow, dialog, shell, protocol, net, Notification, ipcMain,
 const { spawn } = require("node:child_process");
 const { createWindowOptions, isAllowedExternalUrl, resolveRendererRequestPath } = require("./runtime.cjs");
 const { startLocalApiHost } = require("./local-api-host.cjs");
+const { createWeatherReplica, weatherReplicaConfig } = require("./weather-replica.cjs");
+const { createImageDownloadCoordinator } = require("./image-download-coordinator.cjs");
 const { startNdiBridge } = require("./ndi-bridge.cjs");
 const { fetchVmixApi } = require("./vmix-api.cjs");
 const { generateLocalText } = require("./local-free-ai.cjs");
@@ -33,6 +35,13 @@ protocol.registerSchemesAsPrivileged([{
 
 let mainWindow;
 let localApiHost;
+let localApiRestart;
+let localApiFailures = 0;
+let weatherReplica;
+const nativeDownloads = { requests: 0, bytes: 0, cacheHits: 0, joinedRequests: 0, errors: 0 };
+const nativeSupabaseImages = { supabaseImageRequests: 0, supabaseImageBytes: 0 };
+const nativeVmixImages = { vmixImageRequests: 0, vmixImageBytes: 0 };
+const weatherConsumption = { weatherReads: 0, weatherHits: 0, weatherEnqueued: 0 };
 let ndiBridge;
 let isQuitting = false;
 let desktopAutoUpdater = null;
@@ -140,6 +149,10 @@ function localImageUrl(accountSlug, relativePath) {
 }
 
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "avif", "svg", "bmp", "tif", "tiff"];
+const IMAGE_CACHE_CATEGORIES = [
+  "geral", "diversas", "logos", "fundos", "selos", "capas", "apresentadores", "banners", "deezer",
+  "player/logo-canal", "player/capa-canal", "player/thumb-canal", "player/capas-videos", "player/thumb-videos",
+];
 const PNG_MAGIC = Buffer.from([137,80,78,71,13,10,26,10]);
 const isPng = bytes => bytes.length >= 24 && bytes.subarray(0,8).equals(PNG_MAGIC);
 let imageDecoder = null;
@@ -195,14 +208,23 @@ async function ensurePngFile(source, target = source.replace(/\.[^.]+$/, ".png")
     return target;
   } catch { return null; }
 }
-async function cacheRemoteImage(sourceUrl, hint, accountSlug, forceRefresh = false) {
+const coordinatedImageDownload = createImageDownloadCoordinator(loadRemoteImage, () => nativeDownloads.joinedRequests++);
+
+function cacheRemoteImage(sourceUrl, hint, accountSlug, forceRefresh = false) {
+  const slug = safeAccountSlug(accountSlug);
+  return coordinatedImageDownload(sourceUrl, hint, slug, forceRefresh, imageCategory(sourceUrl, hint));
+}
+
+async function loadRemoteImage(sourceUrl, hint, accountSlug, forceRefresh) {
   const safeSlug = safeAccountSlug(accountSlug);
   if (!safeSlug) return null;
   let parsed;
   try { parsed = new URL(sourceUrl); } catch { return null; }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
   const hostname = parsed.hostname.toLowerCase();
-  const allowed = hostname.endsWith(".supabase.co") || hostname === "supabase.co" ||
+  const isSupabase = hostname.endsWith(".supabase.co") || hostname === "supabase.co";
+  const isVmixImage = isSupabase && parsed.pathname.startsWith("/storage/v1/object/public/xml-files/vmix-live/");
+  const allowed = isSupabase ||
     hostname === "deezer.com" || hostname.endsWith(".deezer.com") || hostname.endsWith(".dzcdn.net") ||
     hostname === "img.icons8.com" ||
     hostname.endsWith(".wikimedia.org") || hostname === "itunes.apple.com" || hostname.endsWith(".mzstatic.com") ||
@@ -214,7 +236,7 @@ async function cacheRemoteImage(sourceUrl, hint, accountSlug, forceRefresh = fal
   const relativePath = `imagens/${category}/${key}.png`;
   const target = cachedImagePath(safeSlug, relativePath);
   let existingRelative = null;
-  for (const oldCategory of [...new Set([category, "geral", "diversas", "logos", "fundos", "selos", "capas", "apresentadores", "banners", "deezer"])]) {
+  for (const oldCategory of new Set([category, ...IMAGE_CACHE_CATEGORIES])) {
     for (const ext of IMAGE_EXTENSIONS) {
       const source = cachedImagePath(safeSlug, `imagens/${oldCategory}/${key}.${ext}`);
       if (fs.existsSync(source) && await ensurePngFile(source, target)) { existingRelative = relativePath; break; }
@@ -228,11 +250,21 @@ async function cacheRemoteImage(sourceUrl, hint, accountSlug, forceRefresh = fal
     }
     if (existingRelative) break;
   }
-  if (existingRelative && !forceRefresh) return localImageUrl(safeSlug, existingRelative);
+  if (existingRelative && !forceRefresh) {
+    nativeDownloads.cacheHits++;
+    return localImageUrl(safeSlug, existingRelative);
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(sourceUrl, { signal: controller.signal, redirect: "error" });
+    nativeDownloads.requests++;
+    if (isSupabase) nativeSupabaseImages.supabaseImageRequests++;
+    if (isVmixImage) nativeVmixImages.vmixImageRequests++;
+    const response = await fetch(sourceUrl, {
+      signal: controller.signal, redirect: "error",
+      ...(isVmixImage ? { headers: { "User-Agent": "HouseMixDesktop-vMixImage/" + app.getVersion() } } : {}),
+    });
+    if (!response.ok) nativeDownloads.errors++;
     const finalHost = new URL(response.url).hostname.toLowerCase();
     const finalHostAllowed = finalHost.endsWith(".supabase.co") || finalHost === "supabase.co" ||
       finalHost === "deezer.com" || finalHost.endsWith(".deezer.com") || finalHost.endsWith(".dzcdn.net") ||
@@ -246,10 +278,14 @@ async function cacheRemoteImage(sourceUrl, hint, accountSlug, forceRefresh = fal
     const length = Number(response.headers.get("content-length") || 0);
     if (length > 20 * 1024 * 1024) return existingRelative ? localImageUrl(safeSlug, existingRelative) : null;
     const bytes = Buffer.from(await response.arrayBuffer());
+    nativeDownloads.bytes += bytes.length;
+    if (isSupabase) nativeSupabaseImages.supabaseImageBytes += bytes.length;
+    if (isVmixImage) nativeVmixImages.vmixImageBytes += bytes.length;
     if (!bytes.length || bytes.length > 20 * 1024 * 1024) return existingRelative ? localImageUrl(safeSlug, existingRelative) : null;
     await writePng(target, bytes, contentType);
     return localImageUrl(safeSlug, relativePath);
   } catch {
+    nativeDownloads.errors++;
     return existingRelative ? localImageUrl(safeSlug, existingRelative) : null;
   } finally { clearTimeout(timeout); }
 }
@@ -289,7 +325,7 @@ async function getCachedImageFileUrl(sourceUrl, hint, accountSlug) {
   if (!["http:", "https:"].includes(parsed.protocol)) return null;
   const candidates = [sourceUrl];
   if (parsed.searchParams.has("v")) { parsed.searchParams.delete("v"); candidates.push(parsed.toString()); }
-  const categories = [...new Set([imageCategory(sourceUrl,hint),"apresentadores","banners","fundos","capas","selos","deezer","logos","diversas","geral","player/logo-canal","player/capa-canal","player/thumb-canal","player/capas-videos","player/thumb-videos"])];
+  const categories = new Set([imageCategory(sourceUrl, hint), ...IMAGE_CACHE_CATEGORIES]);
   for (const candidate of candidates) {
     const key = crypto.createHash("sha256").update(candidate).digest("hex");
     for (const category of categories) for (const ext of IMAGE_EXTENSIONS) {
@@ -465,6 +501,28 @@ function configureDesktopIpc() {
   });
   ipcMain.handle("housemix:install-update", () => installDownloadedUpdate());
   ipcMain.handle("housemix:assets-init", (_event, slug) => ensureAccountLocalAssetFolders(slug));
+  ipcMain.handle("housemix:native-consumption", event => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+    return { ...nativeDownloads, ...nativeSupabaseImages, ...nativeVmixImages, ...weatherConsumption, ...weatherReplica?.status() };
+  });
+  ipcMain.handle("housemix:weather-replica", async (event, operation, stationId, slug, xml, filename = "tempo.xml") => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+    const station = safeAccountSlug(slug);
+    if (!weatherReplica || !station) return null;
+    const { selected } = readStationRole(app.getPath("userData"), stationId);
+    if (operation === "read" && (isLocutor || selected === "secondary")) {
+      weatherConsumption.weatherReads++;
+      const snapshot = await weatherReplica.read(station, filename);
+      if (snapshot) weatherConsumption.weatherHits++;
+      return snapshot;
+    }
+    if (operation === "publish" && !isLocutor && selected === "principal") {
+      const queued = await weatherReplica.publish(station, xml, filename);
+      if (queued) weatherConsumption.weatherEnqueued++;
+      return queued;
+    }
+    return null;
+  });
   ipcMain.handle("housemix:vmix-api", (_event, base, apiPath, username, password) => fetchVmixApi(base, apiPath, username, password));
   ipcMain.handle("housemix:xml-path", (_event, slug, filename) => xmlFilePath(slug, filename));
   ipcMain.handle("housemix:xml-save", async (event, slug, filename, content) => {
@@ -775,19 +833,42 @@ function resolveLocalApiHostPath() {
 }
 
 async function startLocalRuntime() {
-  const host = startLocalApiHost({
-    executablePath: resolveLocalApiHostPath(),
-    env: process.env,
-    spawnProcess: spawn
-  });
-  if (!host.configured) return;
-  localApiHost = host;
+  if (isQuitting || localApiHost) return;
+  let host;
   try {
+    host = startLocalApiHost({ executablePath: resolveLocalApiHostPath(), env: process.env, spawnProcess: spawn });
+    if (!host.configured) return;
+    localApiHost = host;
     await host.ready;
-  } catch (error) {
-    await host.stop();
-    localApiHost = null;
-    throw error;
+    const started = Date.now();
+    await host.exited;
+    if (Date.now() - started > 120_000) localApiFailures = 0;
+  } catch {
+    console.warn("House Mix local API unavailable");
+    await host?.stop().catch(() => {});
+  } finally {
+    if (host && localApiHost === host) localApiHost = null;
+  }
+  if (!isQuitting) {
+    localApiFailures = Math.min(localApiFailures + 1, 6);
+    localApiRestart = setTimeout(() => void startLocalRuntime(), 1000 * 2 ** localApiFailures + crypto.randomInt(1000));
+    localApiRestart.unref();
+  }
+}
+
+function startWeatherReplica() {
+  try {
+    const config = weatherReplicaConfig(process.env);
+    if (config && safeStorage.isEncryptionAvailable()) {
+      weatherReplica = createWeatherReplica({
+        config,
+        directory: path.join(app.getPath("userData"), "offline-first"),
+        encryption: safeStorage,
+        transport: (url, options) => net.fetch(url, options),
+      });
+    }
+  } catch {
+    console.warn("House Mix local weather replication unavailable");
   }
 }
 
@@ -799,7 +880,8 @@ app.whenReady().then(async () => {
     if (!isLocutor) registerDesktopOAuthProtocol();
     await registerRendererProtocol();
     await initializeLocalAssetFolders();
-    if (!isLocutor) await startLocalRuntime();
+    if (!isLocutor) void startLocalRuntime();
+    startWeatherReplica();
     if (!isLocutor) ndiBridge = startNdiBridge({ executablePath: path.join(app.isPackaged ? process.resourcesPath : __dirname, "runtime", "ndi-bridge", "NexoHubBridge.exe") });
     createMainWindow();
     const startupOAuthCallback = process.argv.find((arg) => arg.startsWith("housemix://desktop/oauth-callback"));
@@ -818,6 +900,8 @@ app.whenReady().then(async () => {
 });
 
 app.on("before-quit", (event) => {
+  weatherReplica?.stop();
+  clearTimeout(localApiRestart);
   ndiBridge?.stop();
   localMusicSources?.close();
   if (updateInstallTimer) clearTimeout(updateInstallTimer);

@@ -1,17 +1,27 @@
 /** Completion-based refresh: coalesce realtime bursts and never overlap cycles. */
-export function createDesktopXmlRefresh(sync: () => Promise<void>, interval = 60_000, clockInterval = 60_000) {
+export function createDesktopXmlRefresh(sync: (feeds?: readonly string[], allowReplica?: boolean) => Promise<void>, interval = 60_000, clockInterval = 60_000) {
   let running = false, pending = false, stopped = false;
+  let full = false;
+  let freshRequested = false;
+  const selected = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let clockTimer: ReturnType<typeof setTimeout> | undefined;
-  const run = async () => {
+  const run = async (repair = false) => {
     if (stopped) return;
+    if (repair) full = true;
     if (running) { pending = true; return; }
+    const feeds = full || !selected.size ? undefined : [...selected];
+    const allowReplica = !freshRequested;
+    full = false;
+    freshRequested = false;
+    selected.clear();
     running = true;
-    try { await sync(); }
+    try { await sync(feeds, allowReplica); }
     finally {
       running = false;
       if (!stopped) {
-        timer = setTimeout(() => void run(), pending ? 250 : interval);
+        const replay = pending;
+        timer = setTimeout(() => void run(!replay), replay ? 250 : interval);
         pending = false;
       }
     }
@@ -19,15 +29,18 @@ export function createDesktopXmlRefresh(sync: () => Promise<void>, interval = 60
   const clock = () => {
     clockTimer = setTimeout(() => {
       if (stopped) return;
-      if (running) pending = true;
-      else { clearTimeout(timer); void run(); }
+      clearTimeout(timer);
+      void run(true);
       clock();
     }, clockInterval - Date.now() % clockInterval + 25);
   };
   clock();
   return {
-    request() {
+    request(feeds?: readonly string[]) {
       if (stopped) return;
+      freshRequested = true;
+      if (feeds?.length) feeds.forEach(feed => selected.add(feed));
+      else full = true;
       if (running) { pending = true; return; }
       clearTimeout(timer);
       timer = setTimeout(() => void run(), 250);
