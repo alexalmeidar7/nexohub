@@ -289,6 +289,43 @@ Base local e GitHub main 4790358d0. A PR #368 inclui HMO, HMD, Locutor independe
 TypeScript, 240 testes Vitest, 37 testes Node e builds Vite do HMO, HMD e Locutor aprovados. O workflow Deno cobre cinco funções Edge dos lotes, validadas após corrigir o tipo da saída PNG. Homologação do login com duas emissoras, coexistência Windows e validação física de HMD/vMix/Fire TV pendentes.
 Supabase consultado somente em leitura. As duas migrations do Lote 06 e a migration 20261206175226 constam no histórico de produção. A migration do ranking foi recuperada pelo mesmo número e nome. A migration 20261206182429 do Locutor foi validada junto à do ranking em Postgres em memória, incluindo isolamento do ranking e eventos com payload vazio. A migration do Locutor e as funções Edge aguardam publicação protegida e homologação. O histórico de votações permanece em minuta. Nenhum deploy, reaplicação ou merge.
 
+
+## 06/12/2026 — Lote 11 exclusivo Locutor
+Base remota c60ee30e. Login compartilhado com HMD, contraste explícito, botão de senha, sessão validada por titular, configurações no cabeçalho e inicialização Windows via preload mínimo isolado. Chat usa dados existentes da mensagem e perfil vinculado por ID e emissora, sujeito às permissões existentes; avatar padrão quando ausente. Verificação Authenticode também no executável do Locutor quando certificado configurado. Não houve compra de certificado, alteração de banco ou teste em Windows neste ambiente. Validar CI e homologar duas emissoras, login, logout, reinício Windows, chat e reputação SmartScreen. Não considerar alerta eliminado sem teste real.
+
+## 06/12/2026 — Lote 12 HMO/HMD (rascunho)
+Base remota afe8748058190bf041d474366536aa1657d15ced; acesso apenas ao GitHub. Remoção de infos_canto no XML, redirecionamento Automation, correção de alerta Banner L e texto de atualização, data do asset Locutor. Revisões por emissora incluem as três chaves da curiosidade manual; migration versionada candidata, sem reintroduzir user_settings na publicação de Postgres Changes. Intervalo de reconciliação de revisões de 15 min, eventos continuam imediatos. Caminhos legados preservados até medir entrega/consumo. Não aplicado no Supabase, não testado no Windows, sem garantia de sincronização de todos os módulos até homologação; revisar SQL/RLS, CI, duas contas e dois HMDs, expiração, reconexão, LAN e latência antes de merge. Sem acesso à pasta local.
+
+
+## 07/12/2026 — Roteiro, bloqueio de imagens PNG
+
+Base remota 9ceb764 (PR #373 mergeada). Logs Supabase às 07:29 BRT confirmaram OPTIONS HTTP 404 em roteiro-image e roteiro-smart-png, ausentes da produção. Ambas publicadas diretamente no projeto oficial e verificadas ACTIVE v1, com autenticação interna requireUser preservada. Nova PR separa falhas de imagem do salvamento: texto e URL original persistidos, XML recebe somente imagens preparadas e aviso de pendência, reabertura restaura o link para tentar novamente. Workflow verifica preflight em produção e teste de regressão adicionado. CI e validação autenticada real pendentes; sem mudanças de schema/dados existentes ou TV. PC local não acessível.
+
+
+## 07/12/2026 — Incidente selo HMO → HMD
+
+Base remota a5b8741. Produção consultada diretamente: migration 20261206213000 ausente, tabela de revisões ausente, trigger de programas ausente e programas fora da publicação supabase_realtime. RLS de programas ativa com tenant_owner_programas. Aplicada migration aditiva housemix_restore_programas_realtime, versão real 20261207105059; consulta posterior confirmou programas na publicação. A PR registra essa migration e reconcilia snapshot local na reconexão. Não houve alteração de registros nem de políticas. A migration ampla de revisões ainda exige homologação isolada; não aplicada. Sem acesso ao HMD físico; entrega de evento, download de selo e XML local ainda não validados na rádio.
+
+
+## 07/12/2026 — Implantação controlada das revisões por eventos
+
+Base e595cb9. PR #375 mergeada; programas_realtime restaurado em produção anteriormente. Esta PR adiciona validação isolada da migration 20261206213000 com 13 gatilhos, políticas e nove domínios; verificação de catálogo em transação e workflow protegido de publicação, restrito à main e à confirmação de backup/revisão. Reduz recuperação de revisões críticas para 60s, sem substituir eventos imediatos. A migration geral ainda NÃO está aplicada nem homologada. O transporte real Supabase e o HMD físico não são substituídos pelo fixture PostgreSQL. Não declarar implantação concluída até confirmar execução de produção e entrega real entre duas estações da mesma emissora.
+
+
+## 07/12/2026 — Falha recorrente de deploy Hostinger
+
+Run 47835434994 da PR #376 falhou antes de publicar index.html: 249 reenvios individuais, 503 falhas de validação, worker PDF .mjs servido text/plain mesmo após retries. FTP SIZE não comprova disponibilidade pública. Correção: worker PDF emitido .js e MIME .mjs explícito, reparação em lote com até três sessões FTP, validação canônica de MIME/hash preservada, testes do publicador e artefato no CI obrigatório. Não deletar releases anteriores. Produção ainda não validada; exigir deploy público e SHA correto. Sem alterações no banco nesta PR. A migration 20261206213000 foi aplicada separadamente em produção, 13 gatilhos confirmados; homologação operacional ainda pendente.
+
+
+## 07/12/2026 — Smart Corte (rascunho)
+Base remota f6f23a5; importação por link no editor existente, IPC restrito ao renderer confiável, corte parcial com fallback completo, conversão H264/AAC, arquivos temporários e limite de 10 minutos/150 MB. Requer yt-dlp, FFmpeg e Deno no PATH; provisionamento automático, cache persistente, cancelamento e ponte HMO navegador ainda pendentes. Sem acesso ao Windows local ou execução de testes neste ambiente; não homologado. Sem alterações de banco ou TV.
+
+
+## 07/12/2026 — Sete solicitações consolidadas HMO/HMD
+Base remota 4bfd19e8; #378 mergeada. Header já não tinha texto 00:30 na main e main.cjs desativa autoInstallOnAppQuit; removido helper obsoleto de agendamento, teste impede regressão. Smart Corte: progresso real quando o processo informa percentual, estado indeterminado quando não informa, duração real, frame preservado durante seek, I/O e intervalo de exportação. Ouvintes: consulta produção confirmou dois perfis verificados do usuário e nenhum CRM correspondente; RLS impede gravação cross-tenant pelo Player, código anterior ignorava erro. Migration candidata com trigger/recuperação, sem apagar dados, preserva campos existentes; requer aplicação/validação pós-merge. Espectro: função public-cenario-data em produção v9 não contém audioStreamUrl; versão GitHub contém campo, workflow publica e cliente trata HLS, bloqueio e camada. Banner L: filtra inativos, não alerta quando cache válido, aguarda segunda falha. ADS: interface unificada, persistência compatível com quatro placements existentes; legado distinto preservado até substituição explícita. CI/Windows, Edge Function e migration de produção, teste de áudio/CORS e teste real do editor/ouvintes/ADS pendentes. Sem acesso PC local. Não considerar concluído antes da validação.
+
+Revisão adicional: identidade CRM vinculada somente pelo e-mail verificado do Auth, sem anexar registros sem e-mail por CPF/telefone autodeclarados; registros ambíguos são preservados. CI isolado verifica backfill, identidade, origem e preservação. Cliente mantém compatibilidade transitória com schema anterior; cache só registra confirmação. Teste de expansão de Interatividade ADS adicionado. CI real pendente.
+
 ## 07/12/2026 — Recuperação local do Nexo Preview
 
 Base local bafed598feb330f9e0201d6c2ca097482479463c, na branch consolidacao/housemix-lotes-01-10. O commit 42cd0f907 incluiu as referências obrigatórias ao LAB sem versionar a pasta. Recuperados os nove arquivos de execução de nexo-preview/lab da árvore de arquivos não rastreados de stash@{5} (969b7340df4c9bacf28f9807adb413677d4fe34a, terceiro pai). Os hashes dos arquivos, com a normalização Git do Windows, correspondem aos do stash. Os dois backups intermediários continuam no stash. Preservados os nove stashes e as alterações locais do House Mix.
@@ -372,3 +409,4 @@ Atualizar cada item com a evidência do lote e manter aberta toda pendência ope
 - `serve-xml-vmix-live/index.ts` e `_shared/vmixDesktopArtwork.ts` oferecem origem JPEG/WebP pública, dimensionada e validada para o HMD que solicita `hmd_assets=1`. `DesktopLocalMediaSync.tsx` e `desktopLocalXml.ts` preservam o PNG final e a URL publicada como fallback, sem levar a anotação para o XML local. O processo nativo em `desktop/main.cjs` identifica seus próprios GETs de `vmix-live` e conta seus bytes. O lookup público de artista foi deduplicado por isolado.
 - Regressão completa com 249 testes Vitest em 68 arquivos, TypeScript, 3 testes Deno, checagem Deno da função e build local aprovados. `/positivafm/player/tv` e `/assets/index-Df_wvjoG.js` responderam 200 no preview 8080. SHA-256 do JS servido igual ao arquivo local (`A1FAC508F5C6D43D676668F21F8633443D7E0A5199F66299C11D1FF63D9FBDD0`).
 - As 20 seções seguem acompanhadas acima. Permanecem abertos os totais de egress por serviço para reconciliar a fatura, comparação antes/depois após piloto, confirmação em dois computadores e vMix físico, e operações de negócio com regras de conflito e autorização por domínio. Supabase acessado somente para leitura de logs e consultas, sem migration nova, publicação, commit, push ou merge.
+
