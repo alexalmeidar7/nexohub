@@ -2,14 +2,20 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
+import { mkdtemp, unlink, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import postgres from "postgres";
 import { WebSocket } from "ws";
+import { openLocalJournalReplica } from "../../../../desktop/local-journal-replica.cjs";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl || !databaseUrl.includes("housemix_test")) {
   throw new Error("Local operator integration test only accepts disposable housemix_test DB");
 }
 const db = postgres(databaseUrl, { max: 4 });
+const replicaPath = await mkdtemp(join(tmpdir(), "housemix-program-replica-"));
+const replicaFile = join(replicaPath, "programs");
 const port = Number(process.env.HOUSEMIX_API_TEST_PORT || 21000 + Math.floor(Math.random() * 1000));
 const url = `http://${process.env.HOUSEMIX_API_TEST_LOOPBACK === "127.0.0.3" ? "127.0.0.3" : "127.0.0.1"}:${port}`;
 const server = spawn(process.execPath, [process.env.HOUSEMIX_API_TEST_ENTRY || "infra/offline-first/api/server.mjs"], {
@@ -166,11 +172,21 @@ try {
   };
   const denied = connect("0", auth(workstationB, body.token));
   assert.equal(await new Promise(resolve => denied.ws.once("error", error => resolve(error.message))), "Unexpected server response: 401");
+  const encryption = {
+    encryptString: (data) => Buffer.from(data),
+    decryptString: (data) => data.toString(),
+  };
+  const fileConsumer = () => openLocalJournalReplica(replicaFile, encryption, {
+    scope: idA,
+    applyEvent: (rows, event) => [...rows.filter(row => row.program_id !== event.program_id), event],
+  });
+  await fileConsumer().installSnapshot({ cursor: "0", rows: [] });
   const firstConnection = connect("0", readerHeaders);
   try {
     const frame = await firstConnection.next();
     assert.equal(frame.type, "programs");
     assert.deepEqual(frame.events.map(event => event.sequence), ["1", "2"]);
+    await fileConsumer().applyPage(frame);
   } finally {
     firstConnection.ws.terminate();
   }
@@ -178,9 +194,11 @@ try {
   const observer = connect("2", adminHeaders);
   try {
     const frame = await secondConnection.next();
-    const applied = new Map(frame.events.map(event => [event.program_id, event]));
-    assert.equal(applied.get(programId).version, 2);
-    secondConnection.ws.send(JSON.stringify({ type: "ack", cursor: frame.cursor }));
+    const consumer = fileConsumer();
+    assert.equal((await consumer.read()).rows[0].version, 2);
+    const receipt = await consumer.applyPage(frame);
+    assert.equal((await consumer.read()).rows.length, 1);
+    secondConnection.ws.send(JSON.stringify({ type: "ack", ...receipt }));
     assert.deepEqual(await secondConnection.next(), { type: "confirmed", cursor: "2" });
     assert.equal((await put(adminHeaders, { operation_id: crypto.randomUUID(), expected_version: 2,
       program: { ...operation.program, nome: "Live" } })).status, 200);
@@ -189,7 +207,9 @@ try {
     assert.deepEqual(independentlyDelivered, live);
     assert.equal(live.cursor, "3");
     assert.equal(live.events[0].data.nome, "Live");
-    secondConnection.ws.send(JSON.stringify({ type: "ack", cursor: live.cursor }));
+    await assert.rejects(consumer.applyPage({ cursor: "4", events: [{ ...live.events[0], sequence: "4" }] }), /journal_sequence_gap/);
+    const persisted = await consumer.applyPage(live);
+    secondConnection.ws.send(JSON.stringify({ type: "ack", ...persisted }));
     observer.ws.send(JSON.stringify({ type: "ack", cursor: independentlyDelivered.cursor }));
     assert.deepEqual(await secondConnection.next(), { type: "confirmed", cursor: "3" });
     assert.deepEqual(await observer.next(), { type: "confirmed", cursor: "3" });
@@ -230,4 +250,6 @@ try {
     });
   }
   await db.end({ timeout: 5 });
+  await unlink(replicaFile).catch(error => { if (error.code !== "ENOENT") throw error; });
+  await rmdir(replicaPath);
 }
