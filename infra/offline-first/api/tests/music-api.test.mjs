@@ -29,6 +29,15 @@ function open(after,headers,stream="music"){
 try{
   for(let i=0;i<100;i++){try{if((await call("/health")).ok)break;}catch{}if(i===99)throw Error("API unavailable");await new Promise(r=>setTimeout(r,100));}
   const a=await station(),b=await station();
+  assert.equal((await call("/v1/music/binding","GET",a.reader)).status,409);
+  assert.equal((await call("/v1/programs/binding","GET",a.reader)).status,409);
+  const bindingOwner=randomUUID(),bindingStation=randomUUID();
+  await db`INSERT INTO housemix_music_imports(tenant_id,source_station_id,source_owner_id,source_digest,counts)
+    VALUES(${a.id},${bindingStation},${bindingOwner},repeat('a',64),'{}'::jsonb)`;
+  const binding=await(await call("/v1/music/binding","GET",a.reader)).json();
+  assert.equal(binding.sourceOwner,bindingOwner);assert.equal(binding.sourceStation,bindingStation);
+  assert.equal((await call("/v1/music/binding","GET",b.reader)).status,409);
+  assert.equal((await call("/v1/programs/binding","GET",a.reader)).status,409);
   await db`INSERT INTO housemix_local_music_curiosities (tenant_id,artist_key,title_key,curiosity) VALUES (${a.id},'artist','song','Local curiosity')`;
   await db`INSERT INTO housemix_local_music_blocked (tenant_id,term) VALUES (${a.id},'blocked')`;
   const track={start_ms:Date.now()-1000,artista:"Artist",musica:"Song",duration_seconds:180},request={operation_id:randomUUID(),track};

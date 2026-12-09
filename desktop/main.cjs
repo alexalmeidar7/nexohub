@@ -26,6 +26,7 @@ const { saveVmixUpdateRestore, takeVmixUpdateRestore } = require("./auto-update-
 
 const isLocutor = app.getName() === "House Mix - Locutor";
 const isProgramsHomologation = app.getName() === "House Mix Desktop Homologacao";
+const localWorkspace = !isProgramsHomologation && !isLocutor && process.env.HOUSEMIX_LOCAL_WORKSPACE_APPROVED === "true";
 if (isProgramsHomologation) {
   const profile = path.join(app.getPath("appData"), "House Mix Desktop Homologacao");
   fs.mkdirSync(profile, { recursive: true });
@@ -518,6 +519,7 @@ function configureDesktopIpc() {
   ipcMain.handle("housemix:local-programs", async (event, operation, value) => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
     const api = createLocalProgramApi(process.env);
+    if (localWorkspace && (!api || api.owner !== process.env.HOUSEMIX_MUSIC_TENANT_ID?.toLowerCase())) throw new Error("local_workspace_station_mismatch");
     if (operation === "status") return api ? { owner: api.owner } : null;
     if (!api) throw new Error("local_programs_disabled");
     if (operation === "unwatch" || operation === "login" || operation === "logout") {
@@ -540,6 +542,13 @@ function configureDesktopIpc() {
       if (previous) void api.logout(previous).catch(() => {});
       const result = await api.session(value);
       if (typeof result.token !== "string") throw new Error("invalid_local_session");
+      if (localWorkspace) {
+        try {
+          const binding = await api.binding(result.token);
+          if (binding.sourceOwner !== process.env.HOUSEMIX_MUSIC_SOURCE_OWNER_ID?.toLowerCase() ||
+              binding.slug !== safeAccountSlug(process.env.HOUSEMIX_MUSIC_STATION_SLUG)) throw new Error("local_workspace_station_mismatch");
+        } catch (error) { await api.logout(result.token).catch(() => {}); throw error; }
+      }
       if (event.sender.isDestroyed() || programLoginAttempts.get(event.sender) !== attempt) {
         void api.logout(result.token).catch(() => {});
         throw new Error("local_login_superseded");
@@ -956,7 +965,7 @@ function createMainWindow() {
   });
 
   const entry = isProgramsHomologation ? (process.env.HOUSEMIX_HOMOLOGATION_DOMAIN === "music" ? "housemix://desktop/?app=music-homologation" : "housemix://desktop/?app=programs-homologation")
-    : isLocutor ? "housemix://desktop/?app=locutor" : "housemix://desktop/";
+    : localWorkspace ? "housemix://desktop/?app=local-workspace" : isLocutor ? "housemix://desktop/?app=locutor" : "housemix://desktop/";
   void mainWindow.loadURL(entry);
 }
 
@@ -1015,6 +1024,18 @@ app.whenReady().then(async () => {
       );
       configureDesktopIpc();
       await registerRendererProtocol();
+      createMainWindow();
+      return;
+    }
+    if (localWorkspace) {
+      // Candidate workspace deliberately does not mount cloud AuthProvider or
+      // start remote image/weather/update jobs. Native local API still starts.
+      session.defaultSession.webRequest.onBeforeRequest(
+        (request, respond) => respond({ cancel: /^(?:https?|wss?):/i.test(request.url) }),
+      );
+      configureDesktopIpc();
+      await registerRendererProtocol();
+      void startLocalRuntime();
       createMainWindow();
       return;
     }

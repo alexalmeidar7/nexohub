@@ -49,8 +49,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     logout: token => request("/v1/operators/logout", { method: "POST", token, body: {} }),
     read: token => request(`/v1/${domain}`, { token }),
     binding(token) {
-      if (domain !== "music") throw new Error("invalid_local_domain");
-      return request("/v1/music/binding", {token});
+      return request(`/v1/${domain}/binding`, {token});
     },
     catalog(token, { kind, offset = 0, limit = 100 } = {}) {
       if (domain !== "music" || !["known","missing","blocked"].includes(kind) ||

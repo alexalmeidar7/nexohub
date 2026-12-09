@@ -97,7 +97,13 @@ const isProgramsHomologation = window.location.protocol === "housemix:" &&
   new URLSearchParams(window.location.search).get("app") === "programs-homologation";
 const isMusicHomologation = window.location.protocol === "housemix:" &&
   new URLSearchParams(window.location.search).get("app") === "music-homologation";
-if (isMusicHomologation) {
+const isLocalWorkspace = window.location.protocol === "housemix:" &&
+  new URLSearchParams(window.location.search).get("app") === "local-workspace";
+if (isLocalWorkspace) {
+  void import("./components/LocalHouseMixWorkspace").then(({default:Workspace})=>root.render(<Workspace/>))
+    .catch(()=>root.render(<p>Não foi possível abrir o espaço local do House Mix.</p>));
+}
+else if (isMusicHomologation) {
   void import("./components/LocalMusicHomologation").then(({default:Music})=>root.render(<Music/>))
     .catch(()=>root.render(<p>Não foi possível abrir a homologação de Música.</p>));
 }

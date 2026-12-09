@@ -92,6 +92,15 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
     }
   });
 
+  route("get", "/v1/programs/binding", async (_req, res, tenant) => {
+    const [binding] = await db`SELECT p.source_owner_id AS "sourceOwner",p.source_station_id AS "sourceStation",t.slug
+      FROM housemix_station_imports p JOIN tenants t ON t.id=p.tenant_id
+      JOIN housemix_music_imports m ON m.tenant_id=p.tenant_id AND m.source_station_id=p.source_station_id AND m.source_owner_id=p.source_owner_id
+      WHERE p.tenant_id=${tenant} AND t.status='active'`;
+    if(!binding)return res.status(409).json({error:"local_workspace_import_required"});
+    res.json(binding);
+  });
+
   route("get", "/v1/programs", async (_req, res, tenant) => {
     const snapshot = await db.begin("isolation level repeatable read read only", async tx => {
       const [head] = await tx`

@@ -1,7 +1,7 @@
 import { createServer } from "node:https";
 
 const snapshotPaths = new Set(["/v1/xml-snapshot", "/v1/weather-snapshot"]);
-const programReads = new Set(["/v1/me", "/v1/operators/session", "/v1/programs", "/v1/programs/changes"]);
+const programReads = new Set(["/v1/me", "/v1/operators/session", "/v1/programs", "/v1/programs/binding", "/v1/programs/changes"]);
 const programPosts = new Set(["/v1/operators/login", "/v1/operators/logout"]);
 function programRoute(method, path) {
   if (method === "GET") return programReads.has(path) || /^\/v1\/programs\/media\/[a-f0-9]{64}$/.test(path);
