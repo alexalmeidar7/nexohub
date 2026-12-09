@@ -510,21 +510,38 @@ function configureDesktopIpc() {
   ipcMain.handle("housemix:install-update", () => installDownloadedUpdate());
   ipcMain.handle("housemix:assets-init", (_event, slug) => ensureAccountLocalAssetFolders(slug));
   const programSessions = new WeakMap();
+  const programLoginAttempts = new WeakMap();
   const programWatches = new WeakMap();
   ipcMain.handle("housemix:local-programs", async (event, operation, value) => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
     const api = createLocalProgramApi(process.env);
     if (operation === "status") return api ? { owner: api.owner } : null;
     if (!api) throw new Error("local_programs_disabled");
-    if (operation === "unwatch" || operation === "login") {
+    if (operation === "unwatch" || operation === "login" || operation === "logout") {
       programWatches.get(event.sender)?.();
       programWatches.delete(event.sender);
       if (operation === "unwatch") return;
     }
-    if (operation === "login") {
+    if (operation === "logout") {
+      programLoginAttempts.delete(event.sender);
+      const previous = programSessions.get(event.sender);
       programSessions.delete(event.sender);
+      if (previous) await api.logout(previous);
+      return true;
+    }
+    if (operation === "login") {
+      const attempt = Symbol("local-login");
+      programLoginAttempts.set(event.sender, attempt);
+      const previous = programSessions.get(event.sender);
+      programSessions.delete(event.sender);
+      if (previous) void api.logout(previous).catch(() => {});
       const result = await api.session(value);
       if (typeof result.token !== "string") throw new Error("invalid_local_session");
+      if (event.sender.isDestroyed() || programLoginAttempts.get(event.sender) !== attempt) {
+        void api.logout(result.token).catch(() => {});
+        throw new Error("local_login_superseded");
+      }
+      programLoginAttempts.delete(event.sender);
       programSessions.set(event.sender, result.token);
       return true;
     }

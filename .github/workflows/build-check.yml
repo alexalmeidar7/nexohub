@@ -39,7 +39,7 @@ jobs:
         run: |
           node --check infra/offline-first/api/server.mjs
           node --check infra/offline-first/api/local-operator-routes.mjs
-          node --test infra/offline-first/api/tests/local-operator-password.test.mjs
+          node --test infra/offline-first/api/tests/local-operator-password.test.mjs desktop/local-program-api.test.cjs desktop/local-journal-replica.test.cjs
 
       - name: Testar gravação local somente quando XML muda
         run: node --test desktop/local-xml-write.test.cjs

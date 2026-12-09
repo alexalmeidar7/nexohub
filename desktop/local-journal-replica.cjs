@@ -1,21 +1,29 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
+const pendingByFilename = new Map();
 
 function sequence(value) {
   if (typeof value !== "string" || !/^(0|[1-9]\d{0,18})$/.test(value)) {
     throw new Error("invalid_journal_sequence");
   }
-  return BigInt(value);
+  const result = BigInt(value);
+  if (result > 9223372036854775807n) throw new Error("invalid_journal_sequence");
+  return result;
 }
 
 // Each replica owns a dedicated file under the application's userData directory.
 // Store rows and cursor together so a crash cannot acknowledge unapplied changes.
 function openLocalJournalReplica(filename, encryption, { scope, applyEvent }) {
-  let pending = Promise.resolve();
+  filename = path.resolve(filename);
+  const fileKey = process.platform === "win32" ? filename.toLowerCase() : filename;
+  // Multiple watchers can overlap while the old connection is closing.
+  // Serialize by file, not by instance, so a late write cannot roll back a cursor.
   const ordered = (run) => {
-    const result = pending.then(run);
-    pending = result.catch(() => {});
+    const result = (pendingByFilename.get(fileKey) || Promise.resolve()).then(run);
+    const tail = result.catch(() => {});
+    pendingByFilename.set(fileKey, tail);
+    void tail.then(() => { if (pendingByFilename.get(fileKey) === tail) pendingByFilename.delete(fileKey); });
     return result;
   };
 

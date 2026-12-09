@@ -1,4 +1,3 @@
-const { WebSocket } = require("ws");
 const { createHash } = require("node:crypto");
 
 function createLocalProgramApi(env, fetchRequest = fetch) {
@@ -27,14 +26,19 @@ function createLocalProgramApi(env, fetchRequest = fetch) {
     return result;
   }
   return {
-    owner,
-    session(credentials) {
+    owner: owner.toLowerCase(),
+    async session(credentials) {
       const { email, password } = credentials ?? {};
       if (typeof email !== "string" || typeof password !== "string" || email.length > 254 || password.length > 256) {
         throw new Error("invalid_local_credentials");
       }
+      const { device } = await request("/v1/me");
+      if (device?.tenant_id !== owner.toLowerCase() || !["primary_server", "workstation"].includes(device.device_role)) {
+        throw new Error("local_programs_device_scope_mismatch");
+      }
       return request("/v1/operators/login", { method: "POST", body: { email, password } });
     },
+    logout: token => request("/v1/operators/logout", { method: "POST", token, body: {} }),
     read: token => request("/v1/programs", { token }),
     async media(token, sha) {
       if (typeof sha !== "string" || !/^[a-f0-9]{64}$/.test(sha)) throw new Error("invalid_media_reference");
@@ -55,6 +59,7 @@ function createLocalProgramApi(env, fetchRequest = fetch) {
       return `data:${mime};base64,${content.toString("base64")}`;
     },
     watch(token, replica, onSnapshot, onError) {
+      const { WebSocket } = require("ws");
       let socket;
       let timer;
       let stopped = false;

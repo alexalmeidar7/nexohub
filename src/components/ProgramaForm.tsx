@@ -1928,7 +1928,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
 
   return (
     <div className="animate-fade-in space-y-8 w-full max-w-none mx-0" style={{ fontFamily: "'Montserrat', sans-serif" }}>
-      {localMode && localError && <p role="alert">{localError} <Button onClick={() => setLocalLogin(false)}>Entrar novamente</Button></p>}
+      {localMode && localError && <p role="alert">{localError} <Button onClick={() => { void localPrograms?.("logout").catch(() => {}); setLocalLogin(false); }}>Entrar novamente</Button></p>}
       <Dialog open={!!pendingInactivation} onOpenChange={open => { if (!open) setPendingInactivation(null); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Inativar programa</DialogTitle></DialogHeader>
