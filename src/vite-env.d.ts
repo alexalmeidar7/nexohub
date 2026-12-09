@@ -19,6 +19,7 @@ interface Window {
     isDesktop: true;
     localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush", value?: unknown) => Promise<unknown>;
     onLocalMusic?: (callback: (snapshot: unknown) => void) => () => void;
+    onLocalMusicXmlStatus?: (callback: (status: {path:string;ok:boolean}) => void) => () => void;
     onLocalMusicStatus?: (callback: (status: unknown) => void) => () => void;
     localPrograms?: (operation: "status" | "login" | "logout" | "list" | "write" | "watch" | "unwatch" | "media", value?: unknown) => Promise<unknown>;
     onLocalPrograms?: (callback: (snapshot: unknown) => void) => () => void;

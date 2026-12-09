@@ -15,13 +15,15 @@ export default function LocalMusicHomologation(){
   const [login,setLogin]=useState<Login|null>(null),[snapshot,setSnapshot]=useState<Snapshot|null>(null);
   const [status,setStatus]=useState<Status|null>(null),[source,setSource]=useState(""),[error,setError]=useState("");
   const [busy,setBusy]=useState(false),[reader,setReader]=useState(false);
+  const [xml,setXml]=useState<{path:string;ok:boolean}|null>(null);
   const active=useRef(false);
   useEffect(()=>{
     let mounted=true;active.current=true;
     void desktop?.localMusic?.("status").then(value=>{if(mounted){if(value)setConfig(value as Config);else setError("Piloto local de Música desativado");}}).catch(e=>{if(mounted)setError(message(e));});
     const off=desktop?.onLocalMusic?.(value=>{if(mounted)setSnapshot(value as Snapshot|null);});
     const offStatus=desktop?.onLocalMusicStatus?.(value=>{if(mounted){const s=value as Status;setStatus(s);if(s.error==="invalid_local_session"){setReader(false);setLogin(null);setSnapshot(null);void desktop.localMusic?.("logout").catch(()=>{});}}});
-    return()=>{mounted=false;active.current=false;off?.();offStatus?.();void desktop?.localMusic?.("logout").catch(()=>{});};
+    const offXml=desktop?.onLocalMusicXmlStatus?.(value=>{if(mounted)setXml(value);});
+    return()=>{mounted=false;active.current=false;off?.();offStatus?.();offXml?.();void desktop?.localMusic?.("logout").catch(()=>{});};
   },[desktop]);
   useEffect(()=>{
     if(!config||!login?.writer||!desktop)return;
@@ -57,7 +59,7 @@ export default function LocalMusicHomologation(){
     catch(e){setError(message(e));}
   }
   async function signOut(){
-    setReader(false);setLogin(null);setSnapshot(null);setStatus(null);
+    setReader(false);setLogin(null);setSnapshot(null);setStatus(null);setXml(null);
     try{await desktop?.localMusic?.("logout");}catch(e){setError(message(e));}
   }
   return <main className="mx-auto max-w-4xl p-6 space-y-5">
@@ -76,6 +78,7 @@ export default function LocalMusicHomologation(){
         <Button variant="outline" disabled={reader} onClick={()=>void choose()}>Selecionar arquivo de automação</Button>
         <span>{source||"Nenhum arquivo"}</span><Button disabled={!source} onClick={()=>setReader(v=>!v)}>{reader?"Parar leitura":"Iniciar leitura"}</Button>
       </div>}
+      {xml&&<div className="text-sm break-all"><p>{xml.ok?"XML local disponível":"Falha na gravação do XML"}</p><code>{xml.path}</code></div>}
       <section className="border rounded-md p-4"><p className="text-sm text-muted-foreground">Tocando agora</p>
         <h2 className="text-xl">{snapshot?.state?.musica||"Sem música"}</h2><p>{snapshot?.state?.artista}</p>
         {snapshot?.state?.curiosity&&<p className="mt-3">{snapshot.state.curiosity}</p>}

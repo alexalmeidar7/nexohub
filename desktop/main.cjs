@@ -9,6 +9,7 @@ const { startLocalApiHost } = require("./local-api-host.cjs");
 const { createLocalProgramApi } = require("./local-program-api.cjs");
 const { createLocalMusicApi } = require("./local-music-api.cjs");
 const { createLocalMusicRuntime } = require("./local-music-runtime.cjs");
+const { createLocalMusicXmlSink } = require("./local-music-xml.cjs");
 const { openLocalJournalReplica } = require("./local-journal-replica.cjs");
 const { createWeatherReplica, weatherReplicaConfig } = require("./weather-replica.cjs");
 const { createImageDownloadCoordinator } = require("./image-download-coordinator.cjs");
@@ -598,8 +599,14 @@ function configureDesktopIpc() {
     if (operation === "login") {
       if (previous) throw new Error("local_music_login_already_active");
       const send = (channel, payload) => { if (!sender.isDestroyed()) sender.send(channel, payload); };
-      const runtime = createLocalMusicRuntime({ api, directory: path.join(app.getPath("userData"), "local-music"),
-        encryption: safeStorage, onSnapshot: payload => send("housemix:local-music-update", payload),
+      const directory = path.join(app.getPath("userData"), "local-music");
+      const sink = isProgramsHomologation ? createLocalMusicXmlSink(directory, api.scope) : null;
+      const runtime = createLocalMusicRuntime({ api, directory,
+        encryption: safeStorage, onSnapshot: payload => {
+          send("housemix:local-music-update", payload);
+          if (sink && payload) void sink.publish(payload).then(result => send("housemix:local-music-xml-status", {path:result.path,ok:true}),
+            () => send("housemix:local-music-xml-status", {path:sink.filename,ok:false}));
+        },
         onStatus: payload => send("housemix:local-music-status", payload) });
       const cleanup = async () => {
         sender.removeListener("destroyed", destroyed);

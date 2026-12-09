@@ -41,6 +41,11 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     ipcRenderer.on("housemix:local-music-update", listener);
     return () => ipcRenderer.removeListener("housemix:local-music-update", listener);
   },
+  onLocalMusicXmlStatus: callback => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on("housemix:local-music-xml-status", listener);
+    return () => ipcRenderer.removeListener("housemix:local-music-xml-status", listener);
+  },
   onLocalMusicStatus: callback => {
     const listener = (_event, status) => callback(status);
     ipcRenderer.on("housemix:local-music-status", listener);

@@ -596,3 +596,7 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 ### Checkpoint — 09/12/2026, recepção de Música em LAN privada
 
 - Música pode usar o listener TLS privado somente com flag independente e autorização LAN existente. A lista permite leitura, sessão e WebSocket autenticado; gravação/replay de Música, enrollment e provisionamento não são expostos em LAN. Cliente secundário usa pin de certificado e recusa publicação mesmo com credencial de principal em endereço remoto. Eventos pós-commit notificam ambos os listeners. Teste TLS sintético verifica rotas, autenticação, isolamento de Programas e ausência de escrita remota. CI pendente; LAN física não executada.
+
+### Checkpoint — 09/12/2026, XML de Música para vMix no perfil isolado
+
+- O snapshot confirmado gera `musica.xml` com os cinco campos existentes do feed reduzido, sem requisições externas. Escrita serializada e atômica, rejeita cursor antigo, não repete conteúdo idêntico, escapa XML e limpa curiosidade após TTL. O destino permanece no perfil de homologação, separado do XML operacional, e o caminho/status aparecem na tela. Arte em branco até existir cache PNG local verificado. Nenhum arquivo real do vMix é modificado. Testes de contrato e arquivo incluídos no CI; ensaio físico ainda pendente.
