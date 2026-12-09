@@ -1,12 +1,14 @@
 const { createHash } = require("node:crypto");
 const { privateProgramTls, pinnedProgramFetch } = require("./local-program-tls.cjs");
 
-function createLocalProgramApi(env, fetchRequest = fetch) {
+function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
+  if (!["programs", "music"].includes(domain)) throw new Error("invalid_local_domain");
   if (env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS !== "true") return null;
   const origin = new URL(env.HOUSEMIX_PROGRAMS_API_URL);
   const deviceKey = env.HOUSEMIX_PROGRAMS_DEVICE_KEY;
   const owner = env.HOUSEMIX_PROGRAMS_OWNER_ID;
   const tls = privateProgramTls(origin, env);
+  if (domain === "music" && !/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin.hostname)) throw new Error("local_music_loopback_required");
   if (!["http:", "https:"].includes(origin.protocol) || (!/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin.hostname) && !tls) ||
       origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash ||
       !/^[a-z0-9_-]{32,256}$/i.test(deviceKey ?? "") ||
@@ -42,8 +44,9 @@ function createLocalProgramApi(env, fetchRequest = fetch) {
       return request("/v1/operators/login", { method: "POST", body: { email, password } });
     },
     logout: token => request("/v1/operators/logout", { method: "POST", token, body: {} }),
-    read: token => request("/v1/programs", { token }),
+    read: token => request(`/v1/${domain}`, { token }),
     async media(token, sha) {
+      if (domain !== "programs") throw new Error("invalid_local_domain");
       if (typeof sha !== "string" || !/^[a-f0-9]{64}$/.test(sha)) throw new Error("invalid_media_reference");
       const response = await fetchRequest(new URL(`/v1/programs/media/${sha}`, origin), {
         redirect: "error", signal: AbortSignal.timeout(10_000),
@@ -73,13 +76,13 @@ function createLocalProgramApi(env, fetchRequest = fetch) {
         try {
           let state = await replica.read();
           if (!state || recovery) {
-            const snapshot = await request("/v1/programs", { token });
+            const snapshot = await request(`/v1/${domain}`, { token });
             if (stopped) return;
-            state = await replica.installSnapshot({ cursor: snapshot.cursor, rows: snapshot.programs });
+            state = await replica.installSnapshot({ cursor: snapshot.cursor, rows: domain === "music" ? [{ state: snapshot.state, history: snapshot.history }] : snapshot.programs });
             recovery = false;
           }
           if (stopped) return;
-          const url = new URL("/v1/programs/realtime", origin);
+          const url = new URL(`/v1/${domain}/realtime`, origin);
           url.protocol = origin.protocol === "https:" ? "wss:" : "ws:";
           url.searchParams.set("after", state.cursor);
           const connection = new WebSocket(url, {
@@ -91,7 +94,7 @@ function createLocalProgramApi(env, fetchRequest = fetch) {
           socket = connection;
           connection.on("open", () => {
             failures = 0;
-            if (!stopped) onSnapshot({ cursor: state.cursor, programs: state.rows });
+            if (!stopped) onSnapshot(domain === "music" ? { cursor: state.cursor, ...state.rows[0] } : { cursor: state.cursor, programs: state.rows });
           });
           connection.on("unexpected-response", (_request, response) => {
             if (response.statusCode === 409) recovery = true;
@@ -105,11 +108,11 @@ function createLocalProgramApi(env, fetchRequest = fetch) {
           connection.on("message", async raw => {
             try {
               const message = JSON.parse(raw.toString());
-              if (message.type !== "programs" || stopped) return;
+              if (message.type !== domain || stopped) return;
               const receipt = await replica.applyPage(message);
               const applied = await replica.read();
               if (!stopped && connection.readyState === WebSocket.OPEN) {
-                onSnapshot({ cursor: applied.cursor, programs: applied.rows });
+                onSnapshot(domain === "music" ? { cursor: applied.cursor, ...applied.rows[0] } : { cursor: applied.cursor, programs: applied.rows });
                 connection.send(JSON.stringify({ type: "ack", ...receipt }));
               }
             } catch (error) {
@@ -149,6 +152,7 @@ function createLocalProgramApi(env, fetchRequest = fetch) {
       };
     },
     write(token, operation) {
+      if (domain === "music") return request("/v1/music", { method: "PUT", token, body: operation });
       const { id, expected_version, operation_id, program } = operation ?? {};
       if (typeof id !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
         throw new Error("invalid_program_id");

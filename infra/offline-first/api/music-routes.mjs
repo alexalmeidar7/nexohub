@@ -74,6 +74,6 @@ export function registerMusicRoutes(app,db,authenticateDevice,resolveSession,wak
     });
     const {status,...body}=result;
     if(body.event&&!body.duplicate)wake(tenant);
-    res.status(status).json(body);
+    res.status(status).json(body.event ? { ...body, operation_id: operation } : body);
   });
 }
