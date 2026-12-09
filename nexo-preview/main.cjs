@@ -8,7 +8,7 @@ function createWindow() {
     minWidth: 980,
     minHeight: 680,
     backgroundColor: "#080d18",
-    title: "Nexo Preview",
+    title: "Nexo Studio",
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -19,7 +19,7 @@ function createWindow() {
   });
 
   win.maximize();
-  win.loadFile(path.join(__dirname, "index.html"));
+  win.loadFile(path.join(__dirname, "studio.html"));
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
@@ -47,6 +47,7 @@ if (fs.existsSync(labEntry)) {
   ipcMain.handle("lab:action", unavailable);
 }
 
+require("./studio.cjs").register({ app, ipcMain });
 app.whenReady().then(() => {
   createWindow();
   app.on("activate", () => {
