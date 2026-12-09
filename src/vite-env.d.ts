@@ -17,7 +17,7 @@ interface Window {
   showOpenFilePicker?: (options?: any) => Promise<FileSystemFileHandle[]>;
   houseMixDesktop?: {
     isDesktop: true;
-    localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush" | "catalog" | "save-curiosity" | "save-blocked", value?: unknown) => Promise<unknown>;
+    localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush" | "catalog" | "save-curiosity" | "save-blocked" | "import-curiosities", value?: unknown) => Promise<unknown>;
     onLocalMusic?: (callback: (snapshot: unknown) => void) => () => void;
     onLocalMusicXmlStatus?: (callback: (status: {path:string;ok:boolean}) => void) => () => void;
     onLocalMusicStatus?: (callback: (status: unknown) => void) => () => void;

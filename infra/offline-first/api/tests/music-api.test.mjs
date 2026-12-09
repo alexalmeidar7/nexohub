@@ -99,5 +99,17 @@ try{
   const again={operation_id:randomUUID(),track:{...track,start_ms:track.start_ms+3000}};
   assert.equal((await call("/v1/music","PUT",a.primary,again)).status,201);
   assert.equal((await(await call("/v1/music","GET",a.reader)).json()).state.playable,true);
+  const batch={rows:[{operation_id:randomUUID(),artista:"New",musica:"Música",curiosidade:"New text"},
+    {operation_id:randomUUID(),artista:"Artist",musica:"Song",curiosidade:"Do not replace"},
+    {operation_id:randomUUID(),artista:"Blocked",musica:"Song",curiosidade:"Skip"}]};
+  assert.equal((await call("/v1/music/curiosities/import","POST",a.reader,batch)).status,403);
+  const imported=await(await call("/v1/music/curiosities/import","POST",a.primary,batch)).json();
+  assert.equal(imported.inserted,1);assert.equal(imported.existing,1);assert.equal(imported.blocked,1);
+  const repeated=await(await call("/v1/music/curiosities/import","POST",a.primary,batch)).json();
+  assert.deepEqual(repeated,imported);
+  const accent={rows:[{operation_id:randomUUID(),artista:"NEW",musica:"Musica",curiosidade:"Do not duplicate"}]};
+  assert.equal((await(await call("/v1/music/curiosities/import","POST",a.primary,accent)).json()).existing,1);
+  const [savedText]=await db`SELECT curiosity FROM housemix_local_music_curiosities WHERE tenant_id=${a.id} AND artist_key='artist' AND title_key='song'`;
+  assert.equal(savedText.curiosity,"Updated live text");
   console.log("PASS: local music authority, persistent history, catalog, blocked tracks, WebSocket replay and tenant isolation");
 }finally{for(const ws of sockets)ws.terminate();if(server.exitCode===null&&server.signalCode===null){const done=once(server,"exit");server.kill("SIGTERM");await done;}await db.end({timeout:5});}

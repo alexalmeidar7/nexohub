@@ -60,6 +60,10 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       if (domain !== "music" || !localWriterAllowed) throw new Error("music_lan_read_only");
       return request("/v1/music/blocked", {method:"PUT",token,body:edit});
     },
+    importCuriosities(token, rows) {
+      if (domain !== "music" || !localWriterAllowed) throw new Error("music_lan_read_only");
+      return request("/v1/music/curiosities/import", {method:"POST",token,body:{rows}});
+    },
     saveCuriosity(token, edit) {
       if (domain !== "music" || !localWriterAllowed) throw new Error("music_lan_read_only");
       return request("/v1/music/curiosities", {method:"PUT",token,body:edit});

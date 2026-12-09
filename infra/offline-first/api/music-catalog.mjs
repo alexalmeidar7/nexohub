@@ -1,4 +1,5 @@
 import {label,validTrack} from "./music-state.mjs";
+const importKey=(a,t)=>JSON.stringify([a,t].map(value=>label(value).normalize("NFD").replace(/\p{M}/gu,"")));
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 function page(query){
   const offset=String(query.offset??"0"),limit=String(query.limit??"100");
@@ -110,6 +111,44 @@ export function registerMusicCatalog(app,db,authenticateDevice,resolveSession,wa
       return {status:201,version,duplicate:false,live};
     });
     if(result.live)wake(tenant);
+    const {status,...body}=result;res.status(status).json(body);
+  });
+  route("post","/v1/music/curiosities/import",async(req,res,tenant)=>{
+    const rows=req.body?.rows;
+    if(!Array.isArray(rows)||!rows.length||rows.length>20)return res.status(400).json({error:"invalid_catalog_batch"});
+    const edits=rows.map(value=>validateCatalogEdit({...value,expected_version:0}));
+    if(edits.some(e=>!e)||new Set(edits.map(e=>e.operation_id)).size!==edits.length)return res.status(400).json({error:"invalid_catalog_batch"});
+    if(req.device.device_role!=="primary_server")return res.status(403).json({error:"music_primary_required"});
+    const result=await db.begin(async tx=>{
+      const [station]=await tx`SELECT id FROM tenants WHERE id=${tenant} AND status='active' FOR UPDATE`;
+      const [primary]=await tx`SELECT id FROM local_devices WHERE tenant_id=${tenant} AND status='active' AND device_role='primary_server' ORDER BY created_at,id LIMIT 1 FOR SHARE`;
+      const account=await resolveSession(req,tx);
+      if(!station||primary?.id!==req.device.id||!account||!["owner","admin","operator"].includes(account.role))return {status:403,error:"music_primary_required"};
+      const terms=(await tx`SELECT term FROM housemix_local_music_blocked WHERE tenant_id=${tenant} AND active`).map(x=>x.term);
+      const known=new Set((await tx`SELECT artist_key,title_key FROM housemix_local_music_curiosities WHERE tenant_id=${tenant}`).map(row=>importKey(row.artist_key,row.title_key)));
+      const receipts=[];
+      for(const edit of edits){
+        const [prior]=await tx`SELECT device_id,operator_subject,artist_key,title_key,expected_version,new_text,result_version
+          FROM housemix_local_music_catalog_edits WHERE tenant_id=${tenant} AND operation_id=${edit.operation_id}`;
+        if(prior&&(prior.device_id!==req.device.id||prior.operator_subject!==account.user_subject||prior.artist_key!==edit.artist_key||
+           prior.title_key!==edit.title_key||prior.expected_version!==0||prior.new_text!==edit.curiosity))return {status:409,error:"idempotency_conflict"};
+        receipts.push(prior);
+      }
+      let inserted=0,existing=0,blocked=0;
+      const confirmed=[];
+      for(let i=0;i<edits.length;i++){
+        const edit=edits[i],key=importKey(edit.artist_key,edit.title_key);
+        if(receipts[i]){inserted++;confirmed.push({operation_id:edit.operation_id,status:"inserted"});continue;}
+        if(!validTrack(edit.artist_key,edit.title_key,terms)){blocked++;confirmed.push({operation_id:edit.operation_id,status:"blocked"});continue;}
+        if(known.has(key)){existing++;confirmed.push({operation_id:edit.operation_id,status:"existing"});continue;}
+        await tx`INSERT INTO housemix_local_music_curiosities(tenant_id,artist_key,title_key,curiosity,version)
+          VALUES(${tenant},${edit.artist_key},${edit.title_key},${edit.curiosity},1)`;
+        await tx`INSERT INTO housemix_local_music_catalog_edits(tenant_id,operation_id,device_id,operator_subject,artist_key,title_key,expected_version,previous_text,new_text,result_version)
+          VALUES(${tenant},${edit.operation_id},${req.device.id},${account.user_subject},${edit.artist_key},${edit.title_key},0,NULL,${edit.curiosity},1)`;
+        known.add(key);inserted++;confirmed.push({operation_id:edit.operation_id,status:"inserted"});
+      }
+      return {status:200,inserted,existing,blocked,confirmed};
+    });
     const {status,...body}=result;res.status(status).json(body);
   });
   route("put","/v1/music/curiosities",async(req,res,tenant)=>{
