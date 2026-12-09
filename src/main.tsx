@@ -95,7 +95,13 @@ window.addEventListener("unhandledrejection", (event) => {
 const root = createRoot(document.getElementById("root")!);
 const isProgramsHomologation = window.location.protocol === "housemix:" &&
   new URLSearchParams(window.location.search).get("app") === "programs-homologation";
-if (isProgramsHomologation) {
+const isMusicHomologation = window.location.protocol === "housemix:" &&
+  new URLSearchParams(window.location.search).get("app") === "music-homologation";
+if (isMusicHomologation) {
+  void import("./components/LocalMusicHomologation").then(({default:Music})=>root.render(<Music/>))
+    .catch(()=>root.render(<p>Não foi possível abrir a homologação de Música.</p>));
+}
+else if (isProgramsHomologation) {
   void import("./components/ProgramaForm").then(({ default: ProgramaForm }) => root.render(
     <main className="mx-auto max-w-screen-xl p-6"><ProgramaForm /></main>,
   )).catch(() => root.render(<p>Não foi possível abrir o formulário de homologação.</p>));

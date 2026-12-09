@@ -580,7 +580,12 @@ function configureDesktopIpc() {
   ipcMain.handle("housemix:local-music", async (event, operation, value) => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
     const api = createLocalMusicApi(process.env);
-    if (operation === "status") return api ? { owner: api.owner } : null;
+    if (operation === "status") {
+      if (!api) return null;
+      const sourceOwner = process.env.HOUSEMIX_MUSIC_SOURCE_OWNER_ID || api.owner;
+      if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(sourceOwner)) throw new Error("invalid_music_source_owner");
+      return { owner: api.owner, sourceOwner };
+    }
     if (!api) throw new Error("local_music_disabled");
     if (!safeStorage.isEncryptionAvailable()) throw new Error("secure_storage_unavailable");
     const sender = event.sender;
@@ -937,7 +942,7 @@ function createMainWindow() {
     if (isAllowedExternalUrl(targetUrl)) void shell.openExternal(targetUrl);
   });
 
-  const entry = isProgramsHomologation ? "housemix://desktop/?app=programs-homologation"
+  const entry = isProgramsHomologation ? (process.env.HOUSEMIX_HOMOLOGATION_DOMAIN === "music" ? "housemix://desktop/?app=music-homologation" : "housemix://desktop/?app=programs-homologation")
     : isLocutor ? "housemix://desktop/?app=locutor" : "housemix://desktop/";
   void mainWindow.loadURL(entry);
 }

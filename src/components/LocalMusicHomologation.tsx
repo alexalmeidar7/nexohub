@@ -1,0 +1,88 @@
+import { useEffect,useRef,useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { startLocalMusicReader,type Observation } from "@/lib/localMusicReader";
+
+type Config={owner:string;sourceOwner:string};
+type Login={owner:string;role:string;writer:boolean};
+type Snapshot={cursor:string;state:{artista:string;musica:string;curiosity:string;duration_seconds:number}|null;history:{id:string;start_ms:string;artista:string;musica:string}[]};
+type Status={connected:boolean;pending:number|null;blocked:boolean;error:string|null};
+const message=(error:unknown)=>error instanceof Error?error.message:String(error);
+
+export default function LocalMusicHomologation(){
+  const desktop=window.houseMixDesktop;
+  const [config,setConfig]=useState<Config|null>(null),[email,setEmail]=useState(""),[password,setPassword]=useState("");
+  const [login,setLogin]=useState<Login|null>(null),[snapshot,setSnapshot]=useState<Snapshot|null>(null);
+  const [status,setStatus]=useState<Status|null>(null),[source,setSource]=useState(""),[error,setError]=useState("");
+  const [busy,setBusy]=useState(false),[reader,setReader]=useState(false);
+  const active=useRef(false);
+  useEffect(()=>{
+    let mounted=true;active.current=true;
+    void desktop?.localMusic?.("status").then(value=>{if(mounted){if(value)setConfig(value as Config);else setError("Piloto local de Música desativado");}}).catch(e=>{if(mounted)setError(message(e));});
+    const off=desktop?.onLocalMusic?.(value=>{if(mounted)setSnapshot(value as Snapshot|null);});
+    const offStatus=desktop?.onLocalMusicStatus?.(value=>{if(mounted){const s=value as Status;setStatus(s);if(s.error==="invalid_local_session"){setReader(false);setLogin(null);setSnapshot(null);void desktop.localMusic?.("logout").catch(()=>{});}}});
+    return()=>{mounted=false;active.current=false;off?.();offStatus?.();void desktop?.localMusic?.("logout").catch(()=>{});};
+  },[desktop]);
+  useEffect(()=>{
+    if(!config||!login?.writer||!desktop)return;
+    let mounted=true;
+    void desktop.getLocalMusicSource?.(config.sourceOwner).then(value=>{if(mounted&&value?.configured)setSource(value.name);}).catch(e=>{if(mounted)setError(message(e));});
+    return()=>{mounted=false;};
+  },[config,login,desktop]);
+  useEffect(()=>{
+    if(!config||!login?.writer||!reader||!desktop?.readLocalMusicSource||!desktop.localMusic)return;
+    const storageKey="housemix:music-homologation:observation:"+config.owner+":"+config.sourceOwner;
+    const service=startLocalMusicReader({
+      owner:config.sourceOwner,
+      read:()=>desktop.readLocalMusicSource!(config.sourceOwner),
+      enqueue:track=>desktop.localMusic!("enqueue",track),
+      load:()=>{try{const value=JSON.parse(localStorage.getItem(storageKey)||"null") as Observation|null;
+        return value&&typeof value.key==="string"&&Number.isSafeInteger(value.start)?value:null;}catch{return null;}},
+      save:value=>localStorage.setItem(storageKey,JSON.stringify(value)),
+      onError:e=>setError(message(e)),onCapture:()=>setError(""),
+    });
+    const off=desktop.onLocalMusicChanged?.(id=>{if(id===config.sourceOwner)service.refresh();});
+    return()=>{off?.();service.stop();};
+  },[config,login,reader,desktop]);
+  async function signIn(){
+    if(!desktop?.localMusic||busy)return;
+    setBusy(true);setError("");
+    try{const result=await desktop.localMusic("login",{email,password}) as Login;
+      if(active.current)setLogin(result);else await desktop.localMusic("logout");
+    }catch(e){setError(message(e));}finally{setBusy(false);setPassword("");}
+  }
+  async function choose(){
+    if(!config||!desktop?.pickLocalMusicSource)return;
+    try{const value=await desktop.pickLocalMusicSource(config.sourceOwner);if(value?.configured)setSource(value.name);}
+    catch(e){setError(message(e));}
+  }
+  async function signOut(){
+    setReader(false);setLogin(null);setSnapshot(null);setStatus(null);
+    try{await desktop?.localMusic?.("logout");}catch(e){setError(message(e));}
+  }
+  return <main className="mx-auto max-w-4xl p-6 space-y-5">
+    <h1 className="text-xl font-semibold">Música no Ar — homologação local</h1>
+    <p className="text-sm text-muted-foreground">Ambiente isolado • PostgreSQL local • Rede externa bloqueada</p>
+    {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+    {!login?<form className="space-y-3 max-w-sm" onSubmit={e=>{e.preventDefault();void signIn();}}>
+      <Input aria-label="E-mail local" type="email" value={email} onChange={e=>setEmail(e.target.value)} required />
+      <Input aria-label="Senha local" type="password" value={password} onChange={e=>setPassword(e.target.value)} required />
+      <Button type="submit" disabled={!config||busy}>Entrar</Button>
+    </form>:<>
+      <div className="flex gap-3 items-center flex-wrap"><span>{status?.connected?"Realtime conectado":"Aguardando conexão local"}</span>
+      <span>Fila: {status?.pending??"—"}</span><Button variant="outline" onClick={()=>void signOut()}>Sair</Button></div>
+      {status?.blocked&&<p role="alert">Fila preservada. Revisão necessária: {status.error}</p>}
+      {login.writer&&<div className="flex gap-2 items-center flex-wrap">
+        <Button variant="outline" disabled={reader} onClick={()=>void choose()}>Selecionar arquivo de automação</Button>
+        <span>{source||"Nenhum arquivo"}</span><Button disabled={!source} onClick={()=>setReader(v=>!v)}>{reader?"Parar leitura":"Iniciar leitura"}</Button>
+      </div>}
+      <section className="border rounded-md p-4"><p className="text-sm text-muted-foreground">Tocando agora</p>
+        <h2 className="text-xl">{snapshot?.state?.musica||"Sem música"}</h2><p>{snapshot?.state?.artista}</p>
+        {snapshot?.state?.curiosity&&<p className="mt-3">{snapshot.state.curiosity}</p>}
+      </section>
+      <section><h2 className="font-semibold mb-2">Últimas 50 músicas</h2>
+        {snapshot?.history.map(row=><div key={row.id} className="border-b py-2 text-sm">{row.artista} — {row.musica}</div>)}
+      </section>
+    </>}
+  </main>;
+}
