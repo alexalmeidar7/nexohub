@@ -79,6 +79,10 @@ jobs:
         env:
           PGPASSWORD: test-only-password
         run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/010_local_music_blocked.sql
+      - name: Apply authority fence migration
+        env:
+          PGPASSWORD: test-only-password
+        run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/011_local_authority_fence.sql
       - name: Verify tenant isolation constraints
         env:
           PGPASSWORD: test-only-password
@@ -100,6 +104,8 @@ jobs:
           node --test infra/offline-first/api/tests/music-state.test.mjs
           node infra/offline-first/api/tests/music-api.test.mjs
           node infra/offline-first/api/tests/music-import.test.mjs
+          node --test infra/offline-first/api/tests/authority-control.test.mjs infra/offline-first/api/tests/authority-gateway.test.mjs
+          node infra/offline-first/api/tests/station-authority.test.mjs
 
       - name: Verify encrypted station database backup and isolated restore
         env:

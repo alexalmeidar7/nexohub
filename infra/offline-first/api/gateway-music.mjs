@@ -6,6 +6,7 @@ const time=n=>Number.isSafeInteger(n)&&n>=946684800000&&n<4102444800000;
 const fields=['playable','artista','musica','start_ms','duration_seconds','curiosity','curiosity_expires_ms'];
 function exact(o,keys){return o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));}
 export function publicMusicProjection(state){
+  if(state?.public_break===true){const p={playable:true,artista:'BREAK',musica:'BREAK',start_ms:state.start_ms,duration_seconds:state.public_break_duration??0,curiosity:'',curiosity_expires_ms:null};if(!validProjection(p))throw Error('invalid_gateway_projection');return p;}
   if(!state?.playable)return null;
   const p={playable:true,artista:state.artista,musica:state.musica,start_ms:state.start_ms,duration_seconds:state.duration_seconds,
     curiosity:state.curiosity??'',curiosity_expires_ms:state.curiosity_expires_ms??null};

@@ -1,3 +1,4 @@
+import { gatewayEnabled } from "@/lib/houseMixGateway";
 import { useTvNowPlaying, registerTvSyncClock, readTvHlsClock } from "@/components/player/tv/tvNowPlaying";
 // NEXO_V716_POSITIVA_VIDEO
 // NEXO_V7_13_CONTINUOUS_AUDIO
@@ -497,6 +498,7 @@ export default function PlayerPage() {
   const hasTvBootstrap = !!tvBootstrap?.channels?.length;
   const isWatchRoute = location.pathname.includes("/player/watch") || searchParams.get("step") === "watch";
   const isPublicMode = !!userSlug && !userSlug.startsWith(":");
+  const useGatewayMusic = isPublicMode && gatewayEnabled(userSlug);
   usePublicHead(isPublicMode ? userSlug : null, "Player");
   const playerHomePath = useMemo(() => {
     const query = new URLSearchParams({ step: "home" });
@@ -624,6 +626,7 @@ export default function PlayerPage() {
   const [musicData, setMusicData] = useState<MusicData | null>(() => {
     // In public mode, don't initialize from localStorage (it belongs to the logged-in user)
     if (isPublicMode) {
+      if(useGatewayMusic)return null;
       return tvBootstrap?.nowPlaying ? {
         titulo: tvBootstrap.nowPlaying.musica,
         artista: tvBootstrap.nowPlaying.artista,
@@ -1286,7 +1289,7 @@ export default function PlayerPage() {
           setCommercialPhone(data.empresa?.telefone_comercial||null);
           if (data.empresa?.logo) setEmpresaLogo(data.empresa.logo);
           if (data.empresa?.nome) setEmpresaNome(data.empresa.nome);
-          if (data.musicData?.titulo && data.musicData.titulo !== "Sem título" && !isPlayerOtt()) {
+          if (!useGatewayMusic && data.musicData?.titulo && data.musicData.titulo !== "Sem título" && !isPlayerOtt()) {
             setMusicData({
               titulo: data.musicData.titulo,
               artista: data.musicData.artista || "Desconhecido",
@@ -1608,10 +1611,10 @@ export default function PlayerPage() {
       return readTvHlsClock(hlsRef.current, isAudio ? audioRef.current : videoRef.current);
     });
   }, [userSlug, isPublicMode, isWatchRoute, canal?.id, canal?.type, isAudio, isYoutube]);
-  const tvTrack = useTvNowPlaying(userSlug, publicUserId, isPlayerOtt() && isPublicMode);
-  useEffect(() => { if (isPlayerOtt() && isPublicMode && tvTrack) setMusicData(tvTrack); }, [tvTrack, isPublicMode]);
+  const tvTrack = useTvNowPlaying(userSlug, publicUserId, (isPlayerOtt() || useGatewayMusic) && isPublicMode);
+  useEffect(() => { if(useGatewayMusic)setMusicData(tvTrack);else if (isPlayerOtt() && isPublicMode && tvTrack) setMusicData(tvTrack); }, [tvTrack, isPublicMode,useGatewayMusic]);
   useEffect(() => {
-    if (isPlayerOtt() && isPublicMode) return;
+    if (useGatewayMusic || isPlayerOtt() && isPublicMode) return;
     const isPlaceholderTrack = (track: { titulo?: string; artista?: string }) => {
       const titulo = (track.titulo || "").trim().toLowerCase();
       const artista = (track.artista || "").trim().toLowerCase();
@@ -2026,7 +2029,7 @@ export default function PlayerPage() {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(MUSIC_SYNC_EVENT, onMusicSync as EventListener);
     };
-  }, [effectiveUserId, isPublicMode, userSlug]);
+  }, [effectiveUserId, isPublicMode, userSlug,useGatewayMusic]);
 
   // Play stream
   const playStream = useCallback(

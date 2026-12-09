@@ -183,8 +183,10 @@ if (musicEnabled && process.env.HOUSEMIX_GATEWAY_MUSIC_APPROVED === "true") {
       const [primary]=await snapshotPrimary(tx,tenant);
       const [binding]=await tx`SELECT 1 FROM housemix_music_imports WHERE tenant_id=${tenant}`;
       if(primary?.id!==req.device.id||!binding)return null;
+      const [authority]=await tx`SELECT plan,epoch::text,frozen FROM housemix_local_authority WHERE tenant_id=${tenant}`;
+      if(authority?.frozen||process.env.HOUSEMIX_AUTHORITY_APPROVED==="true"&&(!authority||authority.plan!==process.env.HOUSEMIX_AUTHORITY_PLAN))return null;
       const [row]=await tx`SELECT sequence::text AS cursor,data FROM housemix_local_music_state WHERE tenant_id=${tenant}`;
-      return {tenantId:tenant,cursor:row?.cursor??"0",state:publicMusicProjection(row?.data)};
+      return {tenantId:tenant,cursor:row?.cursor??"0",state:publicMusicProjection(row?.data),...(authority?{authorityEpoch:authority.epoch}:{})};
     });
     try{
       if(Number(wait)>0){waiter=waitForTenantChange("gateway-music:"+tenant,res,Number(wait));if(!waiter)return res.status(429).json({error:"gateway_wait_limit"});}
@@ -512,6 +514,10 @@ if (musicEnabled) {
     skipPath: path => programsEnabled && !path?.startsWith("/v1/music/realtime?"),
     loadEvents: loadMusicEvents, cursorExists: musicCursorExists, acknowledge: acknowledgeMusic,
   });
+}
+if(process.env.HOUSEMIX_AUTHORITY_APPROVED==="true"){
+ const rows=await db`SELECT t.id,a.plan,a.frozen FROM tenants t LEFT JOIN housemix_local_authority a ON a.tenant_id=t.id ORDER BY t.id LIMIT 2`;
+ if(rows.length!==1||rows[0].id!==process.env.HOUSEMIX_AUTHORITY_TENANT_ID||rows[0].plan!==process.env.HOUSEMIX_AUTHORITY_PLAN||rows[0].frozen!==false)throw Error("station_authority_not_active");
 }
 server.listen(port, host, () => {
   console.log(`House Mix local API listening on ${protocol}://${host}:${port}`);

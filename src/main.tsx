@@ -99,7 +99,12 @@ const isMusicHomologation = window.location.protocol === "housemix:" &&
   new URLSearchParams(window.location.search).get("app") === "music-homologation";
 const isLocalWorkspace = window.location.protocol === "housemix:" &&
   new URLSearchParams(window.location.search).get("app") === "local-workspace";
-if (isLocalWorkspace) {
+const isAuthorityAdmin = window.location.protocol==="https:" && window.location.pathname==="/housemix-contingencia" && String(import.meta.env.VITE_HOUSEMIX_AUTHORITY_ADMIN_ENABLED)==="true";
+if(isAuthorityAdmin){
+  void import("./components/AuthorityAdminPanel").then(({default:Panel})=>root.render(<main className="max-w-4xl mx-auto p-6 space-y-4"><h1 className="text-xl font-semibold">Nexo • Contingência por emissora</h1><Panel/></main>))
+    .catch(()=>root.render(<p>Não foi possível abrir a administração de contingência.</p>));
+}
+else if (isLocalWorkspace) {
   void import("./components/LocalHouseMixWorkspace").then(({default:Workspace})=>root.render(<Workspace/>))
     .catch(()=>root.render(<p>Não foi possível abrir o espaço local do House Mix.</p>));
 }

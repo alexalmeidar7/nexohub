@@ -154,7 +154,8 @@ internal static class Program
             "007_local_music.sql",
             "008_local_music_import.sql",
             "009_local_music_catalog.sql",
-            "010_local_music_blocked.sql"
+            "010_local_music_blocked.sql",
+            "011_local_authority_fence.sql"
         })
         {
             var path = Path.Combine(schemaDirectory, fileName);

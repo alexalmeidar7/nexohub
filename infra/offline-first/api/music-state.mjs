@@ -26,7 +26,8 @@ export function musicTransition(previous,input,terms,curiosity,now=Date.now()) {
   if(!fresh&&identity!==previous.identity)return {error:"music_start_conflict"};
   if(!fresh&&!previous.playable&&playable)return {error:"music_start_conflict"};
   const text=playable?(fresh?(typeof curiosity==="string"?curiosity:""):(previous.curiosity_expires_ms>now?previous.curiosity:"")):"";
-  const state={...input,identity,playable,artista:playable?input.artista:"",musica:playable?input.musica:"",
+  const explicitBreak=breaks.has(label(input.artista))||breaks.has(label(input.musica));
+  const state={...input,identity,playable,public_break:explicitBreak,public_break_duration:explicitBreak?input.duration_seconds:0,artista:playable?input.artista:"",musica:playable?input.musica:"",
     cover:playable?input.cover:"",duration_seconds:playable?input.duration_seconds:0,curiosity:text,
     curiosity_expires_ms:text?(fresh?now+20000:previous.curiosity_expires_ms):null};
   return {state,recordPlay:playable&&fresh};

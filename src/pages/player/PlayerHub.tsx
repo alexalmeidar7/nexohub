@@ -1,3 +1,4 @@
+import { gatewayEnabled } from "@/lib/houseMixGateway";
 import { prepareVideoStatuses } from "@/components/player/tv/tvVideoStatus";
 import { warmTvProfile } from "@/components/player/tv/tvProfileWarm";
 // NEXO_V7_15_AUDIO_HISTORICO_FLUIDEZ
@@ -255,7 +256,7 @@ export default function PlayerHub() {
             if (tvStartup) {
               const channels = data.channels || [];
               setRadioSource(channels.find((c:any) => c.type === "audio_live" && c.active !== false)?.url || "");
-              const cache = {channels, logoUrl:data.empresa?.logo || data.empresa?.logo_url || getStationLogoFallback(userSlug), channelName:data.empresa?.nome || "", timezone:data.empresa?.timezone || null, programas:data.programas || [], presenters:data.apresentadores || [], ownerUserId:data.userId, artistBackground:data.musicDeezerArtistImg || null, nowPlaying:data.musicData?.titulo ? {musica:data.musicData.titulo, artista:data.musicData.artista || "", capa:data.musicData.capa || ""} : null, _ts:Date.now()};
+              const cache = {channels, logoUrl:data.empresa?.logo || data.empresa?.logo_url || getStationLogoFallback(userSlug), channelName:data.empresa?.nome || "", timezone:data.empresa?.timezone || null, programas:data.programas || [], presenters:data.apresentadores || [], ownerUserId:data.userId, artistBackground:data.musicDeezerArtistImg || null, nowPlaying:!gatewayEnabled(userSlug)&&data.musicData?.titulo ? {musica:data.musicData.titulo, artista:data.musicData.artista || "", capa:data.musicData.capa || ""} : null, _ts:Date.now()};
               try { localStorage.setItem("player_home_cache_pub_"+userSlug, JSON.stringify(cache)); } catch {}
               const images = [cache.logoUrl, cache.artistBackground, cache.nowPlaying?.capa,
                 pickCurrentProgramThumb(data.programas, "public", cache.timezone)].filter(Boolean) as string[];
@@ -281,7 +282,7 @@ export default function PlayerHub() {
             setLogoUrl(data.empresa?.logo || data.empresa?.logo_url || data.channels?.find((c: any) => c?.active && c?.logo_url)?.logo_url || getStationLogoFallback(userSlug));
             if (data.empresa?.nome) setChannelName(data.empresa.nome);
             setLoginBackground(data.musicDeezerArtistImg || null);
-            setLoginMusic({ title: String(data.musicData?.titulo || ""), artist: String(data.musicData?.artista || ""), cover: data.musicData?.capa || data.musicDeezerArtistImg || null });
+            setLoginMusic(gatewayEnabled(userSlug)?{title:"",artist:"",cover:null}:{ title: String(data.musicData?.titulo || ""), artist: String(data.musicData?.artista || ""), cover: data.musicData?.capa || data.musicDeezerArtistImg || null });
             if (!data.programas) {
               console.warn("[WelcomeBG:public] Edge Function public-player-data não retornou a lista de programas — verifique se a função está atualizada.");
             }

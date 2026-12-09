@@ -1,3 +1,4 @@
+import { gatewayEnabled,gatewayMusicPath,acceptGatewayMusic,type GatewayMusic } from '@/lib/houseMixGateway';
 import { useEffect, useState } from 'react';
 import { playerSupabase } from '@/integrations/supabase/playerClient';
 import { getTvAudioSyncClock } from './tvAudio';
@@ -131,6 +132,40 @@ export function useTvNowPlaying(slug:string|undefined,owner:string|null|undefine
  if(!enabled||!key||key.startsWith(':'))return;
  const s=store(key); clearTimeout(s.idle); const listener=(track:TvTrack|null)=>setSnapshot({key,track});s.listeners.add(listener);listener(s.track);
  if(owner && s.owner!==owner){ if(s.timer)s.stop?.(); s.owner=owner; }
+ if(!s.timer&&gatewayEnabled(key)){
+ const generation=++s.generation;
+ let latest:GatewayMusic|null=null,controller:AbortController|undefined,source:EventSource|undefined,healthy=false,lastEvent=0,stopped=false;
+ const clear=()=>{clearTimeout(s.releaseTimer);s.releaseTimer=undefined;s.queue=[];s.lastRaw=undefined;s.lastStart=undefined;s.track=null;s.listeners.forEach(fn=>fn(null));};
+ clear();
+ const apply=(value:unknown)=>{
+   if(stopped||generation!==s.generation)return;
+   const data=acceptGatewayMusic(value,key,s.owner,latest);
+   if(latest&&latest.epoch!==data.epoch)clear();
+   // Preserve the last confirmed cursor through an unavailable heartbeat.
+   latest=data.cursor===null&&latest?.epoch===data.epoch?{...data,cursor:latest.cursor}:data;
+   if(!data.available||!data.musicData){clear();return;}
+   accept(s,data,key);
+ };
+ const refresh=async()=>{
+   if(stopped||s.busy)return;
+   s.busy=true;const c=new AbortController();controller=c;
+   const timeout=setTimeout(()=>c.abort(),6000);const sent=Date.now();
+   try{const response=await fetch(gatewayMusicPath(key,"music"),{cache:"no-store",signal:c.signal,redirect:"error"});
+     if(!response.ok)throw Error("gateway unavailable");
+     const value=await response.json();
+     if(!stopped&&!c.signal.aborted){updateClockOffset(s,response.headers.get("date"),sent,Date.now());apply(value);}
+   }catch{}finally{clearTimeout(timeout);if(!stopped){s.busy=false;controller=undefined;}}
+ };
+ try{
+   source=new EventSource(gatewayMusicPath(key,"events"));
+   source.onmessage=event=>{try{apply(JSON.parse(event.data));healthy=true;lastEvent=Date.now();}catch{healthy=false;}};
+   source.onerror=()=>{healthy=false;void refresh();};
+ }catch{}
+ s.timer=setInterval(()=>{if(!healthy||Date.now()-lastEvent>30000)void refresh();},3000);
+ const wake=()=>void refresh();window.addEventListener("online",wake);window.addEventListener("focus",wake);
+ s.stop=()=>{stopped=true;s.generation++;source?.close();controller?.abort();clearInterval(s.timer);s.timer=undefined;s.busy=false;clear();window.removeEventListener("online",wake);window.removeEventListener("focus",wake);};
+ void refresh();
+ }
  if(!s.timer){
  const generation=++s.generation;
  let activeController:AbortController|undefined;

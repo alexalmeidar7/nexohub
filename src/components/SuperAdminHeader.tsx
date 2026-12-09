@@ -1,4 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from "react";
+import AuthorityAdminPanel from "./AuthorityAdminPanel";
+import { Dialog,DialogContent,DialogHeader,DialogTitle,DialogTrigger } from "@/components/ui/dialog";
 import { createPortal } from "react-dom";
 import logoNxo from "@/assets/logo-nxo.png";
 import {
@@ -909,6 +911,10 @@ export default function SuperAdminHeader({
 
             <span className="h-5 w-px bg-slate-400/70 rounded-full shrink-0 select-none pointer-events-none" aria-hidden="true" />
 
+            {String(import.meta.env.VITE_HOUSEMIX_AUTHORITY_ADMIN_ENABLED)==="true"&&<Dialog>
+              <DialogTrigger asChild><button type="button" className="text-sm font-semibold px-3 py-1.5 text-slate-700 hover:text-black">Banco A/B/C</button></DialogTrigger>
+              <DialogContent className="max-w-3xl max-h-[85vh] overflow-auto"><DialogHeader><DialogTitle>Contingência por emissora</DialogTitle></DialogHeader><AuthorityAdminPanel/><a className="text-sm underline" href="/housemix-contingencia" target="_blank" rel="noopener noreferrer">Abrir painel independente do login Supabase</a></DialogContent>
+            </Dialog>}
             {/* Produtos Dropdown (Mouse over abrindo para baixo) */}
             <div
               ref={produtosRef}

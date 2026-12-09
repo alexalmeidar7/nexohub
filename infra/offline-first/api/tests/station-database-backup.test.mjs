@@ -1,12 +1,14 @@
 // CI-only disposable databases. This is not a production restore command.
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID, createHash } from "node:crypto";
+import { randomBytes, randomUUID, createHash, generateKeyPairSync } from "node:crypto";
 import { restoreStationDatabase, stagingRestoreConnection } from "../station-database-restore.mjs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import postgres from "postgres";
 import { backupStationDatabase, stationBackupConnection } from "../station-database-backup.mjs";
+import {freezeStation,readyStation,activateStation} from "../station-authority.mjs";
+import {planAuthorityTransfer} from "../authority-control.mjs";
 import { verifyDatabaseBackup } from "../database-backup.mjs";
 
 const origin = new URL(process.env.DATABASE_URL);
@@ -26,7 +28,7 @@ try {
   await root.unsafe("CREATE DATABASE " + restore.pathname.slice(1));
   db = postgres(source.href, { max: 1 });
   restored = postgres(restore.href, { max: 1 });
-  for (const migration of ["001_local_control_plane", "002_one_time_device_enrollment", "003_local_operator_auth", "004_local_programs", "005_local_station_import", "006_local_station_media", "007_local_music", "008_local_music_import", "009_local_music_catalog", "010_local_music_blocked"]) {
+  for (const migration of ["001_local_control_plane", "002_one_time_device_enrollment", "003_local_operator_auth", "004_local_programs", "005_local_station_import", "006_local_station_media", "007_local_music", "008_local_music_import", "009_local_music_catalog", "010_local_music_blocked", "011_local_authority_fence"]) {
     await db.unsafe(await readFile(`infra/offline-first/schema/${migration}.sql`, "utf8"));
   }
   const program = randomUUID(), device = randomUUID(), operation = randomUUID();
@@ -38,6 +40,9 @@ try {
   const media = randomBytes(256), sha = createHash("sha256").update(media).digest("hex");
   await db`INSERT INTO housemix_station_imports (tenant_id,source_station_id,source_owner_id,source_digest) VALUES (${tenantId},${randomUUID()},${randomUUID()},${sha})`;
   await db`INSERT INTO housemix_station_media (tenant_id,sha256,mime,content) VALUES (${tenantId},${sha},'image/png',${media})`;
+  const a=generateKeyPairSync('ed25519'),b=generateKeyPairSync('ed25519'),admin=generateKeyPairSync('ed25519');
+  await db`INSERT INTO housemix_local_authority(tenant_id,plan,epoch) VALUES(${tenantId},'A',1)`;
+  const freeze=await freezeStation(db,{tenantId,plan:'A',target:'B',nodeKey:a.privateKey});
   const opts = { databaseUrl: source.href, directory, key, tenantId, backupId, maxBytes: 16 * 1024 * 1024,
     pgDumpExecutable: process.env.HOUSEMIX_PG_DUMP || "pg_dump" };
   await assert.rejects(backupStationDatabase({ ...opts, tenantId: randomUUID() }), /station_backup_requires_one_tenant/);
@@ -53,6 +58,11 @@ try {
   for (const table of ["tenants", "local_devices", "housemix_local_programs", "housemix_program_events", "housemix_station_imports", "housemix_station_media"]) {
     assert.deepEqual(await restored.unsafe(`SELECT * FROM ${table}`), await db.unsafe(`SELECT * FROM ${table}`), `restored ${table}`);
   }
+  const ready=await readyStation(restored,{tenantId,plan:'B',freeze,sourceKey:a.publicKey,nodeKey:b.privateKey});
+  const {grant}=planAuthorityTransfer({current:{tenantId,plan:'A',epoch:'1'},freeze,ready,sourceKey:a.publicKey,targetKey:b.publicKey,adminKey:admin.privateKey});
+  await activateStation(restored,{tenantId,plan:'B',grant,ready,adminKey:admin.publicKey,nodePublicKey:b.publicKey});
+  await assert.rejects(db`UPDATE housemix_local_programs SET version=2 WHERE tenant_id=${tenantId}`,/station_authority_frozen/);
+  await restored`UPDATE housemix_local_programs SET version=2 WHERE tenant_id=${tenantId}`;
   await db`INSERT INTO tenants (slug,display_name) VALUES ('second-station','Second synthetic station')`;
   await assert.rejects(backupStationDatabase({ ...opts, backupId: randomUUID() }), /station_backup_requires_one_tenant/);
   console.log("PASS: encrypted pg_dump, isolated restore and full-row parity, single-tenant gate");

@@ -27,6 +27,11 @@ val stageReferenceResources by tasks.registering(Sync::class) {
 }
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(stageReferenceResources) }
 
+val gatewayOrigin = providers.environmentVariable("NEXO_TV_GATEWAY_ORIGIN").orNull.orEmpty()
+require(gatewayOrigin.isEmpty() || Regex("https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?").matches(gatewayOrigin)) { "Invalid gateway origin" }
+val gatewayStations = providers.environmentVariable("NEXO_TV_GATEWAY_STATIONS").orNull.orEmpty()
+require(gatewayStations.isEmpty() || Regex("[a-z0-9-]+(,[a-z0-9-]+)*").matches(gatewayStations)) { "Invalid gateway station list" }
+
 val permanentSigningPath = providers.environmentVariable("NEXO_TV_SIGNING_FILE").orNull
 if (System.getenv("CI") == "true") {
     require(!permanentSigningPath.isNullOrBlank() && file(permanentSigningPath).isFile) {
@@ -60,6 +65,8 @@ android {
         targetSdk = 35
         versionCode = 69
         versionName = "0.1.68-native-preview"
+        buildConfigField("String", "GATEWAY_ORIGIN", "\"$gatewayOrigin\"")
+        buildConfigField("String", "GATEWAY_STATIONS", "\"$gatewayStations\"")
         buildConfigField("String", "SUPABASE_URL", "\"https://qazvgmgdidjhbvcuinpy.supabase.co\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"sb_publishable_BzjxF3H_PSgFYVA3OQIaoA_Pytdg2V3\"")
     }

@@ -8,7 +8,7 @@ async function main(env){
   const local=new URL(env.HOUSEMIX_GATEWAY_LOCAL_URL),remote=new URL(env.HOUSEMIX_GATEWAY_REMOTE_URL);
   const tenantId=env.HOUSEMIX_GATEWAY_TENANT_ID,epoch=env.HOUSEMIX_GATEWAY_EPOCH;
   if(local.protocol!=='http:'||local.hostname!=='127.0.0.1'||local.username||local.password||local.pathname!=='/'||local.search||local.hash||
-     remote.protocol!=='https:'||remote.username||remote.password||remote.pathname!=='/v1/ingest/music'||remote.search||remote.hash||
+     remote.protocol!=='https:'||remote.username||remote.password||!(/^\/v1\/ingest\/music$|^\/v1\/stations\/[a-z0-9-]{2,63}\/ingest\/music$/).test(remote.pathname)||remote.search||remote.hash||
      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(tenantId??'')||!/^[1-9]\d{0,18}$/.test(epoch??'')||
      !/^[A-Za-z0-9_-]{32,256}$/.test(env.HOUSEMIX_GATEWAY_DEVICE_KEY??''))throw Error('invalid_gateway_configuration');
   const info=await stat(env.HOUSEMIX_GATEWAY_PRIVATE_KEY_FILE);
@@ -26,7 +26,7 @@ async function main(env){
       const source=await fetch(url,{headers:{authorization:'Bearer '+env.HOUSEMIX_GATEWAY_DEVICE_KEY},redirect:'error',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(32000)])});
       if(!source.ok){if([401,403,409].includes(source.status))throw Error('gateway_authority_rejected');throw Error('gateway_source_unavailable');}
       const data=await source.json();
-      if(data.tenantId!==tenantId)throw Error('gateway_authority_rejected');
+      if(data.tenantId!==tenantId||(data.authorityEpoch!==undefined&&data.authorityEpoch!==epoch))throw Error('gateway_authority_rejected');
       // Immediate state changes; no redundant WAN sends between heartbeats.
       if(!first&&data.cursor===cursor&&Date.now()-lastSent<40000)continue;
       const packet=signPublicMusic({tenantId,epoch,cursor:data.cursor,issuedAt:Date.now(),state:data.state},privateKey);

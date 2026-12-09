@@ -21,8 +21,29 @@ class HouseMixClient(supabaseOrigin: String, internal val publishableKey: String
 
     suspend fun station(slug: String): StationBootstrap = StationBootstrap.fromJson(stationPayload(slug))
 
-    suspend fun nowPlaying(slug: String): JSONObject =
-        function("public-player-data", body = JSONObject().put("slug", slug).put("section", "now_playing"))
+    internal fun gatewayUrl(slug:String, resource:String):String? {
+        if(slug !in BuildConfig.GATEWAY_STATIONS.split(",")) return null
+        check(BuildConfig.GATEWAY_ORIGIN.isNotBlank()) { "Gateway not configured" }
+        require(Regex("[a-z0-9-]{2,63}").matches(slug) && resource in listOf("music","events"))
+        return BuildConfig.GATEWAY_ORIGIN + "/housemix-gateway/v1/stations/" + slug + "/" + resource
+    }
+
+    suspend fun nowPlaying(slug: String): JSONObject {
+        val endpoint=gatewayUrl(slug,"music") ?: return function("public-player-data", body=JSONObject().put("slug",slug).put("section","now_playing"))
+        return withContext(Dispatchers.IO){
+            val c=URL(endpoint).openConnection() as HttpURLConnection
+            try{
+                c.connectTimeout=4000;c.readTimeout=5000;c.instanceFollowRedirects=false;c.useCaches=false
+                val sent=SystemClock.elapsedRealtime()
+                check(c.responseCode==200){"Gateway unavailable"}
+                val data=JSONObject(c.inputStream.bufferedReader(Charsets.UTF_8).use{it.readText()})
+                check(data.optString("slug")==slug && data.optString("epoch").toLongOrNull()?.let{it>0}==true)
+                check(data.optString("plan") in listOf("A","B","C") && data.has("available"))
+                serverClock.observe(sent,SystemClock.elapsedRealtime(),data.optLong("serverReceivedAt"),data.optLong("serverSentAt"),c.getHeaderFieldDate("Date",-1L))
+                data
+            }finally{c.disconnect()}
+        }
+    }
 
     suspend fun recentMusic(stationId: String): JSONObject =
         function("public-music-history", query = mapOf("user_id" to stationId, "limit" to "50"))

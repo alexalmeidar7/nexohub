@@ -1,3 +1,4 @@
+import { gatewayEnabled } from "@/lib/houseMixGateway";
 import { useTvNowPlaying } from "@/components/player/tv/tvNowPlaying";
 import { normalizeTvMusicText } from "@/lib/tvMusicEncoding";
 import { useEffect, useState, useRef, useCallback, useMemo, Suspense } from "react";
@@ -1690,7 +1691,8 @@ export default function PlayerHome({ onBackToAccess, tvGuestMode = false, tvProf
   const [loadProgress, setLoadProgress] = useState(cached ? 100 : 0);
   const [watchHistory, setWatchHistory] = useState<any[]>([]);
   const [playlistVideos, setPlaylistVideos] = useState<Record<string, PlaylistVideo[]>>({});
-  const [nowPlaying, setNowPlaying] = useState<{ musica: string; artista: string; capa?: string } | null>(() => isPlayerOtt() ? cached?.nowPlaying || null : null);
+  const useGatewayMusic = gatewayEnabled(userSlug);
+  const [nowPlaying, setNowPlaying] = useState<{ musica: string; artista: string; capa?: string } | null>(() => isPlayerOtt() && !useGatewayMusic ? cached?.nowPlaying || null : null);
   const [shopProducts, setShopProducts] = useState<any[]>([]);
   const [shopActive, setShopActive] = useState(true);
   const [showGrade, setShowGrade] = useState(false);
@@ -1719,11 +1721,11 @@ export default function PlayerHome({ onBackToAccess, tvGuestMode = false, tvProf
     }
   }, [searchParams]);
 
-  const tvTrack = useTvNowPlaying(userSlug, ownerUserId, isPlayerOtt());
-  useEffect(() => { if (tvTrack) setNowPlaying(prev=>prev?.musica===tvTrack.titulo && prev?.artista===tvTrack.artista && prev?.capa===tvTrack.capa ? prev : {musica:tvTrack.titulo, artista:tvTrack.artista, capa:tvTrack.capa}); }, [tvTrack]);
+  const tvTrack = useTvNowPlaying(userSlug, ownerUserId, isPlayerOtt() || useGatewayMusic);
+  useEffect(() => { if (tvTrack) setNowPlaying(prev=>prev?.musica===tvTrack.titulo && prev?.artista===tvTrack.artista && prev?.capa===tvTrack.capa ? prev : {musica:tvTrack.titulo, artista:tvTrack.artista, capa:tvTrack.capa});else if(useGatewayMusic)setNowPlaying(null); }, [tvTrack,useGatewayMusic]);
   // Poll for current music data
   useEffect(() => {
-    if (isPlayerOtt() && userSlug && !userSlug.startsWith(":")) return;
+    if (useGatewayMusic || isPlayerOtt() && userSlug && !userSlug.startsWith(":")) return;
     const isSlugMode = !!(userSlug && userSlug !== ":userSlug");
     // Reset ao trocar de slug para nunca exibir dados da rádio anterior
     if (!isPlayerOtt()) setNowPlaying(null);
@@ -1803,7 +1805,7 @@ export default function PlayerHome({ onBackToAccess, tvGuestMode = false, tvProf
     const refresh = () => { if (!document.hidden) void fetchMusic(); };
     if (tv) { document.addEventListener("visibilitychange", refresh); window.addEventListener("online", refresh); window.addEventListener("focus", refresh); }
     return () => { cancelled = true; clearInterval(interval); document.removeEventListener("visibilitychange", refresh); window.removeEventListener("online", refresh); window.removeEventListener("focus", refresh); if(realtime) void playerSupabase.removeChannel(realtime); };
-  }, [user?.id, userSlug, ownerUserId]);
+  }, [user?.id, userSlug, ownerUserId,useGatewayMusic]);
 
   const userName = profileName || user?.email?.split("@")[0] || "Visitante";
   const tvUser = tvGuestMode ? null : user;

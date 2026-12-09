@@ -148,6 +148,7 @@ internal fun safeImage(url: String): String? = url.takeIf { it.startsWith("https
 @Composable
 private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, foreground:Boolean, diagnostic:Boolean, onHidden: (Boolean)->Unit) {
     val api = remember { HouseMixClient(BuildConfig.SUPABASE_URL, BuildConfig.SUPABASE_ANON_KEY) }
+    val gatewayMusic=BuildConfig.STATION_SLUG in BuildConfig.GATEWAY_STATIONS.split(",")
     var startup by remember { mutableStateOf(true) }
     var entryPending by remember { mutableStateOf(true) }
     var guestName by remember { mutableStateOf("Visitante") }
@@ -498,10 +499,10 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
             station = resolved
             payload = data
             prefs.edit().putString(cacheKey,data.toString()).putLong(cacheKey+":at",System.currentTimeMillis()).apply()
-            incomingTrack=nativeDisplayMetadata(data)
+            incomingTrack=if(gatewayMusic)null else nativeDisplayMetadata(data)
             incomingArtistArtwork=data.str("musicDeezerArtistImg")
             acceptSmartBackground(data)
-            incomingStart=nativeEpoch(data.opt("musicStartTime")?:incomingTrack?.opt("startTime")?:incomingTrack?.opt("startedAt"))
+            incomingStart=if(gatewayMusic)0L else nativeEpoch(data.opt("musicStartTime")?:incomingTrack?.opt("startTime")?:incomingTrack?.opt("startedAt"))
             incomingTrack?.let{metadataHistory.accept(SyncTrack(it.str("titulo"),it.str("artista"),syncTrackStart(data, incomingStart),it,data.str("musicDeezerArtistImg").ifBlank{it.str("capa")}))}
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { if(station==null){failure = "Não foi possível carregar a emissora."; startup = false} }
@@ -532,7 +533,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
         val proof=MusicReadGuard()
         val wake=if(forcePolling)null else NativeMusicWake(api,owner)
         var waiting=0L;var errors=0;var expected:MusicEvent?=null;var expectedAt=0L;var previous:MusicEvent?=null
-        var lastCall=0L
+        var lastCall=0L;var gatewayEpoch=0L;var gatewayCursor=-1L
         try{while(true){
             val signal=if(wake!=null)wake.await(waiting)else{delay(waiting);null}
             val elapsed=android.os.SystemClock.elapsedRealtime()
@@ -544,6 +545,17 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
                 musicReads++
                 val data=api.nowPlaying(BuildConfig.STATION_SLUG)
                 check(data.str("userId")==owner)
+                if(gatewayMusic){
+                    val epoch=data.str("epoch").toLong()
+                    val cursor=data.str("cursor").toLongOrNull()
+                    check(epoch>=gatewayEpoch && (epoch>gatewayEpoch||cursor==null||cursor>=gatewayCursor))
+                    if(epoch!=gatewayEpoch||incomingTrack!=null&&(!data.optBoolean("available")||data.optJSONObject("musicData")==null)){
+                        incomingTrack=null;incomingStart=0L;incomingArtistArtwork=""
+                        metadataHistory=NativeSyncHistory();channelSync.clear();bindSync(selected);proof.reset();previous=null
+                    }
+                    if(epoch!=gatewayEpoch)gatewayCursor=-1L
+                    gatewayEpoch=epoch;if(cursor!=null)gatewayCursor=cursor
+                }
                 liveResponseHasArtwork = data.has("musicDeezerArtistImg")
                 acceptSmartBackground(data)
                 lastMusicRtt=android.os.SystemClock.elapsedRealtime()-lastCall;lastMusicResponse=System.currentTimeMillis();errors=0
@@ -563,8 +575,8 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
                 val dur=incomingTrack?.optDouble("duracao",0.0)?:0.0
                 val untilEnd=if(incomingStart>0&&dur>0)incomingStart+(dur*1000).toLong()-(api.serverNowMs() ?: System.currentTimeMillis())else Long.MIN_VALUE
                 val critical=isNativeBreak(incomingTrack)||untilEnd<=15000L||expected!=null
-                waiting=proof.interval(wake?.healthy()==true&&!forcePolling,critical).coerceAtMost(2000L)
-                if(waiting>2000L)waiting=waiting.coerceAtMost((untilEnd-15000L).coerceAtLeast(2000L))
+                waiting=if(gatewayMusic&&wake?.healthy()==true&&!forcePolling)15000L else proof.interval(wake?.healthy()==true&&!forcePolling,critical).coerceAtMost(2000L)
+                if(waiting>2000L&&!gatewayMusic)waiting=waiting.coerceAtMost((untilEnd-15000L).coerceAtLeast(2000L))
                 musicMode=if(waiting>2000)"Realtime + segurança ${waiting/1000}s" else if(wake?.healthy()==true)"Realtime + segurança 2s" else "Consulta 2s"
                 android.util.Log.d("NexoMusicRead","mode=$musicMode calls=$musicReads confirmed=$verifiedWakes rtt=$lastMusicRtt")
             }catch(e:CancellationException){throw e}catch(_:Exception){proof.reset();expected=null;errors++;waiting=(2000L*(1L shl errors.coerceAtMost(3))).coerceAtMost(16000L);musicMode="Reconectando metadados"}
