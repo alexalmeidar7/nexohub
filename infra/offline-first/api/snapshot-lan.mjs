@@ -31,7 +31,7 @@ export function createSnapshotLanServer({ tls, allows, handle, now = Date.now, p
     const path = req.url?.split("?", 1)[0];
     const snapshot = snapshotPaths.has(path) && ["GET", "POST"].includes(req.method);
     const musicRead = music && !req.headers.origin && (
-      (req.method === "GET" && ["/v1/me","/v1/operators/session","/v1/music","/v1/music/changes","/v1/music/curiosities","/v1/music/missing-curiosities"].includes(path)) ||
+      (req.method === "GET" && ["/v1/me","/v1/operators/session","/v1/music","/v1/music/changes","/v1/music/curiosities","/v1/music/missing-curiosities","/v1/music/blocked"].includes(path)) ||
       (req.method === "POST" && programPosts.has(path)));
     if (!snapshot && !musicRead && !(programs && !req.headers.origin && programRoute(req.method, path))) {
       res.writeHead(404).end();

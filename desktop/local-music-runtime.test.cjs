@@ -17,6 +17,7 @@ test("native runtime persists while offline, recovers historical play, and rejec
     read:async()=>({cursor:"0",state:null,history:[]}),
     catalog:async(_token,query)=>({rows:[],total:0,...query}),
     saveCuriosity:async()=>({version:1}),
+    saveBlocked:async()=>({version:1}),
     async write(_token,item){sent.push(item.operation_id);if(mode==="offline")throw Error("network_error");if(mode==="historical")throw Error("stale_music_start");return ack(item);},
     async replay(_token,item){replayed.push(item.operation_id);return ack(item);}
   };
@@ -26,6 +27,7 @@ test("native runtime persists while offline, recovers historical play, and rejec
     assert.equal((await runtime.login({})).writer,true);
     assert.equal((await runtime.catalog({kind:"missing"})).total,0);
     assert.equal((await runtime.saveCuriosity({})).version,1);
+    assert.equal((await runtime.saveBlocked({})).version,1);
     const track={start_ms:Date.now(),artista:"A",musica:"B",duration_seconds:180};
     const queued=await runtime.enqueue(track);
     assert.equal(queued.localOnly,true);
@@ -48,5 +50,6 @@ test("native runtime persists while offline, recovers historical play, and rejec
     await assert.rejects(runtime.enqueue(track),/local_music_primary_required/);
     assert.equal((await runtime.catalog({kind:"missing"})).total,0);
     await assert.rejects(runtime.saveCuriosity({}),/local_music_primary_required/);
+    await assert.rejects(runtime.saveBlocked({}),/local_music_primary_required/);
   }finally{await runtime.close();}
 });

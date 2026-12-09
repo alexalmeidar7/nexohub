@@ -49,12 +49,16 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     logout: token => request("/v1/operators/logout", { method: "POST", token, body: {} }),
     read: token => request(`/v1/${domain}`, { token }),
     catalog(token, { kind, offset = 0, limit = 100 } = {}) {
-      if (domain !== "music" || !["known","missing"].includes(kind) ||
+      if (domain !== "music" || !["known","missing","blocked"].includes(kind) ||
           !Number.isInteger(offset) || offset < 0 || offset > 9999999 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
         throw new Error("invalid_music_catalog_page");
       }
-      const route = kind === "known" ? "curiosities" : "missing-curiosities";
+      const route = kind === "known" ? "curiosities" : kind === "blocked" ? "blocked" : "missing-curiosities";
       return request(`/v1/music/${route}?offset=${offset}&limit=${limit}`, {token});
+    },
+    saveBlocked(token, edit) {
+      if (domain !== "music" || !localWriterAllowed) throw new Error("music_lan_read_only");
+      return request("/v1/music/blocked", {method:"PUT",token,body:edit});
     },
     saveCuriosity(token, edit) {
       if (domain !== "music" || !localWriterAllowed) throw new Error("music_lan_read_only");

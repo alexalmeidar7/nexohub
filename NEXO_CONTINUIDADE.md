@@ -612,3 +612,5 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 ### Checkpoint — 09/12/2026, edição local de palavras bloqueadas
 
 - Migration 010 mantém termos originais, adiciona estado ativo/inativo e versão, e registra cada alteração sem excluir linhas. API de consulta/edição usa autorização, idempotência e controle de concorrência. Bloquear a faixa em execução limpa o estado público e curiosidade no mesmo commit do evento Realtime; não apaga histórico. Desativar um bloqueio não ressuscita uma faixa antiga, mas permite a próxima reprodução. Consultas de pendências e de catálogo ignoram apenas termos ativos. Testes integrados ampliados. Interface e CI ainda pendentes.
+
+- Bloqueadas ligadas ao IPC e perfil isolado: consulta paginada, adição, desativação/reativação com versão e reenvio da operação exata se o recibo se perder. Leitura autenticada LAN e escrita apenas principal em loopback. A interface original e as imagens de exceção ainda não foram migradas. Teste nativo de permissões ampliado; CI pendente.

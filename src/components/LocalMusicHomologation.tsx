@@ -1,5 +1,6 @@
 import { useEffect,useRef,useState } from "react";
 import LocalMusicCatalog from "./LocalMusicCatalog";
+import LocalMusicBlocked from "./LocalMusicBlocked";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { startLocalMusicReader,type Observation } from "@/lib/localMusicReader";
@@ -87,7 +88,7 @@ export default function LocalMusicHomologation(){
       <section><h2 className="font-semibold mb-2">Últimas 50 músicas</h2>
         {snapshot?.history.map(row=><div key={row.id} className="border-b py-2 text-sm">{row.artista} — {row.musica}</div>)}
       </section>
-      {desktop?.localMusic&&<LocalMusicCatalog call={desktop.localMusic} writer={login.writer}/>}
+      {desktop?.localMusic&&<><LocalMusicCatalog call={desktop.localMusic} writer={login.writer}/><LocalMusicBlocked call={desktop.localMusic} writer={login.writer}/></>}
     </>}
   </main>;
 }
