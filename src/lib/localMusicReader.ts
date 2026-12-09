@@ -33,6 +33,7 @@ export function observeLocalTrack(owner:string,source:SourceRead,previous:Observ
   const observed=mtime&&mtime<=now+5000?mtime:now;
   // Never fabricate a newer timestamp for a demonstrably old automation record.
   if(previous&&credible&&credible<=previous.start)return null;
+  if(previous&&!credible&&mtime&&mtime<previous.start)return null;
   const start=credible||Math.max(observed,(previous?.start??0)+1);
   if(start>now+5000)throw Error("Horário da automação incompatível");
   const track:LocalTrack={start_ms:start,artista,musica,duration_seconds:Math.min(86400,Math.max(0,Math.round(parsed.duracao||0))),

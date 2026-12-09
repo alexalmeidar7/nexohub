@@ -34,7 +34,7 @@ export default function LocalMusicHomologation(){
     const storageKey="housemix:music-homologation:observation:"+config.owner+":"+config.sourceOwner;
     const service=startLocalMusicReader({
       owner:config.sourceOwner,
-      read:()=>desktop.readLocalMusicSource!(config.sourceOwner),
+      read:async()=>{const value=await desktop.readLocalMusicSource!(config.sourceOwner);return value&&typeof value.content==="string"?{content:value.content,lastModified:value.lastModified,changed:value.changed}:null;},
       enqueue:track=>desktop.localMusic!("enqueue",track),
       load:()=>{try{const value=JSON.parse(localStorage.getItem(storageKey)||"null") as Observation|null;
         return value&&typeof value.key==="string"&&Number.isSafeInteger(value.start)?value:null;}catch{return null;}},
