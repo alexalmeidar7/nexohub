@@ -18,7 +18,7 @@ function aad(tenantId, filename) {
   return Buffer.from(`housemix-program-backup-v1:${tenantId}:${filename}`);
 }
 
-function verifyBatch(raw, key, tenantId, filename, first, last) {
+export function verifyBatch(raw, key, tenantId, filename, first, last) {
   if (raw.length < 28 || raw.length > 4 * 1024 * 1024) throw new Error("backup_batch_size");
   const cipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
   cipher.setAAD(aad(tenantId, filename));
@@ -28,7 +28,9 @@ function verifyBatch(raw, key, tenantId, filename, first, last) {
   if (typeof payload !== "string" || createHash("sha256").update(payload).digest("hex") !== digest) {
     throw new Error("backup_batch_integrity");
   }
-  checkEvents(JSON.parse(payload), first, last);
+  const events = JSON.parse(payload);
+  checkEvents(events, first, last);
+  return events;
 }
 
 async function appendBatch(directory, key, tenantId, events, first, last) {
@@ -78,8 +80,9 @@ export async function backupProgramJournal({ directory, key, tenantId, loadPage,
   let hasMore = true;
   while (addedPages < maxPages && hasMore) {
     const page = await loadPage(cursor.toString());
+    if (!page || !Array.isArray(page.events) || typeof page.has_more !== "boolean") throw new Error("invalid_backup_page");
     const end = sequence(page.cursor);
-    if (!page.events?.length) {
+    if (!page.events.length) {
       if (end !== cursor || page.has_more) throw new Error("backup_journal_gap");
       return { cursor: cursor.toString(), addedPages, hasMore: false };
     }
