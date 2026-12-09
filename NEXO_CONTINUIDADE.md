@@ -608,3 +608,7 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 ### Checkpoint — 09/12/2026, interface local de curiosidades no piloto
 
 - Os quatro workflows de `dca7f95d` passaram, inclusive XML de vMix. Catálogo e lista de pendências foram ligados ao IPC autenticado e à interface de homologação, com paginação, total, preenchimento e edição versionada. Mantém a mesma operação quando confirmação é incerta, sem limpar ou alterar a solicitação. Máquinas secundárias podem ler pelo transporte TLS opt-in, sem gravar. O módulo normal `InfoMusicSection` e a importação Excel ainda não foram trocados; nenhuma publicação operacional. Testes nativos de autorização ampliados, novo CI pendente.
+
+### Checkpoint — 09/12/2026, edição local de palavras bloqueadas
+
+- Migration 010 mantém termos originais, adiciona estado ativo/inativo e versão, e registra cada alteração sem excluir linhas. API de consulta/edição usa autorização, idempotência e controle de concorrência. Bloquear a faixa em execução limpa o estado público e curiosidade no mesmo commit do evento Realtime; não apaga histórico. Desativar um bloqueio não ressuscita uma faixa antiga, mas permite a próxima reprodução. Consultas de pendências e de catálogo ignoram apenas termos ativos. Testes integrados ampliados. Interface e CI ainda pendentes.

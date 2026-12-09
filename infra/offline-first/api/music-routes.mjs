@@ -60,7 +60,7 @@ export function registerMusicRoutes(app,db,authenticateDevice,resolveSession,wak
         const {matches,...event}=prior;return {status:200,event,duplicate:true};
       }
       const [current]=await tx`SELECT sequence::text,data FROM housemix_local_music_state WHERE tenant_id=${tenant}`;
-      const blocked=await tx`SELECT term FROM housemix_local_music_blocked WHERE tenant_id=${tenant}`;
+      const blocked=await tx`SELECT term FROM housemix_local_music_blocked WHERE tenant_id=${tenant} AND active`;
       const [catalog]=await tx`SELECT curiosity FROM housemix_local_music_curiosities WHERE tenant_id=${tenant} AND artist_key=${label(input.artista)} AND title_key=${label(input.musica)}`;
       const terms=blocked.map(row=>row.term);
       const transition=musicTransition(current?.data,input,terms,catalog?.curiosity);

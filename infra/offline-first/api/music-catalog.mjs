@@ -52,7 +52,7 @@ export function registerMusicCatalog(app,db,authenticateDevice,resolveSession,wa
         WHERE a NOT IN ('','desconhecido','standby musical','stopped','break','intervalo','commercial break','intervalo comercial')
           AND t NOT IN ('','sem título','sem titulo','aguardando leitura...','sem reprodução','sem reproducao','standby musical','stopped','break','intervalo','commercial break','intervalo comercial')
           AND NOT EXISTS(SELECT 1 FROM housemix_local_music_curiosities c WHERE c.tenant_id=${tenant} AND c.artist_key=n.a AND c.title_key=n.t)
-          AND NOT EXISTS(SELECT 1 FROM housemix_local_music_blocked b WHERE b.tenant_id=${tenant} AND (strpos(n.a,b.term)>0 OR strpos(n.t,b.term)>0))
+          AND NOT EXISTS(SELECT 1 FROM housemix_local_music_blocked b WHERE b.tenant_id=${tenant} AND b.active AND (strpos(n.a,b.term)>0 OR strpos(n.t,b.term)>0))
         ORDER BY a,t,observed DESC NULLS LAST,artista,musica
       ), selected AS (
         SELECT artista,musica,observed AS ultima FROM missing ORDER BY observed DESC NULLS LAST,a,t OFFSET ${p.offset} LIMIT ${p.limit}
@@ -60,6 +60,57 @@ export function registerMusicCatalog(app,db,authenticateDevice,resolveSession,wa
       SELECT (SELECT count(*)::int FROM missing) AS total,coalesce((SELECT jsonb_agg(to_jsonb(selected)) FROM selected),'[]'::jsonb) AS rows
     `;
     res.json({...result,...p});
+  });
+  route("get","/v1/music/blocked",async(req,res,tenant)=>{
+    const p=page(req.query);if(!p)return res.status(400).json({error:"invalid_music_page"});
+    const result=await db.begin("isolation level repeatable read read only",async tx=>{
+      const [total]=await tx`SELECT count(*)::int AS total FROM housemix_local_music_blocked WHERE tenant_id=${tenant}`;
+      const rows=await tx`SELECT term,active,version FROM housemix_local_music_blocked WHERE tenant_id=${tenant}
+        ORDER BY active DESC,term OFFSET ${p.offset} LIMIT ${p.limit}`;
+      return {total:total.total,rows};
+    });
+    res.json({...result,...p});
+  });
+  route("put","/v1/music/blocked",async(req,res,tenant)=>{
+    const {operation_id,term:raw,active,expected_version}=req.body??{};
+    const term=typeof raw==="string"?label(raw):"";
+    if(typeof operation_id!=="string"||!uuid.test(operation_id)||!term||term.length>500||typeof active!=="boolean"||
+       !Number.isInteger(expected_version)||expected_version<0||expected_version>=2147483647||(!active&&expected_version===0))
+      return res.status(400).json({error:"invalid_blocked_edit"});
+    if(req.device.device_role!=="primary_server")return res.status(403).json({error:"music_primary_required"});
+    const result=await db.begin(async tx=>{
+      const [station]=await tx`SELECT id FROM tenants WHERE id=${tenant} AND status='active' FOR UPDATE`;
+      const [primary]=await tx`SELECT id FROM local_devices WHERE tenant_id=${tenant} AND status='active' AND device_role='primary_server' ORDER BY created_at,id LIMIT 1 FOR SHARE`;
+      const account=await resolveSession(req,tx);
+      if(!station||primary?.id!==req.device.id||!account||!["owner","admin","operator"].includes(account.role))return {status:403,error:"music_primary_required"};
+      const [prior]=await tx`SELECT device_id,operator_subject,term,expected_version,active,result_version FROM housemix_local_music_blocked_edits
+        WHERE tenant_id=${tenant} AND operation_id=${operation_id}`;
+      if(prior){
+        if(prior.device_id!==req.device.id||prior.operator_subject!==account.user_subject||prior.term!==term||
+           prior.expected_version!==expected_version||prior.active!==active)return {status:409,error:"idempotency_conflict"};
+        return {status:200,version:prior.result_version,duplicate:true};
+      }
+      const [before]=await tx`SELECT active,version FROM housemix_local_music_blocked WHERE tenant_id=${tenant} AND term=${term}`;
+      if((before?.version??0)!==expected_version)return {status:409,error:"blocked_version_conflict",version:before?.version??0};
+      const version=expected_version+1;
+      await tx`INSERT INTO housemix_local_music_blocked(tenant_id,term,active,version) VALUES(${tenant},${term},${active},${version})
+        ON CONFLICT(tenant_id,term) DO UPDATE SET active=excluded.active,version=excluded.version`;
+      await tx`INSERT INTO housemix_local_music_blocked_edits(tenant_id,operation_id,device_id,operator_subject,term,expected_version,previous_active,active,result_version)
+        VALUES(${tenant},${operation_id},${req.device.id},${account.user_subject},${term},${expected_version},${before?.active??null},${active},${version})`;
+      const [current]=await tx`SELECT sequence::text,data FROM housemix_local_music_state WHERE tenant_id=${tenant}`;
+      let live=false;
+      if(active&&current?.data?.playable&&(label(current.data.artista).includes(term)||label(current.data.musica).includes(term))){
+        const state={...current.data,playable:false,artista:"",musica:"",cover:"",duration_seconds:0,curiosity:"",curiosity_expires_ms:null};
+        const sequence=(BigInt(current.sequence)+1n).toString();
+        await tx`INSERT INTO housemix_local_music_events(tenant_id,sequence,device_id,operation_id,request,data)
+          VALUES(${tenant},${sequence},${req.device.id},gen_random_uuid(),${tx.json({blocked_operation_id:operation_id})},${tx.json({state,play:null})})`;
+        await tx`UPDATE housemix_local_music_state SET sequence=${sequence},data=${tx.json(state)} WHERE tenant_id=${tenant}`;
+        live=true;
+      }
+      return {status:201,version,duplicate:false,live};
+    });
+    if(result.live)wake(tenant);
+    const {status,...body}=result;res.status(status).json(body);
   });
   route("put","/v1/music/curiosities",async(req,res,tenant)=>{
     const edit=validateCatalogEdit(req.body);if(!edit)return res.status(400).json({error:"invalid_catalog_edit"});
@@ -76,7 +127,7 @@ export function registerMusicCatalog(app,db,authenticateDevice,resolveSession,wa
            prior.title_key!==edit.title_key||prior.expected_version!==edit.expected_version||prior.new_text!==edit.curiosity)return {status:409,error:"idempotency_conflict"};
         return {status:200,version:prior.result_version,duplicate:true};
       }
-      const terms=await tx`SELECT term FROM housemix_local_music_blocked WHERE tenant_id=${tenant}`;
+      const terms=await tx`SELECT term FROM housemix_local_music_blocked WHERE tenant_id=${tenant} AND active`;
       if(!validTrack(edit.artist_key,edit.title_key,terms.map(x=>x.term)))return {status:409,error:"blocked_music_catalog_edit"};
       const [before]=await tx`SELECT version,curiosity FROM housemix_local_music_curiosities WHERE tenant_id=${tenant} AND artist_key=${edit.artist_key} AND title_key=${edit.title_key}`;
       if((before?.version??0)!==edit.expected_version)return {status:409,error:"catalog_version_conflict",version:before?.version??0};

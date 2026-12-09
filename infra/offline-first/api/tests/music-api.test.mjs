@@ -30,7 +30,7 @@ try{
   for(let i=0;i<100;i++){try{if((await call("/health")).ok)break;}catch{}if(i===99)throw Error("API unavailable");await new Promise(r=>setTimeout(r,100));}
   const a=await station(),b=await station();
   await db`INSERT INTO housemix_local_music_curiosities (tenant_id,artist_key,title_key,curiosity) VALUES (${a.id},'artist','song','Local curiosity')`;
-  await db`INSERT INTO housemix_local_music_blocked VALUES (${a.id},'blocked')`;
+  await db`INSERT INTO housemix_local_music_blocked (tenant_id,term) VALUES (${a.id},'blocked')`;
   const track={start_ms:Date.now()-1000,artista:"Artist",musica:"Song",duration_seconds:180},request={operation_id:randomUUID(),track};
   const importedId=randomUUID();
   await db`INSERT INTO housemix_local_music_plays (tenant_id,id,start_ms,artista,musica,duration_seconds) VALUES (${a.id},${importedId},${track.start_ms},${track.artista},${track.musica},0)`;
@@ -82,5 +82,22 @@ try{
   assert.equal(liveEvent.events[0].data.play,null);
   const [audit]=await db`SELECT previous_text,new_text FROM housemix_local_music_catalog_edits WHERE tenant_id=${a.id} AND operation_id=${manual.operation_id}`;
   assert.equal(audit.previous_text,"Local curiosity");assert.equal(audit.new_text,"Updated live text");
+  const block={operation_id:randomUUID(),term:" ARTIST ",active:true,expected_version:0};
+  assert.equal((await call("/v1/music/blocked","PUT",a.reader,block)).status,403);
+  assert.equal((await call("/v1/music/blocked","PUT",a.primary,block)).status,201);
+  assert.equal((await call("/v1/music/blocked","PUT",a.primary,block)).status,200);
+  const blockedState=await(await call("/v1/music","GET",a.reader)).json();
+  assert.equal(blockedState.state.playable,false);assert.equal(blockedState.state.curiosity,"");
+  assert.equal(blockedState.history.length,3);
+  assert.equal((await call("/v1/music/blocked","PUT",a.primary,{...block,operation_id:randomUUID()})).status,409);
+  const disabled={...block,operation_id:randomUUID(),active:false,expected_version:1};
+  assert.equal((await call("/v1/music/blocked","PUT",a.primary,disabled)).status,201);
+  const terms=await(await call("/v1/music/blocked","GET",a.reader)).json();
+  assert(terms.rows.some(row=>row.term==="artist"&&row.active===false&&row.version===2));
+  assert.equal((await(await call("/v1/music/blocked","GET",b.reader)).json()).total,0);
+  assert.equal((await(await call("/v1/music","GET",a.reader)).json()).state.playable,false);
+  const again={operation_id:randomUUID(),track:{...track,start_ms:track.start_ms+3000}};
+  assert.equal((await call("/v1/music","PUT",a.primary,again)).status,201);
+  assert.equal((await(await call("/v1/music","GET",a.reader)).json()).state.playable,true);
   console.log("PASS: local music authority, persistent history, catalog, blocked tracks, WebSocket replay and tenant isolation");
 }finally{for(const ws of sockets)ws.terminate();if(server.exitCode===null&&server.signalCode===null){const done=once(server,"exit");server.kill("SIGTERM");await done;}await db.end({timeout:5});}
