@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createWeatherReplica, weatherReplicaConfig } = require("./weather-replica.cjs");
-const { validReplicaXml } = require("./xml-replica-policy.cjs");
+const { snapshotMaxAge, validReplicaXml } = require("./xml-replica-policy.cjs");
 
 const env = {
   HOUSEMIX_WEATHER_API_URL: "http://127.0.0.1:8080",
@@ -28,6 +28,10 @@ test("replica admits portable XML for the expected feed and rejects local paths 
   assert.equal(validReplicaXml("quiz.xml", "<items><enquete><pergunta>Exemplo</pergunta></enquete></items>"), false);
   assert.equal(validReplicaXml("cenarios-estudio.xml", "<cenarios_estudio><url>file:///temp/png</url></cenarios_estudio>"), false);
   assert.equal(validReplicaXml("broadcast.xml", "<items></items>"), false);
+  const music = "<items><dados><musica_atual>Faixa</musica_atual><artista_atual>Artista</artista_atual><info_music>Curiosidade</info_music></dados></items>";
+  assert.equal(validReplicaXml("musica.xml", music), true);
+  assert.equal(validReplicaXml("musica.xml", music.replace("<dados>", "<dados><programa_nome>Programa</programa_nome>")), false);
+  assert.equal(snapshotMaxAge("musica.xml"), 3000);
 });
 
 test("weather queue resumes with the same idempotency key after a lost response and restart", async () => {

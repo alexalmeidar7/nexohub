@@ -1,3 +1,5 @@
+import { appendProgramEvent } from "./program-journal.mjs";
+
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const time = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
 const days = new Set(["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]);
@@ -46,7 +48,7 @@ export async function acknowledgePrograms(db, tenant, device, cursor) {
   return checkpoint;
 }
 
-function programData(body) {
+export function programData(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   if (Object.keys(body).some(field => !programFields.has(field) && !Object.hasOwn(optionalFields, field))) return null;
   const { nome, estudio, horario_inicio, horario_fim, dias_semana, ativo, descricao } = body;
@@ -97,7 +99,20 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
       const programs = await tx`
         SELECT id, version, data FROM housemix_local_programs WHERE tenant_id = ${tenant} ORDER BY id LIMIT 501
       `;
-      return { ...head, programs };
+      const presenters = await tx`
+        SELECT source_record ->> 'id' AS id,
+               source_record ->> 'nome' AS nome,
+               source_record ->> 'cargo' AS cargo,
+               source_record ->> 'categoria' AS categoria,
+               source_record ->> 'instagram' AS instagram,
+               source_record ->> 'whatsapp' AS whatsapp,
+               source_record ->> 'foto' AS foto,
+               source_record ->> 'background_url' AS background_url,
+               coalesce((source_record ->> 'ativo')::boolean, true) AS ativo
+        FROM housemix_imported_presenters WHERE tenant_id = ${tenant}
+        ORDER BY source_record ->> 'nome', id
+      `;
+      return { ...head, programs, presenters };
     });
     if (snapshot.programs.length > 500) return res.status(413).json({ error: "program_snapshot_too_large" });
     return res.json(snapshot);
@@ -140,14 +155,9 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
         VALUES (${tenant}, ${id}, ${expected + 1}, ${tx.json(data)})
         ON CONFLICT (tenant_id, id) DO UPDATE SET version = excluded.version, data = excluded.data
       `;
-      const [event] = await tx`
-        INSERT INTO housemix_program_events
-          (tenant_id, sequence, program_id, device_id, operator_subject, operation_id, version, data)
-        SELECT ${tenant}, coalesce(max(sequence), 0) + 1, ${id}, ${req.device.id},
-          ${account.user_subject}, ${operation}, ${expected + 1}, ${tx.json(data)}
-        FROM housemix_program_events WHERE tenant_id = ${tenant}
-        RETURNING id, sequence::text, version
-      `;
+      const event = await appendProgramEvent(tx, {
+        tenant, id, device: req.device.id, subject: account.user_subject, operation, version: expected + 1, data,
+      });
       return { status: current ? 200 : 201, duplicate: false, event };
     });
     const { status, ...body } = result;

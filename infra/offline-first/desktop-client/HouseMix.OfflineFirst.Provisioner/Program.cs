@@ -148,7 +148,8 @@ internal static class Program
             "001_local_control_plane.sql",
             "002_one_time_device_enrollment.sql",
             "003_local_operator_auth.sql",
-            "004_local_programs.sql"
+            "004_local_programs.sql",
+            "005_local_station_import.sql"
         })
         {
             var path = Path.Combine(schemaDirectory, fileName);

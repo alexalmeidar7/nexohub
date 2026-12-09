@@ -801,11 +801,21 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
   }, []);
 
   const applyLocalPrograms = (value: unknown) => {
-    const snapshot = value as { cursor: string; programs: Array<{ id: string; version: number; data: Record<string, any> }> };
+    const snapshot = value as {
+      cursor: string;
+      programs: Array<{ id: string; version: number; data: Record<string, any> }>;
+      presenters?: Apresentador[];
+    };
     const cursor = BigInt(snapshot.cursor);
     if (cursor < localCursor.current) return;
     localCursor.current = cursor;
     localRows.current = new Map(snapshot.programs.map(row => [row.id, row]));
+    if (Array.isArray(snapshot.presenters)) {
+      setApresentadores(snapshot.presenters.map(item => ({
+        ...item, cargo: item.cargo ?? "", instagram: item.instagram ?? "", whatsapp: item.whatsapp ?? "",
+        foto: item.foto ?? "", persisted: true,
+      })));
+    }
     setProgramas(snapshot.programs.filter(row => !row.data.deleted_at).map(({ id, data: p }) => ({
       id, nome: p.nome, estudio: p.estudio, horarioInicio: p.horario_inicio, horarioFim: p.horario_fim,
       diasSemana: p.dias_semana, ativo: p.ativo, variavel: p.variavel ?? false, descricao: p.descricao ?? "",

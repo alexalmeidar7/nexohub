@@ -80,6 +80,7 @@ jobs:
           if (-not (Test-Path "desktop/runtime/provisioner/schema/002_one_time_device_enrollment.sql")) { throw "Device enrollment schema is missing." }
           if (-not (Test-Path "desktop/runtime/provisioner/schema/003_local_operator_auth.sql")) { throw "Local operator authentication schema is missing." }
           if (-not (Test-Path "desktop/runtime/provisioner/schema/004_local_programs.sql")) { throw "Local Programs schema is missing." }
+          if (-not (Test-Path "desktop/runtime/provisioner/schema/005_local_station_import.sql")) { throw "Station import schema is missing." }
           if (-not (Test-Path "desktop/runtime/node/node.exe")) { throw "Bundled Node runtime is missing." }
           if (-not (Test-Path "desktop/runtime/api/server.mjs")) { throw "Bundled local API is missing." }
           if (-not (Test-Path "infra/offline-first/api/node_modules/express/package.json")) { throw "Local API Express dependency is missing." }

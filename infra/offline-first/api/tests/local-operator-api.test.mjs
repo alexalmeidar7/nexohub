@@ -133,7 +133,7 @@ try {
   const read = (path, headers = readerHeaders) => fetch(url + path, { headers });
   assert.equal((await read("/v1/programs", auth(workstationB, body.token))).status, 401);
   assert.equal((await put(readerHeaders)).status, 403);
-  assert.deepEqual(await (await read("/v1/programs")).json(), { cursor: "0", programs: [] });
+  assert.deepEqual(await (await read("/v1/programs")).json(), { cursor: "0", programs: [], presenters: [] });
   const waiting = read("/v1/programs/changes?after=0&wait_ms=5000");
   const written = await put(adminHeaders);
   const committed = await written.json();

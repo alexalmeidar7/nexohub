@@ -50,7 +50,7 @@ const XML_FEEDS = [
 
 const MUSIC_XML_FEEDS = ["musica.xml", "broadcast.xml", "geral.xml", "vmix-live.xml"] as const;
 const REPLICATED_XML_FEEDS = new Set<string>([
-  "roteiro.xml", "enquete.xml", "batalha.xml", "quiz.xml", "cenarios-estudio.xml", "tclock-shows.xml",
+  "roteiro.xml", "musica.xml", "enquete.xml", "batalha.xml", "quiz.xml", "cenarios-estudio.xml", "tclock-shows.xml",
 ]);
 
 // Keep the broad repair path during the pilot.
