@@ -3,7 +3,7 @@ const {openLocalMusicOutbox}=require("./local-music-outbox.cjs");
 const {openLocalJournalReplica}=require("./local-journal-replica.cjs");
 const {applyMusicEvent,projectMusic}=require("./local-music-api.cjs");
 
-function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onStatus=()=>{},autoFlush=true}){
+function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onStatus=()=>{},autoFlush=true,expectedBinding=null}){
   const outbox=openLocalMusicOutbox(path.join(directory,api.scope+".outbox"),encryption,{scope:api.scope});
   const replica=openLocalJournalReplica(path.join(directory,api.scope+".replica"),encryption,{scope:api.scope,applyEvent:applyMusicEvent});
   let token=null,role=null,writer=false,closed=false,stopWatch,timer,expiryTimer,activeFlush,dirty=false,failures=0,blocked=false;
@@ -82,6 +82,13 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
       const result=await api.session(credentials);
       if(closed){if(result.token)void api.logout(result.token).catch(()=>{});throw Error("local_music_login_superseded");}
       if(typeof result.token!=="string"||!["primary_server","workstation"].includes(result.deviceRole))throw Error("invalid_local_session");
+      if(expectedBinding){
+        try{
+          const binding=await api.binding(result.token);
+          if(binding.sourceOwner!==expectedBinding.sourceOwner||binding.slug!==expectedBinding.slug)throw Error("music_station_binding_mismatch");
+        }catch(error){await api.logout(result.token).catch(()=>{});throw error;}
+        if(closed){await api.logout(result.token).catch(()=>{});throw Error("local_music_login_superseded");}
+      }
       token=result.token;role=result.deviceRole;
       writer=api.localWriterAllowed!==false&&role==="primary_server"&&["owner","admin","operator"].includes(result.user?.role);
       stopWatch=api.watch(token,replica,value=>{

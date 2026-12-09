@@ -578,16 +578,17 @@ function configureDesktopIpc() {
     throw new Error("invalid_local_programs_operation");
   });
   const musicRuntimes = new WeakMap();
+  const operationalMusic = !isProgramsHomologation && !isLocutor && process.env.HOUSEMIX_ENABLE_LOCAL_MUSIC === "true" && process.env.HOUSEMIX_MUSIC_OPERATIONAL_APPROVED === "true";
   ipcMain.handle("housemix:local-music", async (event, operation, value) => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
     const api = createLocalMusicApi(process.env);
-    if (operation === "status") {
-      if (!api) return null;
-      const sourceOwner = process.env.HOUSEMIX_MUSIC_SOURCE_OWNER_ID || api.owner;
-      if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(sourceOwner)) throw new Error("invalid_music_source_owner");
-      return { owner: api.owner, sourceOwner };
-    }
+    const sourceOwner = (process.env.HOUSEMIX_MUSIC_SOURCE_OWNER_ID || (isProgramsHomologation ? api?.owner : "") || "").toLowerCase();
+    const slug = safeAccountSlug(process.env.HOUSEMIX_MUSIC_STATION_SLUG);
+    if (api && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(sourceOwner)) throw new Error("invalid_music_source_owner");
+    if (operationalMusic && !slug) throw new Error("invalid_music_station_slug");
+    if (operation === "status") return api ? {owner:api.owner,sourceOwner,operational:operationalMusic,slug} : null;
     if (!api) throw new Error("local_music_disabled");
+    if (!isProgramsHomologation && !operationalMusic) throw new Error("local_music_operational_approval_required");
     if (!safeStorage.isEncryptionAvailable()) throw new Error("secure_storage_unavailable");
     const sender = event.sender;
     const previous = musicRuntimes.get(sender);
@@ -600,9 +601,9 @@ function configureDesktopIpc() {
       if (previous) throw new Error("local_music_login_already_active");
       const send = (channel, payload) => { if (!sender.isDestroyed()) sender.send(channel, payload); };
       const directory = path.join(app.getPath("userData"), "local-music");
-      const sink = isProgramsHomologation ? createLocalMusicXmlSink(directory, api.scope) : null;
+      const sink = createLocalMusicXmlSink(directory, api.scope, operationalMusic ? xmlFilePath(slug,"musica.xml") : undefined);
       const runtime = createLocalMusicRuntime({ api, directory,
-        encryption: safeStorage, onSnapshot: payload => {
+        encryption: safeStorage, expectedBinding: operationalMusic ? {sourceOwner,slug} : null, onSnapshot: payload => {
           send("housemix:local-music-update", payload);
           if (sink && payload) void sink.publish(payload).then(result => send("housemix:local-music-xml-status", {path:result.path,ok:true}),
             () => send("housemix:local-music-xml-status", {path:sink.filename,ok:false}));
@@ -657,6 +658,7 @@ function configureDesktopIpc() {
   ipcMain.handle("housemix:vmix-api", (_event, base, apiPath, username, password) => fetchVmixApi(base, apiPath, username, password));
   ipcMain.handle("housemix:xml-path", (_event, slug, filename) => xmlFilePath(slug, filename));
   ipcMain.handle("housemix:xml-save", async (event, slug, filename, content) => {
+    if (operationalMusic && safeAccountSlug(slug) === safeAccountSlug(process.env.HOUSEMIX_MUSIC_STATION_SLUG) && String(filename).toLowerCase() === "musica.xml") throw new Error("local_music_xml_authority");
     if (typeof content !== "string" || content.length > 5_000_000 || !content.trim().startsWith("<")) {
       throw new Error("Invalid XML content");
     }

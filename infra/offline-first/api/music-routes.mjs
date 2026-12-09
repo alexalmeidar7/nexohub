@@ -25,6 +25,12 @@ export function registerMusicRoutes(app,db,authenticateDevice,resolveSession,wak
       await handler(req,res,req.device.tenant_id);
     }catch{if(!res.headersSent&&!res.destroyed)res.status(503).json({error:"local_music_unavailable"});}
   });
+  route("get","/v1/music/binding",async(_req,res,tenant)=>{
+    const [binding]=await db`SELECT i.source_owner_id AS "sourceOwner",i.source_station_id AS "sourceStation",t.slug
+      FROM housemix_music_imports i JOIN tenants t ON t.id=i.tenant_id WHERE i.tenant_id=${tenant} AND t.status='active'`;
+    if(!binding)return res.status(409).json({error:"music_station_import_required"});
+    res.json(binding);
+  });
   route("get","/v1/music",async(_req,res,tenant)=>{
     const snapshot=await db.begin("isolation level repeatable read read only",async tx=>{
       const [row]=await tx`SELECT sequence::text AS cursor,data FROM housemix_local_music_state WHERE tenant_id=${tenant}`;

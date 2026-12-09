@@ -5,13 +5,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { startLocalMusicReader,type Observation } from "@/lib/localMusicReader";
 
-type Config={owner:string;sourceOwner:string};
+type Config={owner:string;sourceOwner:string;operational?:boolean;slug?:string};
 type Login={owner:string;role:string;writer:boolean};
 type Snapshot={cursor:string;state:{artista:string;musica:string;curiosity:string;duration_seconds:number}|null;history:{id:string;start_ms:string;artista:string;musica:string}[]};
 type Status={connected:boolean;pending:number|null;blocked:boolean;error:string|null};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 
-export default function LocalMusicHomologation(){
+export default function LocalMusicHomologation({operational=false,expectedOwner,autoStart=false}:{operational?:boolean;expectedOwner?:string|null;autoStart?:boolean}={}){
   const desktop=window.houseMixDesktop;
   const [config,setConfig]=useState<Config|null>(null),[email,setEmail]=useState(""),[password,setPassword]=useState("");
   const [login,setLogin]=useState<Login|null>(null),[snapshot,setSnapshot]=useState<Snapshot|null>(null);
@@ -21,21 +21,21 @@ export default function LocalMusicHomologation(){
   const active=useRef(false);
   useEffect(()=>{
     let mounted=true;active.current=true;
-    void desktop?.localMusic?.("status").then(value=>{if(mounted){if(value)setConfig(value as Config);else setError("Piloto local de Música desativado");}}).catch(e=>{if(mounted)setError(message(e));});
+    void desktop?.localMusic?.("status").then(value=>{if(mounted){if(value){const next=value as Config;if(operational&&(!next.operational||next.sourceOwner!==expectedOwner))setError("Emissora local não autorizada.");else setConfig(next);}else setError("Piloto local de Música desativado");}}).catch(e=>{if(mounted)setError(message(e));});
     const off=desktop?.onLocalMusic?.(value=>{if(mounted)setSnapshot(value as Snapshot|null);});
     const offStatus=desktop?.onLocalMusicStatus?.(value=>{if(mounted){const s=value as Status;setStatus(s);if(s.error==="invalid_local_session"){setReader(false);setLogin(null);setSnapshot(null);void desktop.localMusic?.("logout").catch(()=>{});}}});
     const offXml=desktop?.onLocalMusicXmlStatus?.(value=>{if(mounted)setXml(value);});
     return()=>{mounted=false;active.current=false;off?.();offStatus?.();offXml?.();void desktop?.localMusic?.("logout").catch(()=>{});};
-  },[desktop]);
+  },[desktop,operational,expectedOwner]);
   useEffect(()=>{
     if(!config||!login?.writer||!desktop)return;
     let mounted=true;
-    void desktop.getLocalMusicSource?.(config.sourceOwner).then(value=>{if(mounted&&value?.configured)setSource(value.name);}).catch(e=>{if(mounted)setError(message(e));});
+    void desktop.getLocalMusicSource?.(config.sourceOwner).then(value=>{if(mounted&&value?.configured){setSource(value.name);if(autoStart)setReader(true);}}).catch(e=>{if(mounted)setError(message(e));});
     return()=>{mounted=false;};
-  },[config,login,desktop]);
+  },[config,login,desktop,autoStart]);
   useEffect(()=>{
     if(!config||!login?.writer||!reader||!desktop?.readLocalMusicSource||!desktop.localMusic)return;
-    const storageKey="housemix:music-homologation:observation:"+config.owner+":"+config.sourceOwner;
+    const storageKey=(operational?"housemix:music-operational:observation:":"housemix:music-homologation:observation:")+config.owner+":"+config.sourceOwner;
     const service=startLocalMusicReader({
       owner:config.sourceOwner,
       read:async()=>{const value=await desktop.readLocalMusicSource!(config.sourceOwner);return value&&typeof value.content==="string"?{content:value.content,lastModified:value.lastModified,changed:value.changed}:null;},
@@ -65,8 +65,8 @@ export default function LocalMusicHomologation(){
     try{await desktop?.localMusic?.("logout");}catch(e){setError(message(e));}
   }
   return <main className="mx-auto max-w-4xl p-6 space-y-5">
-    <h1 className="text-xl font-semibold">Música no Ar — homologação local</h1>
-    <p className="text-sm text-muted-foreground">Ambiente isolado • PostgreSQL local • Rede externa bloqueada</p>
+    <h1 className="text-xl font-semibold">{operational?"Música no Ar":"Música no Ar — homologação local"}</h1>
+    <p className="text-sm text-muted-foreground">{operational?"PostgreSQL local • Realtime da emissora":"Ambiente isolado • PostgreSQL local • Rede externa bloqueada"}</p>
     {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
     {!login?<form className="space-y-3 max-w-sm" onSubmit={e=>{e.preventDefault();void signIn();}}>
       <Input aria-label="E-mail local" type="email" value={email} onChange={e=>setEmail(e.target.value)} required />

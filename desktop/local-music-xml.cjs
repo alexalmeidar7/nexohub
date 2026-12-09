@@ -17,9 +17,10 @@ function renderLocalMusicXml(snapshot,now=Date.now()){
   if(!validReplicaXml("musica.xml",xml))throw Error("invalid_music_xml_contract");
   return xml;
 }
-function createLocalMusicXmlSink(directory,scope){
+function createLocalMusicXmlSink(directory,scope,approvedTarget){
   if(typeof scope!=="string"||!/^[a-f0-9]{64}$/.test(scope))throw Error("invalid_music_xml_scope");
-  const filename=path.join(directory,scope,"vmix","musica.xml");
+  const filename=approvedTarget??path.join(directory,scope,"vmix","musica.xml");
+  if(!path.isAbsolute(filename)||path.basename(filename)!=="musica.xml")throw Error("invalid_music_xml_target");
   let latest=-1n,queue=Promise.resolve();
   return {filename,
     publish(snapshot){

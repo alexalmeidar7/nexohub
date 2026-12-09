@@ -1,5 +1,6 @@
 import { startLocalOnAir } from "@/lib/desktopLocalOnAir";
 import { refreshLocalOnAirFile } from "@/lib/desktopPromotionBanners";
+import {useDesktopMusicMode} from "@/hooks/useDesktopMusicMode";
 import { useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -90,6 +91,8 @@ export default function DesktopLocalMediaSync() {
   const account = findClientAccountById(user?.id);
   const ownerId = account?.parentUserId || account?.id || user?.id;
   const slug = useUserSlug(ownerId);
+  const musicMode = useDesktopMusicMode();
+  const cloudMusic = musicMode.kind === "cloud";
 
   useEffect(() => {
     const desktop = window.houseMixDesktop;
@@ -201,7 +204,7 @@ export default function DesktopLocalMediaSync() {
         if (!supabaseBase) return false;
 
         const syncXml = async () => {
-          const results = await Promise.all(XML_FEEDS.filter(([filename]) => !selected || selected.includes(filename)).map(([filename, fn, extra]) => queueFeed(filename, async () => {
+          const results = await Promise.all(XML_FEEDS.filter(([filename]) => (cloudMusic || filename !== "musica.xml") && (!selected || selected.includes(filename))).map(([filename, fn, extra]) => queueFeed(filename, async () => {
             if (stopped || !navigator.onLine) return false;
             const generation = (generations.get(filename) || 0) + 1;
             generations.set(filename, generation);
@@ -321,7 +324,7 @@ export default function DesktopLocalMediaSync() {
     // when the station is idle; keep a 15-minute repair pass for lost events/weather.
     const refresh = createDesktopXmlRefresh(async (feeds, allowReplica) => { await sync(feeds, allowReplica); }, 15 * 60_000, 15 * 60_000);
     const onChange = () => refresh.request();
-    const onMusicChange = () => refresh.request(MUSIC_XML_FEEDS);
+    const onMusicChange = () => { if(cloudMusic) refresh.request(MUSIC_XML_FEEDS); };
     let lastMusic = "";
     const onMusic = (event: Event) => {
       const detail = (event as CustomEvent<{ userId?: string; data?: Record<string, unknown> }>).detail;
@@ -333,6 +336,7 @@ export default function DesktopLocalMediaSync() {
     };
     const channel = createOwnedRealtimeChannel(supabase.realtime, `desktop-local-xml-${ownerId}`);
     for (const table of ["programas", "roteiros", "agenda_eventos", "apresentadores", "empresa_config", "user_settings", "logos_patrocinadores", "promocoes", "enquetes_agendadas", "quiz_agendados", "batalhas_agendadas", "musicas_tocadas", "cenario_estudio_grupos", "cenario_estudio_tvs"]) {
+      if(!cloudMusic && table==="musicas_tocadas") continue;
       const handler = table === "musicas_tocadas" ? onMusicChange
         : ["programas", "cenario_estudio_grupos", "cenario_estudio_tvs"].includes(table) ? () => { void onAir.refresh(); onChange(); }
           : onChange;
@@ -347,7 +351,7 @@ export default function DesktopLocalMediaSync() {
       }
     });
     const releasePilot = watchHouseMixRevisions(ownerId, Object.keys(DOMAIN_FEEDS) as HouseMixDomain[], async module => {
-      if (stopped) return false;
+      if (stopped || (!cloudMusic && module==="music")) return false;
       if ((module === "scenes" || module === "programs") && !await onAir.refresh()) return false;
       const feeds = DOMAIN_FEEDS[module];
       return feeds ? sync(feeds) : false;
@@ -361,7 +365,7 @@ export default function DesktopLocalMediaSync() {
       window.removeEventListener(MUSIC_DATA_EVENT, onMusic);
       void supabase.removeChannel(channel);
     };
-  }, [loading, ownerId, slug]);
+  }, [loading, ownerId, slug, cloudMusic]);
 
   // Single local owner of logos.xml. Only database changes, reconnect and a
   // low-frequency repair read the cloud; seven-second rotation is offline.
