@@ -7,7 +7,7 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
   const outbox=openLocalMusicOutbox(path.join(directory,api.scope+".outbox"),encryption,{scope:api.scope});
   const replica=openLocalJournalReplica(path.join(directory,api.scope+".replica"),encryption,{scope:api.scope,applyEvent:applyMusicEvent});
   let token=null,role=null,writer=false,closed=false,stopWatch,timer,expiryTimer,activeFlush,dirty=false,failures=0,blocked=false;
-  let snapshot=null,connected=false;
+  let snapshot=null,connected=false,renewTimer;
   const publishStatus=async(error=null)=>{
     if(closed)return;
     let pending;
@@ -26,6 +26,25 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
       },expiry-Date.now()+5);
       expiryTimer.unref?.();
     }
+  }
+  function scheduleRenew(delay=30*60*1000){
+    clearTimeout(renewTimer);
+    if(closed||!token||!writer||typeof api.renew!=="function")return;
+    const auth=token;
+    renewTimer=setTimeout(async()=>{
+      if(closed||token!==auth)return;
+      try{
+        await api.renew(auth);
+        if(!closed&&token===auth)scheduleRenew();
+      }catch(error){
+        if(closed||token!==auth)return;
+        if(error.message==="invalid_local_session"||error.message==="invalid_device_credentials"){
+          blocked=true;token=null;snapshot=null;connected=false;stopWatch?.();clearTimeout(expiryTimer);
+          onSnapshot(null);void publishStatus("invalid_local_session");
+        }else{void publishStatus("local_session_renewal_pending");scheduleRenew(60000);}
+      }
+    },delay);
+    renewTimer.unref?.();
   }
   function schedule(delay=0){
     if(!autoFlush||closed||!token||!writer||blocked||timer)return;
@@ -72,7 +91,7 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
   }
   async function close(){
     if(closed)return;
-    closed=true;clearTimeout(timer);clearTimeout(expiryTimer);stopWatch?.();
+    closed=true;clearTimeout(timer);clearTimeout(expiryTimer);clearTimeout(renewTimer);stopWatch?.();
     const previous=token;token=null;snapshot=null;
     if(previous)await api.logout(previous).catch(()=>{});
   }
@@ -97,10 +116,11 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
       },reason=>{
         if(closed)return;
         connected=false;
-        if(reason==="invalid_local_session"){blocked=true;token=null;snapshot=null;clearTimeout(expiryTimer);onSnapshot(null);}
+        if(reason==="invalid_local_session"){blocked=true;token=null;snapshot=null;clearTimeout(expiryTimer);clearTimeout(renewTimer);onSnapshot(null);}
         void publishStatus(reason||"connection_lost");
       });
       schedule(0);
+      scheduleRenew();
       await publishStatus();
       return {owner:api.owner,role,writer};
     },

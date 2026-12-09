@@ -8,7 +8,7 @@ const dbUrl=new URL(process.env.DATABASE_URL);
 if(dbUrl.pathname!=="/housemix_test"||!["localhost","127.0.0.1"].includes(dbUrl.hostname))throw Error("Requires disposable DB");
 const db=postgres(dbUrl.href,{max:3});
 const port=25000+Math.floor(Math.random()*1000),base="http://127.0.0.1:"+port;
-const server=spawn(process.execPath,["infra/offline-first/api/server.mjs"],{env:{...process.env,HOUSEMIX_API_PORT:String(port),HOUSEMIX_ENABLE_LOCAL_PROGRAMS:"true",HOUSEMIX_ENABLE_LOCAL_MUSIC:"true"},stdio:"inherit"});
+const server=spawn(process.execPath,["infra/offline-first/api/server.mjs"],{env:{...process.env,HOUSEMIX_API_PORT:String(port),HOUSEMIX_ENABLE_LOCAL_PROGRAMS:"true",HOUSEMIX_ENABLE_LOCAL_MUSIC:"true",HOUSEMIX_GATEWAY_MUSIC_APPROVED:"true",HOUSEMIX_PRIMARY_SESSION_RENEWAL_APPROVED:"true"},stdio:"inherit"});
 const key=()=>randomBytes(32).toString("base64url"),hash=s=>createHash("sha256").update(s).digest();
 const call=(path,method="GET",headers={},body)=>fetch(base+path,{method,headers:{"content-type":"application/json",...headers},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
 const credentials={email:"music@example.invalid",password:"SyntheticPassword!2026"},sockets=[];
@@ -31,6 +31,10 @@ try{
   const a=await station(),b=await station();
   assert.equal((await call("/v1/music/binding","GET",a.reader)).status,409);
   assert.equal((await call("/v1/programs/binding","GET",a.reader)).status,409);
+  assert.equal((await call("/v1/gateway/music","GET",a.reader)).status,403);
+  assert.equal((await call("/v1/gateway/music","GET",a.primary)).status,403);
+  assert.equal((await call("/v1/operators/renew","POST",a.reader,{})).status,403);
+  assert.equal((await call("/v1/operators/renew","POST",a.primary,{})).status,200);
   const bindingOwner=randomUUID(),bindingStation=randomUUID();
   await db`INSERT INTO housemix_music_imports(tenant_id,source_station_id,source_owner_id,source_digest,counts)
     VALUES(${a.id},${bindingStation},${bindingOwner},repeat('a',64),'{}'::jsonb)`;
@@ -120,5 +124,13 @@ try{
   assert.equal((await(await call("/v1/music/curiosities/import","POST",a.primary,accent)).json()).existing,1);
   const [savedText]=await db`SELECT curiosity FROM housemix_local_music_curiosities WHERE tenant_id=${a.id} AND artist_key='artist' AND title_key='song'`;
   assert.equal(savedText.curiosity,"Updated live text");
+  const publicResponse=await call("/v1/gateway/music","GET",a.primary);
+  assert.equal(publicResponse.status,200);
+  const published=await publicResponse.json();
+  assert.equal(published.tenantId,a.id);
+  assert.equal(typeof published.cursor,"string");
+  assert(!published.state||!("identity" in published.state)&&!("cover" in published.state));
+  assert.equal((await call("/v1/gateway/music?after=9223372036854775807","GET",a.primary)).status,409);
+  assert.equal((await call("/v1/gateway/music","GET",b.primary)).status,403);
   console.log("PASS: local music authority, persistent history, catalog, blocked tracks, WebSocket replay and tenant isolation");
 }finally{for(const ws of sockets)ws.terminate();if(server.exitCode===null&&server.signalCode===null){const done=once(server,"exit");server.kill("SIGTERM");await done;}await db.end({timeout:5});}

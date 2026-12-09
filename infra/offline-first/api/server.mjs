@@ -5,6 +5,7 @@ import { createServer as createHttpsServer } from "node:https";
 import express from "express";
 import postgres from "postgres";
 import { registerLocalOperatorRoutes } from "./local-operator-routes.mjs";
+import { publicMusicProjection } from "./gateway-music.mjs";
 import { registerMusicCatalog } from "./music-catalog.mjs";
 import { registerMusicRoutes, loadMusicEvents, musicCursorExists, acknowledgeMusic } from "./music-routes.mjs";
 import { registerProgramRoutes } from "./program-routes.mjs";
@@ -147,6 +148,7 @@ if (musicLanEnabled && (!lan || !musicEnabled)) throw new Error("Music LAN requi
 function wakeMusic(tenant) {
   musicRealtime?.wake(tenant);
   lanMusicRealtime?.wake(tenant);
+  for (const wake of changeWaiters.get(`gateway-music:${tenant}`) || []) wake();
 }
 if (musicEnabled) {
   registerMusicRoutes(app, db, authenticateDevice, resolveOperatorSession, wakeMusic);
@@ -166,6 +168,37 @@ if (programsEnabled) {
     });
 }
 
+// An outbound publisher reads a bounded, explicitly public projection only.
+// The route is absent from the LAN allowlist and never exposes a database API.
+if (musicEnabled && process.env.HOUSEMIX_GATEWAY_MUSIC_APPROVED === "true") {
+  app.get("/v1/gateway/music", authenticateDevice, async (req,res) => {
+    res.set("Cache-Control","no-store");
+    const after=req.query.after??"0",wait=req.query.wait_ms??"0";
+    if(typeof after!=="string"||!/^\d{1,19}$/.test(after)||BigInt(after)>9223372036854775807n||
+       typeof wait!=="string"||!/^\d{1,5}$/.test(wait)||Number(wait)>25000) return res.status(400).json({error:"invalid_gateway_cursor"});
+    if(req.device.device_role!=="primary_server") return res.status(403).json({error:"gateway_primary_required"});
+    const tenant=req.device.tenant_id;
+    let waiter;
+    const read=async()=>db.begin("isolation level repeatable read read only",async tx=>{
+      const [primary]=await snapshotPrimary(tx,tenant);
+      const [binding]=await tx`SELECT 1 FROM housemix_music_imports WHERE tenant_id=${tenant}`;
+      if(primary?.id!==req.device.id||!binding)return null;
+      const [row]=await tx`SELECT sequence::text AS cursor,data FROM housemix_local_music_state WHERE tenant_id=${tenant}`;
+      return {tenantId:tenant,cursor:row?.cursor??"0",state:publicMusicProjection(row?.data)};
+    });
+    try{
+      if(Number(wait)>0){waiter=waitForTenantChange("gateway-music:"+tenant,res,Number(wait));if(!waiter)return res.status(429).json({error:"gateway_wait_limit"});}
+      let snapshot=await read();
+      if(!snapshot||!await isActiveRequestDevice(req))return res.status(403).json({error:"gateway_primary_required"});
+      if(BigInt(snapshot.cursor)<BigInt(after))return res.status(409).json({error:"gateway_source_rollback"});
+      if(waiter&&BigInt(snapshot.cursor)===BigInt(after)){await waiter.ready;if(res.destroyed)return;snapshot=await read();}
+      if(!snapshot||!await isActiveRequestDevice(req))return res.status(403).json({error:"gateway_primary_required"});
+      if(BigInt(snapshot.cursor)<BigInt(after))return res.status(409).json({error:"gateway_source_rollback"});
+      res.json(snapshot);
+    }catch{if(!res.headersSent&&!res.destroyed)res.status(503).json({error:"gateway_source_unavailable"});}
+    finally{waiter?.finish();}
+  });
+}
 app.get("/v1/me", authenticateDevice, (req, res) => {
   res.json({ device: req.device });
 });

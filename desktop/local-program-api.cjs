@@ -46,6 +46,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       const logged = await request("/v1/operators/login", { method: "POST", body: { email, password } });
       return domain === "music" ? { ...logged, deviceRole: device.device_role } : logged;
     },
+    renew: token => request("/v1/operators/renew", { method: "POST", token, body: {} }),
     logout: token => request("/v1/operators/logout", { method: "POST", token, body: {} }),
     read: token => request(`/v1/${domain}`, { token }),
     binding(token) {

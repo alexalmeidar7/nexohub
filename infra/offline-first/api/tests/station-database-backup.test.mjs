@@ -1,7 +1,7 @@
 // CI-only disposable databases. This is not a production restore command.
 import assert from "node:assert/strict";
-import { createDecipheriv, randomBytes, randomUUID, createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
+import { restoreStationDatabase, stagingRestoreConnection } from "../station-database-restore.mjs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +15,7 @@ origin.hostname = "127.0.0.1";
 const root = postgres(origin.href, { max: 1 });
 const source = new URL(origin), restore = new URL(origin);
 source.pathname = "/housemix_test_backup_source";
-restore.pathname = "/housemix_test_backup_restore";
+restore.pathname = "/housemix_restore_" + randomUUID().replaceAll("-", "");
 const directory = await mkdtemp(join(tmpdir(), "housemix-pgdump-ci-"));
 const key = randomBytes(32), tenantId = randomUUID(), backupId = randomUUID();
 let db, restored;
@@ -23,7 +23,7 @@ try {
   assert.throws(() => stationBackupConnection("postgres://test:secret@example.invalid/housemix_local"), /invalid_station_backup_database/);
   assert.throws(() => stationBackupConnection(origin.href), /invalid_station_backup_database/);
   await root.unsafe("CREATE DATABASE housemix_test_backup_source");
-  await root.unsafe("CREATE DATABASE housemix_test_backup_restore");
+  await root.unsafe("CREATE DATABASE " + restore.pathname.slice(1));
   db = postgres(source.href, { max: 1 });
   restored = postgres(restore.href, { max: 1 });
   for (const migration of ["001_local_control_plane", "002_one_time_device_enrollment", "003_local_operator_auth", "004_local_programs", "005_local_station_import", "006_local_station_media", "007_local_music", "008_local_music_import", "009_local_music_catalog", "010_local_music_blocked"]) {
@@ -44,20 +44,12 @@ try {
   const result = await backupStationDatabase(opts);
   const verified = await verifyDatabaseBackup({ ...opts, path: result.path });
   assert.equal(verified.sha256, result.sha256);
-  // Synthetic and strictly bounded. Authenticate the whole dump before applying
-  // it to the freshly created scratch database. No cleartext file is written.
-  const sealed = await readFile(result.path);
-  const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(5,17));
-  decipher.setAAD(Buffer.from(`housemix-database-backup-v1:${tenantId}:${backupId}`));
-  decipher.setAuthTag(sealed.subarray(-16));
-  const plain = Buffer.concat([decipher.update(sealed.subarray(17,-16)), decipher.final()]);
-  try {
-    assert.equal(createHash("sha256").update(plain).digest("hex"), verified.sha256);
-    const env = { ...process.env, PGHOST: restore.hostname, PGPORT: restore.port || "5432", PGDATABASE: restore.pathname.slice(1),
-      PGUSER: decodeURIComponent(restore.username), PGPASSWORD: decodeURIComponent(restore.password), PGSSLMODE: "disable" };
-    const proc = spawnSync(process.env.HOUSEMIX_PG_RESTORE || "pg_restore", ["--exit-on-error", "--no-owner", "--no-acl", "--no-password", "--dbname=" + env.PGDATABASE], { env, input: plain, encoding: "utf8" });
-    assert.equal(proc.status, 0, proc.stderr);
-  } finally { plain.fill(0); }
+  assert.throws(()=>stagingRestoreConnection(source.href),/invalid_staging_restore_database/);
+  const restoreOpts={databaseUrl:restore.href,path:result.path,key,receipt:verified,maxBytes:opts.maxBytes,pgRestoreExecutable:process.env.HOUSEMIX_PG_RESTORE||"pg_restore"};
+  await assert.rejects(restoreStationDatabase({...restoreOpts,receipt:{...verified,sha256:"0".repeat(64)}}),/restore_receipt_mismatch/);
+  const recovered=await restoreStationDatabase(restoreOpts);
+  assert.equal(recovered.verified,true);assert.equal(recovered.promoted,false);
+  await assert.rejects(restoreStationDatabase(restoreOpts),/restore_target_not_empty/);
   for (const table of ["tenants", "local_devices", "housemix_local_programs", "housemix_program_events", "housemix_station_imports", "housemix_station_media"]) {
     assert.deepEqual(await restored.unsafe(`SELECT * FROM ${table}`), await db.unsafe(`SELECT * FROM ${table}`), `restored ${table}`);
   }
