@@ -1,7 +1,7 @@
 import { WebSocket, WebSocketServer } from "ws";
 import { acknowledgePrograms, loadProgramEvents, programCursorExists, validCursor } from "./program-routes.mjs";
 
-export function attachProgramRealtime(server, db, authenticate) {
+export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 10_000 } = {}) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
   const connections = new Map();
   const pending = new Set();
@@ -47,11 +47,11 @@ export function attachProgramRealtime(server, db, authenticate) {
       ws.send(JSON.stringify(message));
     }
     async function pump() {
-      if (state.busy || ws.readyState !== WebSocket.OPEN) return;
+      if (state.busy || state.page || ws.readyState !== WebSocket.OPEN) return;
       state.busy = true;
       state.dirty = false;
       try {
-        if (!await authorized() || state.page) return;
+        if (!await authorized()) return;
         const events = (await loadProgramEvents(db, tenant, state.cursor)).slice(0, 50);
         if (!events.length) return;
         if (events.some((event, index) => BigInt(event.sequence) !== BigInt(state.cursor) + BigInt(index + 1))) {
@@ -76,10 +76,12 @@ export function attachProgramRealtime(server, db, authenticate) {
       if (ack?.type === "ack" && ack.cursor === state.confirmed && state.confirmed !== null) {
         return send({ type: "confirmed", cursor: state.confirmed });
       }
+      if (state.acking && ack?.type === "ack" && ack.cursor === state.page?.cursor) return;
       if (state.busy || ack?.type !== "ack" || !state.page || ack.cursor !== state.page.cursor) {
         return ws.close(1008, "invalid acknowledgment");
       }
       state.busy = true;
+      state.acking = true;
       try {
         if (!await authorized()) return;
         const saved = await acknowledgePrograms(db, tenant, device, ack.cursor);
@@ -91,6 +93,7 @@ export function attachProgramRealtime(server, db, authenticate) {
       } catch {
         ws.close(1011, "checkpoint unavailable");
       } finally {
+        state.acking = false;
         state.busy = false;
         if (!state.page) void pump();
       }
@@ -98,22 +101,30 @@ export function attachProgramRealtime(server, db, authenticate) {
     ws.on("pong", () => { state.pong = true; });
     ws.on("error", () => ws.terminate());
     ws.once("close", () => connections.delete(ws));
-    connections.set(ws, { tenant, state, wake, pump });
+    async function checkPendingSession() {
+      if (state.checking || state.busy || !state.page) return;
+      state.checking = true;
+      try { await authorized(); }
+      catch { ws.close(1011, "session unavailable"); }
+      finally { state.checking = false; }
+    }
+    connections.set(ws, { tenant, state, wake, pump, checkPendingSession });
     wake();
   }
 
   server.on("upgrade", upgrade);
   const heartbeat = setInterval(() => {
-    for (const [ws, { state, pump }] of connections) {
+    for (const [ws, { state, pump, checkPendingSession }] of connections) {
       if (!state.pong || state.page?.deadline < Date.now()) {
         ws.terminate();
       } else if (ws.readyState === WebSocket.OPEN) {
         state.pong = false;
         ws.ping();
-        void pump();
+        if (state.page) void checkPendingSession();
+        else void pump();
       }
     }
-  }, 10_000);
+  }, heartbeatMs);
   heartbeat.unref();
   return {
     wake(tenant) {
