@@ -5,6 +5,8 @@ import { createServer as createHttpsServer } from "node:https";
 import express from "express";
 import postgres from "postgres";
 import { registerLocalOperatorRoutes } from "./local-operator-routes.mjs";
+import { registerProgramRoutes } from "./program-routes.mjs";
+import { attachProgramRealtime } from "./program-realtime.mjs";
 import { resolveApiHost, resolveSnapshotLan } from "./network-config.mjs";
 import { resolveTlsOptions } from "./tls-config.mjs";
 import { createSnapshotLanServer } from "./snapshot-lan.mjs";
@@ -107,11 +109,10 @@ app.post("/v1/devices/enroll", async (req, res) => {
   }
 });
 
-async function authenticateDevice(req, res, next) {
-  const match = /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(req.get("authorization") || "");
-  if (!match) return res.status(401).json({ error: "device_auth_required" });
-  try {
-    const rows = await db`
+async function findDevice(authorization) {
+  const match = /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(authorization || "");
+  if (!match) return null;
+  const [device] = await db`
       SELECT d.id, d.tenant_id, d.label, d.device_role, t.slug AS tenant_slug
       FROM local_devices d
       JOIN tenants t ON t.id = d.tenant_id
@@ -119,15 +120,33 @@ async function authenticateDevice(req, res, next) {
         AND d.status = 'active' AND t.status = 'active'
       LIMIT 1
     `;
-    if (rows.length !== 1) return res.status(401).json({ error: "invalid_device_credentials" });
-    req.device = rows[0];
+  return device;
+}
+
+async function authenticateDevice(req, res, next) {
+  if (!/^Bearer [A-Za-z0-9_-]{32,256}$/.test(req.get("authorization") || "")) {
+    return res.status(401).json({ error: "device_auth_required" });
+  }
+  try {
+    req.device = await findDevice(req.get("authorization"));
+    if (!req.device) return res.status(401).json({ error: "invalid_device_credentials" });
     next();
   } catch {
     return res.status(503).json({ error: "database_unavailable" });
   }
 }
 
-registerLocalOperatorRoutes(app, db, authenticateDevice);
+const resolveOperatorSession = registerLocalOperatorRoutes(app, db, authenticateDevice);
+const programsEnabled = process.env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS === "true";
+let programRealtime;
+if (programsEnabled) {
+  registerProgramRoutes(app, db, authenticateDevice, resolveOperatorSession,
+    (tenant, res, ms) => waitForTenantChange(`programs:${tenant}`, res, ms),
+    (tenant) => {
+      for (const wake of changeWaiters.get(`programs:${tenant}`) || []) wake();
+      programRealtime?.wake(tenant);
+    });
+}
 
 app.get("/v1/me", authenticateDevice, (req, res) => {
   res.json({ device: req.device });
@@ -430,6 +449,12 @@ const protocol = tlsOptions ? "https" : "http";
 const server = tlsOptions
   ? createHttpsServer(tlsOptions, app)
   : createHttpServer(app);
+if (programsEnabled) {
+  programRealtime = attachProgramRealtime(server, db, async (headers) => {
+    const device = await findDevice(headers.authorization);
+    return device && await resolveOperatorSession({ device, get: (name) => headers[name] }) ? device : null;
+  });
+}
 server.listen(port, host, () => {
   console.log(`House Mix local API listening on ${protocol}://${host}:${port}`);
 });
@@ -439,6 +464,7 @@ if (lan) {
   lanServer.listen(port, lan.host);
 }
 async function shutdown() {
+  programRealtime?.close();
   server.close();
   lanServer?.close();
   await db.end({ timeout: 5 });

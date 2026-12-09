@@ -51,6 +51,10 @@ jobs:
         env:
           PGPASSWORD: test-only-password
         run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/003_local_operator_auth.sql
+      - name: Apply local Programs migration
+        env:
+          PGPASSWORD: test-only-password
+        run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/004_local_programs.sql
       - name: Verify tenant isolation constraints
         env:
           PGPASSWORD: test-only-password

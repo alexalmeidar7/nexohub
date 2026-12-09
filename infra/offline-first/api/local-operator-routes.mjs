@@ -102,10 +102,10 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
     }
   });
 
-  const resolveSession = async (req) => {
+  const resolveSession = async (req, sql = db) => {
     const token = req.get("x-housemix-operator-session");
     if (typeof token !== "string" || !/^[A-Za-z0-9_-]{40,64}$/.test(token)) return null;
-    const rows = await db`
+    const rows = await sql`
       SELECT a.user_subject, a.email, a.role, a.status
       FROM local_operator_sessions s
       JOIN local_operator_accounts a ON a.tenant_id = s.tenant_id AND a.user_subject = s.user_subject
@@ -147,4 +147,5 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
       return res.status(503).json({ error: "local_auth_unavailable" });
     }
   });
+  return resolveSession;
 }

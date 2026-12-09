@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import postgres from "postgres";
+import { WebSocket } from "ws";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl || !databaseUrl.includes("housemix_test")) {
@@ -10,9 +11,10 @@ if (!databaseUrl || !databaseUrl.includes("housemix_test")) {
 }
 const db = postgres(databaseUrl, { max: 4 });
 const port = Number(process.env.HOUSEMIX_API_TEST_PORT || 21000 + Math.floor(Math.random() * 1000));
-const url = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, ["infra/offline-first/api/server.mjs"], {
-  env: { ...process.env, DATABASE_URL: databaseUrl, HOUSEMIX_API_HOST: "127.0.0.1", HOUSEMIX_API_PORT: String(port) },
+const url = `http://${process.env.HOUSEMIX_API_TEST_LOOPBACK === "127.0.0.3" ? "127.0.0.3" : "127.0.0.1"}:${port}`;
+const server = spawn(process.execPath, [process.env.HOUSEMIX_API_TEST_ENTRY || "infra/offline-first/api/server.mjs"], {
+  env: { ...process.env, DATABASE_URL: databaseUrl, HOUSEMIX_API_HOST: "127.0.0.1", HOUSEMIX_API_PORT: String(port),
+    HOUSEMIX_ENABLE_LOCAL_PROGRAMS: "true" },
   stdio: "inherit",
 });
 const key = () => crypto.randomBytes(32).toString("base64url");
@@ -96,6 +98,110 @@ try {
     headers: auth(workstationB, body.token),
   });
   assert.equal(foreignSession.status, 401, "offline session is tied to device and tenant");
+
+  const admin = { email: "Admin@Test.Example", password: creds.password };
+  assert.equal((await post("/v1/operators/provision", {
+    subject: "admin-one", ...admin, role: "admin",
+  }, auth(primaryA))).status, 201);
+  const adminLogin = await post("/v1/operators/login", admin, auth(primaryA));
+  assert.equal(adminLogin.status, 200);
+  const adminHeaders = auth(primaryA, (await adminLogin.json()).token);
+  const readerHeaders = auth(workstationA, body.token);
+  const programId = crypto.randomUUID();
+  const operation = {
+    operation_id: crypto.randomUUID(), expected_version: 0,
+    program: { nome: "Synthetic", estudio: "FM", horario_inicio: "22:00", horario_fim: "01:00",
+      dias_semana: ["Segunda"], ativo: true },
+  };
+  const put = (headers, payload = operation) => fetch(url + "/v1/programs/" + programId, {
+    method: "PUT", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(payload),
+  });
+  const read = (path, headers = readerHeaders) => fetch(url + path, { headers });
+  assert.equal((await read("/v1/programs", auth(workstationB, body.token))).status, 401);
+  assert.equal((await put(readerHeaders)).status, 403);
+  assert.deepEqual(await (await read("/v1/programs")).json(), { cursor: "0", programs: [] });
+  const waiting = read("/v1/programs/changes?after=0&wait_ms=5000");
+  const written = await put(adminHeaders);
+  const committed = await written.json();
+  assert.equal(written.status, 201, JSON.stringify(committed));
+  const delivered = await (await waiting).json();
+  assert.equal(delivered.cursor, "1");
+  assert.equal(delivered.events[0].id, committed.event.id);
+  const retry = await put(adminHeaders);
+  assert.deepEqual(await retry.json(), { ...committed, duplicate: true });
+  assert.equal((await put(adminHeaders, { ...operation, operation_id: crypto.randomUUID() })).status, 409);
+  const updates = await Promise.all([1, 2].map(index => put(adminHeaders, {
+    operation_id: crypto.randomUUID(), expected_version: 1, program: { ...operation.program, nome: `Update ${index}` },
+  })));
+  assert.deepEqual(updates.map(result => result.status).sort(), [200, 409]);
+  const replay = await (await read("/v1/programs/changes?after=1")).json();
+  assert.equal(replay.cursor, "2");
+  assert.equal(replay.events[0].version, 2);
+  assert.equal((await read("/v1/programs/changes?after=3")).status, 409);
+  const snapshot = await (await read("/v1/programs")).json();
+  assert.equal(snapshot.cursor, replay.cursor);
+  assert.equal(snapshot.programs[0].version, 2);
+  const acknowledge = (cursor) => fetch(url + "/v1/programs/changes/checkpoint", {
+    method: "PUT", headers: { ...readerHeaders, "content-type": "application/json" }, body: JSON.stringify({ cursor }),
+  });
+  assert.deepEqual(await (await acknowledge("2")).json(), { cursor: "2" });
+  assert.deepEqual(await (await acknowledge("1")).json(), { cursor: "2" });
+  assert.equal((await acknowledge("3")).status, 409);
+  const connect = (after, headers) => {
+    const ws = new WebSocket(url.replace("http", "ws") + "/v1/programs/realtime?after=" + after, { headers });
+    let receive;
+    const messages = [];
+    ws.on("message", raw => {
+      const message = JSON.parse(raw.toString());
+      if (receive) {
+        receive(message);
+        receive = null;
+      } else messages.push(message);
+    });
+    const next = () => messages.length ? Promise.resolve(messages.shift()) : new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("missing journal frame")), 3000);
+      receive = message => { clearTimeout(timer); resolve(message); };
+    });
+    return { ws, next };
+  };
+  const denied = connect("0", auth(workstationB, body.token));
+  assert.equal(await new Promise(resolve => denied.ws.once("error", error => resolve(error.message))), "Unexpected server response: 401");
+  const firstConnection = connect("0", readerHeaders);
+  try {
+    const frame = await firstConnection.next();
+    assert.equal(frame.type, "programs");
+    assert.deepEqual(frame.events.map(event => event.sequence), ["1", "2"]);
+  } finally {
+    firstConnection.ws.terminate();
+  }
+  const secondConnection = connect("0", readerHeaders);
+  const observer = connect("2", adminHeaders);
+  try {
+    const frame = await secondConnection.next();
+    const applied = new Map(frame.events.map(event => [event.program_id, event]));
+    assert.equal(applied.get(programId).version, 2);
+    secondConnection.ws.send(JSON.stringify({ type: "ack", cursor: frame.cursor }));
+    assert.deepEqual(await secondConnection.next(), { type: "confirmed", cursor: "2" });
+    assert.equal((await put(adminHeaders, { operation_id: crypto.randomUUID(), expected_version: 2,
+      program: { ...operation.program, nome: "Live" } })).status, 200);
+    const live = await secondConnection.next();
+    const independentlyDelivered = await observer.next();
+    assert.deepEqual(independentlyDelivered, live);
+    assert.equal(live.cursor, "3");
+    assert.equal(live.events[0].data.nome, "Live");
+    secondConnection.ws.send(JSON.stringify({ type: "ack", cursor: live.cursor }));
+    observer.ws.send(JSON.stringify({ type: "ack", cursor: independentlyDelivered.cursor }));
+    assert.deepEqual(await secondConnection.next(), { type: "confirmed", cursor: "3" });
+    assert.deepEqual(await observer.next(), { type: "confirmed", cursor: "3" });
+    const [acknowledged] = await db`
+      SELECT count(*)::int AS total FROM housemix_program_checkpoints WHERE tenant_id = ${idA} AND sequence = 3
+    `;
+    assert.equal(acknowledged.total, 2);
+  } finally {
+    secondConnection.ws.terminate();
+    observer.ws.terminate();
+  }
+  console.log("PASS: Programs permissions, transactional journal, replay, retries and concurrent versions");
 
   const logout = await post("/v1/operators/logout", {}, auth(workstationA, body.token));
   assert.equal(logout.status, 200);
