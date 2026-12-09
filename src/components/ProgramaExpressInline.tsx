@@ -1909,7 +1909,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       if (!schedule || isPodcast) {
         try {
           await publishDesktopRoteiro(resolveDesktopRoteiroSlug(ownerId), estudio,
-            xmlContent, nowIso, html, targetHorario);
+            xmlContent, nowIso, html, targetHorario, ownerId);
         } catch (xmlError) {
           xmlPublicationFailed = true;
           console.warn("[Roteiro] Salvamento confirmado, falha na publicação local:", xmlError);

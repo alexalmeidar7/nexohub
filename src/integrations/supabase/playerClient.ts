@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./types";
 import { authResilientFetch } from "./authFetch";
+import { realtimeConsumptionLogger } from "./consumption";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -9,6 +10,7 @@ const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 // sign in or out without replacing the Player session (and vice versa).
 export const playerSupabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   global: { fetch: authResilientFetch },
+  realtime: { logger: realtimeConsumptionLogger("player") },
   auth: {
     storageKey: "nexohub-player-auth-token",
     flowType: "pkce",

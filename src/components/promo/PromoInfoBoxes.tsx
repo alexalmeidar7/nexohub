@@ -19,6 +19,7 @@ interface Props {
   weatherLat: number | null;
   weatherLon: number | null;
   userId?: string | null;
+  stationSlug?: string | null;
 }
 
 // ------- Shared card style (elegante / clean, combinando com a barra de audiência) -------
@@ -157,13 +158,14 @@ function weatherLabel(code: number) {
   return "—";
 }
 
-function WeatherBox({ weatherCity, weatherLat, weatherLon, userId }: Props) {
+function WeatherBox({ weatherCity, weatherLat, weatherLon, userId, stationSlug }: Props) {
   const isPositiva = userId === "452ebd1e-61a0-42dd-bf80-231a3f426c83" || userId === "d17e65af-e407-466f-9b60-b55c43399513" || !weatherCity || weatherCity.toLowerCase().includes("goiânia");
   const effectiveCity = weatherCity || (isPositiva ? "Goiânia" : null);
   const effectiveLat = weatherLat ?? (isPositiva ? -16.6869 : null);
   const effectiveLon = weatherLon ?? (isPositiva ? -49.2648 : null);
 
   const [data, setData] = useState<any>(null);
+  const [localTemperature, setLocalTemperature] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [dayIdx, setDayIdx] = useState(0);
   const [metricIdx, setMetricIdx] = useState(0);
@@ -217,6 +219,25 @@ function WeatherBox({ weatherCity, weatherLat, weatherLon, userId }: Props) {
   }, [effectiveLat, effectiveLon]);
 
   useEffect(() => {
+    setLocalTemperature(null);
+    if (!userId || !stationSlug || !effectiveCity || !window.houseMixDesktop?.readSharedWeather) return;
+    let active = true;
+    const read = async () => {
+      const xml = await window.houseMixDesktop?.readSharedWeather?.(userId, stationSlug).catch(() => null);
+      if (!active) return;
+      const current = xml && new DOMParser().parseFromString(xml, "application/xml").querySelector("previsao > atual");
+      const city = current && current.querySelector("cidade")?.textContent?.trim();
+      const raw = current && current.querySelector("temperatura")?.textContent?.trim();
+      const temperature = raw && /^-?\d+\s*°?º?C$/i.test(raw) ? Number.parseInt(raw, 10) : NaN;
+      setLocalTemperature(city?.localeCompare(effectiveCity, "pt-BR", { sensitivity: "base" }) === 0 &&
+        Number.isFinite(temperature) ? temperature : null);
+    };
+    void read();
+    const interval = setInterval(() => void read(), 90_000);
+    return () => { active = false; clearInterval(interval); };
+  }, [effectiveCity, userId, stationSlug]);
+
+  useEffect(() => {
     const iv = window.setInterval(() => setMetricIdx((v) => (v + 1) % 3), 5000);
     return () => window.clearInterval(iv);
   }, []);
@@ -232,7 +253,7 @@ function WeatherBox({ weatherCity, weatherLat, weatherLon, userId }: Props) {
       : "—";
 
   const temp = isToday
-    ? data?.current?.temperature_2m
+    ? data?.current?.temperature_2m ?? localTemperature
     : (daily && (daily.temperature_2m_max[idx] + daily.temperature_2m_min[idx]) / 2);
   const code = isToday ? data?.current?.weather_code : daily?.weather_code?.[idx];
   const currentHour = Number(String(data?.current?.time || "").slice(11, 13));
@@ -917,13 +938,13 @@ function BlitzBox({ userId }: { userId?: string | null }) {
   );
 }
 
-export default function PromoInfoBoxes({ weatherCity, weatherLat, weatherLon, userId }: Props) {
+export default function PromoInfoBoxes({ weatherCity, weatherLat, weatherLon, userId, stationSlug }: Props) {
   return (
     <div
       className="grid gap-3 mb-3"
       style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}
     >
-      <WeatherBox weatherCity={weatherCity} weatherLat={weatherLat} weatherLon={weatherLon} userId={userId} />
+      <WeatherBox weatherCity={weatherCity} weatherLat={weatherLat} weatherLon={weatherLon} userId={userId} stationSlug={stationSlug} />
       <DatasBox userId={userId} />
       <BlitzBox userId={userId} />
     </div>

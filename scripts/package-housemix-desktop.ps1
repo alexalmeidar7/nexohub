@@ -1,4 +1,4 @@
-param([switch]$ValidateOnly)
+param([switch]$ValidateOnly, [switch]$Homologation)
 
 $ErrorActionPreference = 'Stop'
 $hasCertificate = -not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)
@@ -13,6 +13,27 @@ if ($hasCertificate) {
   Write-Warning 'Windows signing is not configured. SmartScreen may show Unknown publisher. Configure HMD_WINDOWS_CSC_LINK and HMD_WINDOWS_CSC_KEY_PASSWORD.'
 }
 if ($ValidateOnly) { return }
+
+if ($Homologation) {
+  $pilotArgs = @('exec', 'electron-builder', '--', '--win', '--x64', '--publish', 'never',
+    '-c.appId=br.com.nexobrasil.housemix.homologacao',
+    '-c.productName=House Mix Desktop Homologacao',
+    '-c.extraMetadata.productName=House Mix Desktop Homologacao',
+    '-c.directories.output=release-homologacao',
+    '-c.win.artifactName=House-Mix-Desktop-Homologacao-${version}-Setup.${ext}',
+    '-c.nsis.perMachine=false',
+    '-c.nsis.createDesktopShortcut=false',
+    '-c.nsis.createStartMenuShortcut=false',
+    '-c.nsis.include=desktop/homologation-installer.nsh')
+  & npm @pilotArgs --dir
+  if ($LASTEXITCODE -ne 0) { throw "Homologation application packaging failed ($LASTEXITCODE)." }
+  $unpacked = 'release-homologacao/win-unpacked'
+  & node scripts/verify-housemix-homologation.mjs "$unpacked/resources/app.asar"
+  if ($LASTEXITCODE -ne 0) { throw 'Homologation archive failed verification.' }
+  & npm @pilotArgs --prepackaged $unpacked
+  if ($LASTEXITCODE -ne 0) { throw "Homologation installer packaging failed ($LASTEXITCODE)." }
+  return
+}
 
 foreach ($file in @('NexoHubBridge.exe', 'Processing.NDI.Lib.x64.dll', 'Processing.NDI.Lib.Licenses.txt')) {
   if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "../desktop/runtime/ndi-bridge/$file"))) {

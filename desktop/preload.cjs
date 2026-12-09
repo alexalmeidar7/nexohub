@@ -35,6 +35,28 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     return () => activitySubscribers.delete(callback);
   },
   isDesktop: true,
+  localMusic: (operation, value) => ipcRenderer.invoke("housemix:local-music", operation, value),
+  onLocalMusic: callback => {
+    const listener = (_event, snapshot) => callback(snapshot);
+    ipcRenderer.on("housemix:local-music-update", listener);
+    return () => ipcRenderer.removeListener("housemix:local-music-update", listener);
+  },
+  onLocalMusicXmlStatus: callback => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on("housemix:local-music-xml-status", listener);
+    return () => ipcRenderer.removeListener("housemix:local-music-xml-status", listener);
+  },
+  onLocalMusicStatus: callback => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on("housemix:local-music-status", listener);
+    return () => ipcRenderer.removeListener("housemix:local-music-status", listener);
+  },
+  localPrograms: (operation, value) => ipcRenderer.invoke("housemix:local-programs", operation, value),
+  onLocalPrograms: (callback) => {
+    const listener = (_event, snapshot) => callback(snapshot);
+    ipcRenderer.on("housemix:local-programs-update", listener);
+    return () => ipcRenderer.removeListener("housemix:local-programs-update", listener);
+  },
   rememberLogin: (operation, credentials) => ipcRenderer.invoke("housemix:remember-login", operation, credentials),
   generateLocalText: (system, prompt) => ipcRenderer.invoke("housemix:local-ai", { system, prompt }),
   transcribeLocalAudio: (streamUrl) => ipcRenderer.invoke("housemix:local-transcribe", streamUrl),
@@ -80,6 +102,11 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     return () => ipcRenderer.removeListener("housemix:music-changed", listener);
   },
   initializeLocalAssets: (slug) => ipcRenderer.invoke("housemix:assets-init", slug),
+  readSharedWeather: (stationId, slug) => ipcRenderer.invoke("housemix:weather-replica", "read", stationId, slug),
+  publishSharedWeather: (stationId, slug, xml) => ipcRenderer.invoke("housemix:weather-replica", "publish", stationId, slug, xml),
+  readSharedXml: (stationId, slug, filename) => ipcRenderer.invoke("housemix:weather-replica", "read", stationId, slug, null, filename),
+  publishSharedXml: (stationId, slug, filename, xml) => ipcRenderer.invoke("housemix:weather-replica", "publish", stationId, slug, xml, filename),
+  getNativeConsumption: () => ipcRenderer.invoke("housemix:native-consumption"),
   getXmlPath: (slug, filename) => ipcRenderer.invoke("housemix:xml-path", slug, filename),
   saveXml: (slug, filename, content) => ipcRenderer.invoke("housemix:xml-save", slug, filename, content),
   readXml: (slug, filename) => trackedLocalInvoke("read", "housemix:xml-read", slug, filename),

@@ -33,13 +33,13 @@ jobs:
         run: bunx vitest run src/lib/linkBioImages.test.ts src/lib/linkBio.test.ts
 
       - name: Testar controle de consumo do Supabase
-        run: bunx vitest run src/integrations/supabase/requestBudget.test.ts
+        run: bunx vitest run src/integrations/supabase/requestBudget.test.ts src/integrations/supabase/consumption.test.ts src/lib/sceneLiveFeed.test.ts src/components/player/tv/WebLiveChat.test.tsx src/lib/desktopLocalXml.test.ts
 
       - name: Validar criptografia e sintaxe do login local (HMD)
         run: |
           node --check infra/offline-first/api/server.mjs
           node --check infra/offline-first/api/local-operator-routes.mjs
-          node --test infra/offline-first/api/tests/local-operator-password.test.mjs
+          node --test infra/offline-first/api/tests/local-operator-password.test.mjs desktop/local-program-api.test.cjs desktop/local-journal-replica.test.cjs desktop/local-music-outbox.test.cjs desktop/local-music-runtime.test.cjs desktop/local-music-xml.test.cjs
 
       - name: Testar gravação local somente quando XML muda
         run: node --test desktop/local-xml-write.test.cjs
@@ -60,7 +60,7 @@ jobs:
         run: bunx vitest run src/lib/housemixRevisionSync.test.ts
 
       - name: Testar redução de polling de música no HMD
-        run: bunx vitest run src/lib/musicSyncPolling.test.ts src/hooks/useGlobalMusicSync.test.ts
+        run: bunx vitest run src/lib/musicSyncPolling.test.ts src/hooks/useGlobalMusicSync.test.ts src/lib/localMusicReader.test.ts src/lib/localCuriosityImport.test.ts src/hooks/useDesktopMusicMode.test.ts src/lib/localMusicProjection.test.ts src/lib/houseMixGateway.test.ts
 
       - name: Testar metadados da página Downloads
         run: bunx vitest run src/lib/desktopRelease.test.ts

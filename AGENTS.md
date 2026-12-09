@@ -435,3 +435,11 @@ Antes de editar qualquer arquivo, leia `NEXO_CONTINUIDADE.md`, inspecione `git s
 - Ao terminar cada tarefa, atualizar `NEXO_CONTINUIDADE.md`: data, arquivos alterados, testes realmente realizados, regressões, itens pendentes e versão/base utilizada. No próximo início, ler esse registro antes de começar. Não apagar histórico nem presumir conclusão com base em um ZIP gerado.
 - Não delegar ao usuário a reconstrução do histórico. Respostas objetivas; não afirmar trabalho em segundo plano ou resultados não realizados.
 
+## Eficiência de rede e operação offline
+
+- Medir requisições e bytes em janelas equivalentes, por módulo, origem e tipo de cache. Separar contagens de logs, invocações, mensagens e bytes faturados.
+- Aproveitar arquivos versionados e o cache persistente existente antes de baixar ou converter novamente. Deduplicar requisições simultâneas por emissora e escopo de autorização. Nunca compartilhar cache de dados privados entre usuários ou emissoras.
+- Priorizar comunicação local autenticada na emissora, com reconciliação incremental após reconexão. Manter as rotas remotas e o Realtime das operações ao vivo.
+- Tratar indisponibilidade, 402 e 429 sem tempestades de retentativas. Preservar o último estado válido e medir a latência dos eventos antes de mudar polling, cache ou assinaturas.
+- Validar mudanças em ambiente isolado e em piloto controlado. Registrar evidências antes de declarar redução de consumo. O monitoramento deve agregar localmente, sem consultas por evento.
+

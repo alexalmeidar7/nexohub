@@ -25,6 +25,8 @@ jobs:
         uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
+      - name: Testar reutilização de XML e imagens
+        run: DENO_NO_PACKAGE_JSON=1 deno test --node-modules-dir=none --no-lock supabase/functions/serve-xml-tempo/index_test.ts supabase/functions/_shared/vmixPng_test.ts supabase/functions/_shared/vmixDesktopArtwork_test.ts
       - name: Validar funções XML e dependências compartilhadas
         run: |
           DENO_NO_PACKAGE_JSON=1 deno check --node-modules-dir=none --no-lock \

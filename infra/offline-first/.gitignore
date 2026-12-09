@@ -1,4 +1,8 @@
 .env
 *.dump
 *.sql
+!schema/004_local_programs.sql
+!schema/005_local_station_import.sql
+!schema/006_local_station_media.sql
+!api/scripts/audit-program-ownership.sql
 *.backup

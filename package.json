@@ -15,7 +15,7 @@
     "test:watch": "vitest",
     "test:responsive": "playwright test --config=playwright.config.ts",
     "desktop:build": "vite build --base=/",
-    "desktop:bundle-local-api": "esbuild infra/offline-first/api/server.mjs --bundle --platform=node --format=esm --target=node22 --outfile=desktop/runtime/api/server.mjs"
+    "desktop:bundle-local-api": "esbuild infra/offline-first/api/server.mjs --bundle --platform=node --format=esm --target=node22 --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" --outfile=desktop/runtime/api/server.mjs"
   },
   "dependencies": {
     "@ffmpeg/ffmpeg": "0.12.10",
@@ -81,6 +81,7 @@
     "tailwind-merge": "^2.6.0",
     "tailwindcss-animate": "^1.0.7",
     "vaul": "^0.9.9",
+    "ws": "8.23.0",
     "xlsx": "^0.18.5",
     "zod": "^3.25.76",
     "electron-updater": "^6.6.2"

@@ -2,17 +2,27 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
+import { mkdtemp, unlink, rmdir, rm } from "node:fs/promises";
+import { backupProgramsThroughCheckpoint } from "../program-backup-checkpoint.mjs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import postgres from "postgres";
+import { WebSocket } from "ws";
+import { openLocalJournalReplica } from "../../../../desktop/local-journal-replica.cjs";
+import { createLocalProgramApi } from "../../../../desktop/local-program-api.cjs";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl || !databaseUrl.includes("housemix_test")) {
   throw new Error("Local operator integration test only accepts disposable housemix_test DB");
 }
 const db = postgres(databaseUrl, { max: 4 });
-const port = 21000 + Math.floor(Math.random() * 1000);
-const url = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, ["infra/offline-first/api/server.mjs"], {
-  env: { ...process.env, DATABASE_URL: databaseUrl, HOUSEMIX_API_HOST: "127.0.0.1", HOUSEMIX_API_PORT: String(port) },
+const replicaPath = await mkdtemp(join(tmpdir(), "housemix-program-replica-"));
+const replicaFile = join(replicaPath, "programs");
+const port = Number(process.env.HOUSEMIX_API_TEST_PORT || 21000 + Math.floor(Math.random() * 1000));
+const url = `http://${process.env.HOUSEMIX_API_TEST_LOOPBACK === "127.0.0.3" ? "127.0.0.3" : "127.0.0.1"}:${port}`;
+const server = spawn(process.execPath, [process.env.HOUSEMIX_API_TEST_ENTRY || "infra/offline-first/api/server.mjs"], {
+  env: { ...process.env, DATABASE_URL: databaseUrl, HOUSEMIX_API_HOST: "127.0.0.1", HOUSEMIX_API_PORT: String(port),
+    HOUSEMIX_ENABLE_LOCAL_PROGRAMS: "true" },
   stdio: "inherit",
 });
 const key = () => crypto.randomBytes(32).toString("base64url");
@@ -27,7 +37,7 @@ const post = (path, body, headers) => fetch(url + path, {
   body: JSON.stringify(body),
 });
 async function waitReady() {
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 180; i++) {
     if (server.exitCode !== null) throw new Error("Local API terminated");
     try { if ((await fetch(url + "/health")).ok) return; } catch {}
     await new Promise(r => setTimeout(r, 250));
@@ -97,6 +107,215 @@ try {
   });
   assert.equal(foreignSession.status, 401, "offline session is tied to device and tenant");
 
+  const admin = { email: "Admin@Test.Example", password: creds.password };
+  assert.equal((await post("/v1/operators/provision", {
+    subject: "admin-one", ...admin, role: "admin",
+  }, auth(primaryA))).status, 201);
+  const adminLogin = await post("/v1/operators/login", admin, auth(primaryA));
+  assert.equal(adminLogin.status, 200);
+  const adminHeaders = auth(primaryA, (await adminLogin.json()).token);
+  const native = createLocalProgramApi({
+    HOUSEMIX_ENABLE_LOCAL_PROGRAMS: "true",
+    HOUSEMIX_PROGRAMS_API_URL: url,
+    HOUSEMIX_PROGRAMS_OWNER_ID: idA,
+    HOUSEMIX_PROGRAMS_DEVICE_KEY: primaryA,
+  });
+  const nativeSession = await native.session(admin);
+  const mediaBytes = Buffer.from("synthetic artwork");
+  const mediaSha = crypto.createHash("sha256").update(mediaBytes).digest("hex");
+  await db`
+    INSERT INTO housemix_station_imports (tenant_id, source_station_id, source_owner_id, source_digest)
+    VALUES (${idA}, ${crypto.randomUUID()}, ${crypto.randomUUID()}, ${mediaSha})
+  `;
+  await db`
+    INSERT INTO housemix_station_media (tenant_id, sha256, mime, content)
+    VALUES (${idA}, ${mediaSha}, 'image/png', ${mediaBytes})
+  `;
+  assert.equal(await native.media(nativeSession.token, mediaSha), `data:image/png;base64,${mediaBytes.toString("base64")}`);
+  const mediaPath = `/v1/programs/media/${mediaSha}`;
+  assert.equal((await fetch(url + mediaPath, { headers: auth(primaryA) })).status, 401);
+  const otherRole = await enroll(idB, "primary_server");
+  assert.equal((await post("/v1/operators/provision", { subject: "other-owner", ...admin, role: "owner" }, auth(otherRole))).status, 201);
+  const otherLogin = await post("/v1/operators/login", admin, auth(workstationB));
+  assert.equal(otherLogin.status, 200);
+  assert.equal((await fetch(url + mediaPath, { headers: auth(workstationB, (await otherLogin.json()).token) })).status, 404);
+  const readerHeaders = auth(workstationA, body.token);
+  const programId = crypto.randomUUID();
+  const operation = {
+    operation_id: crypto.randomUUID(), expected_version: 0,
+    program: { nome: "Synthetic", estudio: "FM", horario_inicio: "22:00", horario_fim: "01:00",
+      dias_semana: ["Segunda"], ativo: true },
+  };
+  const put = (headers, payload = operation) => fetch(url + "/v1/programs/" + programId, {
+    method: "PUT", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(payload),
+  });
+  const read = (path, headers = readerHeaders) => fetch(url + path, { headers });
+  assert.equal((await read("/v1/programs", auth(workstationB, body.token))).status, 401);
+  assert.equal((await put(readerHeaders)).status, 403);
+  assert.deepEqual(await (await read("/v1/programs")).json(), { cursor: "0", programs: [], presenters: [] });
+  const waiting = read("/v1/programs/changes?after=0&wait_ms=5000");
+  const written = await put(adminHeaders);
+  const committed = await written.json();
+  assert.equal(written.status, 201, JSON.stringify(committed));
+  const delivered = await (await waiting).json();
+  assert.equal(delivered.cursor, "1");
+  assert.equal(delivered.events[0].id, committed.event.id);
+  const retry = await put(adminHeaders);
+  assert.deepEqual(await retry.json(), { ...committed, duplicate: true });
+  assert.equal((await put(adminHeaders, { ...operation, operation_id: crypto.randomUUID() })).status, 409);
+  const updates = await Promise.all([1, 2].map(index => put(adminHeaders, {
+    operation_id: crypto.randomUUID(), expected_version: 1, program: { ...operation.program, nome: `Update ${index}` },
+  })));
+  assert.deepEqual(updates.map(result => result.status).sort(), [200, 409]);
+  const replay = await (await read("/v1/programs/changes?after=1")).json();
+  assert.equal(replay.cursor, "2");
+  assert.equal(replay.events[0].version, 2);
+  assert.equal((await read("/v1/programs/changes?after=3")).status, 409);
+  const snapshot = await (await read("/v1/programs")).json();
+  assert.equal(snapshot.cursor, replay.cursor);
+  assert.equal(snapshot.programs[0].version, 2);
+  const acknowledge = (cursor) => fetch(url + "/v1/programs/changes/checkpoint", {
+    method: "PUT", headers: { ...readerHeaders, "content-type": "application/json" }, body: JSON.stringify({ cursor }),
+  });
+  assert.deepEqual(await (await acknowledge("2")).json(), { cursor: "2" });
+  assert.deepEqual(await (await acknowledge("1")).json(), { cursor: "2" });
+  assert.equal((await acknowledge("3")).status, 409);
+  const connect = (after, headers) => {
+    const ws = new WebSocket(url.replace("http", "ws") + "/v1/programs/realtime?after=" + after, { headers });
+    let receive;
+    const messages = [];
+    ws.on("message", raw => {
+      const message = JSON.parse(raw.toString());
+      if (receive) {
+        receive(message);
+        receive = null;
+      } else messages.push(message);
+    });
+    const next = () => messages.length ? Promise.resolve(messages.shift()) : new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("missing journal frame")), 3000);
+      receive = message => { clearTimeout(timer); resolve(message); };
+    });
+    return { ws, next };
+  };
+  const denied = connect("0", auth(workstationB, body.token));
+  assert.equal(await new Promise(resolve => denied.ws.once("error", error => resolve(error.message))), "Unexpected server response: 401");
+  const encryption = {
+    encryptString: (data) => Buffer.from(data),
+    decryptString: (data) => data.toString(),
+  };
+  const fileConsumer = () => openLocalJournalReplica(replicaFile, encryption, {
+    scope: idA,
+    applyEvent: (rows, event) => [...rows.filter(row => row.program_id !== event.program_id), event],
+  });
+  await fileConsumer().installSnapshot({ cursor: "0", rows: [] });
+  const firstConnection = connect("0", readerHeaders);
+  try {
+    const frame = await firstConnection.next();
+    assert.equal(frame.type, "programs");
+    assert.deepEqual(frame.events.map(event => event.sequence), ["1", "2"]);
+    await fileConsumer().applyPage(frame);
+  } finally {
+    firstConnection.ws.terminate();
+  }
+  const secondConnection = connect("0", readerHeaders);
+  const observer = connect("2", adminHeaders);
+  try {
+    const frame = await secondConnection.next();
+    const consumer = fileConsumer();
+    assert.equal((await consumer.read()).rows[0].version, 2);
+    const receipt = await consumer.applyPage(frame);
+    assert.equal((await consumer.read()).rows.length, 1);
+    secondConnection.ws.send(JSON.stringify({ type: "ack", ...receipt }));
+    assert.deepEqual(await secondConnection.next(), { type: "confirmed", cursor: "2" });
+    assert.equal((await put(adminHeaders, { operation_id: crypto.randomUUID(), expected_version: 2,
+      program: { ...operation.program, nome: "Live" } })).status, 200);
+    const live = await secondConnection.next();
+    const independentlyDelivered = await observer.next();
+    assert.deepEqual(independentlyDelivered, live);
+    assert.equal(live.cursor, "3");
+    assert.equal(live.events[0].data.nome, "Live");
+    await assert.rejects(consumer.applyPage({ cursor: "4", events: [{ ...live.events[0], sequence: "4" }] }), /journal_sequence_gap/);
+    const persisted = await consumer.applyPage(live);
+    secondConnection.ws.send(JSON.stringify({ type: "ack", ...persisted }));
+    observer.ws.send(JSON.stringify({ type: "ack", cursor: independentlyDelivered.cursor }));
+    assert.deepEqual(await secondConnection.next(), { type: "confirmed", cursor: "3" });
+    assert.deepEqual(await observer.next(), { type: "confirmed", cursor: "3" });
+    const [acknowledged] = await db`
+      SELECT count(*)::int AS total FROM housemix_program_checkpoints WHERE tenant_id = ${idA} AND sequence = 3
+    `;
+    assert.equal(acknowledged.total, 2);
+  } finally {
+    secondConnection.ws.terminate();
+    observer.ws.terminate();
+  }
+  const legacyPresenter = crypto.randomUUID();
+  const fullProgram = {
+    ...operation.program,
+    apresentador_id: legacyPresenter,
+    apresentadores_ids: [legacyPresenter],
+    variavel: true,
+    data_variavel: "2026-12-09",
+    selo: "/media/selo.webp",
+    capa: "/media/capa.webp",
+    thumb: "/media/thumb.webp",
+    classificacao_etaria: "Livre",
+    tipo_programa: "Musical",
+    ativo: false,
+    deleted_at: "2026-12-09T12:00:00Z",
+  };
+  const nativeReplica = fileConsumer();
+  let stopNative;
+  const receivedByNative = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("native watcher did not apply event")), 5000);
+    stopNative = native.watch(nativeSession.token, nativeReplica, snapshot => {
+      if (snapshot.cursor !== "4") return;
+      clearTimeout(timeout);
+      resolve(snapshot);
+    }, () => {});
+  });
+  try {
+    const updated = await native.write(nativeSession.token, {
+      id: programId, expected_version: 3, operation_id: crypto.randomUUID(), program: fullProgram,
+    });
+    assert.equal(updated.event.version, 4);
+    const applied = await receivedByNative;
+    assert.deepEqual(applied.programs[0].data, { ...fullProgram, descricao: null });
+    assert.deepEqual((await native.read(nativeSession.token)).programs[0].data, applied.programs[0].data);
+  } finally {
+    stopNative();
+  }
+  const standby = await enroll(idA, "standby_server");
+  const standbyLogin = await post("/v1/operators/login", admin, auth(standby));
+  assert.equal(standbyLogin.status, 200);
+  const standbyHeaders = auth(standby, (await standbyLogin.json()).token);
+  const standbyOperator = await post("/v1/operators/login", creds, auth(standby));
+  assert.equal(standbyOperator.status, 200);
+  assert.equal((await read("/v1/programs/backup-checkpoint", adminHeaders)).status, 403);
+  assert.equal((await read("/v1/programs/backup-checkpoint", auth(standby, (await standbyOperator.json()).token))).status, 403);
+  assert.equal((await read("/v1/programs/backup-checkpoint", auth(standby))).status, 401);
+  assert.equal((await put(standbyHeaders, { ...operation, expected_version: 4, operation_id: crypto.randomUUID() })).status, 403);
+  const backupDirectory = await mkdtemp(join(tmpdir(), "housemix-ci-backup-"));
+  const backupKey = crypto.randomBytes(32);
+  try {
+    const get = async path => {
+      const response = await read(path, standbyHeaders);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const archived = await backupProgramsThroughCheckpoint({
+      directory: backupDirectory, key: backupKey, tenantId: idA,
+      loadCheckpoint: () => get("/v1/programs/backup-checkpoint"),
+      loadPage: after => get("/v1/programs/changes?after=" + after),
+    });
+    assert.equal(archived.cursor, "4");
+    assert.equal(archived.verified, true);
+    assert.equal(archived.programs, 1);
+  } finally {
+    backupKey.fill(0);
+    await rm(backupDirectory, { recursive: true, force: true });
+  }
+  console.log("PASS: Programs permissions, transactional journal, replay, retries, concurrent versions and verified standby backup");
+
   const logout = await post("/v1/operators/logout", {}, auth(workstationA, body.token));
   assert.equal(logout.status, 200);
   const afterLogout = await fetch(url + "/v1/operators/session", {
@@ -117,6 +336,13 @@ try {
   assert.equal(revoked.status, 401, "local revocation takes effect without cloud access");
   console.log("PASS: offline login, session binding, isolation and revocation");
 } finally {
-  server.kill();
+  if (server.exitCode === null && server.signalCode === null) {
+    await new Promise(resolve => {
+      server.once("exit", resolve);
+      server.kill("SIGTERM");
+    });
+  }
   await db.end({ timeout: 5 });
+  await unlink(replicaFile).catch(error => { if (error.code !== "ENOENT") throw error; });
+  await rmdir(replicaPath);
 }

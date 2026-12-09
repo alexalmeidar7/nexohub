@@ -102,10 +102,10 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
     }
   });
 
-  const resolveSession = async (req) => {
+  const resolveSession = async (req, sql = db) => {
     const token = req.get("x-housemix-operator-session");
     if (typeof token !== "string" || !/^[A-Za-z0-9_-]{40,64}$/.test(token)) return null;
-    const rows = await db`
+    const rows = await sql`
       SELECT a.user_subject, a.email, a.role, a.status
       FROM local_operator_sessions s
       JOIN local_operator_accounts a ON a.tenant_id = s.tenant_id AND a.user_subject = s.user_subject
@@ -131,6 +131,32 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
     }
   });
 
+  // Optional renewal only for an already valid local primary session. No
+  // password is retained; revoked/expired sessions cannot be revived.
+  if(process.env.HOUSEMIX_PRIMARY_SESSION_RENEWAL_APPROVED==="true"){
+    app.post("/v1/operators/renew",authenticateDevice,async(req,res)=>{
+      res.set("Cache-Control","no-store");
+      if(req.device.device_role!=="primary_server")return res.status(403).json({error:"primary_server_required"});
+      const token=req.get("x-housemix-operator-session");
+      if(typeof token!=="string"||!/^[A-Za-z0-9_-]{40,64}$/.test(token))return res.status(401).json({error:"invalid_local_session"});
+      try{
+        const result=await db.begin(async tx=>{
+          const [tenant]=await tx`SELECT id FROM tenants WHERE id=${req.device.tenant_id} AND status='active' FOR UPDATE`;
+          const [primary]=await tx`SELECT id FROM local_devices WHERE tenant_id=${req.device.tenant_id} AND status='active' AND device_role='primary_server' ORDER BY created_at,id LIMIT 1 FOR SHARE`;
+          if(!tenant||primary?.id!==req.device.id)return null;
+          const user=await resolveSession(req,tx);
+          if(!user||!["owner","admin","operator"].includes(user.role))return null;
+          const [updated]=await tx`UPDATE local_operator_sessions SET expires_at=now()+interval '12 hours'
+            WHERE tenant_id=${req.device.tenant_id} AND device_id=${req.device.id} AND session_hash=${digest(token)} AND revoked_at IS NULL AND expires_at>now()
+            RETURNING expires_at`;
+          return updated;
+        });
+        if(!result)return res.status(401).json({error:"invalid_local_session"});
+        res.json({expires_at:result.expires_at});
+      }catch{res.status(503).json({error:"local_auth_unavailable"});}
+    });
+  }
+
   app.post("/v1/operators/logout", authenticateDevice, async (req, res) => {
     const token = req.get("x-housemix-operator-session");
     if (typeof token !== "string" || !/^[A-Za-z0-9_-]{40,64}$/.test(token)) {
@@ -147,4 +173,5 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
       return res.status(503).json({ error: "local_auth_unavailable" });
     }
   });
+  return resolveSession;
 }

@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { Play, Pause, Volume2, VolumeX, ChevronLeft, ChevronRight, Loader2, Radio } from "lucide-react";
 import { useAlbumColors } from "@/hooks/useAlbumColors";
+import {useDesktopMusicMode,stationMusicMode} from "@/hooks/useDesktopMusicMode";
+import {readLocalMusicProjection,LOCAL_MUSIC_PROJECTION_EVENT} from "@/lib/localMusicProjection";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { acquireMusicBroadcast } from "@/lib/musicRealtimeBroadcast";
@@ -55,6 +57,9 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
                     (user?.id && findClientAccountById(user.id)) ||
                     (user?.email && findClientAccountByEmail(user.email));
   const stationUid = effectiveUserId || clientAcc?.parentUserId || clientAcc?.id || user?.id;
+  const musicMode = stationMusicMode(useDesktopMusicMode(),stationUid);
+  const cloudMusic = musicMode.kind === "cloud";
+  const localMusic = musicMode.kind === "local";
   const stationSlug = clientAcc?.slug || (user as any)?.user_metadata?.slug || (clientAcc?.email ? clientAcc.email.split("@")[0].toLowerCase() : "") || "";
 
   // STRICT tenant isolation: only the logged station's own ids may be used as
@@ -73,6 +78,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
 
 
   const [state, setState] = useState<MusicState>(() => {
+    if(!cloudMusic)return INITIAL;
     const last = (window as any)?.__lastPlayerMusicState;
     if (last?.currentMusic?.titulo) {
       const latestLocal = candidateUids
@@ -121,8 +127,32 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
   }, []);
   const autoHideTimer = useRef<number | null>(null);
 
+  // Native authority keeps the existing playback controls, but never accepts
+  // cloud metadata or artwork as the current local song.
+  useEffect(()=>{
+    if(cloudMusic)return;
+    const update=()=>{
+      const track=localMusic?readLocalMusicProjection(stationUid):null;
+      setState(prev=>({...prev,currentMusic:track,displayArt:null}));
+    };
+    const onProjection=(event:Event)=>{if((event as CustomEvent).detail?.owner===stationUid)update();};
+    const onPlayback=(event:Event)=>{
+      const incoming=(event as CustomEvent<MusicState>).detail;
+      if(!incoming)return;
+      setState(prev=>({...prev,...incoming,currentMusic:prev.currentMusic,displayArt:prev.displayArt}));
+    };
+    window.addEventListener(LOCAL_MUSIC_PROJECTION_EVENT,onProjection);
+    window.addEventListener("player:music",onPlayback);
+    const last=(window as any).__lastPlayerMusicState;
+    if(last)onPlayback(new CustomEvent("player:music",{detail:last}));
+    update();
+    return()=>{window.removeEventListener(LOCAL_MUSIC_PROJECTION_EVENT,onProjection);window.removeEventListener("player:music",onPlayback);};
+  },[cloudMusic,localMusic,stationUid]);
+
   // Fallback and listener for continuous updates across all pages
   useEffect(() => {
+    if(!cloudMusic)return;
+    let disposed=false;
     // Remote bootstrap sources can lag behind the local/realtime track update.
     // Do not let an older server snapshot overwrite a newer track already saved
     // for this station; broadcasts with a newer startTime still pass immediately.
@@ -149,7 +179,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
     };
 
     const applyRemoteTrack = (track: any, startTime?: unknown) => {
-      if (!track || !isRemoteTrackCurrentOrNewer(track, startTime)) return false;
+      if (disposed || !track || !isRemoteTrackCurrentOrNewer(track, startTime)) return false;
       const capa = track.capa || getTrackCoverSync(track.titulo, track.artista) || "";
       const normalizedTrack = {
         ...track,
@@ -177,6 +207,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
     };
 
     const onMusic = (e: Event) => {
+      if(disposed)return;
       const incoming = (e as CustomEvent).detail as MusicState | undefined;
       if (!incoming) return;
       const track = incoming.currentMusic;
@@ -224,6 +255,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
     const activeChannels: ReturnType<typeof acquireMusicBroadcast>[] = [];
     for (const uid of candidateUids) {
       const ch = acquireMusicBroadcast(supabase, uid, (payload: any) => {
+          if(disposed)return;
           const d = payload.payload || payload;
           if (d && (d.titulo || d.excecao)) {
             applyRemoteTrack({ ...d, excecao: d.excecao || null }, d.startTime);
@@ -240,6 +272,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
 
     // Active track fetch from server / database so other computers get the playing track immediately on load
     const fetchActiveTrackFromRemote = async () => {
+      if(disposed)return;
       // 1. Tentar carregar faixa do endpoint local de sincronização direta (/api/sync-music)
       try {
         const syncRes = await fetch(`/api/sync-music?slug=${encodeURIComponent(stationSlug)}&userId=${encodeURIComponent(stationUid || "")}`, { cache: "no-store" });
@@ -268,6 +301,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
 
       // 2. Verificar banco de dados em user_settings para todos os candidateUids
       for (const uid of candidateUids) {
+        if(disposed)return;
         try {
           const { data: settings } = await supabase
             .from("user_settings")
@@ -306,6 +340,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
     const pollRemote = setInterval(fetchActiveTrackFromRemote, 4000);
 
     return () => {
+      disposed=true;
       clearInterval(pollRemote);
       for (const ch of activeChannels) {
         ch.release();
@@ -314,10 +349,11 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(MUSIC_DATA_EVENT, onStorage as EventListener);
     };
-  }, [candidateUids, stationSlug, stationUid]);
+  }, [candidateUids, stationSlug, stationUid, cloudMusic]);
 
   // Auto-resolve real cover when title exists but cover is missing
   useEffect(() => {
+    if(!cloudMusic)return;
     const t = state.currentMusic?.titulo;
     const a = state.currentMusic?.artista;
     if (t && t.toLowerCase() !== "sem título" && t !== "Aguardando leitura..." && !state.displayArt && !state.currentMusic?.capa) {
@@ -336,7 +372,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
       }).catch(() => {});
       return () => { active = false; };
     }
-  }, [state.currentMusic?.titulo, state.currentMusic?.artista, state.displayArt, state.currentMusic?.capa, candidateUids]);
+  }, [state.currentMusic?.titulo, state.currentMusic?.artista, state.displayArt, state.currentMusic?.capa, candidateUids,cloudMusic]);
 
   // Track info resolution for smooth entrance / exit animation
   const targetTitulo = (state.currentMusic?.titulo || state.activeChannel?.nome || "").trim();
@@ -622,7 +658,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
                   const currentImg = e.currentTarget as HTMLImageElement;
                   const t = displayedInfo.titulo;
                   const a = displayedInfo.artista;
-                  if (t && t !== "Aguardando leitura..." && t.toLowerCase() !== "sem título") {
+                  if (cloudMusic && t && t !== "Aguardando leitura..." && t.toLowerCase() !== "sem título") {
                     try {
                       const freshCover = await fetchTrackCover(t, a);
                       if (freshCover && freshCover !== displayedInfo.art) {

@@ -17,6 +17,12 @@ interface Window {
   showOpenFilePicker?: (options?: any) => Promise<FileSystemFileHandle[]>;
   houseMixDesktop?: {
     isDesktop: true;
+    localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush" | "catalog" | "save-curiosity" | "save-blocked" | "import-curiosities", value?: unknown) => Promise<unknown>;
+    onLocalMusic?: (callback: (snapshot: unknown) => void) => () => void;
+    onLocalMusicXmlStatus?: (callback: (status: {path:string;ok:boolean}) => void) => () => void;
+    onLocalMusicStatus?: (callback: (status: unknown) => void) => () => void;
+    localPrograms?: (operation: "status" | "login" | "logout" | "list" | "write" | "watch" | "unwatch" | "media", value?: unknown) => Promise<unknown>;
+    onLocalPrograms?: (callback: (snapshot: unknown) => void) => () => void;
     generateLocalText?: (system: string, prompt: string) => Promise<string>;
     transcribeLocalAudio?: (streamUrl: string) => Promise<string>;
     listLocalTranscriptions?: (stationId: string) => Promise<Array<{id:string; texto_transcrito:string; timestamp_inicio:string; timestamp_fim:string|null}>>;
@@ -49,6 +55,11 @@ interface Window {
     readLocalMusicSource?: (stationId: string) => Promise<{ changed: boolean; name: string; content?: string; lastModified: number } | null>;
     onLocalMusicChanged?: (callback: (stationId: string) => void) => () => void;
     initializeLocalAssets: (slug: string) => Promise<string>;
+    readSharedWeather?: (stationId: string, slug: string) => Promise<string | null>;
+    publishSharedWeather?: (stationId: string, slug: string, xml: string) => Promise<boolean | null>;
+    readSharedXml?: (stationId: string, slug: string, filename: string) => Promise<string | null>;
+    publishSharedXml?: (stationId: string, slug: string, filename: string, xml: string) => Promise<boolean | null>;
+    getNativeConsumption?: () => Promise<Record<string, number>>;
     getXmlPath: (slug: string, filename: string) => Promise<string>;
     saveXml: (slug: string, filename: string, content: string) => Promise<string>;
     readXml: (slug: string, filename: string) => Promise<string | null>;

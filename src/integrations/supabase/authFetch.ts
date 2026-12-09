@@ -1,6 +1,7 @@
 import { createCostAwareFetch } from "./requestBudget";
+import { measuredSupabaseFetch, recordLocalReuse } from "./consumption";
 
-const costAwareFetch = createCostAwareFetch((input, init) => fetch(input, init));
+const costAwareFetch = createCostAwareFetch(measuredSupabaseFetch, Date.now, recordLocalReuse);
 
 // Auth can return 500/504 during service interruptions. Bound each request and
 // abort abandoned work so retries do not accumulate in the browser.
@@ -22,7 +23,7 @@ export const authResilientFetch: typeof fetch = async (input: RequestInfo | URL,
   }, 11000);
 
   try {
-    return await fetch(input, { ...init, signal: controller.signal });
+    return await measuredSupabaseFetch(input, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timeoutId);
     callerSignal?.removeEventListener("abort", abortFromCaller);

@@ -14,10 +14,12 @@ describe("publicação local de roteiro", () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     const fetchMock = vi.spyOn(window, "fetch").mockRejectedValue(new Error("offline"));
     const saveXml = vi.fn().mockResolvedValue("roteiro.xml");
-    window.houseMixDesktop = { saveXml, getCachedImageFileUrl: vi.fn(), readXml: vi.fn(), cacheImageFileUrl: vi.fn() } as any;
-    await expect(publishDesktopRoteiro("radio-a", "Estúdio FM", "<programaExpress><programa>Jornal</programa></programaExpress>", "2026-11-27T14:00:00Z")).resolves.toBe(true);
+    const publishSharedXml = vi.fn().mockReturnValue(new Promise(() => {}));
+    window.houseMixDesktop = { saveXml, publishSharedXml, getCachedImageFileUrl: vi.fn(), readXml: vi.fn(), cacheImageFileUrl: vi.fn() } as any;
+    await expect(publishDesktopRoteiro("radio-a", "Estúdio FM", "<programaExpress><programa>Jornal</programa></programaExpress>", "2026-11-27T14:00:00Z", "", "", "owner-a")).resolves.toBe(true);
     expect(saveXml).toHaveBeenCalledWith("radio-a", "roteiro.xml", expect.stringContaining("<programa>Jornal</programa>"));
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(publishSharedXml).toHaveBeenCalledWith("owner-a", "radio-a", "roteiro.xml", expect.stringContaining("<programa>Jornal</programa>"));
   });
   it("não envia podcast ao XML FM", () => {
     expect(isFmRoteiroStudio("Estúdio Podcast")).toBe(false);

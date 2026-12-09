@@ -93,6 +93,30 @@ window.addEventListener("unhandledrejection", (event) => {
 
 
 const root = createRoot(document.getElementById("root")!);
-if(isColorPreview){void import("./pages/player/PlayerPreviewPage").then(({default:Preview})=>root.render(<Preview/>)).catch(error=>{console.error(error);root.render(<p>Prévia indisponível</p>);});}
+const isProgramsHomologation = window.location.protocol === "housemix:" &&
+  new URLSearchParams(window.location.search).get("app") === "programs-homologation";
+const isMusicHomologation = window.location.protocol === "housemix:" &&
+  new URLSearchParams(window.location.search).get("app") === "music-homologation";
+const isLocalWorkspace = window.location.protocol === "housemix:" &&
+  new URLSearchParams(window.location.search).get("app") === "local-workspace";
+const isAuthorityAdmin = window.location.protocol==="https:" && window.location.pathname==="/housemix-contingencia" && String(import.meta.env.VITE_HOUSEMIX_AUTHORITY_ADMIN_ENABLED)==="true";
+if(isAuthorityAdmin){
+  void import("./components/AuthorityAdminPanel").then(({default:Panel})=>root.render(<main className="max-w-4xl mx-auto p-6 space-y-4"><h1 className="text-xl font-semibold">Nexo • Contingência por emissora</h1><Panel/></main>))
+    .catch(()=>root.render(<p>Não foi possível abrir a administração de contingência.</p>));
+}
+else if (isLocalWorkspace) {
+  void import("./components/LocalHouseMixWorkspace").then(({default:Workspace})=>root.render(<Workspace/>))
+    .catch(()=>root.render(<p>Não foi possível abrir o espaço local do House Mix.</p>));
+}
+else if (isMusicHomologation) {
+  void import("./components/LocalMusicHomologation").then(({default:Music})=>root.render(<Music/>))
+    .catch(()=>root.render(<p>Não foi possível abrir a homologação de Música.</p>));
+}
+else if (isProgramsHomologation) {
+  void import("./components/ProgramaForm").then(({ default: ProgramaForm }) => root.render(
+    <main className="mx-auto max-w-screen-xl p-6"><ProgramaForm /></main>,
+  )).catch(() => root.render(<p>Não foi possível abrir o formulário de homologação.</p>));
+}
+else if(isColorPreview){void import("./pages/player/PlayerPreviewPage").then(({default:Preview})=>root.render(<Preview/>)).catch(error=>{console.error(error);root.render(<p>Prévia indisponível</p>);});}
 else {void import("./App.tsx").then(({default:App})=>root.render(<App/>)).catch(error=>{console.error(error);recoverFromChunkFailure();root.render(<p>Não foi possível abrir o House Mix.</p>);});}
 

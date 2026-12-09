@@ -1234,7 +1234,7 @@ export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId }
 
       const publishedAt = new Date().toISOString();
       const localPublished = await publishDesktopRoteiro(resolveDesktopRoteiroSlug(owner),
-        r.estudio, xml, publishedAt, r.conteudo_html, r.horario);
+        r.estudio, xml, publishedAt, r.conteudo_html, r.horario, owner);
       // Cloud reconciliation does not gate the vMix file in the installed HMD.
       const reconcile = async () => {
       // 2. Upload to Supabase Storage (empresa-assets)

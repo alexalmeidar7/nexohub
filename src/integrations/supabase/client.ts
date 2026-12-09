@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 import { dashboardAuthStorage } from './sessionStorage';
 import { authResilientFetch } from './authFetch';
+import { realtimeConsumptionLogger } from './consumption';
 /* NEXO_CHAT_GOOGLE_RETURN_V3 */
 import { getChatOAuthReturn } from '@/lib/chatOAuthReturn';
 
@@ -22,6 +23,7 @@ const isPlayerAuthRoute = typeof window !== "undefined" && (
 
 export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   global: { fetch: authResilientFetch },
+  realtime: { logger: realtimeConsumptionLogger("dashboard") },
   auth: {
     persistSession: true,
     storage: dashboardAuthStorage,

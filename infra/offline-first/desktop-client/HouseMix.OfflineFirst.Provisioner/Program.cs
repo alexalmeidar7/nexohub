@@ -143,7 +143,20 @@ internal static class Program
     private static async Task ApplySchemaAsync(NpgsqlConnection runtime)
     {
         var schemaDirectory = Path.Combine(AppContext.BaseDirectory, "schema");
-        foreach (var fileName in new[] { "001_local_control_plane.sql", "002_one_time_device_enrollment.sql" })
+        foreach (var fileName in new[]
+        {
+            "001_local_control_plane.sql",
+            "002_one_time_device_enrollment.sql",
+            "003_local_operator_auth.sql",
+            "004_local_programs.sql",
+            "005_local_station_import.sql",
+            "006_local_station_media.sql",
+            "007_local_music.sql",
+            "008_local_music_import.sql",
+            "009_local_music_catalog.sql",
+            "010_local_music_blocked.sql",
+            "011_local_authority_fence.sql"
+        })
         {
             var path = Path.Combine(schemaDirectory, fileName);
             if (!File.Exists(path))

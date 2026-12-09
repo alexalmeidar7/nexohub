@@ -20,6 +20,7 @@ import {
 import { BackButton } from "@/components/ui/back-button";
 import { useAuth } from "@/hooks/useAuth";
 import { useLayoutColors, defaultLayoutColors } from "@/hooks/useLayoutColors";
+import { useDesktopMusicMode,stationMusicMode } from "@/hooks/useDesktopMusicMode";
 import { useGlobalMusicSync } from "@/hooks/useGlobalMusicSync";
 import { AnimatedFlyout } from "@/components/AnimatedFlyout";
 import { resolveEffectiveOnAir, getZonedNow } from "@/lib/onAirResolver";
@@ -47,6 +48,7 @@ const UpcomingEventsWidget = lazyRetry(() => import("./UpcomingEventsWidget"));
 
 import type { MusicReaderStatus } from "./MusicaNoAr";
 const MusicaNoAr = lazyRetry(() => import("./MusicaNoAr"));
+const LocalMusicPanel = lazyRetry(() => import("./LocalMusicHomologation"));
 const AgendaPage = lazyRetry(() => import("./AgendaPage"));
 const MusicWidget = lazyRetry(() => import("./MusicWidget"));
 const XmlLinkRow = lazyRetry(() => import("./XmlLinkRow"));
@@ -624,6 +626,9 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
   const [parentEmail, setParentEmail] = useState<string | null>(null);
   const currentClientAccount = findClientAccountByEmail(user?.email) || findClientAccountById(user?.id);
   const targetStationUserId = effectiveUserId || currentClientAccount?.parentUserId || currentClientAccount?.id || user?.id;
+  const desktopMusicMode = useDesktopMusicMode();
+  const musicMode = stationMusicMode(desktopMusicMode,targetStationUserId);
+  const localMusicMounted = musicMode.kind === "local";
   const desktopStationRole = useDesktopStationRole(targetStationUserId);
   const [initialLoading, setInitialLoading] = useState(true);
   const autoOpenMusicHandledRef = useRef(false);
@@ -1298,7 +1303,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
  
   return (
     <div data-app-shell className="h-screen flex flex-col animate-fade-in overflow-hidden relative" style={{ backgroundColor: isAdmin ? "#f4f6fa" : "#080d18", backgroundImage: !isAdmin && currentPage === "dashboard" ? "radial-gradient(ellipse at 15% 0%, rgba(0,101,249,0.22), transparent 42%), radial-gradient(ellipse at 100% 100%, rgba(0,66,163,0.18), transparent 45%)" : "none" }}>
-      <DashboardRuntimeEffects pauseMusicSync={currentPage === "musica" || minimizedModules.includes("musica") || (!isAdmin && desktopStartupEnabled)} effectiveUserId={effectiveUserId} />
+      <DashboardRuntimeEffects localMusicAuthority={desktopMusicMode.kind !== "cloud"} pauseMusicSync={currentPage === "musica" || minimizedModules.includes("musica") || (!isAdmin && desktopStartupEnabled)} effectiveUserId={effectiveUserId} />
 
       {/* Floating player dock: sits at root level; when currentPage !== 'dashboard', sits behind pages (z-[2]); on dashboard sits at z-30 */}
       {!isAdmin && (
@@ -1634,10 +1639,11 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
                 </div>
               )}
               {/* MusicaNoAr mounted only when active or minimized on dashboard */}
-              {isAdmin && (currentPage === "musica" || (minimizedModules.includes("musica") && currentPage === "dashboard")) && (
+              {isAdmin && (localMusicMounted || currentPage === "musica" || (minimizedModules.includes("musica") && currentPage === "dashboard")) && (
                 <div style={{ display: currentPage === "musica" ? "block" : "none" }}>
                   <Suspense fallback={<ModulePageSkeleton variant="musica" />}>
-                    <MusicaNoAr effectiveUserId={effectiveUserId} autoStartReader={desktopStartupEnabled} onReaderStatus={setMusicReaderStatus} />
+                    {musicMode.kind==="local"?<LocalMusicPanel key={musicMode.config.sourceOwner} operational expectedOwner={musicMode.config.sourceOwner} autoStart={desktopStartupEnabled}/>:
+                      musicMode.kind==="cloud"?<MusicaNoAr effectiveUserId={effectiveUserId} autoStartReader={desktopStartupEnabled} onReaderStatus={setMusicReaderStatus} />:<p className="p-4 text-sm">{musicMode.kind==="pending"?"Verificando banco de Música…":musicMode.reason}</p>}
                   </Suspense>
                 </div>
               )}
@@ -2163,7 +2169,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
         )}
 
         {/* House Mix Window Mode - Música no Ar */}
-        {!isAdmin && (currentPage === "musica" || minimizedModules.includes("musica") || desktopStartupEnabled) && (
+        {!isAdmin && (localMusicMounted || currentPage === "musica" || minimizedModules.includes("musica") || desktopStartupEnabled) && (
           <HouseMixWindow
             title="HOUSE MIX – MÚSICA NO AR"
             isOpen={currentPage === "musica"}
@@ -2181,7 +2187,8 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
             }}
           >
             <Suspense fallback={<ModulePageSkeleton variant="musica" />}>
-              <MusicaNoAr effectiveUserId={effectiveUserId} autoStartReader={desktopStartupEnabled} onReaderStatus={setMusicReaderStatus} />
+              {musicMode.kind==="local"?<LocalMusicPanel key={musicMode.config.sourceOwner} operational expectedOwner={musicMode.config.sourceOwner} autoStart={desktopStartupEnabled}/>:
+                      musicMode.kind==="cloud"?<MusicaNoAr effectiveUserId={effectiveUserId} autoStartReader={desktopStartupEnabled} onReaderStatus={setMusicReaderStatus} />:<p className="p-4 text-sm">{musicMode.kind==="pending"?"Verificando banco de Música…":musicMode.reason}</p>}
             </Suspense>
           </HouseMixWindow>
         )}
@@ -2600,7 +2607,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
                     <TooltipContent side="top">
                       <p className="font-semibold">Música no Ar</p>
                       <p>Última leitura local: {musicReaderStatus?.localReadAt ? new Date(musicReaderStatus.localReadAt).toLocaleTimeString("pt-BR") : "Aguardando leitura"}</p>
-                      <p>Último envio ao Supabase: {musicReaderStatus?.cloudSyncAt ? new Date(musicReaderStatus.cloudSyncAt).toLocaleTimeString("pt-BR") : "Aguardando envio"}</p>
+                      {musicMode.kind==="cloud"&&<p>Último envio ao Supabase: {musicReaderStatus?.cloudSyncAt ? new Date(musicReaderStatus.cloudSyncAt).toLocaleTimeString("pt-BR") : "Aguardando envio"}</p>}
                       {musicReaderStatus?.cloudSyncFailed && <p>Falha na tentativa de envio mais recente</p>}
                     </TooltipContent>
                   </Tooltip>
@@ -2710,9 +2717,9 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
   );
 }
 
-function DashboardRuntimeEffects({ pauseMusicSync = false, effectiveUserId }: { pauseMusicSync?: boolean; effectiveUserId?: string | null }) {
-  useGlobalMusicXmlUpload();
-  useGlobalMusicSync(effectiveUserId, !pauseMusicSync);
+function DashboardRuntimeEffects({ pauseMusicSync = false, effectiveUserId, localMusicAuthority = false }: { pauseMusicSync?: boolean; effectiveUserId?: string | null; localMusicAuthority?: boolean }) {
+  useGlobalMusicXmlUpload(!localMusicAuthority);
+  useGlobalMusicSync(effectiveUserId, !pauseMusicSync && !localMusicAuthority);
   return null;
 }
 
@@ -3162,12 +3169,12 @@ function UnifiedXmlField() {
 }
 
 /* ========== HOOKS ========== */
-function useGlobalMusicXmlUpload() {
+function useGlobalMusicXmlUpload(enabled=true) {
   const { user } = useAuth();
   const lastContentRef = useRef<string>("");
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !enabled) return;
 
     const uploadMusicXml = async () => {
       const clientAcc = findClientAccountByEmail(user?.email) || findClientAccountById(user?.id);
@@ -3220,7 +3227,7 @@ function useGlobalMusicXmlUpload() {
     const startTimer = setTimeout(uploadMusicXml, 4000);
     const interval = setInterval(uploadMusicXml, 15000);
     return () => { clearTimeout(startTimer); clearInterval(interval); };
-  }, [user]);
+  }, [user,enabled]);
 }
 
 

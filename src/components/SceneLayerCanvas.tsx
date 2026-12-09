@@ -6,18 +6,14 @@ import { supabase } from '@/integrations/supabase/client';
 import { sceneDimensions, sceneGradientSlice } from '@/lib/sceneGeometry';
 import { clamp, layerKinds, layerLabels, mediaAt, normalizePlacement, placements, setQuantity, wallView } from '@/lib/sceneLayers';
 import type { LayerKind, Placement, SceneContent, SceneLive } from '@/lib/sceneLayers';
+import { subscribeSceneLive } from '@/lib/sceneLiveFeed';
 type Orientation='horizontal'|'vertical';
 export function useSceneLive(uid?:string|null){
  const [state,setState]=useState<{uid:string;data:SceneLive}|null>(null);
- useEffect(()=>{if(!uid)return;let alive=true;let busy=false;
- const load=async()=>{if(busy||!alive)return;busy=true;try{
- const now=new Date();const tz='America/Sao_Paulo';const date=new Intl.DateTimeFormat('en-CA',{timeZone:tz,year:'numeric',month:'2-digit',day:'2-digit'}).format(now);const day=new Intl.DateTimeFormat('pt-BR',{timeZone:tz,weekday:'long'}).format(now).replace(/-feira$/,'');const time=new Intl.DateTimeFormat('en-GB',{timeZone:tz,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(now);
- const dayName=day.charAt(0).toUpperCase()+day.slice(1);
- const {data,error}=await supabase.functions.invoke('public-cenario-data?'+new URLSearchParams({uid,date,day:dayName,time}).toString(),{method:'GET'});
- if(alive&&!error&&data?.ok)setState({uid,data});
- }catch{/* manter último resultado válido */}finally{busy=false}};
- void load();const t=window.setInterval(load,8000);return()=>{alive=false;window.clearInterval(t)};
- },[uid]);return state?.uid===uid?state?.data||null:null;
+ useEffect(() => {
+   if (uid) return subscribeSceneLive(uid, data => setState({ uid, data }));
+ }, [uid]);
+ return state?.uid === uid ? state?.data || null : null;
 }
 export function SceneLayerCanvas({content,orientation,count,data,slot=0,editing=false,onMove}:{content:SceneContent;orientation:Orientation;count:number;data:SceneLive|null;slot?:number;editing?:boolean;onMove?:(kind:LayerKind,index:number,p:Placement)=>void}){
  content=editing?content:presetFor(content,data?.currentProgram?.id);

@@ -1,5 +1,6 @@
 import { notifyLocalOnAir } from "@/lib/desktopLocalOnAir";
 import { useState, useEffect, useMemo, useRef } from "react";
+import type { ImgHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, Trash2, Clock, Calendar, Building2, Pencil, X, Power, Loader2, Info, CalendarDays, CheckCircle, ChevronsUpDown, Check, PlaySquare, Download, ChevronDown, Plus, Upload, Image as ImageIcon, Minus } from "lucide-react";
 import { format, addDays, startOfWeek } from "date-fns";
@@ -140,7 +141,7 @@ export function ProgramBadge({
 
   if (resolved && !hasError) {
     return (
-      <img
+      <ProgramArtwork
         src={resolved}
         alt={program?.nome || "Programa"}
         onError={() => setHasError(true)}
@@ -580,7 +581,7 @@ function GradeBody({ gradeSlots, diasSemana, diaAtual, currentTimeStr, getProgra
                           display: "flex", alignItems: "center", gap: 6, marginTop: 6,
                         }}>
                           {presenter?.foto ? (
-                            <img src={presenter.foto} alt="" style={{ width: 18, height: 18, borderRadius: "50%", objectFit: "cover", border: "none" }} />
+                            <ProgramArtwork src={presenter.foto} alt="" style={{ width: 18, height: 18, borderRadius: "50%", objectFit: "cover", border: "none" }} />
                           ) : (
                             <div style={{ width: 18, height: 18, borderRadius: "50%", background: "#E2E8F0", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 9, fontWeight: 800, color: isOnAir ? "#FFFFFF" : DARK }}>
                               {names[0]?.toUpperCase()}
@@ -647,6 +648,23 @@ function GradeBody({ gradeSlots, diasSemana, diaAtual, currentTimeStr, getProgra
 export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
   const { user, session } = useAuth();
   const { toast } = useToast();
+  const localPrograms = window.houseMixDesktop?.localPrograms;
+  const [localMode, setLocalMode] = useState<{ owner: string } | null | undefined>(localPrograms ? undefined : null);
+  const [localLogin, setLocalLogin] = useState(false);
+  const [localError, setLocalError] = useState("");
+  const localRows = useRef(new Map<string, { id: string; version: number; data: Record<string, any> }>());
+  const localCursor = useRef(BigInt(0));
+  const editVersion = useRef<number>();
+  useEffect(() => {
+    if (!localPrograms) return;
+    let mounted = true;
+    localPrograms("status").then(mode => {
+      if (mounted) setLocalMode(mode as { owner: string } | null);
+    }).catch(() => {
+      if (mounted) setLocalError("Configuração local de Programas indisponível.");
+    });
+    return () => { mounted = false; };
+  }, [localPrograms]);
   const [pendingInactivation, setPendingInactivation] = useState<{id: string; nome: string} | null>(null);
   const targetUserId = effectiveUserId || user?.id;
   const [nome, setNome] = useState("");
@@ -735,8 +753,8 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
   }, [currentClientAccount]);
 
   const isClientStation = useMemo(() => {
-    return !!currentStationKey && currentStationKey !== "NEXO BRASIL" && (!currentClientAccount?.isAdmin);
-  }, [currentStationKey, currentClientAccount]);
+    return !!localMode || (!!currentStationKey && currentStationKey !== "NEXO BRASIL" && (!currentClientAccount?.isAdmin));
+  }, [localMode, currentStationKey, currentClientAccount]);
 
   // Cliente / Emissora selection & filter
   const [clientesList, setClientesList] = useState<string[]>([]);
@@ -783,9 +801,41 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
     return () => clearInterval(interval);
   }, []);
 
+  const applyLocalPrograms = (value: unknown) => {
+    const snapshot = value as {
+      cursor: string;
+      programs: Array<{ id: string; version: number; data: Record<string, any> }>;
+      presenters?: Apresentador[];
+    };
+    const cursor = BigInt(snapshot.cursor);
+    if (cursor < localCursor.current) return;
+    localCursor.current = cursor;
+    localRows.current = new Map(snapshot.programs.map(row => [row.id, row]));
+    if (Array.isArray(snapshot.presenters)) {
+      setApresentadores(snapshot.presenters.map(item => ({
+        ...item, cargo: item.cargo ?? "", instagram: item.instagram ?? "", whatsapp: item.whatsapp ?? "",
+        foto: item.foto ?? "", persisted: true,
+      })));
+    }
+    setProgramas(snapshot.programs.filter(row => !row.data.deleted_at).map(({ id, data: p }) => ({
+      id, nome: p.nome, estudio: p.estudio, horarioInicio: p.horario_inicio, horarioFim: p.horario_fim,
+      diasSemana: p.dias_semana, ativo: p.ativo, variavel: p.variavel ?? false, descricao: p.descricao ?? "",
+      apresentadorId: p.apresentador_id ?? "", apresentadoresIds: p.apresentadores_ids ?? [],
+      dataVariavel: p.data_variavel ?? null, classificacaoEtaria: p.classificacao_etaria ?? "",
+      tipoPrograma: p.tipo_programa ?? "", selo: p.selo ?? "", capa: p.capa ?? "", thumb: p.thumb ?? "",
+    })));
+    setLocalError("");
+    setLoadingData(false);
+  };
+
   const load = async () => {
+    if (localMode === undefined || (localMode && !localLogin)) return;
     setLoadingData(true);
     try {
+      if (localMode) {
+        applyLocalPrograms(await localPrograms!("list"));
+        return;
+      }
       const acc = (targetUserId ? findClientAccountById(targetUserId) : null) ||
         (user?.email ? findClientAccountByEmail(user.email) : null) ||
         (targetUserId ? findClientAccountByEmail(targetUserId) : null);
@@ -1042,6 +1092,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
       // Mantém a lista configurada de estúdios cadastrados
       setEstudios(getStoredEstudios());
     } catch (err) {
+      if (localMode) setLocalError("Não foi possível carregar Programas do servidor local.");
       console.error("Erro fatal ao carregar ProgramaForm:", err);
     } finally {
       setLoadingData(false);
@@ -1049,17 +1100,34 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
   };
 
   useEffect(() => {
-    if (currentClientAccount?.nome) {
+    if (localMode) {
+      setFilterCliente("todos");
+      setSelectedCliente(findClientAccountById(localMode.owner)?.nome || "Emissora local");
+    } else if (currentClientAccount?.nome) {
       setSelectedCliente(currentClientAccount.nome);
       if (isClientStation) {
         setFilterCliente(currentClientAccount.nome);
       }
     }
     load();
-  }, [targetUserId, user?.email]);
+  }, [targetUserId, user?.email, localMode, localLogin]);
+
+  useEffect(() => {
+    if (!localMode || !localLogin) return;
+    const off = window.houseMixDesktop?.onLocalPrograms?.(snapshot => {
+      if (snapshot) applyLocalPrograms(snapshot);
+      else setLocalError("Conexão local de Programas indisponível. Tentando reconectar…");
+    });
+    localPrograms!("watch").catch(() => setLocalError("Não foi possível iniciar as atualizações locais."));
+    return () => {
+      off?.();
+      localPrograms!("unwatch").catch(() => {});
+    };
+  }, [localMode, localLogin, localPrograms]);
 
   // Recarrega a lista quando um apresentador é cadastrado/editado em outra tela
   useEffect(() => {
+    if (localMode !== null) return;
     const refresh = async () => {
       try {
         const ap = await getApresentadores(targetUserId, user?.email);
@@ -1068,7 +1136,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
     };
     window.addEventListener("apresentadores-updated", refresh);
     return () => window.removeEventListener("apresentadores-updated", refresh);
-  }, [targetUserId, user?.email]);
+  }, [targetUserId, user?.email, localMode]);
 
   useEffect(() => {
     nomeDraftRef.current = nome;
@@ -1234,14 +1302,42 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
 
   const isUuid = (val?: string | null) => Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
 
+  const writeLocalProgram = async (id: string, patch: Record<string, any>, expected?: number) => {
+    try {
+      const existing = localRows.current.get(id);
+      const program = { ...existing?.data, ...patch };
+      if (existing && expected !== undefined) {
+        const original = existing.data;
+        for (const field of ["selo", "capa", "thumb"]) {
+          if (original[field] === null && program[field] === "") program[field] = null;
+        }
+        const originalPresenters = original.apresentadores_ids?.length
+          ? original.apresentadores_ids : original.apresentador_id ? [original.apresentador_id] : [];
+        if (JSON.stringify(originalPresenters) === JSON.stringify(patch.apresentadores_ids)) {
+          program.apresentador_id = original.apresentador_id ?? null;
+          program.apresentadores_ids = original.apresentadores_ids ?? null;
+        }
+      }
+      await localPrograms!("write", {
+        id, operation_id: crypto.randomUUID(), expected_version: expected ?? existing?.version ?? 0,
+        program,
+      });
+      return null;
+    } catch (error) {
+      return error instanceof Error && error.message.includes("program_version_conflict")
+        ? "O programa mudou em outra estação. Recarregue e revise a alteração."
+        : "A gravação no servidor local não foi confirmada.";
+    }
+  };
+
   const handleAdd = async () => {
     const nomeAtual = (nomeInputRef.current?.value ?? nomeDraftRef.current ?? nome).trim();
-    if (!nomeAtual || !user) return;
+    if (!nomeAtual || (!user && !localMode)) return;
     if (!horarioInicio || !horarioFim) { setConflictMsg("Preencha o horário de início e fim."); return; }
     if (horarioInicio >= horarioFim) { setConflictMsg("O horário de início deve ser antes do fim."); return; }
     if (!estudio.trim()) { setConflictMsg("Informe o estúdio."); return; }
 
-    const effectiveOwnerId = currentClientAccount?.id || targetUserId || user.id;
+    const effectiveOwnerId = localMode?.owner || currentClientAccount?.id || targetUserId || user!.id;
 
     if (variavel) {
       if (agendamentoVariavel === "data" && !dataVariavel) { setConflictMsg("Selecione a data para o programa variável."); return; }
@@ -1262,8 +1358,8 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
       let resolvedCapa = capa || "";
       try {
         const [uThumb, uCapa] = await Promise.all([
-          thumb ? uploadProgramImage(thumb, effectiveOwnerId, targetId, "thumb") : Promise.resolve(""),
-          capa ? uploadProgramImage(capa, effectiveOwnerId, targetId, "capa") : Promise.resolve(""),
+          !localMode && thumb ? uploadProgramImage(thumb, effectiveOwnerId, targetId, "thumb") : Promise.resolve(""),
+          !localMode && capa ? uploadProgramImage(capa, effectiveOwnerId, targetId, "capa") : Promise.resolve(""),
         ]);
         if (uThumb) resolvedThumb = uThumb;
         if (uCapa) resolvedCapa = uCapa;
@@ -1275,7 +1371,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
         nome: nomeAtual,
         apresentador_id: apresentadoresIds[0] || apresentadorId || null,
         apresentadores_ids: apresentadoresIds,
-        selo: selo || resolvedThumb || resolvedCapa || "",
+        selo: localMode ? selo : selo || resolvedThumb || resolvedCapa || "",
         capa: resolvedCapa,
         thumb: resolvedThumb,
         dias_semana: diasVariavel,
@@ -1290,7 +1386,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
         tipo_programa: tipoPrograma || null,
       };
 
-      const persistErrVar = await persistPrograma({
+      const persistErrVar = localMode ? await writeLocalProgram(targetId, programPayload, editingId ? editVersion.current : 0) : await persistPrograma({
         targetId,
         ownerId: effectiveOwnerId,
         payload: programPayload,
@@ -1300,6 +1396,12 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
       if (persistErrVar) {
         setSaving(false);
         setConflictMsg(`Não foi possível salvar o programa: ${persistErrVar}`);
+        return;
+      }
+      if (localMode) {
+        await load();
+        resetForm();
+        setSaving(false);
         return;
       }
 
@@ -1355,8 +1457,8 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
     let resolvedCapa = capa || "";
     try {
       const [uThumb, uCapa] = await Promise.all([
-        thumb ? uploadProgramImage(thumb, effectiveOwnerId, targetId, "thumb") : Promise.resolve(""),
-        capa ? uploadProgramImage(capa, effectiveOwnerId, targetId, "capa") : Promise.resolve(""),
+        !localMode && thumb ? uploadProgramImage(thumb, effectiveOwnerId, targetId, "thumb") : Promise.resolve(""),
+        !localMode && capa ? uploadProgramImage(capa, effectiveOwnerId, targetId, "capa") : Promise.resolve(""),
       ]);
       if (uThumb) resolvedThumb = uThumb;
       if (uCapa) resolvedCapa = uCapa;
@@ -1368,7 +1470,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
       nome: nomeAtual,
       apresentador_id: apresentadoresIds[0] || apresentadorId || null,
       apresentadores_ids: apresentadoresIds,
-      selo: selo || resolvedThumb || resolvedCapa || "",
+      selo: localMode ? selo : selo || resolvedThumb || resolvedCapa || "",
       capa: resolvedCapa,
       thumb: resolvedThumb,
       dias_semana: diasSemana,
@@ -1383,7 +1485,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
       tipo_programa: tipoPrograma || null,
     };
 
-    const persistErr = await persistPrograma({
+    const persistErr = localMode ? await writeLocalProgram(targetId, programPayload, editingId ? editVersion.current : 0) : await persistPrograma({
       targetId,
       ownerId: effectiveOwnerId,
       payload: programPayload,
@@ -1393,6 +1495,12 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
     if (persistErr) {
       setSaving(false);
       setConflictMsg(`Não foi possível salvar o programa: ${persistErr}`);
+      return;
+    }
+    if (localMode) {
+      await load();
+      resetForm();
+      setSaving(false);
       return;
     }
 
@@ -1433,13 +1541,14 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
   };
 
   const startEdit = (p: Programa) => {
+    editVersion.current = localRows.current.get(p.id)?.version;
     nomeDraftRef.current = p.nome;
     if (nomeInputRef.current) nomeInputRef.current.value = p.nome;
     setEditingId(p.id); setNome(p.nome); setApresentadorId(p.apresentadorId);
     setApresentadoresIds(p.apresentadoresIds?.length > 0 ? p.apresentadoresIds : (p.apresentadorId ? [p.apresentadorId] : []));
-    const safeSelo = resolveProgramSelo(p);
-    const safeCapa = resolveProgramCover(p) || safeSelo;
-    const safeThumb = resolveProgramThumb(p) || safeCapa || safeSelo;
+    const safeSelo = localMode ? p.selo : resolveProgramSelo(p);
+    const safeCapa = localMode ? p.capa : resolveProgramCover(p) || safeSelo;
+    const safeThumb = localMode ? p.thumb : resolveProgramThumb(p) || safeCapa || safeSelo;
     setSelo(safeSelo); setCapa(safeCapa); setThumb(safeThumb);
     setDiasSemana(p.diasSemana); setHorarioInicio(p.horarioInicio); setHorarioFim(p.horarioFim);
     setEstudio(p.estudio); setAtivo(p.ativo); setVariavel(p.variavel); setAgendamentoVariavel(p.dataVariavel ? "data" : "dias"); setDescricao(p.descricao);
@@ -1451,11 +1560,12 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
     }
     setConflictMsg("");
     // Scroll to form
-    setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
+    setTimeout(() => formRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 100);
   };
 
 
   const updateProgramaRow = async (id: string, patch: Record<string, any>): Promise<string | null> => {
+    if (localMode) return writeLocalProgram(id, patch);
     if (!isUuid(id)) return null; // programa só local
     const validSession = await getWritableProgramSession(session);
     if (!validSession) return "Sua sessão expirou ou não pôde ser renovada. Entre novamente para continuar.";
@@ -1472,6 +1582,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
       toast({ title: "Erro ao excluir programa", description: err, variant: "destructive" });
       return;
     }
+    if (localMode) { await load(); return; }
     removeCustomProgram(id, selectedCliente);
     toast({ title: "Programa excluído" });
     await load();
@@ -1483,6 +1594,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
       toast({ title: "Erro ao alterar status", description: err, variant: "destructive" });
       return;
     }
+    if (localMode) { await load(); return; }
     try {
       const all = getStoredCustomPrograms();
       let updatedAny = false;
@@ -1657,7 +1769,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
   }, [programas, filterCliente, sortBy, periodoFilter]);
 
 
-  if (loadingData) return <ModulePageSkeleton variant="form" />;
+  if (loadingData && (localMode === null || (localMode && localLogin))) return <ModulePageSkeleton variant="form" />;
 
   // === Nexo Form Design System (mesmo padrão Blitz / ClientesPage) ===
   const CYAN = "#0055ff";
@@ -1765,7 +1877,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
       >
         {isSafe ? (
           <div className="relative w-full h-full group">
-            <img
+            <ProgramArtwork
               src={img}
               alt=""
               className="w-full h-full object-cover rounded-2xl"
@@ -1791,8 +1903,32 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
     );
   };
 
+  if (localMode === undefined) return <p role="status">{localError || "Verificando servidor local de Programas…"}</p>;
+  if (localMode && !localLogin) return (
+    <form className="space-y-3" onSubmit={async (event) => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      setSaving(true);
+      try {
+        await localPrograms!("login", { email: fields.get("email"), password: fields.get("password") });
+        setLocalError("");
+        setLocalLogin(true);
+      } catch {
+        setLocalError("Falha ao entrar no servidor local de Programas.");
+      } finally {
+        setSaving(false);
+      }
+    }}>
+      <label className="block">E-mail <Input name="email" type="email" autoComplete="username" required /></label>
+      <label className="block">Senha <Input name="password" type="password" autoComplete="current-password" required /></label>
+      <Button type="submit" disabled={saving}>Entrar no servidor local</Button>
+      {localError && <p role="alert">{localError}</p>}
+    </form>
+  );
+
   return (
     <div className="animate-fade-in space-y-8 w-full max-w-none mx-0" style={{ fontFamily: "'Montserrat', sans-serif" }}>
+      {localMode && localError && <p role="alert">{localError} <Button onClick={() => { void localPrograms?.("logout").catch(() => {}); setLocalLogin(false); }}>Entrar novamente</Button></p>}
       <Dialog open={!!pendingInactivation} onOpenChange={open => { if (!open) setPendingInactivation(null); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Inativar programa</DialogTitle></DialogHeader>
@@ -2343,7 +2479,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
               {isClientStation ? (
                 <div style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 14px", borderRadius: 999, background: "#E0F2FE", color: "#0369A1", fontSize: 11, fontWeight: 800, letterSpacing: 0.5 }}>
                   <Building2 size={13} />
-                  <span>{currentClientAccount?.nome || currentStationKey}</span>
+                  <span>{localMode ? selectedCliente : currentClientAccount?.nome || currentStationKey}</span>
                 </div>
               ) : (
                 <div style={{ minWidth: 180 }}>
@@ -2592,4 +2728,30 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
 
     </div>
   );
+}
+function ProgramArtwork({ src, ...props }: ImgHTMLAttributes<HTMLImageElement>) {
+  const hash = /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(src || "")?.[1];
+  const ref = useRef<HTMLImageElement>(null);
+  const [resolved, setResolved] = useState<{ hash: string; url: string }>();
+  useEffect(() => {
+    if (!hash || !ref.current || !window.houseMixDesktop?.localPrograms) return;
+    let active = true;
+    const load = () => {
+      window.houseMixDesktop?.localPrograms?.("media", hash).then(url => {
+        if (active && typeof url === "string" && url.startsWith("data:image/")) setResolved({ hash, url });
+      }).catch(() => {});
+    };
+    if (typeof IntersectionObserver === "undefined") {
+      load();
+      return () => { active = false; };
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      load();
+    });
+    observer.observe(ref.current);
+    return () => { active = false; observer.disconnect(); };
+  }, [hash]);
+  return <img {...props} ref={ref} src={hash ? (resolved?.hash === hash ? resolved.url : undefined) : src} />;
 }

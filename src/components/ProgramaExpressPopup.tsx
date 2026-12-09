@@ -658,7 +658,7 @@ export default function ProgramaExpressPopup({ open, onOpenChange, programas, es
 
 
       await publishDesktopRoteiro(resolveDesktopRoteiroSlug(user.id), estudio,
-        xmlContent, nowIso, html, new Date().toTimeString().slice(0, 5));
+        xmlContent, nowIso, html, new Date().toTimeString().slice(0, 5), user.id);
 
       toast.success("Programa Express salvo com sucesso!");
       reset();

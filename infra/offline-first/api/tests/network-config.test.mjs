@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveApiHost } from "../network-config.mjs";
+import { resolveApiHost, resolveSnapshotLan } from "../network-config.mjs";
 
 test("defaults to IPv4 loopback", () => {
   assert.equal(resolveApiHost({}), "127.0.0.1");
@@ -24,4 +24,21 @@ test("rejects LAN binding even when the opt-in flag is absent", () => {
     () => resolveApiHost({ HOUSEMIX_API_HOST: "192.168.0.10" }),
     /LAN binding is hard-disabled/
   );
+});
+
+test("snapshot LAN requires approval, an assigned private interface and explicit peer subnets", () => {
+  const interfaces = { ethernet: [{ address: "192.168.20.10", internal: false }] };
+  const env = {
+    HOUSEMIX_SNAPSHOT_LAN_HOST: "192.168.20.10",
+    HOUSEMIX_SNAPSHOT_LAN_APPROVED: "true",
+    HOUSEMIX_SNAPSHOT_LAN_CIDRS: "192.168.20.0/24",
+  };
+  assert.equal(resolveSnapshotLan({}, interfaces), null);
+  assert.throws(() => resolveSnapshotLan({ ...env, HOUSEMIX_SNAPSHOT_LAN_APPROVED: "false" }, interfaces), /approval/);
+  assert.throws(() => resolveSnapshotLan({ ...env, HOUSEMIX_SNAPSHOT_LAN_HOST: "192.168.20.11" }, interfaces), /assigned private/);
+  assert.throws(() => resolveSnapshotLan({ ...env, HOUSEMIX_SNAPSHOT_LAN_CIDRS: "0.0.0.0/0" }, interfaces), /private IPv4 CIDRs/);
+  const lan = resolveSnapshotLan(env, interfaces);
+  assert.equal(lan.allows("::ffff:192.168.20.99"), true);
+  assert.equal(lan.allows("192.168.21.99"), false);
+  assert.equal(lan.allows("127.0.0.1"), false);
 });

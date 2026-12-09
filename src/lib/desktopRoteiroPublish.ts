@@ -35,13 +35,14 @@ export function stampRoteiroXml(xml: string, publishedAt: string, html = "", hor
 }
 
 /** Publish using only already-downloaded artwork. No HTTP or Edge Function on the live path. */
-export async function publishDesktopRoteiro(slug: string, studio: string, xml: string, publishedAt: string, html = "", horario = "") {
+export async function publishDesktopRoteiro(slug: string, studio: string, xml: string, publishedAt: string, html = "", horario = "", ownerId?: string) {
   const desktop = window.houseMixDesktop;
   if (!desktop || !isFmRoteiroStudio(studio)) return false;
   if (!slug) throw new Error("Emissora do roteiro não identificada");
   const stamped = stampRoteiroXml(xml, publishedAt, html, horario);
   const local = await localizeXmlImageUrls(stamped, slug, desktop, true);
   await saveDesktopXml(desktop, slug, "roteiro.xml", local);
+  if (ownerId) void desktop.publishSharedXml?.(ownerId, slug, "roteiro.xml", stamped).catch(() => {});
   // Missing artwork may be fetched later, but never delay the local text publication.
   if (navigator.onLine) {
     void localizeXmlImageUrls(stamped, slug, desktop).then(async enriched => {

@@ -16,8 +16,13 @@ function startLocalApiHost({ executablePath, env = process.env, spawnProcess = s
     HOUSEMIX_LOCAL_API_SCRIPT_PATH: path.join(runtimeRoot, "api", "server.mjs"),
     HOUSEMIX_LOCAL_API_WORKING_DIRECTORY: path.join(runtimeRoot, "api")
   };
+  delete childEnv.HOUSEMIX_WEATHER_DEVICE_KEY;
   const child = spawnProcess(executablePath, [], {
     windowsHide: true, shell: false, stdio: ["pipe", "pipe", "pipe"], env: childEnv
+  });
+  const exited = new Promise(resolve => {
+    child.once("exit", resolve);
+    child.once("error", () => resolve(null));
   });
 
   let settled = false;
@@ -51,6 +56,7 @@ function startLocalApiHost({ executablePath, env = process.env, spawnProcess = s
   return {
     configured: true,
     ready,
+    exited,
     stop: async () => {
       clearTimeout(timeout);
       if (child.exitCode !== null || child.signalCode !== null) return;
