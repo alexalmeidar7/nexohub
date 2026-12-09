@@ -1,7 +1,7 @@
 const fs=require("node:fs/promises");
 const path=require("node:path");
 const {randomUUID}=require("node:crypto");
-const locks=new Map();
+const locks=new Map(), drains=new Map();
 const limit=10000,maxBytes=64*1024*1024;
 function openLocalMusicOutbox(filename,encryption,{scope}){
   if(typeof scope!=="string"||!/^[a-f0-9]{64}$/.test(scope))throw Error("invalid_music_outbox_scope");
@@ -53,18 +53,34 @@ function openLocalMusicOutbox(filename,encryption,{scope}){
     },
     drain(send,max=50){
       if(typeof send!=="function"||!Number.isInteger(max)||max<1||max>100)throw Error("invalid_music_outbox_drain");
-      return ordered(async()=>{
+      const active=drains.get(lockKey);
+      if(active){
+        if(active.scope!==scope) return Promise.reject(Error("invalid_music_outbox_scope"));
+        return active.promise;
+      }
+      // Only disk mutations take the file lock. Capturing a new track must
+      // never wait for a slow HTTP response or a retry of an earlier track.
+      const promise=(async()=>{
         let count=0;
-        const items=await load();
-        while(items.length&&count<max){
-          const item=items[0];
+        while(count<max){
+          const item=await ordered(async()=>(await load())[0]);
+          if(!item)break;
           const response=await send(item);
           if(response?.operation_id!==item.operation_id||response.event?.data?.state?.start_ms!==item.track.start_ms||
             !/^[1-9]\d{0,18}$/.test(response.event?.sequence??""))throw Error("music_outbox_missing_ack");
-          items.shift();await save(items);count++;
+          await ordered(async()=>{
+            const items=await load();
+            if(items[0]?.operation_id!==item.operation_id)throw Error("music_outbox_head_changed");
+            await save(items.slice(1));
+          });
+          count++;
         }
-        return {confirmed:count,pending:items.length};
-      });
+        return {confirmed:count,pending:await ordered(async()=>(await load()).length)};
+      })();
+      drains.set(lockKey,{scope,promise});
+      const cleanup=()=>{if(drains.get(lockKey)?.promise===promise)drains.delete(lockKey);};
+      void promise.then(cleanup,cleanup);
+      return promise;
     },
   };
 }

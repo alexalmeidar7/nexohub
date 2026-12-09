@@ -569,3 +569,7 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 
 - Cliente local de Música reutiliza transporte autenticado de Programas em loopback, mantendo domínio, credencial e cursor separados. A réplica mantém estado + últimas 50 em arquivo único, persiste antes do ACK e mascara curiosidades expiradas ao projetar. A fila cifrada recebe operações antes de publicar e somente retira item após confirmação correspondente; preserva operações em falha, reinício ou conflito e não descarta ao atingir limite. A API devolve ID da operação para verificação de recibo.
 - Dois testes nativos adicionados ao CI (criptografia real sintética, resposta perdida, reinício, replay e expiração). Ainda não há conexão desse cliente com o renderer de Música no Ar, agendamento da fila, cadastro/edição, importação de dados reais ou transporte LAN de Música. O piloto segue desativado e nenhuma mudança de produção foi executada.
+
+### Checkpoint — 09/12/2026, captura local sem bloqueio de rede
+
+- O CI de `490bb2c9` aprovou os quatro workflows, incluindo o ensaio PostgreSQL/WebSocket do domínio Música. A fila nativa foi ajustada para não manter a trava de disco durante requisições HTTP: a próxima faixa pode ser persistida enquanto a anterior aguarda confirmação. A drenagem é única por arquivo; somente confirmações do item de cabeça permitem avançar. Teste de concorrência incluído; resultado do novo CI pendente.
