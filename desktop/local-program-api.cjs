@@ -48,6 +48,18 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     },
     logout: token => request("/v1/operators/logout", { method: "POST", token, body: {} }),
     read: token => request(`/v1/${domain}`, { token }),
+    catalog(token, { kind, offset = 0, limit = 100 } = {}) {
+      if (domain !== "music" || !["known","missing"].includes(kind) ||
+          !Number.isInteger(offset) || offset < 0 || offset > 9999999 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+        throw new Error("invalid_music_catalog_page");
+      }
+      const route = kind === "known" ? "curiosities" : "missing-curiosities";
+      return request(`/v1/music/${route}?offset=${offset}&limit=${limit}`, {token});
+    },
+    saveCuriosity(token, edit) {
+      if (domain !== "music" || !localWriterAllowed) throw new Error("music_lan_read_only");
+      return request("/v1/music/curiosities", {method:"PUT",token,body:edit});
+    },
     async media(token, sha) {
       if (domain !== "programs") throw new Error("invalid_local_domain");
       if (typeof sha !== "string" || !/^[a-f0-9]{64}$/.test(sha)) throw new Error("invalid_media_reference");

@@ -110,6 +110,18 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
       if(closed||!token)throw Error("invalid_local_session");
       return {snapshot:current,connected:false};
     },
+    async catalog(query){
+      if(closed||!token)throw Error("invalid_local_session");
+      const auth=token,result=await api.catalog(auth,query);
+      if(closed||token!==auth)throw Error("invalid_local_session");
+      return result;
+    },
+    async saveCuriosity(edit){
+      if(closed||!token||!writer)throw Error("local_music_primary_required");
+      const auth=token,result=await api.saveCuriosity(auth,edit);
+      if(closed||token!==auth)throw Error("invalid_local_session");
+      return result;
+    },
     flush,close,
   };
 }

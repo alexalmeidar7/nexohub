@@ -625,6 +625,8 @@ function configureDesktopIpc() {
     if (!previous) throw new Error("invalid_local_session");
     if (operation === "list") return previous.runtime.read();
     if (operation === "enqueue") return previous.runtime.enqueue(value);
+    if (operation === "catalog") return previous.runtime.catalog(value);
+    if (operation === "save-curiosity") return previous.runtime.saveCuriosity(value);
     if (operation === "flush") return previous.runtime.flush();
     throw new Error("invalid_local_music_operation");
   });

@@ -32,6 +32,7 @@ function createLocalMusicApi(env, fetchRequest=fetch) {
   return {
     owner:api.owner,scope,localWriterAllowed:api.localWriterAllowed,session:api.session,logout:api.logout,
     read:async token=>projectMusic(await api.read(token)),
+    catalog:api.catalog,saveCuriosity:api.saveCuriosity,
     write:api.write,
     replay:(token,operation)=>api.write(token,operation,true),
     watch:(token,replica,onSnapshot,onError)=>api.watch(token,replica,state=>onSnapshot(projectMusic(state)),onError),
