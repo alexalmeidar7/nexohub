@@ -17,6 +17,8 @@ interface Window {
   showOpenFilePicker?: (options?: any) => Promise<FileSystemFileHandle[]>;
   houseMixDesktop?: {
     isDesktop: true;
+    localPrograms?: (operation: "status" | "login" | "list" | "write" | "watch" | "unwatch", value?: unknown) => Promise<unknown>;
+    onLocalPrograms?: (callback: (snapshot: unknown) => void) => () => void;
     generateLocalText?: (system: string, prompt: string) => Promise<string>;
     transcribeLocalAudio?: (streamUrl: string) => Promise<string>;
     listLocalTranscriptions?: (stationId: string) => Promise<Array<{id:string; texto_transcrito:string; timestamp_inicio:string; timestamp_fim:string|null}>>;

@@ -1,0 +1,133 @@
+const { WebSocket } = require("ws");
+
+function createLocalProgramApi(env, fetchRequest = fetch) {
+  if (env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS !== "true") return null;
+  const origin = new URL(env.HOUSEMIX_PROGRAMS_API_URL);
+  const deviceKey = env.HOUSEMIX_PROGRAMS_DEVICE_KEY;
+  const owner = env.HOUSEMIX_PROGRAMS_OWNER_ID;
+  if (!["http:", "https:"].includes(origin.protocol) || !/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin.hostname) ||
+      origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash ||
+      !/^[a-z0-9_-]{32,256}$/i.test(deviceKey ?? "") ||
+      !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(owner ?? "")) {
+    throw new Error("invalid_programs_configuration");
+  }
+  async function request(route, { method = "GET", token, body } = {}) {
+    const response = await fetchRequest(new URL(route, origin), {
+      method, redirect: "error", signal: AbortSignal.timeout(6000),
+      headers: {
+        authorization: `Bearer ${deviceKey}`,
+        ...(token ? { "x-housemix-operator-session": token } : {}),
+        ...(body ? { "content-type": "application/json" } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "local_programs_unavailable");
+    return result;
+  }
+  return {
+    owner,
+    session(credentials) {
+      const { email, password } = credentials ?? {};
+      if (typeof email !== "string" || typeof password !== "string" || email.length > 254 || password.length > 256) {
+        throw new Error("invalid_local_credentials");
+      }
+      return request("/v1/operators/login", { method: "POST", body: { email, password } });
+    },
+    read: token => request("/v1/programs", { token }),
+    watch(token, replica, onSnapshot, onError) {
+      let socket;
+      let timer;
+      let stopped = false;
+      let failures = 0;
+      let recovery = false;
+      async function connect() {
+        if (stopped) return;
+        try {
+          let state = await replica.read();
+          if (!state || recovery) {
+            const snapshot = await request("/v1/programs", { token });
+            if (stopped) return;
+            state = await replica.installSnapshot({ cursor: snapshot.cursor, rows: snapshot.programs });
+            recovery = false;
+          }
+          if (stopped) return;
+          const url = new URL("/v1/programs/realtime", origin);
+          url.protocol = origin.protocol === "https:" ? "wss:" : "ws:";
+          url.searchParams.set("after", state.cursor);
+          const connection = new WebSocket(url, {
+            handshakeTimeout: 5000,
+            maxPayload: 4 * 1024 * 1024,
+            headers: { authorization: `Bearer ${deviceKey}`, "x-housemix-operator-session": token },
+          });
+          socket = connection;
+          connection.on("open", () => {
+            failures = 0;
+            if (!stopped) onSnapshot({ cursor: state.cursor, programs: state.rows });
+          });
+          connection.on("unexpected-response", (_request, response) => {
+            if (response.statusCode === 409) recovery = true;
+            if (response.statusCode === 401) {
+              stopped = true;
+              onError();
+            }
+            response.resume();
+            connection.terminate();
+          });
+          connection.on("message", async raw => {
+            try {
+              const message = JSON.parse(raw.toString());
+              if (message.type !== "programs" || stopped) return;
+              const receipt = await replica.applyPage(message);
+              const applied = await replica.read();
+              if (!stopped && connection.readyState === WebSocket.OPEN) {
+                onSnapshot({ cursor: applied.cursor, programs: applied.rows });
+                connection.send(JSON.stringify({ type: "ack", ...receipt }));
+              }
+            } catch (error) {
+              if (error.message === "journal_sequence_gap") recovery = true;
+              connection.terminate();
+            }
+          });
+          connection.on("error", () => {});
+          connection.once("close", (code, reason) => {
+            if (code === 1008 && reason.toString() === "snapshot required") recovery = true;
+            if (code === 1008 && reason.toString() === "session revoked") {
+              stopped = true;
+              onError();
+            }
+            retry();
+          });
+        } catch (error) {
+          if (error.message === "invalid_local_session" || error.message === "invalid_device_credentials") {
+            stopped = true;
+            onError();
+          }
+          retry();
+        }
+      }
+      function retry() {
+        if (stopped) return;
+        onError();
+        const delay = Math.min(30_000, 500 * 2 ** Math.min(failures++, 6)) + Math.random() * 250;
+        timer = setTimeout(connect, delay);
+        timer.unref();
+      }
+      void connect();
+      return () => {
+        stopped = true;
+        clearTimeout(timer);
+        socket?.terminate();
+      };
+    },
+    write(token, operation) {
+      const { id, expected_version, operation_id, program } = operation ?? {};
+      if (typeof id !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
+        throw new Error("invalid_program_id");
+      }
+      return request(`/v1/programs/${id}`, { method: "PUT", token, body: { expected_version, operation_id, program } });
+    },
+  };
+}
+
+module.exports = { createLocalProgramApi };

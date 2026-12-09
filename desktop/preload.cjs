@@ -35,6 +35,12 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     return () => activitySubscribers.delete(callback);
   },
   isDesktop: true,
+  localPrograms: (operation, value) => ipcRenderer.invoke("housemix:local-programs", operation, value),
+  onLocalPrograms: (callback) => {
+    const listener = (_event, snapshot) => callback(snapshot);
+    ipcRenderer.on("housemix:local-programs-update", listener);
+    return () => ipcRenderer.removeListener("housemix:local-programs-update", listener);
+  },
   rememberLogin: (operation, credentials) => ipcRenderer.invoke("housemix:remember-login", operation, credentials),
   generateLocalText: (system, prompt) => ipcRenderer.invoke("housemix:local-ai", { system, prompt }),
   transcribeLocalAudio: (streamUrl) => ipcRenderer.invoke("housemix:local-transcribe", streamUrl),

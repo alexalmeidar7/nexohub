@@ -8,6 +8,7 @@ import { join } from "node:path";
 import postgres from "postgres";
 import { WebSocket } from "ws";
 import { openLocalJournalReplica } from "../../../../desktop/local-journal-replica.cjs";
+import { createLocalProgramApi } from "../../../../desktop/local-program-api.cjs";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl || !databaseUrl.includes("housemix_test")) {
@@ -112,6 +113,13 @@ try {
   const adminLogin = await post("/v1/operators/login", admin, auth(primaryA));
   assert.equal(adminLogin.status, 200);
   const adminHeaders = auth(primaryA, (await adminLogin.json()).token);
+  const native = createLocalProgramApi({
+    HOUSEMIX_ENABLE_LOCAL_PROGRAMS: "true",
+    HOUSEMIX_PROGRAMS_API_URL: url,
+    HOUSEMIX_PROGRAMS_OWNER_ID: idA,
+    HOUSEMIX_PROGRAMS_DEVICE_KEY: primaryA,
+  });
+  const nativeSession = await native.session(admin);
   const readerHeaders = auth(workstationA, body.token);
   const programId = crypto.randomUUID();
   const operation = {
@@ -220,6 +228,42 @@ try {
   } finally {
     secondConnection.ws.terminate();
     observer.ws.terminate();
+  }
+  const legacyPresenter = crypto.randomUUID();
+  const fullProgram = {
+    ...operation.program,
+    apresentador_id: legacyPresenter,
+    apresentadores_ids: [legacyPresenter],
+    variavel: true,
+    data_variavel: "2026-12-09",
+    selo: "/media/selo.webp",
+    capa: "/media/capa.webp",
+    thumb: "/media/thumb.webp",
+    classificacao_etaria: "Livre",
+    tipo_programa: "Musical",
+    ativo: false,
+    deleted_at: "2026-12-09T12:00:00Z",
+  };
+  const nativeReplica = fileConsumer();
+  let stopNative;
+  const receivedByNative = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("native watcher did not apply event")), 5000);
+    stopNative = native.watch(nativeSession.token, nativeReplica, snapshot => {
+      if (snapshot.cursor !== "4") return;
+      clearTimeout(timeout);
+      resolve(snapshot);
+    }, () => {});
+  });
+  try {
+    const updated = await native.write(nativeSession.token, {
+      id: programId, expected_version: 3, operation_id: crypto.randomUUID(), program: fullProgram,
+    });
+    assert.equal(updated.event.version, 4);
+    const applied = await receivedByNative;
+    assert.deepEqual(applied.programs[0].data, { ...fullProgram, descricao: null });
+    assert.deepEqual((await native.read(nativeSession.token)).programs[0].data, applied.programs[0].data);
+  } finally {
+    stopNative();
   }
   console.log("PASS: Programs permissions, transactional journal, replay, retries and concurrent versions");
 

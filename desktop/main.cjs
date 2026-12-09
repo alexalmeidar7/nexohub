@@ -6,6 +6,8 @@ const { app, BrowserWindow, dialog, shell, protocol, net, Notification, ipcMain,
 const { spawn } = require("node:child_process");
 const { createWindowOptions, isAllowedExternalUrl, resolveRendererRequestPath } = require("./runtime.cjs");
 const { startLocalApiHost } = require("./local-api-host.cjs");
+const { createLocalProgramApi } = require("./local-program-api.cjs");
+const { openLocalJournalReplica } = require("./local-journal-replica.cjs");
 const { createWeatherReplica, weatherReplicaConfig } = require("./weather-replica.cjs");
 const { createImageDownloadCoordinator } = require("./image-download-coordinator.cjs");
 const { startNdiBridge } = require("./ndi-bridge.cjs");
@@ -501,6 +503,53 @@ function configureDesktopIpc() {
   });
   ipcMain.handle("housemix:install-update", () => installDownloadedUpdate());
   ipcMain.handle("housemix:assets-init", (_event, slug) => ensureAccountLocalAssetFolders(slug));
+  const programSessions = new WeakMap();
+  const programWatches = new WeakMap();
+  ipcMain.handle("housemix:local-programs", async (event, operation, value) => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+    const api = createLocalProgramApi(process.env);
+    if (operation === "status") return api ? { owner: api.owner } : null;
+    if (!api) throw new Error("local_programs_disabled");
+    if (operation === "unwatch" || operation === "login") {
+      programWatches.get(event.sender)?.();
+      programWatches.delete(event.sender);
+      if (operation === "unwatch") return;
+    }
+    if (operation === "login") {
+      programSessions.delete(event.sender);
+      const result = await api.session(value);
+      if (typeof result.token !== "string") throw new Error("invalid_local_session");
+      programSessions.set(event.sender, result.token);
+      return true;
+    }
+    const token = programSessions.get(event.sender);
+    if (!token) throw new Error("invalid_local_session");
+    if (operation === "list") return api.read(token);
+    if (operation === "write") return api.write(token, value);
+    if (operation === "watch") {
+      if (!safeStorage.isEncryptionAvailable()) throw new Error("secure_storage_unavailable");
+      const sender = event.sender;
+      if (programWatches.has(sender)) return;
+      const replica = openLocalJournalReplica(path.join(app.getPath("userData"), "local-programs", api.owner),
+        safeStorage, {
+          scope: api.owner,
+          applyEvent: (rows, event) => [
+            ...rows.filter(row => row.id !== event.program_id),
+            { id: event.program_id, version: event.version, data: event.data },
+          ],
+        });
+      const publish = value => { if (!sender.isDestroyed()) sender.send("housemix:local-programs-update", value); };
+      const stop = api.watch(token, replica, publish, () => publish(null));
+      const cleanup = () => {
+        sender.removeListener("destroyed", cleanup);
+        stop();
+      };
+      programWatches.set(sender, cleanup);
+      sender.once("destroyed", cleanup);
+      return;
+    }
+    throw new Error("invalid_local_programs_operation");
+  });
   ipcMain.handle("housemix:native-consumption", event => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
     return { ...nativeDownloads, ...nativeSupabaseImages, ...nativeVmixImages, ...weatherConsumption, ...weatherReplica?.status() };

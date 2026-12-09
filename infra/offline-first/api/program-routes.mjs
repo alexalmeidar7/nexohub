@@ -3,6 +3,20 @@ const time = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
 const days = new Set(["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]);
 const writers = new Set(["owner", "admin"]);
 const programFields = new Set(["nome", "estudio", "horario_inicio", "horario_fim", "dias_semana", "ativo", "descricao"]);
+const optionalFields = {
+  apresentador_id: value => typeof value === "string" && uuid.test(value),
+  apresentadores_ids: value => Array.isArray(value) && value.length <= 64 &&
+    value.every(id => typeof id === "string" && uuid.test(id)),
+  variavel: value => typeof value === "boolean",
+  data_variavel: value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value),
+  deleted_at: value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) &&
+    Number.isFinite(Date.parse(value)),
+  selo: value => typeof value === "string" && value.length <= 16_384,
+  capa: value => typeof value === "string" && value.length <= 16_384,
+  thumb: value => typeof value === "string" && value.length <= 16_384,
+  classificacao_etaria: value => typeof value === "string" && value.length <= 80,
+  tipo_programa: value => typeof value === "string" && value.length <= 120,
+};
 export const validCursor = (cursor) => typeof cursor === "string" && /^(0|[1-9]\d{0,18})$/.test(cursor)
   && BigInt(cursor) <= 9223372036854775807n;
 
@@ -34,7 +48,7 @@ export async function acknowledgePrograms(db, tenant, device, cursor) {
 
 function programData(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-  if (Object.keys(body).some(field => !programFields.has(field))) return null;
+  if (Object.keys(body).some(field => !programFields.has(field) && !Object.hasOwn(optionalFields, field))) return null;
   const { nome, estudio, horario_inicio, horario_fim, dias_semana, ativo, descricao } = body;
   if (typeof nome !== "string" || !nome.trim() || nome.length > 160 ||
       typeof estudio !== "string" || !estudio.trim() || estudio.length > 120 ||
@@ -44,7 +58,15 @@ function programData(body) {
       dias_semana.length !== new Set(dias_semana).size || !dias_semana.every(day => days.has(day)) ||
       typeof ativo !== "boolean" ||
       (descricao != null && (typeof descricao !== "string" || descricao.length > 2000))) return null;
-  return { nome: nome.trim(), estudio: estudio.trim(), horario_inicio, horario_fim, dias_semana, ativo, descricao: descricao ?? null };
+  const data = { nome: nome.trim(), estudio: estudio.trim(), horario_inicio, horario_fim, dias_semana, ativo, descricao: descricao ?? null };
+  for (const [field, validate] of Object.entries(optionalFields)) {
+    if (!Object.hasOwn(body, field)) continue;
+    const value = body[field];
+    if (value !== null && !validate(value)) return null;
+    data[field] = value;
+  }
+  if (data.deleted_at && data.ativo) return null;
+  return data;
 }
 
 export function registerProgramRoutes(app, db, authenticateDevice, resolveSession, waitForChange, wakeTenant) {
