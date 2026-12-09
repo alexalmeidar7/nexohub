@@ -582,3 +582,7 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 ### Checkpoint — 09/12/2026, reconciliação de histórico musical e retomada
 
 - O build de `bbf2c766` aprovou os quatro workflows, incluindo a captura concorrente. API de Música aceita replay histórico explícito por principal autenticado: um play anterior ausente pode ser registrado sem retroceder o estado ao vivo; duplicidade por início e identidade é verificada contra registros importados. Um conflito real permanece bloqueado, sem sobrescrever a linha. O recibo inclui o início da operação aceita, separado do estado ao vivo, para validar a fila. Réplica mantém ordem temporal das últimas 50. Testes novos em CI aguardando execução.
+
+### Checkpoint — 09/12/2026, execução nativa da fila e IPC de Música
+
+- O CI de `87d479d8` passou nos quatro workflows, inclusive importação sintética. Runtime nativo de Música agora coordena sessão, réplica, fila durável, retry exponencial, replay histórico e expiração de curiosidade. Captura fica desacoplada da confirmação de rede; conflitos preservam a fila e são explicitados no status. O IPC do Electron exige renderer principal confiável e safeStorage, nunca expõe token, só admite gravação de principal autenticado e encerra sessão no logout/fechamento do renderer. A ponte é opt-in e não foi ligada à interface/automação de produção. Teste sintético do runtime incluído em CI; aguarda execução. Falta usar a ponte no leitor real e no formulário existente, testar arquivo de automação, autenticação operacional e LAN física.

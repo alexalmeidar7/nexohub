@@ -41,7 +41,8 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       if (device?.tenant_id !== owner.toLowerCase() || !["primary_server", "workstation"].includes(device.device_role)) {
         throw new Error("local_programs_device_scope_mismatch");
       }
-      return request("/v1/operators/login", { method: "POST", body: { email, password } });
+      const logged = await request("/v1/operators/login", { method: "POST", body: { email, password } });
+      return domain === "music" ? { ...logged, deviceRole: device.device_role } : logged;
     },
     logout: token => request("/v1/operators/logout", { method: "POST", token, body: {} }),
     read: token => request(`/v1/${domain}`, { token }),
@@ -100,7 +101,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
             if (response.statusCode === 409) recovery = true;
             if (response.statusCode === 401) {
               stopped = true;
-              onError();
+              onError("invalid_local_session");
             }
             response.resume();
             connection.terminate();
@@ -125,21 +126,21 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
             if (code === 1008 && reason.toString() === "snapshot required") recovery = true;
             if (code === 1008 && reason.toString() === "session revoked") {
               stopped = true;
-              onError();
+              onError("invalid_local_session");
             }
             retry();
           });
         } catch (error) {
           if (error.message === "invalid_local_session" || error.message === "invalid_device_credentials") {
             stopped = true;
-            onError();
+            onError("invalid_local_session");
           }
           retry();
         }
       }
       function retry() {
         if (stopped) return;
-        onError();
+        onError("connection_lost");
         const delay = Math.min(30_000, 500 * 2 ** Math.min(failures++, 6)) + Math.random() * 250;
         timer = setTimeout(connect, delay);
         timer.unref();

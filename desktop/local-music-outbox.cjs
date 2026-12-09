@@ -38,7 +38,8 @@ function openLocalMusicOutbox(filename,encryption,{scope}){
       const {start_ms,artista,musica,duration_seconds,cover=""}=track??{};
       if(!Number.isSafeInteger(start_ms)||start_ms<946684800000||start_ms>=4102444800000||typeof artista!=="string"||
         typeof musica!=="string"||artista.length>500||musica.length>500||!Number.isInteger(duration_seconds)||
-        duration_seconds<0||duration_seconds>86400||typeof cover!=="string"||cover.length>2048)throw Error("invalid_music_outbox_track");
+        duration_seconds<0||duration_seconds>86400||typeof cover!=="string"||cover.length>2048||
+        (!!artista.trim()!==!!musica.trim())||(cover&&!/^https:\/\/|^\/__housemix_program_media\/[a-f0-9]{64}$/.test(cover)))throw Error("invalid_music_outbox_track");
       const payload={start_ms,artista:artista.trim(),musica:musica.trim(),duration_seconds,cover};
       return ordered(async()=>{
         const items=await load();

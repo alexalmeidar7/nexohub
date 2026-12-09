@@ -35,6 +35,17 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     return () => activitySubscribers.delete(callback);
   },
   isDesktop: true,
+  localMusic: (operation, value) => ipcRenderer.invoke("housemix:local-music", operation, value),
+  onLocalMusic: callback => {
+    const listener = (_event, snapshot) => callback(snapshot);
+    ipcRenderer.on("housemix:local-music-update", listener);
+    return () => ipcRenderer.removeListener("housemix:local-music-update", listener);
+  },
+  onLocalMusicStatus: callback => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on("housemix:local-music-status", listener);
+    return () => ipcRenderer.removeListener("housemix:local-music-status", listener);
+  },
   localPrograms: (operation, value) => ipcRenderer.invoke("housemix:local-programs", operation, value),
   onLocalPrograms: (callback) => {
     const listener = (_event, snapshot) => callback(snapshot);

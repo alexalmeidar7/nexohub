@@ -7,6 +7,8 @@ const { spawn } = require("node:child_process");
 const { createWindowOptions, isAllowedExternalUrl, resolveRendererRequestPath } = require("./runtime.cjs");
 const { startLocalApiHost } = require("./local-api-host.cjs");
 const { createLocalProgramApi } = require("./local-program-api.cjs");
+const { createLocalMusicApi } = require("./local-music-api.cjs");
+const { createLocalMusicRuntime } = require("./local-music-runtime.cjs");
 const { openLocalJournalReplica } = require("./local-journal-replica.cjs");
 const { createWeatherReplica, weatherReplicaConfig } = require("./weather-replica.cjs");
 const { createImageDownloadCoordinator } = require("./image-download-coordinator.cjs");
@@ -573,6 +575,46 @@ function configureDesktopIpc() {
       return;
     }
     throw new Error("invalid_local_programs_operation");
+  });
+  const musicRuntimes = new WeakMap();
+  ipcMain.handle("housemix:local-music", async (event, operation, value) => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+    const api = createLocalMusicApi(process.env);
+    if (operation === "status") return api ? { owner: api.owner } : null;
+    if (!api) throw new Error("local_music_disabled");
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("secure_storage_unavailable");
+    const sender = event.sender;
+    const previous = musicRuntimes.get(sender);
+    if (operation === "logout") {
+      musicRuntimes.delete(sender);
+      await previous?.cleanup();
+      return true;
+    }
+    if (operation === "login") {
+      if (previous) throw new Error("local_music_login_already_active");
+      const send = (channel, payload) => { if (!sender.isDestroyed()) sender.send(channel, payload); };
+      const runtime = createLocalMusicRuntime({ api, directory: path.join(app.getPath("userData"), "local-music"),
+        encryption: safeStorage, onSnapshot: payload => send("housemix:local-music-update", payload),
+        onStatus: payload => send("housemix:local-music-status", payload) });
+      const cleanup = async () => {
+        sender.removeListener("destroyed", destroyed);
+        await runtime.close();
+      };
+      const destroyed = () => { musicRuntimes.delete(sender); void cleanup(); };
+      const entry = { runtime, cleanup };
+      musicRuntimes.set(sender, entry);
+      sender.once("destroyed", destroyed);
+      try { return await runtime.login(value); }
+      catch (error) {
+        if (musicRuntimes.get(sender) === entry) musicRuntimes.delete(sender);
+        await cleanup();throw error;
+      }
+    }
+    if (!previous) throw new Error("invalid_local_session");
+    if (operation === "list") return previous.runtime.read();
+    if (operation === "enqueue") return previous.runtime.enqueue(value);
+    if (operation === "flush") return previous.runtime.flush();
+    throw new Error("invalid_local_music_operation");
   });
   ipcMain.handle("housemix:native-consumption", event => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
