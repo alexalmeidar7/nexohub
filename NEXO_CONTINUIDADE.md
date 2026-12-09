@@ -573,3 +573,8 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 ### Checkpoint — 09/12/2026, captura local sem bloqueio de rede
 
 - O CI de `490bb2c9` aprovou os quatro workflows, incluindo o ensaio PostgreSQL/WebSocket do domínio Música. A fila nativa foi ajustada para não manter a trava de disco durante requisições HTTP: a próxima faixa pode ser persistida enquanto a anterior aguarda confirmação. A drenagem é única por arquivo; somente confirmações do item de cabeça permitem avançar. Teste de concorrência incluído; resultado do novo CI pendente.
+
+### Checkpoint — 09/12/2026, importador de Música por emissora
+
+- Migration 008 e script `import-station-music.mjs` leem a cópia restaurada em transação somente leitura por páginas, validam estação/proprietário, preservam todas as linhas e IDs de histórico, curiosidades, bloqueadas e catálogo compartilhado em arquivo lógico transacional no destino. Projetam histórico canônico e legado sem inventar início de reprodução, mantêm bloqueadas fora da visualização sem apagar originais e priorizam o catálogo compartilhado como na fonte atual. Prévia padrão; aplicação requer base local vazia para Música, vínculo explícito e catálogo compartilhado disponível; dados incompatíveis interrompem aplicação. Histórico local agora lê as duas projeções. Nenhuma consulta à nuvem ou aplicação de dados reais realizada.
+- Teste de importação sintética e migrations integradas ao provisionador e CI. Aguardam resultado. A prévia real, paridade com o backup restaurado, reconciliação de históricos legados próximos, edição de curiosidades/bloqueadas e integração do HMD seguem pendentes.

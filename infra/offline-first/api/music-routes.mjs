@@ -28,7 +28,11 @@ export function registerMusicRoutes(app,db,authenticateDevice,resolveSession,wak
   route("get","/v1/music",async(_req,res,tenant)=>{
     const snapshot=await db.begin("isolation level repeatable read read only",async tx=>{
       const [row]=await tx`SELECT sequence::text AS cursor,data FROM housemix_local_music_state WHERE tenant_id=${tenant}`;
-      const history=await tx`SELECT id,start_ms::text,artista,musica,duration_seconds FROM housemix_local_music_plays WHERE tenant_id=${tenant} ORDER BY start_ms DESC LIMIT 50`;
+      const history=await tx`SELECT id,start_ms::text,artista,musica,duration_seconds FROM (
+        SELECT id,start_ms,artista,musica,duration_seconds FROM housemix_local_music_plays WHERE tenant_id=${tenant}
+        UNION ALL
+        SELECT id,observed_ms AS start_ms,artista,musica,0 AS duration_seconds FROM housemix_local_music_legacy_plays WHERE tenant_id=${tenant}
+      ) AS plays ORDER BY start_ms::bigint DESC,id DESC LIMIT 50`;
       return {cursor:row?.cursor??"0",state:row?.data??null,history};
     });
     res.json(snapshot);

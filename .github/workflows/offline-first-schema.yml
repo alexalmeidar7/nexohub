@@ -67,6 +67,10 @@ jobs:
         env:
           PGPASSWORD: test-only-password
         run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/007_local_music.sql
+      - name: Apply local music import migration
+        env:
+          PGPASSWORD: test-only-password
+        run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/008_local_music_import.sql
       - name: Verify tenant isolation constraints
         env:
           PGPASSWORD: test-only-password
@@ -87,6 +91,7 @@ jobs:
           node infra/offline-first/api/tests/station-import.test.mjs
           node --test infra/offline-first/api/tests/music-state.test.mjs
           node infra/offline-first/api/tests/music-api.test.mjs
+          node infra/offline-first/api/tests/music-import.test.mjs
 
       - name: Verify encrypted station database backup and isolated restore
         env:
