@@ -1,4 +1,5 @@
 import { appendProgramEvent } from "./program-journal.mjs";
+import { programSnapshotDigest } from "./program-backup-recovery.mjs";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const time = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
@@ -121,6 +122,25 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
     return res.json(snapshot);
   });
 
+  // Independent source checkpoint for the standby backup process. The digest
+  // and cursor refer to the same committed state; no media or rows are returned.
+  route("get", "/v1/programs/backup-checkpoint", async (req, res, tenant) => {
+    if (req.device.device_role !== "standby_server") return res.status(403).json({ error: "backup_device_not_authorized" });
+    const result = await db.begin("isolation level repeatable read read only", async tx => {
+      const account = await active(req, tx);
+      if (!account || !writers.has(account.role)) return null;
+      const [head] = await tx`
+        SELECT coalesce(max(sequence), 0)::text AS cursor FROM housemix_program_events WHERE tenant_id = ${tenant}
+      `;
+      const programs = await tx`
+        SELECT id, version, data FROM housemix_local_programs WHERE tenant_id = ${tenant} ORDER BY id LIMIT 501
+      `;
+      return { tenantId: tenant, cursor: head.cursor, snapshotSha256: programSnapshotDigest(programs) };
+    });
+    if (!result) return res.status(403).json({ error: "backup_operator_not_authorized" });
+    return res.json(result);
+  });
+
   route("get", "/v1/programs/media/:sha", async (req, res, tenant) => {
     if (!/^[a-f0-9]{64}$/.test(req.params.sha)) return res.status(400).json({ error: "invalid_media_reference" });
     const [media] = await db`
@@ -133,6 +153,7 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
   });
 
   route("put", "/v1/programs/:id", async (req, res, tenant) => {
+    if (req.device.device_role === "standby_server") return res.status(403).json({ error: "standby_program_write_forbidden" });
     const { expected_version: expected, operation_id: operation, program } = req.body || {};
     const id = req.params.id.toLowerCase();
     const data = programData(program);

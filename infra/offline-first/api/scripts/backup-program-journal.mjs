@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { backupProgramJournal } from "../program-backup.mjs";
+import { backupProgramsThroughCheckpoint } from "../program-backup-checkpoint.mjs";
 
 async function main(env) {
   const origin = new URL(env.HOUSEMIX_BACKUP_API_URL);
@@ -26,10 +26,11 @@ async function main(env) {
   if (device?.device_role !== "standby_server" || device.tenant_id !== tenant) throw new Error("backup_device_not_authorized");
   const secret = Buffer.from(env.HOUSEMIX_BACKUP_KEY, "hex");
   try {
-    const result = await backupProgramJournal({
+    const result = await backupProgramsThroughCheckpoint({
       directory: join(env.LOCALAPPDATA, "NexoHub", "ProgramJournalBackup", tenant),
       key: secret,
       tenantId: tenant,
+      loadCheckpoint: () => request("/v1/programs/backup-checkpoint"),
       loadPage: after => request(`/v1/programs/changes?after=${after}`),
     });
     console.log(JSON.stringify(result));

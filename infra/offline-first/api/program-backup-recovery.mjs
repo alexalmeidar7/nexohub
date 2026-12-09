@@ -17,6 +17,12 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
+export function programSnapshotDigest(programs) {
+  if (!Array.isArray(programs) || programs.length > 500) throw new Error("program_snapshot_too_large");
+  const ordered = [...programs].sort((a, b) => a.id.localeCompare(b.id));
+  return createHash("sha256").update(canonical(ordered)).digest("hex");
+}
+
 // Verification only: no promotion, database writes or plaintext files.
 // expectedCursor must come from an independently retained source checkpoint.
 export async function inspectProgramBackup({ directory, key, tenantId, expectedCursor }) {
@@ -51,7 +57,7 @@ export async function inspectProgramBackup({ directory, key, tenantId, expectedC
     cursor = last;
   }
   if (cursor !== BigInt(expectedCursor)) throw new Error("backup_checkpoint_mismatch");
-  const snapshot = [...programs.values()].sort((a,b) => a.id.localeCompare(b.id));
+  const snapshot = [...programs.values()];
   return { cursor: cursor.toString(), programs: snapshot.length,
-    eventsSha256: eventDigest.digest("hex"), snapshotSha256: createHash("sha256").update(canonical(snapshot)).digest("hex") };
+    eventsSha256: eventDigest.digest("hex"), snapshotSha256: programSnapshotDigest(snapshot) };
 }

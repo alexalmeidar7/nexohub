@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdtemp, unlink, rmdir } from "node:fs/promises";
+import { mkdtemp, unlink, rmdir, rm } from "node:fs/promises";
+import { backupProgramsThroughCheckpoint } from "../program-backup-checkpoint.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import postgres from "postgres";
@@ -283,7 +284,37 @@ try {
   } finally {
     stopNative();
   }
-  console.log("PASS: Programs permissions, transactional journal, replay, retries and concurrent versions");
+  const standby = await enroll(idA, "standby_server");
+  const standbyLogin = await post("/v1/operators/login", admin, auth(standby));
+  assert.equal(standbyLogin.status, 200);
+  const standbyHeaders = auth(standby, (await standbyLogin.json()).token);
+  const standbyOperator = await post("/v1/operators/login", creds, auth(standby));
+  assert.equal(standbyOperator.status, 200);
+  assert.equal((await read("/v1/programs/backup-checkpoint", adminHeaders)).status, 403);
+  assert.equal((await read("/v1/programs/backup-checkpoint", auth(standby, (await standbyOperator.json()).token))).status, 403);
+  assert.equal((await read("/v1/programs/backup-checkpoint", auth(standby))).status, 401);
+  assert.equal((await put(standbyHeaders, { ...operation, expected_version: 4, operation_id: crypto.randomUUID() })).status, 403);
+  const backupDirectory = await mkdtemp(join(tmpdir(), "housemix-ci-backup-"));
+  const backupKey = crypto.randomBytes(32);
+  try {
+    const get = async path => {
+      const response = await read(path, standbyHeaders);
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const archived = await backupProgramsThroughCheckpoint({
+      directory: backupDirectory, key: backupKey, tenantId: idA,
+      loadCheckpoint: () => get("/v1/programs/backup-checkpoint"),
+      loadPage: after => get("/v1/programs/changes?after=" + after),
+    });
+    assert.equal(archived.cursor, "4");
+    assert.equal(archived.verified, true);
+    assert.equal(archived.programs, 1);
+  } finally {
+    backupKey.fill(0);
+    await rm(backupDirectory, { recursive: true, force: true });
+  }
+  console.log("PASS: Programs permissions, transactional journal, replay, retries, concurrent versions and verified standby backup");
 
   const logout = await post("/v1/operators/logout", {}, auth(workstationA, body.token));
   assert.equal(logout.status, 200);
