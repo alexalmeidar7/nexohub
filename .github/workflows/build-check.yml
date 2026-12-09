@@ -60,7 +60,7 @@ jobs:
         run: bunx vitest run src/lib/housemixRevisionSync.test.ts
 
       - name: Testar redução de polling de música no HMD
-        run: bunx vitest run src/lib/musicSyncPolling.test.ts src/hooks/useGlobalMusicSync.test.ts src/lib/localMusicReader.test.ts src/lib/localCuriosityImport.test.ts src/hooks/useDesktopMusicMode.test.ts
+        run: bunx vitest run src/lib/musicSyncPolling.test.ts src/hooks/useGlobalMusicSync.test.ts src/lib/localMusicReader.test.ts src/lib/localCuriosityImport.test.ts src/hooks/useDesktopMusicMode.test.ts src/lib/localMusicProjection.test.ts
 
       - name: Testar metadados da página Downloads
         run: bunx vitest run src/lib/desktopRelease.test.ts

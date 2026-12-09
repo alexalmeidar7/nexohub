@@ -3,11 +3,12 @@ import LocalMusicCatalog from "./LocalMusicCatalog";
 import LocalMusicBlocked from "./LocalMusicBlocked";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {publishLocalMusicProjection,clearLocalMusicProjection,type LocalMusicSnapshot} from "@/lib/localMusicProjection";
 import { startLocalMusicReader,type Observation } from "@/lib/localMusicReader";
 
 type Config={owner:string;sourceOwner:string;operational?:boolean;slug?:string};
 type Login={owner:string;role:string;writer:boolean};
-type Snapshot={cursor:string;state:{artista:string;musica:string;curiosity:string;duration_seconds:number}|null;history:{id:string;start_ms:string;artista:string;musica:string}[]};
+type Snapshot=LocalMusicSnapshot&{history:{id:string;start_ms:string;artista:string;musica:string}[]};
 type Status={connected:boolean;pending:number|null;blocked:boolean;error:string|null};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 
@@ -47,7 +48,13 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
     });
     const off=desktop.onLocalMusicChanged?.(id=>{if(id===config.sourceOwner)service.refresh();});
     return()=>{off?.();service.stop();};
-  },[config,login,reader,desktop]);
+  },[config,login,reader,desktop,operational]);
+  useEffect(()=>{
+    if(!operational||!expectedOwner)return;
+    if(login)publishLocalMusicProjection(expectedOwner,snapshot);
+    else clearLocalMusicProjection(expectedOwner);
+  },[operational,expectedOwner,login,snapshot]);
+  useEffect(()=>()=>{if(operational&&expectedOwner)clearLocalMusicProjection(expectedOwner);},[operational,expectedOwner]);
   async function signIn(){
     if(!desktop?.localMusic||busy)return;
     setBusy(true);setError("");

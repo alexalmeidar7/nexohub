@@ -53,3 +53,20 @@ test("native runtime persists while offline, recovers historical play, and rejec
     await assert.rejects(runtime.saveBlocked({}),/local_music_primary_required/);
   }finally{await runtime.close();}
 });
+
+test("operational music requires the imported station binding before starting watch or accepting writes",async t=>{
+  const directory=await mkdtemp(join(tmpdir(),"hm-binding-"));t.after(()=>rm(directory,{recursive:true,force:true}));
+  let watched=0,revoked=0,binding={sourceOwner:"other",slug:"synthetic"};
+  const api={owner:"station",scope:"a".repeat(64),
+    session:async()=>({token:"token",deviceRole:"primary_server",user:{role:"admin"}}),
+    binding:async()=>binding,logout:async()=>{revoked++;},watch:()=>{watched++;return()=>{};}};
+  const options={api,directory,encryption,autoFlush:false,expectedBinding:{sourceOwner:"owner",slug:"synthetic"}};
+  const bad=createLocalMusicRuntime(options);
+  await assert.rejects(bad.login({}),/music_station_binding_mismatch/);
+  assert.equal(watched,0);assert.equal(revoked,1);
+  await assert.rejects(bad.enqueue({}),/local_music_primary_required/);
+  await bad.close();
+  binding={sourceOwner:"owner",slug:"synthetic"};
+  const good=createLocalMusicRuntime(options);
+  try{assert.equal((await good.login({})).writer,true);assert.equal(watched,1);}finally{await good.close();}
+});
