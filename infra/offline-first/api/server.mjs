@@ -5,6 +5,7 @@ import { createServer as createHttpsServer } from "node:https";
 import express from "express";
 import postgres from "postgres";
 import { registerLocalOperatorRoutes } from "./local-operator-routes.mjs";
+import { registerMusicCatalog } from "./music-catalog.mjs";
 import { registerMusicRoutes, loadMusicEvents, musicCursorExists, acknowledgeMusic } from "./music-routes.mjs";
 import { registerProgramRoutes } from "./program-routes.mjs";
 import { attachProgramRealtime } from "./program-realtime.mjs";
@@ -143,10 +144,14 @@ let programRealtime, lanProgramRealtime, musicRealtime, lanMusicRealtime;
 const musicEnabled = process.env.HOUSEMIX_ENABLE_LOCAL_MUSIC === "true";
 const musicLanEnabled = process.env.HOUSEMIX_MUSIC_LAN_APPROVED === "true";
 if (musicLanEnabled && (!lan || !musicEnabled)) throw new Error("Music LAN requires an approved private TLS listener.");
-if (musicEnabled) registerMusicRoutes(app, db, authenticateDevice, resolveOperatorSession, tenant => {
+function wakeMusic(tenant) {
   musicRealtime?.wake(tenant);
   lanMusicRealtime?.wake(tenant);
-});
+}
+if (musicEnabled) {
+  registerMusicRoutes(app, db, authenticateDevice, resolveOperatorSession, wakeMusic);
+  registerMusicCatalog(app, db, authenticateDevice, resolveOperatorSession, wakeMusic);
+}
 const programsLanEnabled = process.env.HOUSEMIX_PROGRAMS_LAN_APPROVED === "true";
 if (programsLanEnabled && (!lan || !programsEnabled)) {
   throw new Error("Programs LAN requires local Programs and an approved private TLS listener.");

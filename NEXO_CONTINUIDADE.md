@@ -600,3 +600,7 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 ### Checkpoint — 09/12/2026, XML de Música para vMix no perfil isolado
 
 - O snapshot confirmado gera `musica.xml` com os cinco campos existentes do feed reduzido, sem requisições externas. Escrita serializada e atômica, rejeita cursor antigo, não repete conteúdo idêntico, escapa XML e limpa curiosidade após TTL. O destino permanece no perfil de homologação, separado do XML operacional, e o caminho/status aparecem na tela. Arte em branco até existir cache PNG local verificado. Nenhum arquivo real do vMix é modificado. Testes de contrato e arquivo incluídos no CI; ensaio físico ainda pendente.
+
+### Checkpoint — 09/12/2026, catálogo e pendências locais de curiosidades
+
+- Migration 009 adiciona versão otimista ao catálogo e histórico imutável de alterações com texto anterior, novo, operador e operação. API autenticada pagina catálogo e músicas sem curiosidade a partir de todo o histórico e registros pendentes originais, excluindo bloqueadas e já conhecidas; total não depende das últimas 50. Edição local exige principal ativo, permissão de operador, versão esperada e recibo idempotente. Se a faixa editada ainda está no ar, novo texto e evento Realtime são gravados na mesma transação, sem alterar o histórico. Nenhum acesso externo, remoção ou mudança em produção. Teste PostgreSQL expandido; CI e integração com interface/importação Excel permanecem pendentes. A normalização SQL deve ser comparada com a normalização JS em dados reais antes de liberar.
