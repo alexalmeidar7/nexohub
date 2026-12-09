@@ -38,7 +38,8 @@ try {
   const media = randomBytes(256), sha = createHash("sha256").update(media).digest("hex");
   await db`INSERT INTO housemix_station_imports (tenant_id,source_station_id,source_owner_id,source_digest) VALUES (${tenantId},${randomUUID()},${randomUUID()},${sha})`;
   await db`INSERT INTO housemix_station_media (tenant_id,sha256,mime,content) VALUES (${tenantId},${sha},'image/png',${media})`;
-  const opts = { databaseUrl: source.href, directory, key, tenantId, backupId, maxBytes: 16 * 1024 * 1024 };
+  const opts = { databaseUrl: source.href, directory, key, tenantId, backupId, maxBytes: 16 * 1024 * 1024,
+    pgDumpExecutable: process.env.HOUSEMIX_PG_DUMP || "pg_dump" };
   await assert.rejects(backupStationDatabase({ ...opts, tenantId: randomUUID() }), /station_backup_requires_one_tenant/);
   const result = await backupStationDatabase(opts);
   const verified = await verifyDatabaseBackup({ ...opts, path: result.path });
@@ -54,7 +55,7 @@ try {
     assert.equal(createHash("sha256").update(plain).digest("hex"), verified.sha256);
     const env = { ...process.env, PGHOST: restore.hostname, PGPORT: restore.port || "5432", PGDATABASE: restore.pathname.slice(1),
       PGUSER: decodeURIComponent(restore.username), PGPASSWORD: decodeURIComponent(restore.password), PGSSLMODE: "disable" };
-    const proc = spawnSync("pg_restore", ["--exit-on-error", "--no-owner", "--no-acl", "--no-password", "--dbname=" + env.PGDATABASE], { env, input: plain, encoding: "utf8" });
+    const proc = spawnSync(process.env.HOUSEMIX_PG_RESTORE || "pg_restore", ["--exit-on-error", "--no-owner", "--no-acl", "--no-password", "--dbname=" + env.PGDATABASE], { env, input: plain, encoding: "utf8" });
     assert.equal(proc.status, 0, proc.stderr);
   } finally { plain.fill(0); }
   for (const table of ["tenants", "local_devices", "housemix_local_programs", "housemix_program_events", "housemix_station_imports", "housemix_station_media"]) {

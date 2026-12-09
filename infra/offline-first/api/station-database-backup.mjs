@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { sealDatabaseBackup } from "./database-backup.mjs";
 import postgres from "postgres";
 
@@ -30,6 +31,10 @@ export async function backupStationDatabase({ databaseUrl, directory, key, tenan
       if (tenants.length !== 1 || tenants[0].id !== tenantId) throw new Error("station_backup_requires_one_tenant");
       const [legacy] = await tx`SELECT to_regclass('public.programas') IS NOT NULL OR to_regclass('auth.users') IS NOT NULL OR to_regclass('storage.objects') IS NOT NULL AS present`;
       if (legacy.present) throw new Error("station_backup_rejects_cloud_schema");
+      const [server] = await tx`SELECT current_setting('server_version_num')::int AS version`;
+      const { stdout: toolVersion } = await promisify(execFile)(pgDumpExecutable, ["--version"], { windowsHide: true, timeout: 5000, maxBuffer: 4096 });
+      const major = /pg_dump \(PostgreSQL\) (\d+)/.exec(toolVersion)?.[1];
+      if (Number(major) !== Math.floor(server.version / 10000)) throw new Error("pg_dump_version_mismatch");
       const [snapshot] = await tx`SELECT pg_export_snapshot() AS id`;
       const child = spawn(pgDumpExecutable, ["--format=custom", "--no-owner", "--no-acl", "--no-password",
         "--lock-wait-timeout=5000", "--snapshot=" + snapshot.id], {
