@@ -1,5 +1,6 @@
 import { notifyLocalOnAir } from "@/lib/desktopLocalOnAir";
 import { useState, useEffect, useMemo, useRef } from "react";
+import type { ImgHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, Trash2, Clock, Calendar, Building2, Pencil, X, Power, Loader2, Info, CalendarDays, CheckCircle, ChevronsUpDown, Check, PlaySquare, Download, ChevronDown, Plus, Upload, Image as ImageIcon, Minus } from "lucide-react";
 import { format, addDays, startOfWeek } from "date-fns";
@@ -140,7 +141,7 @@ export function ProgramBadge({
 
   if (resolved && !hasError) {
     return (
-      <img
+      <ProgramArtwork
         src={resolved}
         alt={program?.nome || "Programa"}
         onError={() => setHasError(true)}
@@ -580,7 +581,7 @@ function GradeBody({ gradeSlots, diasSemana, diaAtual, currentTimeStr, getProgra
                           display: "flex", alignItems: "center", gap: 6, marginTop: 6,
                         }}>
                           {presenter?.foto ? (
-                            <img src={presenter.foto} alt="" style={{ width: 18, height: 18, borderRadius: "50%", objectFit: "cover", border: "none" }} />
+                            <ProgramArtwork src={presenter.foto} alt="" style={{ width: 18, height: 18, borderRadius: "50%", objectFit: "cover", border: "none" }} />
                           ) : (
                             <div style={{ width: 18, height: 18, borderRadius: "50%", background: "#E2E8F0", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 9, fontWeight: 800, color: isOnAir ? "#FFFFFF" : DARK }}>
                               {names[0]?.toUpperCase()}
@@ -1876,7 +1877,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
       >
         {isSafe ? (
           <div className="relative w-full h-full group">
-            <img
+            <ProgramArtwork
               src={img}
               alt=""
               className="w-full h-full object-cover rounded-2xl"
@@ -2727,4 +2728,30 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
 
     </div>
   );
+}
+function ProgramArtwork({ src, ...props }: ImgHTMLAttributes<HTMLImageElement>) {
+  const hash = /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(src || "")?.[1];
+  const ref = useRef<HTMLImageElement>(null);
+  const [resolved, setResolved] = useState<{ hash: string; url: string }>();
+  useEffect(() => {
+    if (!hash || !ref.current || !window.houseMixDesktop?.localPrograms) return;
+    let active = true;
+    const load = () => {
+      window.houseMixDesktop?.localPrograms?.("media", hash).then(url => {
+        if (active && typeof url === "string" && url.startsWith("data:image/")) setResolved({ hash, url });
+      }).catch(() => {});
+    };
+    if (typeof IntersectionObserver === "undefined") {
+      load();
+      return () => { active = false; };
+    }
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      load();
+    });
+    observer.observe(ref.current);
+    return () => { active = false; observer.disconnect(); };
+  }, [hash]);
+  return <img {...props} ref={ref} src={hash ? (resolved?.hash === hash ? resolved.url : undefined) : src} />;
 }

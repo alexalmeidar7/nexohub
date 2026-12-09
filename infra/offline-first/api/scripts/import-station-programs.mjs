@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import postgres from "postgres";
 import { programData } from "../program-routes.mjs";
 import { appendProgramEvent } from "../program-journal.mjs";
-import { planInlineStationMedia } from "../station-media-plan.mjs";
+import { prepareInlineStationMedia } from "../station-media-plan.mjs";
 
 function checkUuid(value) {
   if (typeof value !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) {
@@ -12,7 +12,7 @@ function checkUuid(value) {
   return value;
 }
 
-async function readStation(source, stationId, owner) {
+export async function readStation(source, stationId, owner) {
   return source.begin("isolation level repeatable read read only", async tx => {
     const [station] = await tx`
       SELECT 1 FROM public.empresa_config WHERE id = ${stationId} AND user_id = ${owner}
@@ -35,23 +35,26 @@ export async function importStationPrograms({ source, target, binding, apply = f
   const owner = checkUuid(binding.ownerId);
   const snapshot = await readStation(source, stationId, owner);
   const digest = createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
+  const media = prepareInlineStationMedia([...snapshot.programs, ...snapshot.presenters]);
   const presenterIds = new Set(snapshot.presenters.map(presenter => presenter.id));
   let missingPresenterLinks = 0;
   let unsupportedPrograms = 0;
-  const programs = snapshot.programs.map(record => {
-    const { id, user_id, created_at, ...data } = record;
+  const programs = snapshot.programs.map((record, index) => {
+    const { id, user_id, created_at, ...data } = media.projected[index];
     if (!programData(data) || Buffer.byteLength(JSON.stringify(data)) > 48 * 1024) unsupportedPrograms++;
     const links = new Set([data.apresentador_id, ...(data.apresentadores_ids || [])].filter(Boolean));
     for (const link of links) if (!presenterIds.has(link)) missingPresenterLinks++;
     return { id, data, record };
   });
-  const unsupportedPresenters = snapshot.presenters.filter(record =>
+  const projectedPresenters = media.projected.slice(programs.length);
+  const unsupportedPresenters = projectedPresenters.filter(record =>
     Buffer.byteLength(JSON.stringify(record)) > 48 * 1024).length;
-  const inlineMedia = planInlineStationMedia([...snapshot.programs, ...snapshot.presenters]);
+  const inlineMedia = media.counts;
   const counts = { programs: programs.length, presenters: snapshot.presenters.length, missingPresenterLinks, unsupportedPrograms, unsupportedPresenters, inlineMedia };
   if (!apply) return { ...counts, applied: false };
   if (unsupportedPrograms) throw new Error("unsupported_source_programs");
   if (unsupportedPresenters) throw new Error("unsupported_source_presenters");
+  if (inlineMedia.invalidReferences) throw new Error("unsupported_inline_media");
 
   const result = await target.begin(async tx => {
     const [active] = await tx`SELECT id FROM tenants WHERE id = ${tenant} AND status = 'active' FOR UPDATE`;
@@ -81,10 +84,16 @@ export async function importStationPrograms({ source, target, binding, apply = f
       INSERT INTO housemix_station_imports (tenant_id, source_station_id, source_owner_id, source_digest)
       VALUES (${tenant}, ${stationId}, ${owner}, ${digest})
     `;
-    for (const presenter of snapshot.presenters) {
+    for (const [sha256, object] of media.objects) {
       await tx`
-        INSERT INTO housemix_imported_presenters (tenant_id, id, source_record)
-        VALUES (${tenant}, ${presenter.id}, ${tx.json(presenter)})
+        INSERT INTO housemix_station_media (tenant_id, sha256, mime, content)
+        VALUES (${tenant}, ${sha256}, ${object.mime}, ${object.bytes})
+      `;
+    }
+    for (const [index, presenter] of snapshot.presenters.entries()) {
+      await tx`
+        INSERT INTO housemix_imported_presenters (tenant_id, id, source_record, display_record)
+        VALUES (${tenant}, ${presenter.id}, ${tx.json(presenter)}, ${tx.json(projectedPresenters[index])})
       `;
     }
     for (const { id, data, record } of programs) {

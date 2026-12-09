@@ -4,11 +4,12 @@ const fields = ["selo", "capa", "thumb", "foto", "background_url"];
 const imageDataUrl = /^data:(image\/(?:png|jpeg|webp|gif|avif));base64,([A-Za-z0-9+/]+={0,2})$/i;
 
 // The inventory remains in memory. No artwork is written or transferred here.
-export function planInlineStationMedia(records) {
+export function prepareInlineStationMedia(records) {
   let references = 0;
   let invalidReferences = 0;
   const objects = new Map();
-  for (const record of records) {
+  const projected = records.map(record => {
+    const result = { ...record };
     for (const field of fields) {
       const value = record[field];
       if (typeof value !== "string" || !/^data:/i.test(value)) continue;
@@ -24,9 +25,21 @@ export function planInlineStationMedia(records) {
         continue;
       }
       const digest = createHash("sha256").update(bytes).digest("hex");
-      if (!objects.has(digest)) objects.set(digest, bytes.length);
+      const mime = match[1].toLowerCase();
+      const existing = objects.get(digest);
+      if (existing && existing.mime !== mime) {
+        invalidReferences++;
+        continue;
+      }
+      if (!existing) objects.set(digest, { mime, bytes });
+      result[field] = `/__housemix_program_media/${digest}`;
     }
-  }
-  return { references, invalidReferences, uniqueObjects: objects.size,
-    uniqueBytes: [...objects.values()].reduce((total, size) => total + size, 0) };
+    return result;
+  });
+  return { projected, objects, counts: { references, invalidReferences, uniqueObjects: objects.size,
+    uniqueBytes: [...objects.values()].reduce((total, object) => total + object.bytes.length, 0) } };
+}
+
+export function planInlineStationMedia(records) {
+  return prepareInlineStationMedia(records).counts;
 }

@@ -120,6 +120,24 @@ try {
     HOUSEMIX_PROGRAMS_DEVICE_KEY: primaryA,
   });
   const nativeSession = await native.session(admin);
+  const mediaBytes = Buffer.from("synthetic artwork");
+  const mediaSha = crypto.createHash("sha256").update(mediaBytes).digest("hex");
+  await db`
+    INSERT INTO housemix_station_imports (tenant_id, source_station_id, source_owner_id, source_digest)
+    VALUES (${idA}, ${crypto.randomUUID()}, ${crypto.randomUUID()}, ${mediaSha})
+  `;
+  await db`
+    INSERT INTO housemix_station_media (tenant_id, sha256, mime, content)
+    VALUES (${idA}, ${mediaSha}, 'image/png', ${mediaBytes})
+  `;
+  assert.equal(await native.media(nativeSession.token, mediaSha), `data:image/png;base64,${mediaBytes.toString("base64")}`);
+  const mediaPath = `/v1/programs/media/${mediaSha}`;
+  assert.equal((await fetch(url + mediaPath, { headers: auth(primaryA) })).status, 401);
+  const otherRole = await enroll(idB, "primary_server");
+  assert.equal((await post("/v1/operators/provision", { subject: "other-owner", ...admin, role: "owner" }, auth(otherRole))).status, 201);
+  const otherLogin = await post("/v1/operators/login", admin, auth(workstationB));
+  assert.equal(otherLogin.status, 200);
+  assert.equal((await fetch(url + mediaPath, { headers: auth(workstationB, (await otherLogin.json()).token) })).status, 404);
   const readerHeaders = auth(workstationA, body.token);
   const programId = crypto.randomUUID();
   const operation = {

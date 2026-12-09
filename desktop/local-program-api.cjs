@@ -1,4 +1,5 @@
 const { WebSocket } = require("ws");
+const { createHash } = require("node:crypto");
 
 function createLocalProgramApi(env, fetchRequest = fetch) {
   if (env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS !== "true") return null;
@@ -35,6 +36,24 @@ function createLocalProgramApi(env, fetchRequest = fetch) {
       return request("/v1/operators/login", { method: "POST", body: { email, password } });
     },
     read: token => request("/v1/programs", { token }),
+    async media(token, sha) {
+      if (typeof sha !== "string" || !/^[a-f0-9]{64}$/.test(sha)) throw new Error("invalid_media_reference");
+      const response = await fetchRequest(new URL(`/v1/programs/media/${sha}`, origin), {
+        redirect: "error", signal: AbortSignal.timeout(10_000),
+        headers: { authorization: `Bearer ${deviceKey}`, "x-housemix-operator-session": token },
+      });
+      const mime = response.headers.get("content-type");
+      const size = Number(response.headers.get("content-length"));
+      if (!response.ok || !/^image\/(png|jpeg|webp|gif|avif)$/.test(mime ?? "") || size < 1 || size > 25_165_824) {
+        await response.body?.cancel();
+        throw new Error("program_media_unavailable");
+      }
+      const content = Buffer.from(await response.arrayBuffer());
+      if (content.length !== size || createHash("sha256").update(content).digest("hex") !== sha) {
+        throw new Error("program_media_integrity_failure");
+      }
+      return `data:${mime};base64,${content.toString("base64")}`;
+    },
     watch(token, replica, onSnapshot, onError) {
       let socket;
       let timer;

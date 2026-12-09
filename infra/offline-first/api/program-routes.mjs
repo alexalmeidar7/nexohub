@@ -109,13 +109,27 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
                source_record ->> 'foto' AS foto,
                source_record ->> 'background_url' AS background_url,
                coalesce((source_record ->> 'ativo')::boolean, true) AS ativo
-        FROM housemix_imported_presenters WHERE tenant_id = ${tenant}
+        FROM (
+          SELECT coalesce(display_record, source_record) AS source_record
+          FROM housemix_imported_presenters WHERE tenant_id = ${tenant}
+        ) AS presenters
         ORDER BY source_record ->> 'nome', id
       `;
       return { ...head, programs, presenters };
     });
     if (snapshot.programs.length > 500) return res.status(413).json({ error: "program_snapshot_too_large" });
     return res.json(snapshot);
+  });
+
+  route("get", "/v1/programs/media/:sha", async (req, res, tenant) => {
+    if (!/^[a-f0-9]{64}$/.test(req.params.sha)) return res.status(400).json({ error: "invalid_media_reference" });
+    const [media] = await db`
+      SELECT content, mime FROM housemix_station_media
+      WHERE tenant_id = ${tenant} AND sha256 = ${req.params.sha}
+    `;
+    if (!media) return res.status(404).json({ error: "program_media_missing" });
+    res.set("X-Content-Type-Options", "nosniff");
+    return res.type(media.mime).send(media.content);
   });
 
   route("put", "/v1/programs/:id", async (req, res, tenant) => {

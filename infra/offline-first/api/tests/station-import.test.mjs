@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { importStationPrograms } from "../scripts/import-station-programs.mjs";
 import { planInlineStationMedia } from "../station-media-plan.mjs";
@@ -19,6 +19,8 @@ try {
   `;
   const owner = randomUUID(), station = randomUUID(), other = randomUUID(), program = randomUUID();
   const presenter = randomUUID(), missingPresenter = randomUUID();
+  const originalMedia = "data:image/png;base64,YQ==";
+  const mediaHash = createHash("sha256").update("a").digest("hex");
   const [tenant] = await db`
     INSERT INTO tenants (slug, display_name) VALUES (${`import-${randomUUID()}`}, 'Synthetic station')
     RETURNING id
@@ -31,7 +33,7 @@ try {
   await db`
     INSERT INTO public.programas VALUES (
       ${program}, ${owner}, 'Synthetic program', 'FM', '08:00', '09:00', ARRAY['Segunda'], false, true,
-      '2026-12-09', ARRAY[${presenter}, ${missingPresenter}]::uuid[], '/media/test.webp',
+      '2026-12-09', ARRAY[${presenter}, ${missingPresenter}]::uuid[], ${originalMedia},
       '2026-12-09T12:00:00Z', '2026-12-01T12:00:00Z'
     )
   `;
@@ -40,7 +42,7 @@ try {
   const preview = await run(false);
   assert.deepEqual(preview, { programs: 1, presenters: 1, missingPresenterLinks: 1,
     unsupportedPrograms: 0, unsupportedPresenters: 0,
-    inlineMedia: { references: 0, invalidReferences: 0, uniqueObjects: 0, uniqueBytes: 0 }, applied: false });
+    inlineMedia: { references: 1, invalidReferences: 0, uniqueObjects: 1, uniqueBytes: 1 }, applied: false });
   assert.deepEqual(planInlineStationMedia([{ selo: "data:image/png;base64,YQ==", thumb: "data:image/png;base64,YQ==" },
     { foto: "data:image/svg+xml;base64,Yg==", capa: "data:image/png;base64,Yw==" }]),
   { references: 4, invalidReferences: 1, uniqueObjects: 2, uniqueBytes: 2 });
@@ -58,7 +60,10 @@ try {
   assert.equal(row.id, program);
   assert.equal(row.sequence, "1");
   assert.deepEqual(row.data.apresentadores_ids, [presenter, missingPresenter]);
-  assert.equal(row.data.selo, "/media/test.webp");
+  assert.equal(row.data.selo, `/__housemix_program_media/${mediaHash}`);
+  assert.equal(row.source_record.selo, originalMedia);
+  const [blob] = await db`SELECT content, mime FROM housemix_station_media WHERE tenant_id = ${tenant.id} AND sha256 = ${mediaHash}`;
+  assert.deepEqual(blob, { content: Buffer.from("a"), mime: "image/png" });
   assert.equal(row.data.data_variavel, "2026-12-09");
   assert.ok(row.data.deleted_at);
   assert.equal(row.source_record.user_id, owner);

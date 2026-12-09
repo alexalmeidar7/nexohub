@@ -59,6 +59,10 @@ jobs:
         env:
           PGPASSWORD: test-only-password
         run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/005_local_station_import.sql
+      - name: Apply authenticated station media migration
+        env:
+          PGPASSWORD: test-only-password
+        run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/006_local_station_media.sql
       - name: Verify tenant isolation constraints
         env:
           PGPASSWORD: test-only-password

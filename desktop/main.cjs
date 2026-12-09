@@ -2,7 +2,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { pathToFileURL, fileURLToPath } = require("node:url");
-const { app, BrowserWindow, dialog, shell, protocol, net, Notification, ipcMain, safeStorage, nativeImage } = require("electron");
+const { app, BrowserWindow, dialog, shell, protocol, net, Notification, ipcMain, safeStorage, nativeImage, session } = require("electron");
 const { spawn } = require("node:child_process");
 const { createWindowOptions, isAllowedExternalUrl, resolveRendererRequestPath } = require("./runtime.cjs");
 const { startLocalApiHost } = require("./local-api-host.cjs");
@@ -22,6 +22,12 @@ const { createLocalMusicSourceManager } = require("./local-music-source.cjs");
 const { saveVmixUpdateRestore, takeVmixUpdateRestore } = require("./auto-update-schedule.cjs");
 
 const isLocutor = app.getName() === "House Mix - Locutor";
+const isProgramsHomologation = app.getName() === "House Mix Desktop Homologacao";
+if (isProgramsHomologation) {
+  const profile = path.join(app.getPath("appData"), "House Mix Desktop Homologacao");
+  fs.mkdirSync(profile, { recursive: true });
+  app.setPath("userData", profile);
+}
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 
@@ -525,6 +531,7 @@ function configureDesktopIpc() {
     const token = programSessions.get(event.sender);
     if (!token) throw new Error("invalid_local_session");
     if (operation === "list") return api.read(token);
+    if (operation === "media") return api.media(token, value);
     if (operation === "write") return api.write(token, value);
     if (operation === "watch") {
       if (!safeStorage.isEncryptionAvailable()) throw new Error("secure_storage_unavailable");
@@ -871,7 +878,9 @@ function createMainWindow() {
     if (isAllowedExternalUrl(targetUrl)) void shell.openExternal(targetUrl);
   });
 
-  void mainWindow.loadURL(isLocutor ? "housemix://desktop/?app=locutor" : "housemix://desktop/");
+  const entry = isProgramsHomologation ? "housemix://desktop/?app=programs-homologation"
+    : isLocutor ? "housemix://desktop/?app=locutor" : "housemix://desktop/";
+  void mainWindow.loadURL(entry);
 }
 
 function resolveLocalApiHostPath() {
@@ -923,6 +932,15 @@ function startWeatherReplica() {
 
 app.whenReady().then(async () => {
   try {
+    if (isProgramsHomologation) {
+      session.defaultSession.webRequest.onBeforeRequest(
+        (request, respond) => respond({ cancel: /^(?:https?|wss?):/i.test(request.url) }),
+      );
+      configureDesktopIpc();
+      await registerRendererProtocol();
+      createMainWindow();
+      return;
+    }
     configureAutoUpdater();
     configureDesktopIpc();
     configureDesktopStartup();

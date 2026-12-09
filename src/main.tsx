@@ -93,6 +93,13 @@ window.addEventListener("unhandledrejection", (event) => {
 
 
 const root = createRoot(document.getElementById("root")!);
-if(isColorPreview){void import("./pages/player/PlayerPreviewPage").then(({default:Preview})=>root.render(<Preview/>)).catch(error=>{console.error(error);root.render(<p>Prévia indisponível</p>);});}
+const isProgramsHomologation = window.location.protocol === "housemix:" &&
+  new URLSearchParams(window.location.search).get("app") === "programs-homologation";
+if (isProgramsHomologation) {
+  void import("./components/ProgramaForm").then(({ default: ProgramaForm }) => root.render(
+    <main className="mx-auto max-w-screen-xl p-6"><ProgramaForm /></main>,
+  )).catch(() => root.render(<p>Não foi possível abrir o formulário de homologação.</p>));
+}
+else if(isColorPreview){void import("./pages/player/PlayerPreviewPage").then(({default:Preview})=>root.render(<Preview/>)).catch(error=>{console.error(error);root.render(<p>Prévia indisponível</p>);});}
 else {void import("./App.tsx").then(({default:App})=>root.render(<App/>)).catch(error=>{console.error(error);recoverFromChunkFailure();root.render(<p>Não foi possível abrir o House Mix.</p>);});}
 
