@@ -1,0 +1,20 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { validateMusicInput,musicTransition } from "../music-state.mjs";
+const now=1796814000000;
+const song={start_ms:now,artista:"Artista",musica:"Faixa",duration_seconds:180,cover:""};
+test("play identity, repeat, blocking and stale updates",()=>{
+  const first=musicTransition(null,song,[],"Curiosidade",now);
+  assert.equal(first.recordPlay,true);
+  assert.equal(first.state.curiosity,"Curiosidade");
+  assert.equal(musicTransition(first.state,song,[],"Different",now+1000).recordPlay,false);
+  assert.equal(musicTransition(first.state,song,[],"Different",now+21000).state.curiosity,"");
+  assert.equal(musicTransition(first.state,{...song,start_ms:now-1},[],null,now).error,"stale_music_start");
+  assert.equal(musicTransition(first.state,{...song,musica:"Outra"},[],null,now).error,"music_start_conflict");
+  const blocked=musicTransition(first.state,{...song,start_ms:now+1000},["ARTISTA"],"Not allowed",now+1000);
+  assert.equal(blocked.recordPlay,false);assert.equal(blocked.state.musica,"");assert.equal(blocked.state.curiosity,"");
+  assert.equal(musicTransition(blocked.state,{...song,start_ms:now+2000},[],null,now+2000).recordPlay,true);
+  assert.equal(validateMusicInput({...song,start_ms:now+5001},now),null);
+  assert.equal(validateMusicInput({...song,cover:"file:///private"},now),null);
+  assert.deepEqual(validateMusicInput(song,now),song);
+});

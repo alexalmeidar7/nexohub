@@ -150,7 +150,8 @@ internal static class Program
             "003_local_operator_auth.sql",
             "004_local_programs.sql",
             "005_local_station_import.sql",
-            "006_local_station_media.sql"
+            "006_local_station_media.sql",
+            "007_local_music.sql"
         })
         {
             var path = Path.Combine(schemaDirectory, fileName);

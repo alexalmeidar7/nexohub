@@ -26,7 +26,7 @@ try {
   await root.unsafe("CREATE DATABASE housemix_test_backup_restore");
   db = postgres(source.href, { max: 1 });
   restored = postgres(restore.href, { max: 1 });
-  for (const migration of ["001_local_control_plane", "002_one_time_device_enrollment", "003_local_operator_auth", "004_local_programs", "005_local_station_import", "006_local_station_media"]) {
+  for (const migration of ["001_local_control_plane", "002_one_time_device_enrollment", "003_local_operator_auth", "004_local_programs", "005_local_station_import", "006_local_station_media", "007_local_music"]) {
     await db.unsafe(await readFile(`infra/offline-first/schema/${migration}.sql`, "utf8"));
   }
   const program = randomUUID(), device = randomUUID(), operation = randomUUID();

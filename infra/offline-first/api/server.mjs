@@ -5,6 +5,7 @@ import { createServer as createHttpsServer } from "node:https";
 import express from "express";
 import postgres from "postgres";
 import { registerLocalOperatorRoutes } from "./local-operator-routes.mjs";
+import { registerMusicRoutes, loadMusicEvents, musicCursorExists, acknowledgeMusic } from "./music-routes.mjs";
 import { registerProgramRoutes } from "./program-routes.mjs";
 import { attachProgramRealtime } from "./program-realtime.mjs";
 import { resolveApiHost, resolveSnapshotLan } from "./network-config.mjs";
@@ -138,7 +139,9 @@ async function authenticateDevice(req, res, next) {
 
 const resolveOperatorSession = registerLocalOperatorRoutes(app, db, authenticateDevice);
 const programsEnabled = process.env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS === "true";
-let programRealtime, lanProgramRealtime;
+let programRealtime, lanProgramRealtime, musicRealtime;
+const musicEnabled = process.env.HOUSEMIX_ENABLE_LOCAL_MUSIC === "true";
+if (musicEnabled) registerMusicRoutes(app, db, authenticateDevice, resolveOperatorSession, tenant => musicRealtime?.wake(tenant));
 const programsLanEnabled = process.env.HOUSEMIX_PROGRAMS_LAN_APPROVED === "true";
 if (programsLanEnabled && (!lan || !programsEnabled)) {
   throw new Error("Programs LAN requires local Programs and an approved private TLS listener.");
@@ -459,7 +462,13 @@ async function authenticateProgramSocket(headers) {
   return device && await resolveOperatorSession({ device, get: (name) => headers[name] }) ? device : null;
 }
 if (programsEnabled) {
-  programRealtime = attachProgramRealtime(server, db, authenticateProgramSocket);
+  programRealtime = attachProgramRealtime(server, db, authenticateProgramSocket, { skipPath: path => musicEnabled && path?.startsWith("/v1/music/realtime?") });
+}
+if (musicEnabled) {
+  musicRealtime = attachProgramRealtime(server, db, authenticateProgramSocket, { stream: "music",
+    skipPath: path => programsEnabled && !path?.startsWith("/v1/music/realtime?"),
+    loadEvents: loadMusicEvents, cursorExists: musicCursorExists, acknowledge: acknowledgeMusic,
+  });
 }
 server.listen(port, host, () => {
   console.log(`House Mix local API listening on ${protocol}://${host}:${port}`);
@@ -475,6 +484,7 @@ if (lan) {
   lanServer.listen(port, lan.host);
 }
 async function shutdown() {
+  musicRealtime?.close();
   programRealtime?.close();
   lanProgramRealtime?.close();
   server.close();

@@ -1,7 +1,7 @@
 import { WebSocket, WebSocketServer } from "ws";
 import { acknowledgePrograms, loadProgramEvents, programCursorExists, validCursor } from "./program-routes.mjs";
 
-export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 10_000, allowUpgrade = () => true } = {}) {
+export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 10_000, allowUpgrade = () => true, stream = 'programs', skipPath = () => false, loadEvents = loadProgramEvents, cursorExists = programCursorExists, acknowledge = acknowledgePrograms } = {}) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
   const connections = new Map();
   const pending = new Set();
@@ -9,12 +9,13 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
   const reject = (socket, status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 
   async function upgrade(request, socket, head) {
+    if (skipPath(request.url)) return;
     socket.on("error", () => socket.destroy());
     if (!allowUpgrade(request)) return reject(socket, "403 Forbidden");
     if (closing || connections.size + pending.size >= 32) return reject(socket, "503 Service Unavailable");
-    const match = /^\/v1\/programs\/realtime\?after=(\d{1,19})$/.exec(request.url);
-    if (!match || !validCursor(match[1]) || request.headers.origin) return reject(socket, "400 Bad Request");
-    const state = { cursor: match[1], confirmed: null, page: null, busy: false, dirty: false, pong: true };
+    const match = /^\/v1\/(programs|music)\/realtime\?after=(\d{1,19})$/.exec(request.url);
+    if (!match || match[1] !== stream || !validCursor(match[2]) || request.headers.origin) return reject(socket, "400 Bad Request");
+    const state = { cursor: match[2], confirmed: null, page: null, busy: false, dirty: false, pong: true };
     pending.add(socket);
     const timeout = setTimeout(() => socket.destroy(), 5000);
     try {
@@ -22,7 +23,7 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
       if (socket.destroyed || closing) return;
       if (!device) return reject(socket, "401 Unauthorized");
       state.device = device;
-      const exists = await programCursorExists(db, device.tenant_id, state.cursor);
+      const exists = await cursorExists(db, device.tenant_id, state.cursor);
       if (socket.destroyed || closing) return;
       if (!exists) return reject(socket, "409 Conflict");
       sockets.handleUpgrade(request, socket, head, ws => subscribe(ws, state, request.headers));
@@ -53,13 +54,13 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
       state.dirty = false;
       try {
         if (!await authorized()) return;
-        const events = (await loadProgramEvents(db, tenant, state.cursor)).slice(0, 50);
+        const events = (await loadEvents(db, tenant, state.cursor)).slice(0, 50);
         if (!events.length) return;
         if (events.some((event, index) => BigInt(event.sequence) !== BigInt(state.cursor) + BigInt(index + 1))) {
           return ws.close(1008, "snapshot required");
         }
         state.page = { cursor: events.at(-1).sequence, deadline: Date.now() + 30_000 };
-        send({ type: "programs", cursor: state.page.cursor, events });
+        send({ type: stream, cursor: state.page.cursor, events });
       } catch {
         ws.close(1011, "journal unavailable");
       } finally {
@@ -85,7 +86,7 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
       state.acking = true;
       try {
         if (!await authorized()) return;
-        const saved = await acknowledgePrograms(db, tenant, device, ack.cursor);
+        const saved = await acknowledge(db, tenant, device, ack.cursor);
         if (!saved) return ws.close(1008, "snapshot required");
         state.cursor = ack.cursor;
         state.confirmed = ack.cursor;

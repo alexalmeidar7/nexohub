@@ -1,0 +1,33 @@
+import { createHash } from "node:crypto";
+export const label = value => String(value ?? "").normalize("NFC").trim().toLocaleLowerCase("pt-BR").replace(/\s+/g, " ");
+const breaks = new Set(["break","intervalo","commercial break","intervalo comercial"]);
+const titles = new Set(["sem título","sem titulo","aguardando leitura...","sem reprodução","sem reproducao","standby musical","stopped"]);
+const artists = new Set(["desconhecido","standby musical","stopped"]);
+export function validTrack(artist,title,terms=[]) {
+  const a=label(artist),t=label(title);
+  return !!a && !!t && !breaks.has(a) && !breaks.has(t) && !titles.has(t) && !artists.has(a) &&
+    !terms.some(term=>{const n=label(term);return !!n&&(a.includes(n)||t.includes(n));});
+}
+export function validateMusicInput(input,now=Date.now()) {
+  if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).some(k=>!["start_ms","artista","musica","duration_seconds","cover"].includes(k)))return null;
+  const {start_ms,artista,musica,duration_seconds,cover=""}=input;
+  if(!Number.isSafeInteger(start_ms)||start_ms<946684800000||start_ms>=4102444800000||start_ms>now+5000||
+    typeof artista!=="string"||typeof musica!=="string"||artista.length>500||musica.length>500||
+    !Number.isInteger(duration_seconds)||duration_seconds<0||duration_seconds>86400||typeof cover!=="string"||
+    cover.length>2048||(cover&&!/^https:\/\/|^\/__housemix_program_media\/[a-f0-9]{64}$/.test(cover)))return null;
+  if(!!artista.trim()!==!!musica.trim())return null;
+  return {start_ms,artista:artista.trim(),musica:musica.trim(),duration_seconds,cover};
+}
+export function musicTransition(previous,input,terms,curiosity,now=Date.now()) {
+  if(previous&&input.start_ms<previous.start_ms)return {error:"stale_music_start"};
+  const playable=validTrack(input.artista,input.musica,terms);
+  const identity=createHash("sha256").update(JSON.stringify([label(input.artista),label(input.musica)])).digest("hex");
+  const fresh=!previous||input.start_ms!==previous.start_ms;
+  if(!fresh&&identity!==previous.identity)return {error:"music_start_conflict"};
+  if(!fresh&&!previous.playable&&playable)return {error:"music_start_conflict"};
+  const text=playable?(fresh?(typeof curiosity==="string"?curiosity:""):(previous.curiosity_expires_ms>now?previous.curiosity:"")):"";
+  const state={...input,identity,playable,artista:playable?input.artista:"",musica:playable?input.musica:"",
+    cover:playable?input.cover:"",duration_seconds:playable?input.duration_seconds:0,curiosity:text,
+    curiosity_expires_ms:text?(fresh?now+20000:previous.curiosity_expires_ms):null};
+  return {state,recordPlay:playable&&fresh};
+}
