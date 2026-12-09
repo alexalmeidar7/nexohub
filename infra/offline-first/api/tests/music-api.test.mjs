@@ -32,6 +32,8 @@ try{
   await db`INSERT INTO housemix_local_music_curiosities VALUES (${a.id},'artist','song','Local curiosity')`;
   await db`INSERT INTO housemix_local_music_blocked VALUES (${a.id},'blocked')`;
   const track={start_ms:Date.now()-1000,artista:"Artist",musica:"Song",duration_seconds:180},request={operation_id:randomUUID(),track};
+  const importedId=randomUUID();
+  await db`INSERT INTO housemix_local_music_plays (tenant_id,id,start_ms,artista,musica,duration_seconds) VALUES (${a.id},${importedId},${track.start_ms},${track.artista},${track.musica},0)`;
   const stream=open("0",a.reader);await once(stream.ws,"open");
   const programs=open("0",a.reader,"programs");await once(programs.ws,"open");
   assert.equal((await call("/v1/music","PUT",a.reader,request)).status,403);
@@ -44,9 +46,22 @@ try{
   stream.ws.terminate();
   const replay=open("1",a.reader);const frame=await replay.next();assert.equal(frame.cursor,"2");assert.equal(frame.events[0].data.state.musica,"");
   replay.ws.send(JSON.stringify({type:"ack",cursor:"2"}));assert.equal((await replay.next()).type,"confirmed");
-  const snapshot=await(await call("/v1/music","GET",a.reader)).json();assert.equal(snapshot.history.length,1);assert.equal(snapshot.cursor,"2");
+  const snapshot=await(await call("/v1/music","GET",a.reader)).json();assert.equal(snapshot.history.length,1);assert.equal(snapshot.history[0].id,importedId);assert.equal(snapshot.cursor,"2");
   assert.deepEqual(await(await call("/v1/music","GET",b.reader)).json(),{cursor:"0",state:null,history:[]});
   assert.equal((await call("/v1/music/changes?after=2","GET",b.reader)).status,409);
   const [receipt]=await db`SELECT sequence::text FROM housemix_local_music_checkpoints WHERE tenant_id=${a.id}`;assert.equal(receipt.sequence,"2");
+  const older={operation_id:randomUUID(),track:{...track,start_ms:track.start_ms-10000,musica:"Recovered"}};
+  assert.equal((await call("/v1/music","PUT",a.primary,older)).status,409);
+  assert.equal((await call("/v1/music/replay","PUT",a.reader,older)).status,403);
+  const accepted=await call("/v1/music/replay","PUT",a.primary,older);
+  assert.equal(accepted.status,201);const acceptedBody=await accepted.json();
+  assert.equal(acceptedBody.accepted_start_ms,older.track.start_ms);
+  assert.equal(acceptedBody.event.data.state.start_ms,track.start_ms+1);
+  assert.equal(acceptedBody.event.data.play.musica,"Recovered");
+  assert.equal((await call("/v1/music/replay","PUT",a.primary,older)).status,200);
+  const backfill=await(await call("/v1/music","GET",a.reader)).json();
+  assert.equal(backfill.history.length,2);assert.equal(backfill.history[0].id,importedId);
+  assert.equal(backfill.state.musica,"");assert.equal(backfill.cursor,"3");
+  assert.equal((await call("/v1/music/replay","PUT",a.primary,{operation_id:randomUUID(),track:{...older.track,musica:"Conflict"}})).status,409);
   console.log("PASS: local music authority, persistent history, catalog, blocked tracks, WebSocket replay and tenant isolation");
 }finally{for(const ws of sockets)ws.terminate();if(server.exitCode===null&&server.signalCode===null){const done=once(server,"exit");server.kill("SIGTERM");await done;}await db.end({timeout:5});}

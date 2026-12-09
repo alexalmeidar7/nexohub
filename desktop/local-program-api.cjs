@@ -151,8 +151,8 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
         socket?.terminate();
       };
     },
-    write(token, operation) {
-      if (domain === "music") return request("/v1/music", { method: "PUT", token, body: operation });
+    write(token, operation, replay = false) {
+      if (domain === "music") return request(replay ? "/v1/music/replay" : "/v1/music", { method: "PUT", token, body: operation });
       const { id, expected_version, operation_id, program } = operation ?? {};
       if (typeof id !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
         throw new Error("invalid_program_id");

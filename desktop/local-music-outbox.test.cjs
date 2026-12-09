@@ -25,7 +25,7 @@ test("durable outbox survives lost response and restart without dropping unconfi
   assert.deepEqual(await open().status(),{pending:2});
   await assert.rejects(open().drain(async()=>({})),/missing_ack/);
   assert.deepEqual(await open().status(),{pending:2});
-  const result=await open().drain(async item=>{seen.push(item.operation_id);return {operation_id:item.operation_id,event:{sequence:"1",data:{state:{start_ms:item.track.start_ms}}}};});
+  const result=await open().drain(async item=>{seen.push(item.operation_id);return {operation_id:item.operation_id,accepted_start_ms:item.track.start_ms,event:{sequence:"1",data:{state:{start_ms:item.track.start_ms}}}};});
   assert.deepEqual(result,{confirmed:2,pending:0});
   assert.deepEqual(seen,[first.operation_id,first.operation_id,second.operation_id]);
   await assert.rejects(openLocalMusicOutbox(file,crypto,{scope:"b".repeat(64)}).status(),/invalid_music_outbox/);
@@ -57,7 +57,7 @@ test("new track persists while the previous HTTP request is blocked", {timeout:3
   const send=async item=>{
     seen.push(item.operation_id);started();
     await gate;
-    return {operation_id:item.operation_id,event:{sequence:"1",data:{state:{start_ms:item.track.start_ms}}}};
+    return {operation_id:item.operation_id,accepted_start_ms:item.track.start_ms,event:{sequence:"1",data:{state:{start_ms:item.track.start_ms}}}};
   };
   const flushing=open().drain(send);
   try{
@@ -70,4 +70,12 @@ test("new track persists while the previous HTTP request is blocked", {timeout:3
     assert.deepEqual(await other,{confirmed:2,pending:0});
     assert.deepEqual(seen,[first.operation_id,second.operation_id]);
   }finally{release();await flushing.catch(()=>{});}
+});
+
+test("historical replay inserts history in timestamp order without replacing live state",()=>{
+  const current={start_ms:500,curiosity:"",curiosity_expires_ms:null};
+  const recent={id:"new",start_ms:"500"};
+  const past={id:"old",start_ms:"300"};
+  const rows=applyMusicEvent([{state:current,history:[recent]}],{data:{state:current,play:past}});
+  assert.deepEqual(rows,[{state:current,history:[recent,past]}]);
 });

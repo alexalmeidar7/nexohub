@@ -66,7 +66,7 @@ function openLocalMusicOutbox(filename,encryption,{scope}){
           const item=await ordered(async()=>(await load())[0]);
           if(!item)break;
           const response=await send(item);
-          if(response?.operation_id!==item.operation_id||response.event?.data?.state?.start_ms!==item.track.start_ms||
+          if(response?.operation_id!==item.operation_id||response.accepted_start_ms!==item.track.start_ms||
             !/^[1-9]\d{0,18}$/.test(response.event?.sequence??""))throw Error("music_outbox_missing_ack");
           await ordered(async()=>{
             const items=await load();

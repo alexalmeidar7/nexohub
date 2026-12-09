@@ -1,4 +1,4 @@
-import { validateMusicInput,musicTransition,label } from "./music-state.mjs";
+import { validateMusicInput,musicTransition,label,validTrack } from "./music-state.mjs";
 import { validCursor } from "./program-routes.mjs";
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const loadMusicEvents=(db,tenant,after)=>db`
@@ -44,7 +44,8 @@ export function registerMusicRoutes(app,db,authenticateDevice,resolveSession,wak
     const rows=await loadMusicEvents(db,tenant,after),events=rows.slice(0,50);
     res.json({events,cursor:events.at(-1)?.sequence??after,has_more:rows.length>50});
   });
-  route("put","/v1/music",async(req,res,tenant)=>{
+  route("put",["/v1/music","/v1/music/replay"],async(req,res,tenant)=>{
+    const replay=req.path==="/v1/music/replay";
     const operation=req.body?.operation_id,input=validateMusicInput(req.body?.track);
     if(typeof operation!=="string"||!uuid.test(operation)||!input)return res.status(400).json({error:"invalid_music_operation"});
     if(req.device.device_role!=="primary_server")return res.status(403).json({error:"music_primary_required"});
@@ -61,14 +62,27 @@ export function registerMusicRoutes(app,db,authenticateDevice,resolveSession,wak
       const [current]=await tx`SELECT sequence::text,data FROM housemix_local_music_state WHERE tenant_id=${tenant}`;
       const blocked=await tx`SELECT term FROM housemix_local_music_blocked WHERE tenant_id=${tenant}`;
       const [catalog]=await tx`SELECT curiosity FROM housemix_local_music_curiosities WHERE tenant_id=${tenant} AND artist_key=${label(input.artista)} AND title_key=${label(input.musica)}`;
-      const transition=musicTransition(current?.data,input,blocked.map(row=>row.term),catalog?.curiosity);
-      if(transition.error)return {status:409,error:transition.error};
-      const {state,recordPlay}=transition,sequence=(BigInt(current?.sequence??"0")+1n).toString();
+      const terms=blocked.map(row=>row.term);
+      const transition=musicTransition(current?.data,input,terms,catalog?.curiosity);
+      // Only durable replay may recover a missed older play. It cannot roll the
+      // current state backwards, resurrect a blocked track or overwrite history.
+      const historical=replay&&transition.error==="stale_music_start";
+      if(transition.error&&!historical)return {status:409,error:transition.error};
+      const state=historical?current.data:transition.state;
+      const recordPlay=historical?validTrack(input.artista,input.musica,terms):transition.recordPlay;
+      const sequence=(BigInt(current?.sequence??"0")+1n).toString();
       let play=null;
       if(recordPlay){
-        [play]=await tx`INSERT INTO housemix_local_music_plays (tenant_id,start_ms,artista,musica,duration_seconds)
-          VALUES (${tenant},${input.start_ms},${input.artista},${input.musica},${input.duration_seconds})
-          RETURNING id,start_ms::text,artista,musica,duration_seconds`;
+        const [existing]=await tx`SELECT id,start_ms::text,artista,musica,duration_seconds FROM housemix_local_music_plays
+          WHERE tenant_id=${tenant} AND start_ms=${input.start_ms}`;
+        if(existing){
+          if(label(existing.artista)!==label(input.artista)||label(existing.musica)!==label(input.musica))
+            return {status:409,error:"music_history_identity_conflict"};
+        }else{
+          [play]=await tx`INSERT INTO housemix_local_music_plays (tenant_id,start_ms,artista,musica,duration_seconds)
+            VALUES (${tenant},${input.start_ms},${input.artista},${input.musica},${input.duration_seconds})
+            RETURNING id,start_ms::text,artista,musica,duration_seconds`;
+        }
       }
       const [event]=await tx`INSERT INTO housemix_local_music_events (tenant_id,sequence,device_id,operation_id,request,data)
         VALUES (${tenant},${sequence},${req.device.id},${operation},${tx.json(input)},${tx.json({state,play})}) RETURNING id,sequence::text,data`;
@@ -78,6 +92,6 @@ export function registerMusicRoutes(app,db,authenticateDevice,resolveSession,wak
     });
     const {status,...body}=result;
     if(body.event&&!body.duplicate)wake(tenant);
-    res.status(status).json(body.event ? { ...body, operation_id: operation } : body);
+    res.status(status).json(body.event ? { ...body, operation_id: operation, accepted_start_ms: input.start_ms } : body);
   });
 }

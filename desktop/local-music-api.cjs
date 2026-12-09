@@ -14,7 +14,8 @@ function applyMusicEvent(rows,event) {
   const prior = rows[0];
   if (prior.state && event.data.state.start_ms < prior.state.start_ms) throw new Error("stale_music_replica_event");
   const play = event.data.play;
-  const history = play ? [play,...prior.history.filter(row => row.start_ms !== play.start_ms)].slice(0,50) : prior.history;
+  const history = play ? [play,...prior.history.filter(row => row.id !== play.id)]
+    .sort((a,b)=>Number(b.start_ms)-Number(a.start_ms)||String(b.id).localeCompare(String(a.id))).slice(0,50) : prior.history;
   return [{state:event.data.state,history}];
 }
 function createLocalMusicApi(env, fetchRequest=fetch) {
@@ -30,6 +31,7 @@ function createLocalMusicApi(env, fetchRequest=fetch) {
     owner:api.owner,scope,session:api.session,logout:api.logout,
     read:async token=>projectMusic(await api.read(token)),
     write:api.write,
+    replay:(token,operation)=>api.write(token,operation,true),
     watch:(token,replica,onSnapshot,onError)=>api.watch(token,replica,state=>onSnapshot(projectMusic(state)),onError),
   };
 }
