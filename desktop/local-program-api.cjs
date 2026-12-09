@@ -8,13 +8,14 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
   const deviceKey = env.HOUSEMIX_PROGRAMS_DEVICE_KEY;
   const owner = env.HOUSEMIX_PROGRAMS_OWNER_ID;
   const tls = privateProgramTls(origin, env);
-  if (domain === "music" && !/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin.hostname)) throw new Error("local_music_loopback_required");
+
   if (!["http:", "https:"].includes(origin.protocol) || (!/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin.hostname) && !tls) ||
       origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash ||
       !/^[a-z0-9_-]{32,256}$/i.test(deviceKey ?? "") ||
       !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(owner ?? "")) {
     throw new Error("invalid_programs_configuration");
   }
+  const localWriterAllowed = /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin.hostname);
   if (tls) fetchRequest = pinnedProgramFetch(tls);
   async function request(route, { method = "GET", token, body } = {}) {
     const response = await fetchRequest(new URL(route, origin), {
@@ -32,6 +33,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
   }
   return {
     owner: owner.toLowerCase(),
+    localWriterAllowed,
     async session(credentials) {
       const { email, password } = credentials ?? {};
       if (typeof email !== "string" || typeof password !== "string" || email.length > 254 || password.length > 256) {
@@ -153,7 +155,10 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       };
     },
     write(token, operation, replay = false) {
-      if (domain === "music") return request(replay ? "/v1/music/replay" : "/v1/music", { method: "PUT", token, body: operation });
+      if (domain === "music") {
+        if (!localWriterAllowed) throw new Error("music_lan_read_only");
+        return request(replay ? "/v1/music/replay" : "/v1/music", { method: "PUT", token, body: operation });
+      }
       const { id, expected_version, operation_id, program } = operation ?? {};
       if (typeof id !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
         throw new Error("invalid_program_id");

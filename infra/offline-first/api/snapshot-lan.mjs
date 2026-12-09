@@ -10,7 +10,7 @@ function programRoute(method, path) {
     /^\/v1\/programs\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(path));
 }
 
-export function createSnapshotLanServer({ tls, allows, handle, now = Date.now, programs = false }) {
+export function createSnapshotLanServer({ tls, allows, handle, now = Date.now, programs = false, music = false }) {
   if (!tls?.key || !tls?.cert || typeof allows !== "function") {
     throw new Error("Snapshot LAN requires TLS and peer authorization.");
   }
@@ -30,7 +30,10 @@ export function createSnapshotLanServer({ tls, allows, handle, now = Date.now, p
     if (!allows(peer)) { res.writeHead(403).end(); return; }
     const path = req.url?.split("?", 1)[0];
     const snapshot = snapshotPaths.has(path) && ["GET", "POST"].includes(req.method);
-    if (!snapshot && !(programs && !req.headers.origin && programRoute(req.method, path))) {
+    const musicRead = music && !req.headers.origin && (
+      (req.method === "GET" && ["/v1/me","/v1/operators/session","/v1/music","/v1/music/changes"].includes(path)) ||
+      (req.method === "POST" && programPosts.has(path)));
+    if (!snapshot && !musicRead && !(programs && !req.headers.origin && programRoute(req.method, path))) {
       res.writeHead(404).end();
       return;
     }
@@ -39,6 +42,8 @@ export function createSnapshotLanServer({ tls, allows, handle, now = Date.now, p
   });
   // Only the authenticated Programs upgrade handler can call this gate.
   server.allowProgramsUpgrade = req => programs && !req.headers.origin &&
+    allows(req.socket.remoteAddress) && withinBudget(req.socket.remoteAddress);
+  server.allowMusicUpgrade = req => music && !req.headers.origin &&
     allows(req.socket.remoteAddress) && withinBudget(req.socket.remoteAddress);
   server.maxConnections = 32;
   server.requestTimeout = 10_000;

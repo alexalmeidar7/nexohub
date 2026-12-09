@@ -139,9 +139,14 @@ async function authenticateDevice(req, res, next) {
 
 const resolveOperatorSession = registerLocalOperatorRoutes(app, db, authenticateDevice);
 const programsEnabled = process.env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS === "true";
-let programRealtime, lanProgramRealtime, musicRealtime;
+let programRealtime, lanProgramRealtime, musicRealtime, lanMusicRealtime;
 const musicEnabled = process.env.HOUSEMIX_ENABLE_LOCAL_MUSIC === "true";
-if (musicEnabled) registerMusicRoutes(app, db, authenticateDevice, resolveOperatorSession, tenant => musicRealtime?.wake(tenant));
+const musicLanEnabled = process.env.HOUSEMIX_MUSIC_LAN_APPROVED === "true";
+if (musicLanEnabled && (!lan || !musicEnabled)) throw new Error("Music LAN requires an approved private TLS listener.");
+if (musicEnabled) registerMusicRoutes(app, db, authenticateDevice, resolveOperatorSession, tenant => {
+  musicRealtime?.wake(tenant);
+  lanMusicRealtime?.wake(tenant);
+});
 const programsLanEnabled = process.env.HOUSEMIX_PROGRAMS_LAN_APPROVED === "true";
 if (programsLanEnabled && (!lan || !programsEnabled)) {
   throw new Error("Programs LAN requires local Programs and an approved private TLS listener.");
@@ -475,16 +480,25 @@ server.listen(port, host, () => {
 });
 let lanServer;
 if (lan) {
-  lanServer = createSnapshotLanServer({ tls: lanTls, allows: lan.allows, handle: app, programs: programsLanEnabled });
+  lanServer = createSnapshotLanServer({ tls: lanTls, allows: lan.allows, handle: app, programs: programsLanEnabled, music: musicLanEnabled });
   if (programsLanEnabled) {
     lanProgramRealtime = attachProgramRealtime(lanServer, db, authenticateProgramSocket, {
       allowUpgrade: lanServer.allowProgramsUpgrade,
+      skipPath: path => musicLanEnabled && path?.startsWith("/v1/music/realtime?"),
+    });
+  }
+  if (musicLanEnabled) {
+    lanMusicRealtime = attachProgramRealtime(lanServer, db, authenticateProgramSocket, { stream: "music",
+      allowUpgrade: lanServer.allowMusicUpgrade,
+      skipPath: path => programsLanEnabled && !path?.startsWith("/v1/music/realtime?"),
+      loadEvents: loadMusicEvents, cursorExists: musicCursorExists, acknowledge: acknowledgeMusic,
     });
   }
   lanServer.listen(port, lan.host);
 }
 async function shutdown() {
   musicRealtime?.close();
+  lanMusicRealtime?.close();
   programRealtime?.close();
   lanProgramRealtime?.close();
   server.close();

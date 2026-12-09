@@ -83,7 +83,7 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
       if(closed){if(result.token)void api.logout(result.token).catch(()=>{});throw Error("local_music_login_superseded");}
       if(typeof result.token!=="string"||!["primary_server","workstation"].includes(result.deviceRole))throw Error("invalid_local_session");
       token=result.token;role=result.deviceRole;
-      writer=role==="primary_server"&&["owner","admin","operator"].includes(result.user?.role);
+      writer=api.localWriterAllowed!==false&&role==="primary_server"&&["owner","admin","operator"].includes(result.user?.role);
       stopWatch=api.watch(token,replica,value=>{
         if(closed||!token)return;
         connected=true;publishSnapshot(value);void publishStatus();
