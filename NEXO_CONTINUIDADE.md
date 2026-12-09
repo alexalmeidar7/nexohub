@@ -518,3 +518,7 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 
 - O primeiro instalador local foi gerado, mas a leitura de retorno encontrou divergência de SHA-256 no `app.asar`. O executável foi separado com extensão `.invalid` e não foi instalado. A primeira execução coincidiu com uma alteração de código durante o empacotamento.
 - O empacotador de homologação passou a gerar o aplicativo desempacotado, verificar hashes do manifesto, processo principal, ponte de mídia e HTML e conferir identidade e ausência de arquivos privados identificáveis. O NSIS só roda após essa verificação, usando o pacote já validado. O caminho normal de release não mudou. O checkpoint `71130784e` da mídia e do Roteiro já está na PR #382.
+
+### Resultado — 09/12/2026, instalador local verificado
+
+- A segunda execução verificou o ASAR antes do NSIS e concluiu com sucesso. Artefato local não assinado em `release-homologacao/House-Mix-Desktop-Homologacao-1.0.3-Setup.exe`, 374.775.670 bytes, SHA-256 `12C9BE131D7C5177E912ACD55A671C786B495D6F327A2510077C16124363E56B`. Gerado a partir da árvore de trabalho local com endpoint Supabase fictício. A identidade é separada e o instalador foi mantido fora do Git. Execução instalada e teste físico continuam pendentes.
