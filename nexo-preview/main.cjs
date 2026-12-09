@@ -36,7 +36,16 @@ ipcMain.on("preview:key", (event, key) => {
   win.webContents.sendInputEvent({ type: "keyUp", keyCode });
 });
 
-require("./lab/main.cjs").register();
+// The optional APK lab was not included in earlier distributions.
+const fs = require("node:fs");
+const labEntry = path.join(__dirname, "lab", "main.cjs");
+if (fs.existsSync(labEntry)) {
+  require(labEntry).register();
+} else {
+  const unavailable = () => ({ ok: false, error: "Laboratório APK não instalado nesta versão." });
+  ipcMain.handle("lab:open", unavailable);
+  ipcMain.handle("lab:action", unavailable);
+}
 
 app.whenReady().then(() => {
   createWindow();
