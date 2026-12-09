@@ -522,3 +522,8 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 ### Resultado — 09/12/2026, instalador local verificado
 
 - A segunda execução verificou o ASAR antes do NSIS e concluiu com sucesso. Artefato local não assinado em `release-homologacao/House-Mix-Desktop-Homologacao-1.0.3-Setup.exe`, 374.775.670 bytes, SHA-256 `12C9BE131D7C5177E912ACD55A671C786B495D6F327A2510077C16124363E56B`. Gerado a partir da árvore de trabalho local com endpoint Supabase fictício. A identidade é separada e o instalador foi mantido fora do Git. Execução instalada e teste físico continuam pendentes.
+
+### Checkpoint — 09/12/2026, recuperação do backup incremental de Programas
+
+- Recuperados três arquivos do ZIP de continuidade e conferidos por hash Git contra os bytes originais. A base remota `fd0ead017` foi preservada. O teste Node 22.16 executado em ambiente isolado passou (1 teste), verificando retomada incremental, criptografia, arquivo adulterado e emissora incorreta. Incluído na suíte CI de schema.
+- O script recuperado exige dispositivo standby, sessão de operador, tenant explícito e API em loopback. Arquivos cifrados por AES-256-GCM vinculam tenant e intervalo ao AAD. Ainda não é réplica operacional, backup completo ou failover: não há transporte WAN, serviço automático, recuperação dos dados no PostgreSQL, provisionamento seguro da chave ou testes físicos. Não ativar em produção. O ZIP não contém todos os scripts locais de homologação; não declarar a homologação instalada aprovada.
