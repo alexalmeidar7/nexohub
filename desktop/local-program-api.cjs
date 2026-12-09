@@ -1,16 +1,19 @@
 const { createHash } = require("node:crypto");
+const { privateProgramTls, pinnedProgramFetch } = require("./local-program-tls.cjs");
 
 function createLocalProgramApi(env, fetchRequest = fetch) {
   if (env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS !== "true") return null;
   const origin = new URL(env.HOUSEMIX_PROGRAMS_API_URL);
   const deviceKey = env.HOUSEMIX_PROGRAMS_DEVICE_KEY;
   const owner = env.HOUSEMIX_PROGRAMS_OWNER_ID;
-  if (!["http:", "https:"].includes(origin.protocol) || !/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin.hostname) ||
+  const tls = privateProgramTls(origin, env);
+  if (!["http:", "https:"].includes(origin.protocol) || (!/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin.hostname) && !tls) ||
       origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash ||
       !/^[a-z0-9_-]{32,256}$/i.test(deviceKey ?? "") ||
       !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(owner ?? "")) {
     throw new Error("invalid_programs_configuration");
   }
+  if (tls) fetchRequest = pinnedProgramFetch(tls);
   async function request(route, { method = "GET", token, body } = {}) {
     const response = await fetchRequest(new URL(route, origin), {
       method, redirect: "error", signal: AbortSignal.timeout(6000),
@@ -80,6 +83,7 @@ function createLocalProgramApi(env, fetchRequest = fetch) {
           url.protocol = origin.protocol === "https:" ? "wss:" : "ws:";
           url.searchParams.set("after", state.cursor);
           const connection = new WebSocket(url, {
+            ...(tls || {}),
             handshakeTimeout: 5000,
             maxPayload: 4 * 1024 * 1024,
             headers: { authorization: `Bearer ${deviceKey}`, "x-housemix-operator-session": token },

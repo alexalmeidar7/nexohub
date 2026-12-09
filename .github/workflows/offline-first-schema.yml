@@ -78,7 +78,7 @@ jobs:
           DATABASE_URL: postgres://housemix_test:test-only-password@localhost:5432/housemix_test
         run: |
           node --test infra/offline-first/api/tests/local-operator-password.test.mjs infra/offline-first/api/tests/storage-export-plan.test.mjs infra/offline-first/api/tests/program-backup.test.mjs infra/offline-first/api/tests/program-backup-recovery.test.mjs infra/offline-first/api/tests/program-backup-checkpoint.test.mjs infra/offline-first/api/tests/database-backup.test.mjs
-          node --test infra/offline-first/api/tests/program-realtime-heartbeat.test.mjs
+          node --test infra/offline-first/api/tests/program-realtime-heartbeat.test.mjs infra/offline-first/api/tests/program-lan.test.mjs
           node infra/offline-first/api/tests/local-operator-api.test.mjs
           node infra/offline-first/api/tests/station-import.test.mjs
 

@@ -554,3 +554,8 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 ### Checkpoint — 09/12/2026, concorrência ACK/heartbeat
 
 - Os quatro workflows de `dbf9bfeb` passaram. Corrigida corrida no WebSocket: heartbeat de sessão enquanto página aguarda ACK não ocupa a trava de gravação, e ACK repetido durante persistência não encerra conexão. Adicionado teste com autenticação e persistência deliberadamente suspensas, usando WebSocket real; resultado CI deve ser verificado. Mantida revogação de sessão e limite de espera. Piloto segue desativado.
+
+### Checkpoint — 09/12/2026, transporte candidato de Programas em LAN
+
+- API principal continua em loopback. O listener HTTPS privado existente pode servir Programas somente quando o piloto de Programas e as duas aprovações LAN explícitas estiverem habilitados. Rotas de administração/enrollment/backup seguem bloqueadas; HTTP e WebSocket usam o endereço real do socket, orçamento por peer e autenticação já existente. Wake pós-commit notifica ambos os listeners.
+- Cliente Electron nativo admite endereço IPv4 privado somente via HTTPS, com certificado de servidor previamente provisionado, verificação de nome/IP e pin da folha; sem redirect, sem aceitar TLS inválido. O arquivo de certificado deve ser distribuído por canal confiável. Teste em loopback TLS com credenciais sintéticas incluído em CI. Nenhuma LAN foi habilitada nas emissoras; teste físico, provisionamento e integração com os demais domínios seguem obrigatórios.

@@ -1,19 +1,21 @@
 import { createServer } from "node:https";
 
 const snapshotPaths = new Set(["/v1/xml-snapshot", "/v1/weather-snapshot"]);
+const programReads = new Set(["/v1/me", "/v1/operators/session", "/v1/programs", "/v1/programs/changes"]);
+const programPosts = new Set(["/v1/operators/login", "/v1/operators/logout"]);
+function programRoute(method, path) {
+  if (method === "GET") return programReads.has(path) || /^\/v1\/programs\/media\/[a-f0-9]{64}$/.test(path);
+  if (method === "POST") return programPosts.has(path);
+  return method === "PUT" && (path === "/v1/programs/changes/checkpoint" ||
+    /^\/v1\/programs\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(path));
+}
 
-export function createSnapshotLanServer({ tls, allows, handle, now = Date.now }) {
+export function createSnapshotLanServer({ tls, allows, handle, now = Date.now, programs = false }) {
   if (!tls?.key || !tls?.cert || typeof allows !== "function") {
     throw new Error("Snapshot LAN requires TLS and peer authorization.");
   }
   const peers = new Map();
-  const server = createServer(tls, (req, res) => {
-    const peer = req.socket.remoteAddress;
-    if (!allows(peer)) { res.writeHead(403).end(); return; }
-    if (!snapshotPaths.has(req.url?.split("?", 1)[0]) || !["GET", "POST"].includes(req.method)) {
-      res.writeHead(404).end();
-      return;
-    }
+  function withinBudget(peer) {
     const minute = Math.floor(now() / 60_000);
     for (const [key, budget] of peers) if (budget.minute !== minute) peers.delete(key);
     let budget = peers.get(peer);
@@ -21,9 +23,23 @@ export function createSnapshotLanServer({ tls, allows, handle, now = Date.now })
       budget = { minute, requests: 0 };
       peers.set(peer, budget);
     }
-    if (!budget || ++budget.requests > 120) { res.writeHead(429, { "Retry-After": "60" }).end(); return; }
+    return !!budget && ++budget.requests <= 120;
+  }
+  const server = createServer(tls, (req, res) => {
+    const peer = req.socket.remoteAddress;
+    if (!allows(peer)) { res.writeHead(403).end(); return; }
+    const path = req.url?.split("?", 1)[0];
+    const snapshot = snapshotPaths.has(path) && ["GET", "POST"].includes(req.method);
+    if (!snapshot && !(programs && !req.headers.origin && programRoute(req.method, path))) {
+      res.writeHead(404).end();
+      return;
+    }
+    if (!withinBudget(peer)) { res.writeHead(429, { "Retry-After": "60" }).end(); return; }
     handle(req, res);
   });
+  // Only the authenticated Programs upgrade handler can call this gate.
+  server.allowProgramsUpgrade = req => programs && !req.headers.origin &&
+    allows(req.socket.remoteAddress) && withinBudget(req.socket.remoteAddress);
   server.maxConnections = 32;
   server.requestTimeout = 10_000;
   server.headersTimeout = 5_000;

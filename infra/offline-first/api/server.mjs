@@ -138,13 +138,18 @@ async function authenticateDevice(req, res, next) {
 
 const resolveOperatorSession = registerLocalOperatorRoutes(app, db, authenticateDevice);
 const programsEnabled = process.env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS === "true";
-let programRealtime;
+let programRealtime, lanProgramRealtime;
+const programsLanEnabled = process.env.HOUSEMIX_PROGRAMS_LAN_APPROVED === "true";
+if (programsLanEnabled && (!lan || !programsEnabled)) {
+  throw new Error("Programs LAN requires local Programs and an approved private TLS listener.");
+}
 if (programsEnabled) {
   registerProgramRoutes(app, db, authenticateDevice, resolveOperatorSession,
     (tenant, res, ms) => waitForTenantChange(`programs:${tenant}`, res, ms),
     (tenant) => {
       for (const wake of changeWaiters.get(`programs:${tenant}`) || []) wake();
       programRealtime?.wake(tenant);
+      lanProgramRealtime?.wake(tenant);
     });
 }
 
@@ -449,22 +454,29 @@ const protocol = tlsOptions ? "https" : "http";
 const server = tlsOptions
   ? createHttpsServer(tlsOptions, app)
   : createHttpServer(app);
+async function authenticateProgramSocket(headers) {
+  const device = await findDevice(headers.authorization);
+  return device && await resolveOperatorSession({ device, get: (name) => headers[name] }) ? device : null;
+}
 if (programsEnabled) {
-  programRealtime = attachProgramRealtime(server, db, async (headers) => {
-    const device = await findDevice(headers.authorization);
-    return device && await resolveOperatorSession({ device, get: (name) => headers[name] }) ? device : null;
-  });
+  programRealtime = attachProgramRealtime(server, db, authenticateProgramSocket);
 }
 server.listen(port, host, () => {
   console.log(`House Mix local API listening on ${protocol}://${host}:${port}`);
 });
 let lanServer;
 if (lan) {
-  lanServer = createSnapshotLanServer({ tls: lanTls, allows: lan.allows, handle: app });
+  lanServer = createSnapshotLanServer({ tls: lanTls, allows: lan.allows, handle: app, programs: programsLanEnabled });
+  if (programsLanEnabled) {
+    lanProgramRealtime = attachProgramRealtime(lanServer, db, authenticateProgramSocket, {
+      allowUpgrade: lanServer.allowProgramsUpgrade,
+    });
+  }
   lanServer.listen(port, lan.host);
 }
 async function shutdown() {
   programRealtime?.close();
+  lanProgramRealtime?.close();
   server.close();
   lanServer?.close();
   await db.end({ timeout: 5 });

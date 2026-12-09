@@ -1,7 +1,7 @@
 import { WebSocket, WebSocketServer } from "ws";
 import { acknowledgePrograms, loadProgramEvents, programCursorExists, validCursor } from "./program-routes.mjs";
 
-export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 10_000 } = {}) {
+export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 10_000, allowUpgrade = () => true } = {}) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
   const connections = new Map();
   const pending = new Set();
@@ -10,6 +10,7 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
 
   async function upgrade(request, socket, head) {
     socket.on("error", () => socket.destroy());
+    if (!allowUpgrade(request)) return reject(socket, "403 Forbidden");
     if (closing || connections.size + pending.size >= 32) return reject(socket, "503 Service Unavailable");
     const match = /^\/v1\/programs\/realtime\?after=(\d{1,19})$/.exec(request.url);
     if (!match || !validCursor(match[1]) || request.headers.origin) return reject(socket, "400 Bad Request");
