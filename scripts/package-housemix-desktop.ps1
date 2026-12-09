@@ -15,7 +15,7 @@ if ($hasCertificate) {
 if ($ValidateOnly) { return }
 
 if ($Homologation) {
-  $pilotArgs = @('exec', 'electron-builder', '--', '--win', 'nsis', '--x64', '--publish', 'never',
+  $pilotArgs = @('exec', 'electron-builder', '--', '--win', '--x64', '--publish', 'never',
     '-c.appId=br.com.nexobrasil.housemix.homologacao',
     '-c.productName=House Mix Desktop Homologacao',
     '-c.extraMetadata.productName=House Mix Desktop Homologacao',
@@ -25,7 +25,12 @@ if ($Homologation) {
     '-c.nsis.createDesktopShortcut=false',
     '-c.nsis.createStartMenuShortcut=false',
     '-c.nsis.include=desktop/homologation-installer.nsh')
-  & npm @pilotArgs
+  & npm @pilotArgs --dir
+  if ($LASTEXITCODE -ne 0) { throw "Homologation application packaging failed ($LASTEXITCODE)." }
+  $unpacked = 'release-homologacao/win-unpacked'
+  & node scripts/verify-housemix-homologation.mjs "$unpacked/resources/app.asar"
+  if ($LASTEXITCODE -ne 0) { throw 'Homologation archive failed verification.' }
+  & npm @pilotArgs --prepackaged $unpacked
   if ($LASTEXITCODE -ne 0) { throw "Homologation installer packaging failed ($LASTEXITCODE)." }
   return
 }
