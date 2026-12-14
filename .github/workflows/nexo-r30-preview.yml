@@ -2,7 +2,7 @@ name: Nexo R30 - APKs de Preview
 on:
   push:
     branches: [build/nexo-r30-preview]
-    paths: ['firetv/native-tv/**']
+    paths: ['firetv/native-tv/**', '.github/workflows/nexo-r30-preview.yml']
 permissions:
   contents: read
 concurrency:
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,9 +41,19 @@ jobs:
           cert=$(keytool -exportcert -keystore "$key" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
           echo "NEXO_TV_SIGNING_FILE=$key" >> "$GITHUB_ENV"
           echo "NEXO_TV_CERT_SHA256=$cert" >> "$GITHUB_ENV"
-      - name: Compile and test both stations
+      - name: Inspect runner resources
         run: |
-          gradle -p firetv/native-tv --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process testPositivaDebugUnitTest assemblePositivaDebug testInterativaDebugUnitTest assembleInterativaDebug
+          free -h
+          df -h .
+          nproc
+      - name: Compile and test Positiva alone
+        run: |
+          set -euo pipefail
+          gradle -p firetv/native-tv --no-daemon --no-parallel --max-workers=1 '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process testPositivaDebugUnitTest assemblePositivaDebug
+      - name: Compile and test Interativa alone
+        run: |
+          set -euo pipefail
+          gradle -p firetv/native-tv --no-daemon --no-parallel --max-workers=1 '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process testInterativaDebugUnitTest assembleInterativaDebug
       - name: Validate APKs
         run: |
           set -euo pipefail
