@@ -31,6 +31,7 @@ internal object NexoV23Top10 {
     private fun prefs(context:Context)=context.getSharedPreferences("nexo_v23_top10",Context.MODE_PRIVATE)
     private fun key(owner:String,user:String)="playlist:$owner:$user"
     private val mutex=kotlinx.coroutines.sync.Mutex()
+    private val resolveMutex=kotlinx.coroutines.sync.Mutex()
     var revision by mutableIntStateOf(0);private set
     var mutationRevision by mutableIntStateOf(0);private set
     private fun rows(raw:String?):List<JSONObject>{val a=runCatching{JSONArray(raw?:"[]")}.getOrElse{JSONArray()};return (0 until a.length()).mapNotNull{a.optJSONObject(it)}}
@@ -55,9 +56,9 @@ internal object NexoV23Top10 {
         if(owner.isBlank()||user.isBlank()||title.isBlank()||artist.isBlank())return "Música indisponível."
         val previous=read(context,owner,user)
         if(previous.any{songKey(it)==songKey(song)})return "Já está no seu Top 10."
-        if(previous.size>=10)return "Seu Top 10 está completo."
+        val evicted=if(previous.size>=10)previous.first() else null
         val item=JSONObject(song.toString()).put("title",title).put("videoId","")
-        save(context,owner,user,previous+item,pending(context,owner,user)+op("add",item))
+        save(context,owner,user,(previous+item).takeLast(10),pending(context,owner,user)+listOfNotNull(evicted?.let{op("remove",it)})+op("add",item))
         mutationRevision++
         return "Adicionada ao seu Top 10!"
     }
@@ -91,18 +92,29 @@ internal object NexoV23Top10 {
             }
             val left=pending(context,owner,user)
             save(context,owner,user,overlay(remote,left),left)
-            if(resolve){
-                for(song in remote.filterNot{playable(it)}){
-                    if(!contains(context,owner,user,song))continue
-                    val match=try{services.v23FindClip(song.str("artista"),song.str("titulo").ifBlank{song.str("musica")})}catch(e:CancellationException){throw e}catch(_:Exception){null}
-                    if(match==null||!playable(match)||!contains(context,owner,user,song))continue
-                    val linked=JSONObject(song.toString()).put("videoId",match.str("videoId"))
-                    val fresh=services.v24Top10Mutate(owner,user,"link",linked)
-                    val remaining=pending(context,owner,user)
-                    save(context,owner,user,overlay(fresh,remaining),remaining)
-                }
-            }
         }finally{mutex.unlock()}
+        if(resolve)resolveMissing(context,services,owner,user)
+    }
+    suspend fun resolveMissing(context:Context,services:NativeServices,owner:String,user:String){
+        if(owner.isBlank()||user.isBlank()||!resolveMutex.tryLock())return
+        try{
+            for(song in read(context,owner,user).filterNot{playable(it)}){
+                if(!contains(context,owner,user,song))continue
+                val match=try{services.v23FindClip(song.str("artista"),song.str("titulo").ifBlank{song.str("musica")})}catch(e:CancellationException){throw e}catch(_:Exception){null}
+                if(match==null||!playable(match))continue
+                mutex.lock()
+                try{
+                    val current=read(context,owner,user).firstOrNull{songKey(it)==songKey(song)}
+                    if(current!=null&&!playable(current)){
+                        val linked=JSONObject(current.toString()).put("videoId",match.str("videoId"))
+                        val fresh=services.v24Top10Mutate(owner,user,"link",linked)
+                        val remaining=pending(context,owner,user)
+                        save(context,owner,user,overlay(fresh,remaining),remaining)
+                    }
+                }finally{mutex.unlock()}
+                delay(120L)
+            }
+        }finally{resolveMutex.unlock()}
     }
 }
 
@@ -147,7 +159,7 @@ internal object NexoV23Top10 {
         val id=row.str("profile_id")
         val relationship=friendRows.firstOrNull{it.str("requester_id")==id||it.str("recipient_id")==id}
         var focused by remember{mutableStateOf(false)}
-        Row(Modifier.fillMaxWidth().then(if(own==id)Modifier.focusRequester(ownFocus)else Modifier).onFocusChanged{focused=it.hasFocus}.border(u.space(2),if(focused)Color.White else if(own==id)Color(0xFFFFD25A).copy(alpha=.65f) else Color.Transparent,u.round(20)).background(Color.Black.copy(alpha=if(own==id).55f else .30f),u.round(20)).focusable().padding(u.space(15)),horizontalArrangement=Arrangement.spacedBy(u.space(20)),verticalAlignment=Alignment.CenterVertically){
+        Row(Modifier.fillMaxWidth().then(if(own==id)Modifier.focusRequester(ownFocus)else Modifier).onFocusChanged{focused=it.hasFocus}.r27FocusRing(u,focused,20).border(u.space(2),if(own==id)Color(0xFFFFD25A).copy(alpha=.65f) else Color.Transparent,u.round(20)).background(Color.Black.copy(alpha=if(own==id).55f else .30f),u.round(20)).focusable().padding(u.space(15)),horizontalArrangement=Arrangement.spacedBy(u.space(20)),verticalAlignment=Alignment.CenterVertically){
             Copy("${index+1}º",u,27,700,Modifier.width(u.space(125)))
             Row(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(u.space(15)),verticalAlignment=Alignment.CenterVertically){NativeAvatarImage(if(own==id&&ownAvatar!=null)ownAvatar else nativeProfileAvatar(row.str("avatar_url")),Modifier.size(u.space(65)).clip(CircleShape));Copy(row.str("nome").ifBlank{"Ouvinte"},u,25,600,lines=2)}
             Row(Modifier.width(u.space(145)),horizontalArrangement=Arrangement.spacedBy(u.space(7)),verticalAlignment=Alignment.CenterVertically){NativeV22Coin(u,Modifier.size(u.space(34)));Copy(nativePointsLabel(row.optDouble("points",0.0)),u,23,600)}

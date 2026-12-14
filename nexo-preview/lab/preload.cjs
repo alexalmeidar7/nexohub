@@ -1,0 +1,1 @@
+const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('lab',{action:(name,arg)=>ipcRenderer.invoke('lab:action',name,arg),log:fn=>ipcRenderer.on('lab:log',(_e,s)=>fn(s))});

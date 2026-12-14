@@ -1,0 +1,1 @@
+let busy=false;async function frame(){if(busy||document.hidden)return;busy=true;try{document.getElementById('screen').src=await window.lab.action('screen');}catch{document.getElementById('screen').removeAttribute('src');}finally{busy=false;}}setInterval(frame,850);frame();

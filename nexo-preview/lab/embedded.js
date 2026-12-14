@@ -1,0 +1,4 @@
+// Local sandboxed iframe bridge. The parent owns the privileged Electron API.
+(()=>{let next=0;const pending=new Map(),logs=new Set();window.labVisible=true;window.embeddedLab={action(name,arg){return new Promise((resolve,reject)=>{const id=++next;pending.set(id,{resolve,reject});parent.postMessage({channel:'nexo-lab-v5',type:'action',id,name,arg},'*');});},log(fn){logs.add(fn);}};
+window.addEventListener('message',e=>{if(e.source!==parent||e.data?.channel!=='nexo-lab-v5')return;const m=e.data;if(m.type==='result'){const p=pending.get(m.id);if(!p)return;pending.delete(m.id);m.error?p.reject(Error(m.error)):p.resolve(m.value);}else if(m.type==='log'){for(const fn of logs)fn(m.value);}else if(m.type==='visibility'){window.labVisible=!!m.visible;}else if(m.type==='ready'){window.dispatchEvent(new Event('nexo-lab-ready'));}});
+window.addEventListener('DOMContentLoaded',()=>parent.postMessage({channel:'nexo-lab-v5',type:'hello'},'*'),{once:true});})();
