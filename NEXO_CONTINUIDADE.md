@@ -655,3 +655,7 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 - firetv/native-tv compartilhado por Positiva e Interativa, workflow Compose serializado, tvNowPlaying.ts e teste de concorrencia SSE/HTTP. Sem transportar a migracao offline.
 - Verificados 127 hashes de entrada, equivalencia das fontes apos normalizar espacos e fins de linha, git diff --check e sintaxe JS do lab. Nove testes locais passaram (chat, musica, polling). Sem regressao observada nesse recorte.
 - Pendentes CI dos dois APKs, Preview HTTP 8080 e homologacao fisica por cliente. Paridade visual e desempenho ainda sem certificacao.
+
+### 14/12/2026 - PR #384, launcher Interativa
+
+Base a4d7248e0. Restaurado native_tv_tile.png da Interativa a partir de native_tv_launcher.png original. Validados formato PNG, recurso unico e dimensoes 1280 x 720 de tile e banner nodpi em Positiva e Interativa. CI Compose e teste fisico pendentes no momento do commit. Sem alteracoes no House Mix.
