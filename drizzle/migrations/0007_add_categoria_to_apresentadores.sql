@@ -1,1 +1,0 @@
-ALTER TABLE public.apresentadores ADD COLUMN IF NOT EXISTS categoria TEXT;

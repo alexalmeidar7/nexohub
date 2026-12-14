@@ -1,1 +1,0 @@
-ALTER TABLE public.empresa_config ADD COLUMN IF NOT EXISTS youtube_api_key text;

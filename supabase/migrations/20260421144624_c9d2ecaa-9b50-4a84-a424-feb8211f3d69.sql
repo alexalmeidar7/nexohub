@@ -1,1 +1,0 @@
-ALTER TABLE public.agenda_eventos ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ativo';

@@ -1,1 +1,0 @@
-ALTER TABLE public.programas ADD COLUMN IF NOT EXISTS apresentadores_ids text[] DEFAULT '{}';

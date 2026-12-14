@@ -1,1 +1,0 @@
-ALTER TABLE public.broadcast_assuntos ADD COLUMN IF NOT EXISTS rotation_seconds integer NOT NULL DEFAULT 7;

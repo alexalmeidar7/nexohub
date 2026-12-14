@@ -1,1 +1,0 @@
-ALTER TABLE public.streaming_channels ADD COLUMN IF NOT EXISTS catalog_name text DEFAULT '';

@@ -1,0 +1,73 @@
+name: Nexo R30 - APKs de Preview
+on:
+  push:
+    branches: [build/nexo-r30-preview]
+    paths: ['firetv/native-tv/**']
+permissions:
+  contents: read
+concurrency:
+  group: nexo-r30-preview
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Validate source and SDK
+        run: |
+          set -euo pipefail
+          sha256sum -c SOURCE-SHA256.txt
+          test -d "$ANDROID_HOME/platforms/android-35"
+          grep -F 'versionName = "0.1.80-r30-preview"' firetv/native-tv/build.gradle.kts
+      - name: Prepare permanent signing key
+        env:
+          NEXO_TV_KEYSTORE_B64: ${{ secrets.NEXO_TV_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          test -n "$NEXO_TV_KEYSTORE_B64" || { echo 'Missing NEXO_TV_KEYSTORE_B64'; exit 1; }
+          umask 077
+          key="$RUNNER_TEMP/nexo-r30.keystore"
+          printf '%s' "$NEXO_TV_KEYSTORE_B64" | base64 -d > "$key"
+          cert=$(keytool -exportcert -keystore "$key" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          echo "NEXO_TV_SIGNING_FILE=$key" >> "$GITHUB_ENV"
+          echo "NEXO_TV_CERT_SHA256=$cert" >> "$GITHUB_ENV"
+      - name: Compile and test both stations
+        run: |
+          gradle -p firetv/native-tv --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process testPositivaDebugUnitTest assemblePositivaDebug testInterativaDebugUnitTest assembleInterativaDebug
+      - name: Validate APKs
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          mkdir -p verified
+          for station in positiva interativa; do
+            mapfile -t apks < <(find "firetv/native-tv/build/outputs/apk/$station/debug" -maxdepth 1 -type f -name '*.apk')
+            test "${#apks[@]}" -eq 1
+            dest="verified/Nexo-$station-R30.apk"
+            cp "${apks[0]}" "$dest"
+            "$tools/aapt" dump badging "$dest" > "verified/$station-badging.txt"
+            grep -F "package: name='br.com.nexobrasil.nexoplayer.nativepilot.$station'" "verified/$station-badging.txt" | grep -F "versionName='0.1.80-r30-preview'"
+            "$tools/apksigner" verify --verbose --print-certs "$dest" > "verified/$station-signature.txt"
+            actual=$(awk '/certificate SHA-256 digest:/ && !/public key/ {print $NF}' "verified/$station-signature.txt" | tr -d ':' | tr '[:upper:]' '[:lower:]' | sort -u)
+            test "$actual" = "$NEXO_TV_CERT_SHA256"
+          done
+          (cd verified && sha256sum *.apk > SHA256SUMS.txt)
+          printf '%s\n' "$GITHUB_SHA" > verified/COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nexo-R30-Preview-APKs
+          path: verified/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Clean signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/nexo-r30.keystore"

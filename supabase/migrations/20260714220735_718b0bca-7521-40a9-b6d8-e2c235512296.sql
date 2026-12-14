@@ -1,1 +1,0 @@
-ALTER TABLE public.agenda_eventos ADD COLUMN IF NOT EXISTS excecoes jsonb NOT NULL DEFAULT '[]'::jsonb;

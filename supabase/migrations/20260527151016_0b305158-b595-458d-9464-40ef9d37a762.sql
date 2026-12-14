@@ -1,1 +1,0 @@
-ALTER TABLE public.roteiros ADD COLUMN IF NOT EXISTS xml_pushed_at timestamptz;
