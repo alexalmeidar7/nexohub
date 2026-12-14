@@ -647,3 +647,11 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 - Testes de contrato TS, provas/fence PostgreSQL sintético e restauração criptografada em dois bancos descartáveis com gravação exclusiva no destino adicionados ao CI. A validação física de dois bancos, restore e medição de latência, a implantação segura do Gateway e a paridade de todos os módulos seguem necessárias antes de liberar. Não fazer merge/ativação em produção apenas porque CI está verde.
 
 - Adicionada rota de administração independente `/housemix-contingencia` (HTTPS e flag explícita), sem AuthProvider Supabase. O backend exige credencial administrativa independente. A preparação emergencial exige releitura autenticada do arquivo cifrado e recibo de restore correspondente ao nome staging; ainda exige confirmação física e avaliação humana, não garante RPO zero. O CI inclui ensaio de Gateway HTTP multiemissora, reinício, isolamento de chaves, transferência A→B e emergência B→C; os resultados devem ser consultados no workflow deste commit. Não houve teste local ou implantação física neste lote.
+
+
+### 14/12/2026 - Nexo Player TV R30 (0.1.80-r30-preview)
+
+- Base main 07c60b94f e fontes 8ae14468a. Indice Git separado da arvore offline ec0188b5f. Revisados dez stashes. Recuperado nexo-preview/lab e preservado carregamento opcional em main.cjs. Sem backups ou binarios de build.
+- firetv/native-tv compartilhado por Positiva e Interativa, workflow Compose serializado, tvNowPlaying.ts e teste de concorrencia SSE/HTTP. Sem transportar a migracao offline.
+- Verificados 127 hashes de entrada, equivalencia das fontes apos normalizar espacos e fins de linha, git diff --check e sintaxe JS do lab. Nove testes locais passaram (chat, musica, polling). Sem regressao observada nesse recorte.
+- Pendentes CI dos dois APKs, Preview HTTP 8080 e homologacao fisica por cliente. Paridade visual e desempenho ainda sem certificacao.

@@ -50,8 +50,8 @@ internal val NexoMessageBackground=Color(0xFF242529)
             Copy(message,u,32,600,lines=3,align=TextAlign.Center)
             CompositionLocalProvider(LocalControlsEnabled provides true){
                 Row(horizontalArrangement=Arrangement.spacedBy(u.space(20)),verticalAlignment=Alignment.CenterVertically){
-                    GlassButton(u,if(login)"Conectar minha conta Google" else "Sair",Modifier.height(u.space(62)).focusRequester(confirm).focusProperties{right=cancel},enabled=!closing){accepted=true;closing=true}
-                    GlassButton(u,if(login)"Continuar como visitante" else "Vou continuar",Modifier.height(u.space(62)).focusRequester(cancel).focusProperties{left=confirm},enabled=!closing){accepted=false;closing=true}
+                    GlassButton(u,if(login)"Conectar minha conta Google" else "Sair",Modifier.height(u.space(62)).focusRequester(confirm).r24SpatialFocusProperties{right=cancel},enabled=!closing){accepted=true;closing=true}
+                    GlassButton(u,if(login)"Continuar como visitante" else "Vou continuar",Modifier.height(u.space(62)).focusRequester(cancel).r24SpatialFocusProperties{left=confirm},enabled=!closing){accepted=false;closing=true}
                 }
             }
         }
@@ -75,7 +75,7 @@ internal val NexoMessageBackground=Color(0xFF242529)
         AnimatedContent(targetState=label,transitionSpec={
             ((slideInVertically(tween(450,easing=easing)){it}+fadeIn(tween(320))) togetherWith
              (slideOutVertically(tween(350,easing=easing)){-it}+fadeOut(tween(230)))).using(SizeTransform(clip=true){_,_->tween(450,easing=easing)})
-        },label="nexoV8ChannelLabel"){value->Copy(value,u,21,650)}
+        },label="nexoV8ChannelLabel"){value->Copy(value,u,21,650,color=r28BadgeInk())}
     }
 }
 
@@ -87,7 +87,7 @@ internal val NexoMessageBackground=Color(0xFF242529)
     }
 }
 @Composable internal fun NexoV8MosaicIcon(u:TvUnits){
-    Canvas(Modifier.size(u.space(48))){val gap=size.width*.12f;val side=(size.width-gap)/2;for(y in 0..1)for(x in 0..1)drawRoundRect(Color(0xFFF20D0F),Offset(x*(side+gap),y*(side+gap)),Size(side,side),CornerRadius(side*.18f))}
+    Canvas(Modifier.size(u.space(48))){val gap=size.width*.12f;val side=(size.width-gap)/2;for(y in 0..1)for(x in 0..1)drawRoundRect(nexoStationAccent(),Offset(x*(side+gap),y*(side+gap)),Size(side,side),CornerRadius(side*.18f))}
 }
 
 @Composable internal fun NexoV8TrackLoading(u:TvUnits){

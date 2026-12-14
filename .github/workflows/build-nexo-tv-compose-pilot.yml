@@ -66,14 +66,14 @@ jobs:
           code=$(awk '$1=="versionCode" && $2=="=" {print $3}' "$module")
           version=$(awk -F'"' '/^[[:space:]]*versionName[[:space:]]*=/ {print $2}' "$module")
           [[ "$code" =~ ^[0-9]+$ ]]
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-native-preview$ ]]
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(native|r[0-9]+)-preview$ ]]
           echo "NEXO_TV_VERSION_CODE=$code" >> "$GITHUB_ENV"
           echo "NEXO_TV_VERSION_NAME=$version" >> "$GITHUB_ENV"
-          echo "NEXO_TV_VERSION=${version%-native-preview}" >> "$GITHUB_ENV"
+          echo "NEXO_TV_VERSION=${version%%-*}" >> "$GITHUB_ENV"
       - name: Compile and test Positiva
-        run: gradle -p firetv/native-tv --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process testPositivaDebugUnitTest assemblePositivaDebug
+        run: gradle -p firetv/native-tv --no-daemon --no-parallel --max-workers=1 -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process testPositivaDebugUnitTest assemblePositivaDebug
       - name: Compile and test Interativa
-        run: gradle -p firetv/native-tv --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process testInterativaDebugUnitTest assembleInterativaDebug
+        run: gradle -p firetv/native-tv --no-daemon --no-parallel --max-workers=1 -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process testInterativaDebugUnitTest assembleInterativaDebug
       - name: Verify packaged launcher icons and TV artwork
         run: |
           set -euo pipefail

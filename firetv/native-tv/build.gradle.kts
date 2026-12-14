@@ -31,6 +31,15 @@ val gatewayOrigin = providers.environmentVariable("NEXO_TV_GATEWAY_ORIGIN").orNu
 require(gatewayOrigin.isEmpty() || Regex("https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?").matches(gatewayOrigin)) { "Invalid gateway origin" }
 val gatewayStations = providers.environmentVariable("NEXO_TV_GATEWAY_STATIONS").orNull.orEmpty()
 require(gatewayStations.isEmpty() || Regex("[a-z0-9-]+(,[a-z0-9-]+)*").matches(gatewayStations)) { "Invalid gateway station list" }
+val gatewayScheduleStations = providers.environmentVariable("NEXO_TV_GATEWAY_SCHEDULE_STATIONS").orNull.orEmpty()
+val gatewayListenerStations = providers.environmentVariable("NEXO_TV_GATEWAY_LISTENER_STATIONS").orNull.orEmpty()
+val gatewayCampaignStations = providers.environmentVariable("NEXO_TV_GATEWAY_CAMPAIGN_STATIONS").orNull.orEmpty()
+require(gatewayCampaignStations.isEmpty() || gatewayOrigin.isNotEmpty() &&
+    Regex("[a-z0-9-]+(,[a-z0-9-]+)*").matches(gatewayCampaignStations)) { "Invalid campaigns gateway configuration" }
+require(gatewayListenerStations.isEmpty() || gatewayOrigin.isNotEmpty() &&
+    Regex("[a-z0-9-]+(,[a-z0-9-]+)*").matches(gatewayListenerStations)) { "Invalid listener gateway configuration" }
+require(gatewayScheduleStations.isEmpty() || gatewayOrigin.isNotEmpty() &&
+    Regex("[a-z0-9-]+(,[a-z0-9-]+)*").matches(gatewayScheduleStations)) { "Invalid schedule gateway configuration" }
 
 val permanentSigningPath = providers.environmentVariable("NEXO_TV_SIGNING_FILE").orNull
 if (System.getenv("CI") == "true") {
@@ -63,10 +72,13 @@ android {
         applicationId = "br.com.nexobrasil.nexoplayer.nativepilot"
         minSdk = 26
         targetSdk = 35
-        versionCode = 69
-        versionName = "0.1.68-native-preview"
+        versionCode = 70
+        versionName = "0.1.80-r30-preview"
         buildConfigField("String", "GATEWAY_ORIGIN", "\"$gatewayOrigin\"")
         buildConfigField("String", "GATEWAY_STATIONS", "\"$gatewayStations\"")
+        buildConfigField("String", "GATEWAY_SCHEDULE_STATIONS", "\"$gatewayScheduleStations\"")
+        buildConfigField("String", "GATEWAY_LISTENER_STATIONS", "\"$gatewayListenerStations\"")
+        buildConfigField("String", "GATEWAY_CAMPAIGN_STATIONS", "\"$gatewayCampaignStations\"")
         buildConfigField("String", "SUPABASE_URL", "\"https://qazvgmgdidjhbvcuinpy.supabase.co\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"sb_publishable_BzjxF3H_PSgFYVA3OQIaoA_Pytdg2V3\"")
     }
@@ -86,7 +98,7 @@ android {
             applicationIdSuffix = ".interativa"
             manifestPlaceholders["stationIcon"] = "@mipmap/interativa_launcher"
             manifestPlaceholders["stationBanner"] = "@drawable/native_tv_tile"
-            resValue("string", "app_name", "Interativa FM Nativo (teste)")
+            resValue("string", "app_name", "Interativa FM")
             buildConfigField("String", "STATION_SLUG", "\"interativafm\"")
             buildConfigField("String", "STATION_NAME", "\"Interativa FM\"")
         }

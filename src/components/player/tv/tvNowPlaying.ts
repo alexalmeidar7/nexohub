@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { playerSupabase } from '@/integrations/supabase/playerClient';
 import { getTvAudioSyncClock } from './tvAudio';
 import { normalizeTvMusicText } from '@/lib/tvMusicEncoding';
+import { startMusicSyncPolling } from '@/lib/musicSyncPolling';
+import { measuredSupabaseFetch } from '@/integrations/supabase/consumption';
 export type TvTrack = { titulo:string; artista:string; capa:string; duracao:number; horario:string; startedAt?:number };
 type BreakMeta = { title:string; artist:string; start:number; duration:number; received:number };
 const nexoLote9BreakMeta = new WeakMap<object,BreakMeta>();
@@ -131,11 +133,11 @@ export function useTvNowPlaying(slug:string|undefined,owner:string|null|undefine
  useEffect(()=>{
  if(!enabled||!key||key.startsWith(':'))return;
  const s=store(key); clearTimeout(s.idle); const listener=(track:TvTrack|null)=>setSnapshot({key,track});s.listeners.add(listener);listener(s.track);
- if(owner && s.owner!==owner){ if(s.timer)s.stop?.(); s.owner=owner; }
- if(!s.timer&&gatewayEnabled(key)){
+ if(owner && s.owner!==owner){ s.stop?.(); s.stop=undefined; s.owner=owner; }
+ if(!s.stop&&gatewayEnabled(key)){
  const generation=++s.generation;
- let latest:GatewayMusic|null=null,controller:AbortController|undefined,source:EventSource|undefined,healthy=false,lastEvent=0,stopped=false;
- const clear=()=>{clearTimeout(s.releaseTimer);s.releaseTimer=undefined;s.queue=[];s.lastRaw=undefined;s.lastStart=undefined;s.track=null;s.listeners.forEach(fn=>fn(null));};
+ let latest:GatewayMusic|null=null,controller:AbortController|undefined,source:EventSource|undefined,lastEvent=0,eventVersion=0,stopped=false;
+ const clear=()=>{clearTimeout(s.releaseTimer);s.releaseTimer=undefined;s.queue=[];s.lastRaw=undefined;s.lastStart=undefined;nexoLote9BreakMeta.delete(s);if(s.track){s.track=null;s.listeners.forEach(fn=>fn(null));}};
  clear();
  const apply=(value:unknown)=>{
    if(stopped||generation!==s.generation)return;
@@ -146,27 +148,35 @@ export function useTvNowPlaying(slug:string|undefined,owner:string|null|undefine
    if(!data.available||!data.musicData){clear();return;}
    accept(s,data,key);
  };
+ const streamHealthy=()=>lastEvent>0&&Date.now()-lastEvent<=30000;
  const refresh=async()=>{
-   if(stopped||s.busy)return;
-   s.busy=true;const c=new AbortController();controller=c;
-   const timeout=setTimeout(()=>c.abort(),6000);const sent=Date.now();
+   if(streamHealthy())return;
+   const c=new AbortController();controller=c;
+   const timeout=setTimeout(()=>c.abort(),6000);const sent=Date.now(),version=eventVersion;
    try{const response=await fetch(gatewayMusicPath(key,"music"),{cache:"no-store",signal:c.signal,redirect:"error"});
      if(!response.ok)throw Error("gateway unavailable");
      const value=await response.json();
-     if(!stopped&&!c.signal.aborted){updateClockOffset(s,response.headers.get("date"),sent,Date.now());apply(value);}
-   }catch{}finally{clearTimeout(timeout);if(!stopped){s.busy=false;controller=undefined;}}
+     if(!stopped&&!c.signal.aborted){
+       updateClockOffset(s,response.headers.get("date"),sent,Date.now());
+       if(version===eventVersion)apply(value);
+     }
+   }finally{clearTimeout(timeout);controller=undefined;}
+ };
+ const polling=startMusicSyncPolling(refresh,streamHealthy);
+ const streamFailed=()=>{
+   if(!lastEvent)return;
+   lastEvent=0;
+   polling.refresh(true);
  };
  try{
    source=new EventSource(gatewayMusicPath(key,"events"));
-   source.onmessage=event=>{try{apply(JSON.parse(event.data));healthy=true;lastEvent=Date.now();}catch{healthy=false;}};
-   source.onerror=()=>{healthy=false;void refresh();};
+   source.onmessage=event=>{try{apply(JSON.parse(event.data));eventVersion++;lastEvent=Date.now();}catch{streamFailed();}};
+   source.onerror=streamFailed;
  }catch{}
- s.timer=setInterval(()=>{if(!healthy||Date.now()-lastEvent>30000)void refresh();},3000);
- const wake=()=>void refresh();window.addEventListener("online",wake);window.addEventListener("focus",wake);
- s.stop=()=>{stopped=true;s.generation++;source?.close();controller?.abort();clearInterval(s.timer);s.timer=undefined;s.busy=false;clear();window.removeEventListener("online",wake);window.removeEventListener("focus",wake);};
- void refresh();
+ const wake=()=>polling.refresh(true);window.addEventListener("online",wake);window.addEventListener("focus",wake);
+ s.stop=()=>{stopped=true;s.generation++;source?.close();controller?.abort();polling.stop();s.stop=undefined;clear();window.removeEventListener("online",wake);window.removeEventListener("focus",wake);};
  }
- if(!s.timer){
+ if(!s.stop){
  const generation=++s.generation;
  let activeController:AbortController|undefined;
  const refresh=async(force=false)=>{
@@ -183,7 +193,7 @@ export function useTvNowPlaying(slug:string|undefined,owner:string|null|undefine
  if(!base||!apiKey)throw new Error('Missing public player configuration');
  const sent=Date.now();
  const data=await Promise.race([
- fetch(`${base}/functions/v1/public-player-data`,{method:'POST',headers:{apikey:apiKey,'Content-Type':'application/json'},body:JSON.stringify({slug:key,section:'now_playing'}),cache:'no-store',signal:controller.signal}).then(async response=>{if(!response.ok)throw new Error(`now_playing HTTP ${response.status}`);if(generation===s.generation&&!controller.signal.aborted)updateClockOffset(s,response.headers.get("date"),sent,Date.now());return response.json();}),
+ measuredSupabaseFetch(`${base}/functions/v1/public-player-data`,{method:'POST',headers:{apikey:apiKey,'Content-Type':'application/json'},body:JSON.stringify({slug:key,section:'now_playing'}),cache:'no-store',signal:controller.signal}).then(async response=>{if(!response.ok)throw new Error(`now_playing HTTP ${response.status}`);if(generation===s.generation&&!controller.signal.aborted)updateClockOffset(s,response.headers.get("date"),sent,Date.now());return response.json();}),
  new Promise<never>((_,reject)=>{timeout=setTimeout(()=>{controller.abort();reject(new Error('now_playing timeout'));},6000);})]);
  if(generation===s.generation&&!controller.signal.aborted&&data&&!data.error&&(!s.owner||!data.userId||data.userId===s.owner))accept(s,data,key);
  }catch(error){if(generation===s.generation&&!controller.signal.aborted)console.warn('[TV now playing]',error);}
@@ -226,7 +236,7 @@ export function useTvNowPlaying(slug:string|undefined,owner:string|null|undefine
  const wake=()=>void refresh(true);window.addEventListener('online',wake);window.addEventListener('focus',wake);document.addEventListener('visibilitychange',wake);
  s.stop=()=>{document.getElementById("nexo-smart-sync-debug")?.remove();s.generation++;clearTimeout(s.releaseTimer);s.releaseTimer=undefined;s.queue=[];s.lastRaw=undefined;s.lastStart=undefined;s.delay=undefined;s.clockSource=undefined;s.lastClockAt=undefined;activeController?.abort();if(channel){try{void playerSupabase.removeChannel(channel).catch(()=>{});}catch{}}clearInterval(s.timer);s.timer=undefined;s.busy=false;s.pending=false;window.removeEventListener('online',wake);window.removeEventListener('focus',wake);document.removeEventListener('visibilitychange',wake);};void refresh();
  }
- return()=>{s.listeners.delete(listener);if(!s.listeners.size)s.idle=setTimeout(()=>{if(!s.listeners.size)s.stop?.();},5000);};
+ return()=>{s.listeners.delete(listener);if(!s.listeners.size)s.idle=setTimeout(()=>{if(!s.listeners.size){s.stop?.();s.stop=undefined;}},5000);};
  },[key,owner,enabled]);
  return enabled&&snapshot.key===key?snapshot.track:null;
 }

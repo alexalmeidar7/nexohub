@@ -23,8 +23,7 @@ data class StationBootstrap(
                     if (channels == null) return@buildList
                     for (index in 0 until channels.length()) {
                         val channel = channels.optJSONObject(index) ?: continue
-                        if (channel.nonBlankText("user_id")?.let { it != ownerId } == true) continue
-                        if (!channel.optBoolean("active", true)) continue
+                        if (!R28Rules.ownedActive(ownerId, channel.nonBlankText("user_id"), channel.optBoolean("active", false))) continue
                         val id = channel.nonBlankText("id") ?: continue
                         val name = channel.nonBlankText("name") ?: continue
                         val type = channel.nonBlankText("type") ?: continue

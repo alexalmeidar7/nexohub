@@ -57,6 +57,7 @@ import kotlinx.coroutines.delay
                         Text(status,color=Color.White.copy(alpha=.60f),style=u.referenceText(18,400),textAlign=TextAlign.Center,maxLines=1)
                     }
                 }
+                Text("V - "+BuildConfig.VERSION_NAME.substringBefore("-"),color=Color.White.copy(alpha=.50f),style=u.referenceText(15,400),textAlign=TextAlign.Center,maxLines=1)
             }
         }
     }

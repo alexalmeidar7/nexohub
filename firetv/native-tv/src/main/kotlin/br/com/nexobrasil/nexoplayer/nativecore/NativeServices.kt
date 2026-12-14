@@ -72,9 +72,15 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
         val exp=runCatching{JSONObject(String(Base64.decode(token.split(".")[1],Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))).optLong("exp")}.getOrDefault(0)
         if(exp>System.currentTimeMillis()/1000+90)return@withLock token
         val next=request(listOf("auth","v1","token"),mapOf("grant_type" to "refresh_token"),JSONObject().put("refresh_token",s.str("refresh_token"))) as JSONObject
-        next.put("deviceId",s.str("deviceId"));withContext(Dispatchers.IO){save(next)};next.str("access_token")
+        next.put("deviceId",s.str("deviceId"))
+        s.optJSONObject("housemixListener")?.let { next.put("housemixListener", it) }
+        withContext(Dispatchers.IO){save(next)};next.str("access_token")
     }
-    suspend fun restore():JSONObject?{session=withContext(Dispatchers.IO){stored()};return if(session==null)null else account()}
+    suspend fun restore():JSONObject?{
+        session=withContext(Dispatchers.IO){stored()}
+        return try{if(session==null)null else account()}
+        catch(e:Exception){session=null;throw e} // do not expose stale credentials to guest mode
+    }
     private suspend fun account():JSONObject{
         val token=access()?:error("Conecte sua conta Google.")
         val user=request(listOf("auth","v1","user"),token=token) as JSONObject
@@ -87,7 +93,7 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
         if(token!=null)request(listOf("auth","v1","logout"),query=mapOf("scope" to "local"),body=JSONObject(),token=token)
         clear()
     }
-    data class Pair(val code:String,val displayCode:String,val id:String,val secret:String,val expires:String)
+    data class Pair(val code:String,val displayCode:String,val id:String,val secret:String,val expires:String,val ttlMs:Long=900000L)
     suspend fun newPair():Pair{
         val secret=ByteArray(32).also{SecureRandom().nextBytes(it)}.joinToString(""){"%02x".format(it.toInt() and 255)}
         val hash=MessageDigest.getInstance("SHA-256").digest(secret.toByteArray()).joinToString(""){"%02x".format(it.toInt() and 255)}
@@ -96,7 +102,7 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
         check(r.optBoolean("ok")){"Pareamento: "+r.str("reason").ifBlank{"create_failed"}}
         val code=r.str("code");val display=r.str("displayCode").ifBlank{code}
         check(display.matches(Regex("[0-9]{4}"))&&code.isNotBlank()&&r.optBoolean("devicePairing")){"Resposta de pareamento incompatível."}
-        return Pair(code,display,id,secret,r.str("expiresAt"))
+        val expiry=java.time.Instant.parse(r.str("expiresAt")).toEpochMilli();val ttl=(expiry-(api.serverNowMs()?:System.currentTimeMillis())).coerceIn(0L,900000L);return Pair(code,display,id,secret,r.str("expiresAt"),ttl)
     }
     suspend fun pollPair(p:Pair):JSONObject?{
         val r=api.function("tv-pair-status",body=JSONObject().put("code",p.code).put("tvSessionId",p.id))
@@ -109,11 +115,28 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
         val s=request(listOf("auth","v1","verify"),body=JSONObject().put("token_hash",redeemed.str("token_hash")).put("type","magiclink")) as JSONObject
         check(s.str("access_token").isNotBlank()&&s.str("refresh_token").isNotBlank()){"Sessão não autorizada."}
         check(s.optJSONObject("user").str("id")==row.str("paired_user_id")){"Conta diferente da autorizada."}
+        if (localListenerVotes && redeemed.str("listener_assertion").isNotBlank()) {
+            try {
+                val credential = listenerGateway("listeners/pair", JSONObject().put("assertion",redeemed.str("listener_assertion")))
+                if (credential.str("token").matches(Regex("[A-Za-z0-9_-]{43}")) &&
+                    java.time.Instant.parse(credential.str("expiresAt")).isAfter(java.time.Instant.now())) {
+                    s.put("housemixListener", credential)
+                }
+            } catch (error: kotlinx.coroutines.CancellationException) { throw error }
+              catch (_: Exception) { /* Poll credential may be recovered through another pairing. */ }
+        }
         withContext(Dispatchers.IO){save(s)}
         return try{account().also{check(it.str("id")==row.str("paired_user_id"))}}catch(e:Exception){clear();throw e}
     }
     suspend fun rpc(name:String,body:JSONObject,auth:Boolean=false):Any?{
         val token=access();if(auth&&token==null)error("Conecte sua conta Google para participar.")
+        return request(listOf("rest","v1","rpc",name),body=body,token=token)
+    }
+    // Bind mutation to the account that initiated the UI action.
+    private fun tokenSubject(token:String):String=JSONObject(String(Base64.decode(token.split('.')[1],Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING))).str("sub")
+    suspend fun rpcForUser(name:String,body:JSONObject,user:String):Any?{
+        val token=access()?:error("Conecte sua conta Google para participar.")
+        check(user.isNotBlank()&&tokenSubject(token)==user){"Sessão alterada."}
         return request(listOf("rest","v1","rpc",name),body=body,token=token)
     }
     private fun listenerFilter(owner:String,user:String)=mapOf("auth_user_id" to "eq."+user,"radio_user_id" to "eq."+owner)
@@ -135,15 +158,120 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
         return result?.optJSONObject(0)?:error("Perfil alterado em outro dispositivo. Tente novamente.")
     }
     suspend fun polls(owner:String):List<JSONObject>{
+        if (localListenerVotes) return listOfNotNull(localListenerPoll(owner))
         val now=java.time.ZonedDateTime.now(brasilia)
         val day=now.toLocalDate().toString();val time=now.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
         return api.function("public-cenario-data",query=mapOf("uid" to owner,"date" to day,"time" to time)).rows("enquetes").filter{it.str("data_enquete").take(10)==day&&it.str("horario_inicio").take(5)<=time&&it.str("horario_fim").take(5)>=time}
     }
+    val localListenerVotes: Boolean
+        get() = BuildConfig.STATION_SLUG in BuildConfig.GATEWAY_LISTENER_STATIONS.split(",")
+
+    private suspend fun listenerGateway(path:String, body:JSONObject?=null, token:String?=null):JSONObject =
+        withContext(Dispatchers.IO) {
+            val prefix=BuildConfig.GATEWAY_ORIGIN + "/housemix-gateway/v1/stations/" + BuildConfig.STATION_SLUG + "/"
+            val connection=URL(prefix+path).openConnection() as HttpURLConnection
+            try {
+                connection.instanceFollowRedirects=false
+                connection.useCaches=false
+                connection.connectTimeout=2500
+                connection.readTimeout=5000
+                if(token!=null)connection.setRequestProperty("Authorization","Bearer "+token)
+                if(body!=null){
+                    connection.requestMethod="POST"
+                    connection.doOutput=true
+                    connection.setRequestProperty("Content-Type","application/json")
+                    connection.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
+                }
+                check(connection.responseCode in 200..299){"Votação local indisponível (HTTP "+connection.responseCode+")."}
+                JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use{reader->
+                    val chars=CharArray(16385)
+                    var count=0
+                    while(count<chars.size){
+                        val read=reader.read(chars,count,chars.size-count)
+                        if(read<0)break
+                        count+=read
+                    }
+                    check(count<chars.size)
+                    String(chars,0,count)
+                })
+            } finally { connection.disconnect() }
+        }
+
+    suspend fun reportHomeAd(campaign:String,event:String,placement:String="home_banner"){
+        if(BuildConfig.STATION_SLUG !in BuildConfig.GATEWAY_CAMPAIGN_STATIONS.split(","))return
+        val credential=session?.optJSONObject("housemixListener")
+        val token=credential.str("token")
+        if(!token.matches(Regex("[A-Za-z0-9_-]{43}")))return
+        try {
+            if(!java.time.Instant.parse(credential.str("expiresAt")).isAfter(java.time.Instant.now()))return
+            listenerGateway("campaigns/events",JSONObject().put("campaign",campaign)
+                .put("placement",placement).put("event",event)
+                .put("bucket",System.currentTimeMillis()/300000L),token)
+        }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(_:Exception){}
+    }
+
+    suspend fun localListenerPoll(owner:String,kind:String="poll"):JSONObject? {
+        require(kind in setOf("poll","battle","quiz"))
+        val token=session?.optJSONObject("housemixListener").str("token").takeIf{it.matches(Regex("[A-Za-z0-9_-]{43}"))}
+        val response=listenerGateway("listeners/active-"+kind,token=token)
+        check(response.str("userId")==owner)
+        val poll=response.optJSONObject(kind)?:return null
+        val answers=poll.optJSONArray("choices")?:error("Enquete inválida.")
+        check(answers.length() in 2..10)
+        val row=JSONObject().put("id",poll.str("id")).put("pergunta",poll.str("title"))
+            .put("localCounts",poll.optJSONArray("counts")).put("localChoiceCount",answers.length())
+            .put("localMyChoice",poll.optInt("myChoice",-1))
+        val cover = poll.str("coverHash")
+        if (cover.matches(Regex("[a-f0-9]{64}"))) {
+            row.put("localCover", "${BuildConfig.GATEWAY_ORIGIN}/housemix-gateway/v1/stations/${BuildConfig.STATION_SLUG}/listeners/active-poll/cover/$cover")
+        }
+        for(index in 0 until answers.length())row.put("resposta"+(index+1),answers.getString(index))
+        if(kind=="battle"){
+            check(answers.length()==2)
+            val counts=poll.optJSONArray("counts")
+            val total=(counts?.optInt(0)?:0).toLong()+(counts?.optInt(1)?:0).toLong()
+            for(index in 0..1){
+                val field="artista"+(index+1)
+                row.put(field+"_musica",answers.getString(index))
+                val image=poll.optJSONArray("optionHashes")?.optString(index).orEmpty()
+                if(image.matches(Regex("[a-f0-9]{64}")))row.put(field+"_imagem",
+                    "${BuildConfig.GATEWAY_ORIGIN}/housemix-gateway/v1/stations/${BuildConfig.STATION_SLUG}/listeners/active-battle/media/$image")
+                if(total>0)row.put(field+"_porcentagem",(counts?.optInt(index)?:0)*100.0/total)
+            }
+        }
+        return row
+    }
+
+    suspend fun localQuizResult(owner:String,id:String):JSONObject? {
+        check(UUID.fromString(id).toString()==id)
+        val path="listeners/quiz-results/$id"
+        val response=listenerGateway(path)
+        check(response.str("userId")==owner)
+        val result=response.optJSONObject("result")?:return null
+        check(result.str("id")==id)
+        val image=result.str("imageHash")
+        if(image.matches(Regex("[a-f0-9]{64}")))result.put("image",
+            "${BuildConfig.GATEWAY_ORIGIN}/housemix-gateway/v1/stations/${BuildConfig.STATION_SLUG}/$path/media/$image")
+        return result
+    }
+
+    suspend fun submitLocalListenerVote(id:String, choice:Int, operationId:String, user:String) {
+        check(UUID.fromString(id).toString()==id && choice in 0..9)
+        check(user.isNotBlank()&&v27UserKey()==user){"Sessão alterada."}
+        val credential=session?.optJSONObject("housemixListener")
+        val token=credential.str("token")
+        check(token.matches(Regex("[A-Za-z0-9_-]{43}")) &&
+            java.time.Instant.parse(credential.str("expiresAt")).isAfter(java.time.Instant.now())){"Pareie novamente a conta para votar."}
+        val response=listenerGateway("activities/"+id+"/votes",JSONObject().put("choice",choice).put("operationId",operationId),token)
+        check(response.str("activityId")==id && response.optInt("choice",-1)==choice)
+    }
     suspend fun v25RankingHidden(owner:String):Boolean=rpc("nexo_v25_ranking_hidden",JSONObject().put("p_radio",owner),true)==true
     suspend fun v25SetRankingHidden(owner:String,hidden:Boolean){rpc("nexo_v25_ranking_privacy",JSONObject().put("p_radio",owner).put("p_hidden",hidden),true);v27Invalidate("ranking:$owner:")}
-    suspend fun v25Chat(owner:String):List<JSONObject>{
-        val a=rpc("nexo_v25_chat_feed",JSONObject().put("p_radio",owner),true) as? JSONArray?:return emptyList()
+    suspend fun v25Chat(owner:String):List<JSONObject> = v27Memo("chat16:$owner:${v27UserKey()}",3000L){loadChat16(owner)}
+    private suspend fun loadChat16(owner:String):List<JSONObject>{
+        val a=rpc("nexo_v25_chat_feed",JSONObject().put("p_radio",owner),true) as? JSONArray?:return if(NexoTvParity.enabled)chat(owner) else emptyList()
         val rows=(0 until a.length()).mapNotNull{a.optJSONObject(it)}
+        if(NexoTvParity.enabled&&rows.isEmpty())return chat(owner)
         // V28: feed may prefer the generic profile avatar over a real message photo.
         // Match only the immutable message ID, never the display name.
         val unresolved=rows.filter{!v28RealAvatar(it.str("avatar_url"))}
@@ -157,7 +285,14 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
         return (0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}
     }
     private fun v28RealAvatar(url:String)=url.isNotBlank()&&!url.substringBefore('?').endsWith("/avatars/usr-default.png")&&(safeImage(url)!=null||Regex("/avatars/usr-[1-8][.]png").matches(url))
-    suspend fun v25ChatAction(owner:String,message:String,action:String){rpc("nexo_v25_chat_action",JSONObject().put("p_radio",owner).put("p_message",message).put("p_action",action),true)}
+    suspend fun v25ChatAction(owner:String,message:String,action:String,user:String){
+        val result=rpcForUser("nexo_v25_chat_action",JSONObject().put("p_radio",owner).put("p_message",message).put("p_action",action),user)
+        if(result is JSONObject && result.has("ok"))check(result.optBoolean("ok")){"Ação não registrada."}
+        if(result==false)error("Ação não registrada.")
+        val key="chat16:$owner:$user"
+        // Wait for any older read before invalidating, so it cannot repopulate stale likes.
+        v27Locks.getOrPut(key){Mutex()}.withLock{v27Rows.remove(key)}
+    }
     suspend fun chat(owner:String):List<JSONObject>{
         val a=request(listOf("rest","v1","player_chat_messages"),mapOf("select" to "id,nome,message,avatar_url,created_at","channel_id" to "eq.radio-"+owner.lowercase(),"created_at" to "gte."+java.time.Instant.now().minusSeconds(86400).toString(),"order" to "created_at.desc","limit" to "40"),token=access()) as? JSONArray
         return (0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}.reversed()
@@ -339,3 +474,7 @@ internal class NativeServices(private val api:HouseMixClient,context:Context) {
 // NEXO_LOCAL_V31_20261203
 
 // NEXO_LOCAL_V33_20261203
+
+// NEXO_POSITIVA_RODADA_10B
+
+// NEXO_POSITIVA_RODADA_15

@@ -1,6 +1,8 @@
 package br.com.nexobrasil.nexoplayer.nativecore
 
 import androidx.compose.runtime.*
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -92,7 +94,7 @@ internal class NativeRewardState(private val services:NativeServices,private val
                         val current=previous+(finalTotal-previous)*count.value
                         val displayed=if(count.value>=1f)finalTotal else if(previous%1.0==0.0&&finalTotal%1.0==0.0){if(earned<0)kotlin.math.ceil(current)else kotlin.math.floor(current)}else current
                         Box(Modifier.background(Color.Black.copy(alpha=.28f),u.round(27)).padding(horizontal=u.space(18),vertical=u.space(8)),contentAlignment=Alignment.Center){
-                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(7))){Copy(nativePointsLabel(displayed),u,30,650);Copy("pts",u,18,400)}
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(7))){if(NexoTvParity.enabled)PositivaRollingPoints(u,nativePointsLabel(if(count.value>0f)finalTotal else previous),earned>=0.0)else Copy(nativePointsLabel(displayed),u,30,650);Copy("pts",u,18,400)}
                         }
                     }
                 }
@@ -137,3 +139,15 @@ private suspend fun launchChime(context:android.content.Context)=withContext(Dis
 // NEXO_LOCAL_V22_20261202
 
 // NEXO_LOCAL_V31_20261203
+
+@Composable private fun PositivaRollingPoints(u:TvUnits,label:String,increasing:Boolean){
+    Row(Modifier.clipToBounds(),verticalAlignment=Alignment.CenterVertically){
+        label.reversed().mapIndexed{index,char->index to char}.reversed().forEach{(index,char)->key(index){
+            androidx.compose.animation.AnimatedContent(targetState=char,transitionSpec={
+                (androidx.compose.animation.slideInVertically(tween(350)){if(increasing)it else -it} togetherWith androidx.compose.animation.slideOutVertically(tween(350)){if(increasing)-it else it})
+            },label="pointsDigit"){digit->Copy(digit.toString(),u,30,650)}
+        }}
+    }
+}
+
+// NEXO_POSITIVA_RODADA_10B

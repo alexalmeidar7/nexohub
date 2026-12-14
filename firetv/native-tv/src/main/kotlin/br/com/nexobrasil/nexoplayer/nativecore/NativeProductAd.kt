@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.tv.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +37,9 @@ internal fun nativeProductAd(campaigns: List<JSONObject>, date: String, program:
 @Composable
 internal fun NativeProductAd(media: JSONObject) {
     val linkMode = media.str("productType") == "link"
+    val reportStaticAd=LocalNativeAdMetric.current
+    val campaign=media.str("localCampaignId")
+    LaunchedEffect(campaign){if(campaign.isNotBlank())reportStaticAd("product",campaign,"impression")}
     TvViewport { u ->
         Box(Modifier.fillMaxSize()) {
             Row(
