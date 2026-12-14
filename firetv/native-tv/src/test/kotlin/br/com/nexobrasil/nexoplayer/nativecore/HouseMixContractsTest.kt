@@ -48,10 +48,12 @@ class HouseMixContractsTest {
     fun bootstrapKeepsOnlyUsableChannelsFromTheStation() {
         val result = StationBootstrap.fromJson(JSONObject("""
             {"userId":"station","empresa":{"nome":"Positiva FM","logo":null},"channels":[
-              {"id":"first","user_id":"station","name":"Áudio","type":"audio_live","url":"https://radio.example/live"},
-              {"id":"foreign","user_id":"other","name":"Outra rádio","type":"audio_live","url":"https://radio.example/listen"},
-              {"id":"inactive","active":false,"name":"Inativo","type":"audio_live","url":"https://radio.example/old"},
-              {"id":"invalid","name":"Sem sinal","type":"audio_live","url":null}
+              {"id":"first","user_id":"station","active":true,"name":"Áudio","type":"audio_live","url":"https://radio.example/live"},
+              {"id":"foreign","user_id":"other","active":true,"name":"Outra rádio","type":"audio_live","url":"https://radio.example/listen"},
+              {"id":"inactive","user_id":"station","active":false,"name":"Inativo","type":"audio_live","url":"https://radio.example/old"},
+              {"id":"invalid","user_id":"station","active":true,"name":"Sem sinal","type":"audio_live","url":null},
+              {"id":"missing-active","user_id":"station","name":"Sem atividade confirmada","type":"audio_live","url":"https://radio.example/unknown"},
+              {"id":"missing-owner","active":true,"name":"Sem proprietário","type":"audio_live","url":"https://radio.example/unowned"}
             ]}
         """.trimIndent()))
         assertEquals("station", result.ownerId)

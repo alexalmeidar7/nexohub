@@ -101,7 +101,7 @@ f1da13f5d3471040bc2e538effb3c2ea6ac09ce6ec81e80408583c5d7473fa11  firetv/native-
 9b667b258ee557aed74528cb2208c7a65317377dc27d9a532fa1dd08e20ec9a5  firetv/native-tv/src/positiva/res/drawable-nodpi/native_tv_tile.png
 3bf85974e88f4c3ebbd7104901f9dc4373bdf3c7287d9b8b1c9a600d982240e3  firetv/native-tv/src/positiva/res/drawable-xhdpi/native_tv_banner.png
 8077aabdfc72f5cf7308dba7fe6f06c47b1eb5f95d49b37c0a9199a6d7448bac  firetv/native-tv/src/test/kotlin/br/com/nexobrasil/nexoplayer/nativecore/CepCityTest.kt
-d74f0c98d93d2b9875b138e2cdec385d111db0d03b99353bec0788da9eec11fe  firetv/native-tv/src/test/kotlin/br/com/nexobrasil/nexoplayer/nativecore/HouseMixContractsTest.kt
+c64638990ea0da70584c1cd356d0a9cfa15632b8ccfa4f920ee62ac331f482a1  firetv/native-tv/src/test/kotlin/br/com/nexobrasil/nexoplayer/nativecore/HouseMixContractsTest.kt
 c01acdcbff89304da076e10be1fb89e1edbb3d82ca0f0032256cc68bbfb1e8e5  firetv/native-tv/src/test/kotlin/br/com/nexobrasil/nexoplayer/nativecore/MusicReadGuardTest.kt
 82900a303f7f26ff15fc46201601440413c07423c1851e27626b141630aa3beb  firetv/native-tv/src/test/kotlin/br/com/nexobrasil/nexoplayer/nativecore/NativeAccountCreativeTest.kt
 6eb7ccac86b7eccf62b278e9e1c287d024e6f5ac9df3ca3dc2de1f9984bc0072  firetv/native-tv/src/test/kotlin/br/com/nexobrasil/nexoplayer/nativecore/NativeBreakEntryTest.kt
