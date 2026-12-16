@@ -23,7 +23,17 @@ export function useOttRemote(onBack?: () => void, focusKey: unknown = "initial",
     }
     if (!home) { homeAwaitingInput.current = false; host?.removeAttribute('data-nexo-home-awaiting-focus'); }
     homeWasVisible.current = home;
-    if (isPlayerOtt() && !isPlayerTvApp()) return;
+    if (isPlayerOtt() && !isPlayerTvApp()) {
+      if (!host?.matches(".ott-profiles")) return;
+      const frame = requestAnimationFrame(() => {
+        const scope = host.querySelector<HTMLElement>('[role="dialog"]') || host;
+        if (scope.contains(document.activeElement)) return;
+        const first = scope.querySelector<HTMLElement>('[data-ott-initial]:not(:disabled)') ||
+          scope.querySelector<HTMLElement>('button:not(:disabled),input:not(:disabled)');
+        first?.focus({ preventScroll: true });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
     const previous = document.activeElement as HTMLElement | null;
     const frame = requestAnimationFrame(() => {
       if (root.current?.matches(".ott-video") && focusKey === false) return;
@@ -46,6 +56,10 @@ export function useOttRemote(onBack?: () => void, focusKey: unknown = "initial",
     window.addEventListener('pointerdown',activateHomeByPointer,true);
     const handleBack = (event: Event) => { if(document.querySelector(".nexo-tv-commercial-playback"))return; event.preventDefault(); event.stopImmediatePropagation(); const detail=root.current?.querySelector<HTMLButtonElement>('[data-nexo-detail-close]');if(detail){detail.click();return;}back.current?.(); };
     const onKey = (event: KeyboardEvent) => {
+      if (event.key==="Escape") {
+        const cancel=root.current?.querySelector<HTMLButtonElement>("[data-r30-cancel]");
+        if(cancel){event.preventDefault();event.stopImmediatePropagation();cancel.click();return}
+      }
       if(document.querySelector(".nexo-tv-commercial-playback"))return;
       // NEXO_CEP_PORTAL_KEYBOARD_20261121
       // O popup de CEP usa portal fora do Player. Nunca roubar foco/teclas dele.
@@ -74,7 +88,7 @@ export function useOttRemote(onBack?: () => void, focusKey: unknown = "initial",
           return;
         }
       }
-      if (web && event.key !== "Escape") return;
+      if (web && event.key !== "Escape" && (typing || !event.key.startsWith("Arrow") || target?.closest("[data-r30-arrows], [role=slider], video, audio"))) return;
       if (event.key === "Escape" || event.keyCode === 10009 || event.keyCode === 461 || (event.key === "Backspace" && !typing)) { handleBack(event); return; }
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", " "].includes(event.key)) return;
       if (intercept.current?.()) { event.preventDefault(); event.stopImmediatePropagation(); return; }
@@ -96,6 +110,12 @@ export function useOttRemote(onBack?: () => void, focusKey: unknown = "initial",
       }
       if (target?.closest('.nexo-grade-rolagem') && target.matches('.nexo-grade-programa') && event.key.startsWith('Arrow')) return;
       event.preventDefault(); event.stopImmediatePropagation();
+      if(web&&target?.matches(".r30-lyrics .ott-lyrics-text")){
+        if(event.key==="ArrowRight"||(event.key==="ArrowUp"&&target.scrollTop<=0)){
+          target.closest("section")?.querySelector<HTMLButtonElement>(".ott-standard-back")?.focus({preventScroll:true});
+          return;
+        }
+      }
       if(target?.matches('[data-ott-scroll]') && ["ArrowUp","ArrowDown"].includes(event.key)){
         const dir=event.key==="ArrowUp"?-1:1;
         if(dir<0?target.scrollTop>0:target.scrollTop+target.clientHeight<target.scrollHeight-1){target.scrollBy({top:dir*100,behavior:"smooth"});return;}
@@ -112,7 +132,10 @@ export function useOttRemote(onBack?: () => void, focusKey: unknown = "initial",
       const rail = scope.querySelector<HTMLElement>(".ott-home-rail");
       if (rail) {
         const menu = nodes.filter(el => rail.contains(el) && el.matches(".ott-home-rail-button,.ott-home-rail-profile"));
-        const grade = scope.querySelector<HTMLElement>(".ott-now-grade");
+        const slides = scope.querySelector<HTMLElement>(".r30-slides");
+        const cards = Array.from(slides?.querySelectorAll<HTMLButtonElement>(".r30-card:enabled") || []);
+        const selected = cards[Number(slides?.dataset.index)] || cards[0];
+        const grade = selected || scope.querySelector<HTMLElement>(".ott-now-grade");
         const banner = scope.querySelector<HTMLElement>(".nexo-home-commercial-trigger");
         const destinations = [grade, banner].filter((el): el is HTMLElement => !!el && nodes.includes(el));
         const nearestY = (items: HTMLElement[]) => {
@@ -122,12 +145,25 @@ export function useOttRemote(onBack?: () => void, focusKey: unknown = "initial",
             return !best || delta(el) < delta(best) ? el : best;
           }, undefined);
         };
+        const cardIndex = cards.findIndex(card => card === target);
+        if (cardIndex >= 0) {
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            const to = cardIndex + (event.key === "ArrowRight" ? 1 : -1);
+            (to < 0 ? menu[0] : cards[to])?.focus({preventScroll:true});
+            return;
+          }
+          const to = event.key === "ArrowUp"
+            ? scope.querySelector<HTMLElement>(".ott-header-track:enabled")
+            : banner || scope.querySelector<HTMLElement>(".ott-interactivity-button");
+          to?.focus({preventScroll:true});
+          return;
+        }
         if (menu.includes(target)) {
           if (event.key === "ArrowUp" || event.key === "ArrowDown") {
             const ordered = [...menu].sort((a,b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
             ordered[ordered.indexOf(target) + (event.key === "ArrowUp" ? -1 : 1)]?.focus({preventScroll:true}); return;
           }
-          if (event.key === "ArrowRight") nearestY(destinations)?.focus({preventScroll:true});
+          if (event.key === "ArrowRight") (selected || nearestY(destinations))?.focus({preventScroll:true});
           return;
         }
         if (destinations.includes(target)) {

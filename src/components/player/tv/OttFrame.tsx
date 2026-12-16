@@ -1,3 +1,6 @@
+import {R30HomeLoading} from "./R30Panels";
+import {R30Performance} from "./R30Performance";
+import "./R30Web.css";
 import "./playerColorsOtt.css";
 import NexoLoadingImage from "./NexoLoadingImage";
 import { isPlayerOtt, isPlayerTvApp } from "@/lib/playerTvApp";
@@ -13,6 +16,11 @@ import "./NexoGlassLote12.css";
 import "./NexoGlassLote13.css";
 import "./NexoLote14.css";
 import "./NexoLote16.css";
+import "./R01WebRefinement.css";
+import "./R03WebRefinement.css";
+import "./R04WebRefinement.css";
+import "./R05WebRefinement.css";
+import "./R06WebRefinement.css";
 
 export function OttBrand() { return <div className="ott-brand"><img src="/images/player-ott-seal-white.png" alt="Nexo OTT Player" /></div>; }
 export function OttClientBrand({ logo, name }: { logo?: string | null; name?: string }) {
@@ -41,10 +49,11 @@ export function OttFrame({ children, className = "", accent, root, loading = fal
   useEffect(() => { if (!loading && !firstLoadDone) setFirstLoadDone(true); }, [loading, firstLoadDone]);
   // Smooth UI: artwork manages its own readiness. Avoid scanning every DOM mutation
   // and applying an animated opacity mask to images that are already being replaced.
-  return <div ref={root || localRef} className={`nexo-tv ${isPlayerOtt() && !isPlayerTvApp() ? "ott-web" : ""} ${typeof window !== "undefined" && /\/positivafm\//i.test(window.location.pathname) ? "ott-positiva" : ""} ${className}${showSkeleton ? " ott-skeleton-active" : ""}`}
+  return <div ref={root || localRef} data-station={typeof window==="undefined" ? "" : window.location.pathname.split("/")[1]} className={`nexo-tv ${isPlayerOtt() && !isPlayerTvApp() ? "ott-web" : ""} ${typeof window !== "undefined" && /\/positivafm\//i.test(window.location.pathname) ? "ott-positiva" : ""} ${className}${showSkeleton ? " ott-skeleton-active" : ""}`}
     aria-busy={showSkeleton || undefined}
     style={{ "--ott-accent": accent || "var(--player-dominant-color, #eb1b24)" } as CSSProperties}>
     {children}
-    {showSkeleton && <OttSkeletonPage variant={skeletonVariant} />}
+    {isPlayerOtt()&&!isPlayerTvApp()&&<R30Performance/>}
+    {showSkeleton && (isPlayerOtt() && !isPlayerTvApp() && skeletonVariant==="home" ? <R30HomeLoading/> : <OttSkeletonPage variant={skeletonVariant} />)}
   </div>;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
-import { Undo2, Clock3 } from "lucide-react";
+import { Undo2, Clock3, ChevronLeft, ChevronRight } from "lucide-react";
 import "./OttScheduleGrid.css";
 
 type Programa = {
@@ -12,6 +12,7 @@ type Programa = {
   variavel?: boolean | null;
   data_variavel?: string | null;
   estudio?: string | null;
+  apresentador?:string|null;
   apresentador_id?: string | null;
   apresentadores_ids?: string[] | null;
   foto?: string | null;
@@ -251,4 +252,53 @@ export default function OttScheduleGrid({ programs, presenters = [], studio, cur
       {!programasEstudio.length && <p className="nexo-grade-vazia">Nenhum programa cadastrado para esta rádio.</p>}
     </div>
   </section>;
+}
+
+export function upcoming(programs: Programa[], now: Date, studio?: string|null) {
+  const parts = new Intl.DateTimeFormat("en-GB", {timeZone:"America/Sao_Paulo",year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"numeric",hourCycle:"h23"}).formatToParts(now);
+  const num=(key:string)=>Number(parts.find(p=>p.type===key)?.value);
+  const minute=num("hour")*60+num("minute");
+  const active=programs.filter(p=>p.ativo!==false);
+  const local=active.filter(p=>!studio||!p.estudio||p.estudio===studio);
+  return Array.from({length:7},(_,offset)=>{
+    const date=new Date(num("year"),num("month")-1,num("day")+offset,12);
+    return (local.length?local:active).flatMap(program=>{
+      const start=horarioMinutos(program.horario_inicio);
+      if(start===null||(!offset&&start<=minute)||!estaNoDia(program,date))return [];
+      return [{program,start,label:(offset?NOMES_CURTOS[date.getDay()]+" · ":"")+horario(start)}];
+    }).sort((a,b)=>a.start-b.start||Number(!!b.program.variavel)-Number(!!a.program.variavel))
+      .filter((slot,i,all)=>!i||slot.start!==all[i-1].start);
+  }).flat();
+}
+
+export function UpcomingPrograms({programs,presenters=[],studio,currentProgramId,onClose}:Props) {
+ const list=useRef<HTMLDivElement>(null);
+ const rows=useMemo(()=>{
+   const future=upcoming(programs,new Date(),studio);
+   const current=currentProgramId?programs.find(p=>p.id===currentProgramId):undefined;
+   return current?[{program:current,start:horarioMinutos(current.horario_inicio)??0,label:"Agora · "+(current.horario_inicio?.slice(0,5)||"")},...future]:future;
+ },[programs,studio,currentProgramId]);
+ const names=new Map(presenters.map(person=>[person.id,person.nome]));
+ const move=(i:number)=>{
+   if(i<0)return onClose();
+   const node=list.current?.children[Math.min(i,rows.length-1)] as HTMLElement|undefined;
+   if(!node||!list.current)return;
+   node.focus({preventScroll:true});
+   list.current.scrollTo({left:node.offsetLeft-(list.current.firstElementChild as HTMLElement).offsetLeft,behavior:"smooth"});
+ };
+ useEffect(()=>{const focus=()=>{(list.current?.querySelector("article")||list.current)?.focus({preventScroll:true})};focus();const frame=requestAnimationFrame(focus);return()=>cancelAnimationFrame(frame)},[]);
+ const shift=(direction:number)=>{const el=list.current;if(!el)return;const first=el.firstElementChild as HTMLElement|null;if(!first)return;const pitch=first.getBoundingClientRect().width+parseFloat(getComputedStyle(el).gap||"0");el.scrollBy({left:direction*pitch,behavior:"smooth"});};
+ return <div className="r30-upcoming" role="dialog" aria-modal="true" aria-label="Próximos programas" data-r30-arrows>
+  <button type="button" className="r05-schedule-prev" aria-label="Programas anteriores" onClick={()=>shift(-1)}><ChevronLeft/></button>
+  <div ref={list} data-ott-scroll tabIndex={-1}>{rows.length?rows.map(({program,label},i)=>{
+    const people=program.apresentadores_ids?.length?program.apresentadores_ids:[program.apresentador_id];
+    const host=people.map(id=>id&&names.get(id)).filter(Boolean).join(" · ")||program.apresentador;
+    return <article key={i} tabIndex={0} onClick={()=>move(i)} onKeyDown={e=>{
+      if(!e.key.startsWith("Arrow"))return;
+      e.preventDefault();e.stopPropagation();
+      if(e.key==="ArrowLeft"||e.key==="ArrowRight")move(i+(e.key==="ArrowRight"?1:-1));
+    }}><time>{label}</time><strong>{program.nome}</strong><small>{host}</small></article>
+  }):<p>Nenhum próximo programa cadastrado</p>}</div>
+  <button type="button" className="r05-schedule-next" aria-label="Próximos programas" onClick={()=>shift(1)}><ChevronRight/></button>
+ </div>;
 }

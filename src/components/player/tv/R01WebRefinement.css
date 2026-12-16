@@ -1,0 +1,101 @@
+/* R01: strictly scoped to browser OTT; no House Mix, pairing or native TV styles. */
+/* R02 01: the inner avatar owns the ring, like native AccountCircle. */
+.nexo-tv.ott-web.ott-profiles .r30-profiles .r30-person button.r30-avatar>span {
+ outline:none!important;box-shadow:none!important;border-color:transparent!important;
+ scale:1!important;transition:scale .24s var(--r30-ease),box-shadow .18s;
+}
+.nexo-tv.ott-web.ott-profiles .r30-profiles .r30-person button.r30-avatar:is(:hover,:focus-visible)>span {
+ scale:1.15!important;box-shadow:inset 0 0 0 max(1px,calc(3 * var(--u))) #fff!important;
+}
+.nexo-tv.ott-web.ott-profiles .r30-profiles:has(button:hover) .r30-person button.r30-avatar:not(:hover)>span {
+ scale:1!important;box-shadow:none!important;
+}
+.nexo-tv.ott-web.ott-profiles .r30-profiles:has(button:hover) .r30-person button.r30-avatar:not(:hover){opacity:.65!important;}
+.nexo-tv.ott-web.ott-profiles .r30-person-actions button,
+.nexo-tv.ott-web.ott-profiles .r30-guest-body button.r30-circle {outline:none!important;box-shadow:none!important;}
+.nexo-tv.ott-web.ott-profiles .r30-person-actions button:is(:hover,:focus-visible),
+.nexo-tv.ott-web.ott-profiles .r30-guest-body button.r30-circle:is(:hover,:focus-visible){box-shadow:inset 0 0 0 max(1.5px,calc(2 * var(--ott-u))) #fff!important;}
+.nexo-tv.ott-web.ott-profiles .r30-person-actions button:focus:not(:focus-visible),
+.nexo-tv.ott-web.ott-profiles .r30-profiles:has(button:hover) .r30-person-actions button:not(:hover),
+.nexo-tv.ott-web.ott-profiles .r30-guest-body:has(button:hover) button.r30-circle:not(:hover){box-shadow:none!important;outline:none!important;}
+/* 02: avoid clipping navigation outlines, and keep selected tab distinct without a white ring. */
+.nexo-tv.ott-web.ott-profiles .nexo-my-radio nav {overflow:visible!important;align-items:center;}
+.nexo-tv.ott-web.ott-profiles .nexo-my-radio nav button {outline:none!important;box-shadow:none!important;}
+.nexo-tv.ott-web.ott-profiles .nexo-my-radio nav button[aria-pressed=true]{background:#ffffff24!important;}
+.nexo-tv.ott-web.ott-profiles .nexo-my-radio nav button:is(:hover,:focus-visible){box-shadow:inset 0 0 0 max(1.5px,calc(2 * var(--ott-u))) white!important;outline:none!important;}
+.nexo-tv.ott-web.ott-profiles .nexo-my-radio nav:has(button:hover) button:not(:hover){box-shadow:none!important;outline:none!important;}
+.nexo-tv.ott-web.ott-profiles .nexo-my-radio nav button.r01-my-radio-back{width:max(40px,calc(52 * var(--ott-u)));height:max(40px,calc(52 * var(--ott-u)));padding:0!important;justify-content:center;flex:none;border-radius:50%!important;}
+/* 03: release label uses same low-emphasis size across entry screens. */
+.nexo-tv.ott-web.ott-profiles .nexo-lote13-profile-version,.nexo-tv.ott-web .r30-guest-body>small {font-size:calc(14 * var(--ott-u));opacity:1;color:#ffffff76;font-weight:400;right:5.2%;bottom:4.5%;top:auto;}
+/* 04: only the viewport, not the inner column, should clip the next card. */
+.nexo-tv.ott-web.ott-home.ott-rail-layout .nexo-lote10-home-column:has(.r30-slides) {overflow:visible!important;max-width:none!important;}
+.nexo-tv.ott-web.ott-home.ott-rail-layout .nexo-lote10-home-column>.r30-slides {clip-path:none!important;overflow:visible!important;max-width:none!important;}
+@media (orientation:landscape){
+ .nexo-tv.ott-web.ott-home.ott-rail-layout .nexo-lote10-home-column:has(.r30-slides){width:calc(100% - 265 * var(--ott-u))!important;}
+ .nexo-tv.ott-web.ott-home.ott-rail-layout .nexo-lote10-home-column>.r30-slides{width:100%!important;}
+}
+/* R02 04: native rail profile group: reveal name and separate switch action together. */
+.nexo-tv.ott-web.ott-home .r01-profile-anchor {
+ position:relative;display:flex;align-items:center;flex:0 0 auto;z-index:3;
+ width:max-content;max-width:calc(76 * var(--ott-u));border-radius:999px;
+ pointer-events:auto;overflow:hidden;transition:max-width .25s ease,background .2s ease;
+}
+.nexo-tv.ott-web.ott-home .r01-profile-anchor:is(:hover,:focus-within){max-width:min(80vw,calc(1200 * var(--ott-u)));background:#222b;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-home.ott-rail-layout .r01-profile-anchor:is(:hover,:focus-within)>.ott-home-rail-profile {
+ max-width:min(62vw,calc(900 * var(--ott-u)))!important;width:max-content!important;padding-right:calc(14 * var(--ott-u))!important;
+}
+.nexo-tv.ott-web.ott-home .r01-profile-anchor:is(:hover,:focus-within)>.ott-home-rail-profile>.ott-home-rail-name{opacity:1!important;transform:none!important;max-width:min(48vw,calc(620 * var(--ott-u)))!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-home .r01-profile-anchor>.nexo-home-switch-profile {
+ position:relative!important;inset:auto!important;flex:0 0 auto;display:grid;place-items:center;
+ width:max(24px,calc(50 * var(--ott-u)))!important;height:max(24px,calc(50 * var(--ott-u)))!important;
+ margin:0 calc(25 * var(--ott-u)) 0 calc(14 * var(--ott-u));padding:0!important;
+ border-radius:50%!important;background:#ffffff20;color:white;opacity:0;pointer-events:none;
+ transition:opacity .18s;outline-offset:0!important;
+}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-home .r01-profile-anchor:is(:hover,:focus-within)>.nexo-home-switch-profile{opacity:1;pointer-events:auto;}
+.nexo-tv.ott-web.ott-home .r01-profile-anchor>.nexo-home-switch-profile svg{width:55%;height:55%;}
+/* 06: centered vertical gap between weather/header and schedule. */
+.nexo-tv.ott-web.ott-home .ott-modal-scrim[data-nexo-schedule="true"] .nexo-grade-agenda .nexo-grade-voltar{top:calc(-62 * var(--ott-u))!important;width:max(30px,calc(44 * var(--ott-u)))!important;height:max(30px,calc(44 * var(--ott-u)))!important;padding:0!important;}
+.nexo-tv.ott-web.ott-home .ott-modal-scrim[data-nexo-schedule="true"] .nexo-grade-agenda .nexo-grade-voltar svg{width:48%!important;height:48%!important;}
+/* 07: no artist image in the Home backdrop (card artwork and paid background ads untouched). */
+.nexo-tv.ott-web.ott-home.ott-home-gradient .ott-home-artist-cycle{display:none!important;}
+/* 08: R22 four-tile animated icon, equivalent timeline to native. */
+.nexo-tv.ott-web .ott-interactivity-button .r01-interaction-icon{fill:none!important;overflow:visible;}
+.r01-interaction-fill,.r01-interaction-joins{opacity:0;animation-duration:3550ms;animation-timing-function:linear;animation-iteration-count:infinite;}
+.r01-interaction-joins{animation-name:r01-joins;}
+.r01-interaction-joins line{stroke-dasharray:1;stroke-dashoffset:0;animation:r01-join-length 3550ms linear infinite;}
+/* 10: no ring on the banner progress indicators; keyboard focus uses a brighter bar. */
+.nexo-tv.ott-web.ott-home .r30-slides .r30-bars button:is(:hover,:focus,:focus-visible,[data-ott-focused="true"]),
+.nexo-tv.ott-web.ott-home .r30-slides .r30-bars button{outline:none!important;box-shadow:none!important;border:0!important;}
+.nexo-tv.ott-web.ott-home .r30-slides .r30-bars button:focus-visible::before{background:#fff!important;}
+@media (prefers-reduced-motion:reduce){.r01-interaction-fill,.r01-interaction-joins,.r01-interaction-joins line{animation:none!important;opacity:0;}}
+.r01-interaction-fill-0{animation-name:r01-tile-0;}
+@keyframes r01-tile-0{0.000%{opacity:0.0000}1.746%{opacity:0.0000}3.493%{opacity:0.0000}5.239%{opacity:0.0872}6.986%{opacity:0.3005}8.732%{opacity:0.5680}10.479%{opacity:0.8174}12.225%{opacity:0.9767}13.972%{opacity:1.0000}15.718%{opacity:1.0000}17.465%{opacity:1.0000}19.211%{opacity:1.0000}20.958%{opacity:1.0000}22.704%{opacity:1.0000}24.451%{opacity:1.0000}26.197%{opacity:1.0000}27.944%{opacity:1.0000}29.690%{opacity:1.0000}31.437%{opacity:1.0000}33.183%{opacity:1.0000}34.930%{opacity:1.0000}36.676%{opacity:1.0000}38.423%{opacity:1.0000}40.169%{opacity:1.0000}41.915%{opacity:1.0000}43.662%{opacity:1.0000}45.408%{opacity:1.0000}47.155%{opacity:1.0000}48.901%{opacity:1.0000}50.648%{opacity:1.0000}52.394%{opacity:1.0000}54.141%{opacity:1.0000}55.887%{opacity:1.0000}57.634%{opacity:1.0000}59.380%{opacity:1.0000}61.127%{opacity:1.0000}62.873%{opacity:1.0000}64.620%{opacity:1.0000}66.366%{opacity:1.0000}68.113%{opacity:1.0000}69.859%{opacity:1.0000}71.606%{opacity:1.0000}73.352%{opacity:1.0000}75.099%{opacity:0.9832}76.845%{opacity:0.8648}78.592%{opacity:0.6700}80.338%{opacity:0.4424}82.085%{opacity:0.2258}83.831%{opacity:0.0637}85.577%{opacity:0.0000}87.324%{opacity:0.0000}100%{opacity:0}}
+.r01-interaction-fill-1{animation-name:r01-tile-1;}
+@keyframes r01-tile-1{0.000%{opacity:0.0000}1.746%{opacity:0.0000}3.493%{opacity:0.0000}5.239%{opacity:0.0000}6.986%{opacity:0.0000}8.732%{opacity:0.0000}10.479%{opacity:0.0000}12.225%{opacity:0.0507}13.972%{opacity:0.2393}15.718%{opacity:0.5000}17.465%{opacity:0.7607}19.211%{opacity:0.9493}20.958%{opacity:1.0000}22.704%{opacity:1.0000}24.451%{opacity:1.0000}26.197%{opacity:1.0000}27.944%{opacity:1.0000}29.690%{opacity:1.0000}31.437%{opacity:1.0000}33.183%{opacity:1.0000}34.930%{opacity:1.0000}36.676%{opacity:1.0000}38.423%{opacity:1.0000}40.169%{opacity:1.0000}41.915%{opacity:1.0000}43.662%{opacity:1.0000}45.408%{opacity:1.0000}47.155%{opacity:1.0000}48.901%{opacity:1.0000}50.648%{opacity:1.0000}52.394%{opacity:1.0000}54.141%{opacity:1.0000}55.887%{opacity:1.0000}57.634%{opacity:1.0000}59.380%{opacity:1.0000}61.127%{opacity:1.0000}62.873%{opacity:1.0000}64.620%{opacity:1.0000}66.366%{opacity:1.0000}68.113%{opacity:1.0000}69.859%{opacity:0.9957}71.606%{opacity:0.9033}73.352%{opacity:0.7235}75.099%{opacity:0.5000}76.845%{opacity:0.2765}78.592%{opacity:0.0967}80.338%{opacity:0.0043}82.085%{opacity:0.0000}83.831%{opacity:0.0000}85.577%{opacity:0.0000}87.324%{opacity:0.0000}100%{opacity:0}}
+.r01-interaction-fill-2{animation-name:r01-tile-2;}
+@keyframes r01-tile-2{0.000%{opacity:0.0000}1.746%{opacity:0.0000}3.493%{opacity:0.0000}5.239%{opacity:0.0000}6.986%{opacity:0.0000}8.732%{opacity:0.0000}10.479%{opacity:0.0000}12.225%{opacity:0.0000}13.972%{opacity:0.0000}15.718%{opacity:0.0000}17.465%{opacity:0.0000}19.211%{opacity:0.0233}20.958%{opacity:0.1826}22.704%{opacity:0.4320}24.451%{opacity:0.6995}26.197%{opacity:0.9128}27.944%{opacity:1.0000}29.690%{opacity:1.0000}31.437%{opacity:1.0000}33.183%{opacity:1.0000}34.930%{opacity:1.0000}36.676%{opacity:1.0000}38.423%{opacity:1.0000}40.169%{opacity:1.0000}41.915%{opacity:1.0000}43.662%{opacity:1.0000}45.408%{opacity:1.0000}47.155%{opacity:1.0000}48.901%{opacity:1.0000}50.648%{opacity:1.0000}52.394%{opacity:1.0000}54.141%{opacity:1.0000}55.887%{opacity:1.0000}57.634%{opacity:1.0000}59.380%{opacity:1.0000}61.127%{opacity:1.0000}62.873%{opacity:1.0000}64.620%{opacity:1.0000}66.366%{opacity:0.9363}68.113%{opacity:0.7742}69.859%{opacity:0.5576}71.606%{opacity:0.3300}73.352%{opacity:0.1352}75.099%{opacity:0.0168}76.845%{opacity:0.0000}78.592%{opacity:0.0000}80.338%{opacity:0.0000}82.085%{opacity:0.0000}83.831%{opacity:0.0000}85.577%{opacity:0.0000}87.324%{opacity:0.0000}100%{opacity:0}}
+.r01-interaction-fill-3{animation-name:r01-tile-3;}
+@keyframes r01-tile-3{0.000%{opacity:0.0000}1.746%{opacity:0.0000}3.493%{opacity:0.0000}5.239%{opacity:0.0000}6.986%{opacity:0.0000}8.732%{opacity:0.0000}10.479%{opacity:0.0000}12.225%{opacity:0.0000}13.972%{opacity:0.0000}15.718%{opacity:0.0000}17.465%{opacity:0.0000}19.211%{opacity:0.0000}20.958%{opacity:0.0000}22.704%{opacity:0.0000}24.451%{opacity:0.0000}26.197%{opacity:0.0060}27.944%{opacity:0.1315}29.690%{opacity:0.3651}31.437%{opacity:0.6349}33.183%{opacity:0.8685}34.930%{opacity:0.9940}36.676%{opacity:1.0000}38.423%{opacity:1.0000}40.169%{opacity:1.0000}41.915%{opacity:1.0000}43.662%{opacity:1.0000}45.408%{opacity:1.0000}47.155%{opacity:1.0000}48.901%{opacity:1.0000}50.648%{opacity:1.0000}52.394%{opacity:1.0000}54.141%{opacity:1.0000}55.887%{opacity:1.0000}57.634%{opacity:1.0000}59.380%{opacity:1.0000}61.127%{opacity:0.9631}62.873%{opacity:0.8216}64.620%{opacity:0.6145}66.366%{opacity:0.3855}68.113%{opacity:0.1784}69.859%{opacity:0.0369}71.606%{opacity:0.0000}73.352%{opacity:0.0000}75.099%{opacity:0.0000}76.845%{opacity:0.0000}78.592%{opacity:0.0000}80.338%{opacity:0.0000}82.085%{opacity:0.0000}83.831%{opacity:0.0000}85.577%{opacity:0.0000}87.324%{opacity:0.0000}100%{opacity:0}}
+@keyframes r01-joins{0.000%{opacity:0.0000}1.746%{opacity:0.0000}3.493%{opacity:0.0000}5.239%{opacity:0.0000}6.986%{opacity:0.0000}8.732%{opacity:0.0000}10.479%{opacity:0.0000}12.225%{opacity:0.0000}13.972%{opacity:0.0000}15.718%{opacity:0.0000}17.465%{opacity:0.0000}19.211%{opacity:0.0000}20.958%{opacity:0.0000}22.704%{opacity:0.0000}24.451%{opacity:0.0000}26.197%{opacity:0.0000}27.944%{opacity:0.0000}29.690%{opacity:0.0000}31.437%{opacity:0.0000}33.183%{opacity:0.0000}34.930%{opacity:0.0853}36.676%{opacity:0.2886}38.423%{opacity:0.5314}40.169%{opacity:0.7347}41.915%{opacity:0.8200}43.662%{opacity:0.8200}45.408%{opacity:0.8200}47.155%{opacity:0.8200}48.901%{opacity:0.8200}50.648%{opacity:0.8200}52.394%{opacity:0.8200}54.141%{opacity:0.8200}55.887%{opacity:0.8200}57.634%{opacity:0.8200}59.380%{opacity:0.8200}61.127%{opacity:0.8200}62.873%{opacity:0.7593}64.620%{opacity:0.6074}66.366%{opacity:0.4100}68.113%{opacity:0.2126}69.859%{opacity:0.0607}71.606%{opacity:0.0000}73.352%{opacity:0.0000}75.099%{opacity:0.0000}76.845%{opacity:0.0000}78.592%{opacity:0.0000}80.338%{opacity:0.0000}82.085%{opacity:0.0000}83.831%{opacity:0.0000}85.577%{opacity:0.0000}87.324%{opacity:0.0000}100%{opacity:0.0000}}
+@keyframes r01-join-length{0.000%{stroke-dashoffset:1.0000}1.746%{stroke-dashoffset:1.0000}3.493%{stroke-dashoffset:1.0000}5.239%{stroke-dashoffset:1.0000}6.986%{stroke-dashoffset:1.0000}8.732%{stroke-dashoffset:1.0000}10.479%{stroke-dashoffset:1.0000}12.225%{stroke-dashoffset:1.0000}13.972%{stroke-dashoffset:1.0000}15.718%{stroke-dashoffset:1.0000}17.465%{stroke-dashoffset:1.0000}19.211%{stroke-dashoffset:1.0000}20.958%{stroke-dashoffset:1.0000}22.704%{stroke-dashoffset:1.0000}24.451%{stroke-dashoffset:1.0000}26.197%{stroke-dashoffset:1.0000}27.944%{stroke-dashoffset:1.0000}29.690%{stroke-dashoffset:1.0000}31.437%{stroke-dashoffset:1.0000}33.183%{stroke-dashoffset:1.0000}34.930%{stroke-dashoffset:0.8960}36.676%{stroke-dashoffset:0.6480}38.423%{stroke-dashoffset:0.3520}40.169%{stroke-dashoffset:0.1040}41.915%{stroke-dashoffset:0.0000}43.662%{stroke-dashoffset:0.0000}45.408%{stroke-dashoffset:0.0000}47.155%{stroke-dashoffset:0.0000}48.901%{stroke-dashoffset:0.0000}50.648%{stroke-dashoffset:0.0000}52.394%{stroke-dashoffset:0.0000}54.141%{stroke-dashoffset:0.0000}55.887%{stroke-dashoffset:0.0000}57.634%{stroke-dashoffset:0.0000}59.380%{stroke-dashoffset:0.0000}61.127%{stroke-dashoffset:0.0000}62.873%{stroke-dashoffset:0.0741}64.620%{stroke-dashoffset:0.2593}66.366%{stroke-dashoffset:0.5000}68.113%{stroke-dashoffset:0.7407}69.859%{stroke-dashoffset:0.9259}71.606%{stroke-dashoffset:1.0000}73.352%{stroke-dashoffset:1.0000}75.099%{stroke-dashoffset:1.0000}76.845%{stroke-dashoffset:1.0000}78.592%{stroke-dashoffset:1.0000}80.338%{stroke-dashoffset:1.0000}82.085%{stroke-dashoffset:1.0000}83.831%{stroke-dashoffset:1.0000}85.577%{stroke-dashoffset:1.0000}87.324%{stroke-dashoffset:1.0000}100%{stroke-dashoffset:1.0000}}
+/* Historical glass CSS uses repeated root selectors; preserve its ad sizing but override the track width. */
+@media (orientation:landscape){
+ .nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-home.ott-rail-layout .nexo-lote10-home-column:has(.r30-slides){width:calc(100% - 265 * var(--ott-u))!important;left:calc(265 * var(--ott-u))!important;}
+ .nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-home.ott-rail-layout .nexo-lote10-home-column:has(.r30-slides)>.nexo-home-commercial-banner{width:min(calc(1320 * var(--ott-u)),calc(100% - 145 * var(--ott-u)))!important;}
+}
+.nexo-tv.ott-web.ott-home .r01-profile-anchor>.ott-home-rail-profile{margin:0!important;flex:0 0 auto!important;}
+.nexo-tv.ott-web.ott-profiles .r30-profiles .r30-person button.r30-avatar:not(:hover):not(:focus-visible)>span{border-color:transparent!important;}
+.nexo-tv.ott-web.ott-profiles .r30-profiles .r30-person button.r30-avatar::after,.nexo-tv.ott-web.ott-profiles .r30-profiles .r30-person button.r30-avatar::before{content:none!important;}
+
+/* R02: outrank global five-root !important outline; never outline outer hit target. */
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-profiles .r30-profiles button.r30-avatar,
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-home .r30-bars button {
+ outline:none!important;outline-offset:0!important;box-shadow:none!important;border:0!important;
+}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-profiles .r30-profiles button.r30-avatar {overflow:visible!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-profiles .r30-profiles button.r30-avatar>span {outline:none!important;border-color:transparent!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-home .r30-bars button::after {content:none!important;display:none!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-home .r30-bars button::before {outline:none!important;box-shadow:none!important;border:0!important;}
+.nexo-tv.ott-web.ott-home .r30-bars button:focus-visible::before{background:#fff!important;}
+@media (prefers-reduced-motion:reduce){.nexo-tv.ott-web.ott-home .r01-profile-anchor{transition:none!important;}}

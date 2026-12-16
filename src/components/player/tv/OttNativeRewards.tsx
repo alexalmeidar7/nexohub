@@ -3,6 +3,7 @@ import {playerSupabase} from "@/integrations/supabase/playerClient";
 import {getPlayerSessionUserId} from "@/lib/playerSession";
 import {onProfileChanged} from "@/lib/profileSync";
 import "./NexoNativeParity.css";
+import coinArt from "./nexo_v22_coin.png";
 const REWARD_EVENT="nexo:reward-refresh";
 export function activeNexoProfile():string{
  try{const slug=location.pathname.split("/")[1]?.toLowerCase()||"root";const uid=getPlayerSessionUserId();if(!uid)return "";const selected=localStorage.getItem(`nexo:reminder-profile:${slug}:${uid}`)||"";return selected==="main"?"":selected;}catch{return "";}
@@ -18,6 +19,8 @@ export async function readNexoPoints(owner:string,profile=activeNexoProfile()):P
 export function OttRewardBadge({owner,authenticated}:{owner?:string|null;authenticated:boolean}){
  const [badge,setBadge]=useState<{delta:number;total:number;serial:number}|null>(null);
  const [display,setDisplay]=useState(0);const profile=activeNexoProfile();
+ const source=useRef<{x:number;y:number;at:number}|null>(null),badgeRef=useRef<HTMLDivElement>(null);
+ useEffect(()=>{const capture=(e:Event)=>{const p=(e as CustomEvent<{x:number;y:number}>).detail;if(p&&Number.isFinite(p.x)&&Number.isFinite(p.y))source.current={...p,at:Date.now()};};window.addEventListener("nexo:r05-like-source",capture);return()=>window.removeEventListener("nexo:r05-like-source",capture)},[]);
  useEffect(()=>{
   setBadge(null);if(!owner||!authenticated)return;
   let alive=true,last:number|null=null,busy=false,again=false,timer:number|undefined;let serial=0;
@@ -31,7 +34,12 @@ export function OttRewardBadge({owner,authenticated}:{owner?:string|null;authent
   return()=>{alive=false;clearTimeout(timer);unsubscribe();window.removeEventListener(REWARD_EVENT,queue);};
  },[owner,authenticated,profile]);
  useEffect(()=>{if(!badge)return;setDisplay(badge.total-badge.delta);let frame=0;const start=performance.now()+850;const tick=(now:number)=>{const x=Math.max(0,Math.min(1,(now-start)/1100));const value=badge.total-badge.delta+badge.delta*(1-Math.pow(1-x,3));setDisplay(x===1?badge.total:Math.floor(value));if(x<1)frame=requestAnimationFrame(tick);};frame=requestAnimationFrame(tick);const timer=setTimeout(()=>setBadge(null),4000);return()=>{cancelAnimationFrame(frame);clearTimeout(timer);};},[badge]);
- return badge?<div className="nexo-reward-badge" key={badge.serial} role="status"><span>★</span><b>+{badge.delta.toLocaleString("pt-BR")}</b><small>{display.toLocaleString("pt-BR")} pts</small></div>:null;
+ useEffect(()=>{if(!badge)return;const from=source.current;source.current=null;const target=badgeRef.current;if(!from||Date.now()-from.at>10000||!target||!Element.prototype.animate||window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)return;
+  const to=target.getBoundingClientRect(),coin=document.createElement("img");coin.className="r05-reward-coin";coin.src=coinArt;coin.alt="";Object.assign(coin.style,{position:"fixed",left:from.x+"px",top:from.y+"px",zIndex:"9999",pointerEvents:"none"});document.body.append(coin);
+  const dx=to.left+to.width/2-from.x,dy=to.top+to.height/2-from.y;
+  const a=coin.animate([{transform:"translate(-50%,-50%) scale(.65)"},{transform:`translate(${dx*.48}px,${dy*.48-65}px) scale(1.15)`,offset:.45},{transform:`translate(${dx}px,${dy}px) scale(.3)`,opacity:0}],{duration:850,easing:"cubic-bezier(.22,.8,.24,1)",fill:"forwards"});a.finished.then(()=>coin.remove(),()=>coin.remove());return()=>{a.cancel();coin.remove()};
+ },[badge]);
+ return badge?<div ref={badgeRef} className="nexo-reward-badge" key={badge.serial} role="status"><span>★</span><b>+{badge.delta.toLocaleString("pt-BR")}</b><small>{display.toLocaleString("pt-BR")} pts</small></div>:null;
 }
 export function useNexoHistoryReward(owner:string|null|undefined,item:string|null){
  const profile=activeNexoProfile(),uid=getPlayerSessionUserId();

@@ -6,16 +6,16 @@ export type MosaicStatus="loading"|"playing"|"paused"|"offline"|"blocked";
 export function mosaicYoutubeId(url:string):string|null {
  try{const u=new URL(url),host=u.hostname.toLowerCase();if(host==="youtu.be")return u.pathname.split("/")[1]||null;if(host==="youtube.com"||host.endsWith(".youtube.com"))return u.searchParams.get("v")||(/^\/(?:live|embed|shorts)\//.test(u.pathname)?u.pathname.split("/")[2]:null);return null;}catch{return null;}
 }
-export function MosaicOffline({cover}:{cover?:string}){return <div className="nexo-parity-offline" style={cover?{backgroundImage:`linear-gradient(#0007,#0007),url(${JSON.stringify(cover)})`}:undefined}><span>Opa! Esse canal está offline agora. Volte depois!</span></div>;}
+export function MosaicOffline({cover}:{cover?:string}){return <div className="nexo-parity-offline r05-channel-offline r08-mosaic-offline" style={cover?{backgroundImage:`linear-gradient(#0007,#0007),url(${JSON.stringify(cover)})`}:undefined}><span><span>Opa!</span><span>Esse canal está offline agora.</span><span>Volte depois.</span></span></div>;}
 export function MosaicCaption({label,audible}:{label:string;audible:boolean}){return <span className="nexo-mosaic-caption">{label}{audible&&<Volume2 size={18} aria-label="Áudio ativo"/>}</span>;}
 /** Secondary stream stays mounted while its tile expands. Main stream is owned by Player.tsx. */
 export function MosaicSecondary({channel,muted,volume,active,onStatus,toggleRef}:{channel:MosaicFeed;muted:boolean;volume:number;active:boolean;onStatus:(s:MosaicStatus)=>void;toggleRef:MutableRefObject<()=>void>}){
  const ytId=mosaicYoutubeId(channel.url);
- const yt=useTwitchCast(active&&!!ytId,muted,volume,!!ytId,ytId||undefined);
+ const yt=useTwitchCast(active&&!!ytId,muted,volume,active&&!!ytId,ytId||undefined);
  const media=useRef<HTMLVideoElement>(null);
  const [state,setState]=useState<MosaicStatus>("loading");
  const [attempt,setAttempt]=useState(0);
- const status:MosaicStatus=ytId?(yt.status==="error"?"offline":yt.status):state;
+ const status:MosaicStatus=ytId?(yt.status==="error"||yt.liveStatus==="offline"?"offline":yt.status):state;
  useEffect(()=>{onStatus(status);},[status,onStatus]);
  useEffect(()=>{
   const el=media.current;if(!active||ytId||!el)return;
@@ -37,6 +37,6 @@ export function MosaicSecondary({channel,muted,volume,active,onStatus,toggleRef}
  },[active,channel.url,ytId,attempt,toggleRef]);
  useEffect(()=>{if(ytId&&active)toggleRef.current=yt.toggle;},[ytId,active,yt.toggle,toggleRef]);
  useEffect(()=>{const el=media.current;if(el){el.muted=muted;el.volume=Math.max(0,Math.min(1,volume));}},[muted,volume]);
- return <>{ytId?<TwitchCastSurface host={yt.host} status={yt.status} hideError/>:<video ref={media} muted={muted} playsInline preload="auto" className="nexo-mosaic-media"/>}{status==="offline"&&<MosaicOffline cover={channel.cover}/>}
+ return <>{ytId?<TwitchCastSurface host={yt.host} status={status==="offline"?"offline":yt.status} hideError/>:<video ref={media} muted={muted} playsInline preload="auto" className="nexo-mosaic-media"/>}{(status==="offline"||ytId&&yt.liveStatus==="offline")&&<MosaicOffline cover={channel.cover}/>}
  {status==="loading"&&<span className="nexo-mosaic-wait" role="status" aria-label="Carregando streaming"><Loader2/></span>}</>;
 }

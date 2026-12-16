@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { acquireCapturedAudio } from "./capturedAudio";
 
-export type OttSpectrumStyle = "bars" | "mirror" | "line" | "area" | "capsules" | "ribbon";
+export type OttSpectrumStyle = "bars" | "mirror" | "line" | "area" | "capsules" | "ribbon" | "mini";
 
 /** Analyse a captured audio track without rerouting or altering the player output. */
 export default function OttAudioSpectrum({ media, compact = false, variant = "capsules" }: { media: () => HTMLMediaElement | null; compact?: boolean; variant?: OttSpectrumStyle }) {
@@ -34,7 +34,7 @@ export default function OttAudioSpectrum({ media, compact = false, variant = "ca
         if (!analyser) {
           analyser = context.createAnalyser();
           analyser.fftSize = 1024;
-          analyser.smoothingTimeConstant = .38; // nexo-lote12-spectrum
+          analyser.smoothingTimeConstant = style.current.variant === "mini" ? .18 : .38; // nexo-lote12-spectrum
           // Android WebView may stop pulling a graph with no output. A muted
           // branch keeps analysis active while the media element owns playback.
           silentSink = context.createGain();
@@ -56,8 +56,10 @@ export default function OttAudioSpectrum({ media, compact = false, variant = "ca
     const smoothedLevels = new Float32Array(50);
     const bandPeaks = new Float32Array(50);
 
+    let inView=true;
     const draw = () => {
       clearTimeout(frame);
+      if(document.hidden||!inView){releaseCapture();return;}
       const next = media();
       if (next !== element || (next && next.currentSrc !== mediaSource)) {
         for (const event of mediaEvents) element?.removeEventListener(event, draw);
@@ -65,7 +67,7 @@ export default function OttAudioSpectrum({ media, compact = false, variant = "ca
         for (const event of mediaEvents) element?.addEventListener(event, draw);
       }
       const playing = !!element && !element.paused && !element.ended && !document.hidden;
-      if (!document.hidden) frame = setTimeout(draw, playing ? 66 : 500);
+      if (!document.hidden) frame = setTimeout(draw, playing ? (style.current.variant==="mini"?32:66) : 500);
       const now = performance.now();
       if(playing && element){
         if(Math.abs(element.currentTime-lastMediaTime)>.02){lastMediaTime=element.currentTime;lastProgress=now;}
@@ -110,7 +112,7 @@ export default function OttAudioSpectrum({ media, compact = false, variant = "ca
           g.globalAlpha = .65; g.fill(); g.globalAlpha = 1;
         } else { g.lineWidth = 2.5; g.stroke(); }
       } else {
-        const count = style.current.compact ? 14 : kind === "capsules" ? 32 : 43;
+        const count = kind === "mini" ? 5 : style.current.compact ? 14 : kind === "capsules" ? 32 : 43;
         const step = c.width / count;
         const gain = peak > 0 ? Math.min(2.7, Math.max(1.12, 172 / peak)) : 1;
         for (let i = 0; i < count; i++) {
@@ -131,13 +133,13 @@ export default function OttAudioSpectrum({ media, compact = false, variant = "ca
           const signal = bins && playing && connectedTrack ? Math.min(.98,Math.pow(energyLevel/bandPeaks[i],1.3)*.77 + Math.min(1,energyLevel*gain)*.19) : 0;
           // Ataque rapido, queda gradual: acompanha ritmos sem barras congeladas.
           const previous = smoothedLevels[i];
-          const smoothing = signal > previous ? .80 : .48;
+          const smoothing = kind==="mini"?(signal>previous ? .88:.72):(signal > previous ? .80 : .48);
           const level = smoothedLevels[i] = playing ? previous + (signal - previous) * smoothing : 0;
           const height = Math.max(kind === "bars" ? 2 : 3, Math.min(c.height * .94, level * c.height * .94));
-          const barWidth = step * (kind === "ribbon" ? .48 : kind === "capsules" ? .58 : .70);
+          const barWidth = step * (kind === "ribbon" ? .48 : kind === "capsules" ? .58 : kind === "mini" ? .30 : .70);
           const x = i * step + (step - barWidth) / 2;
-          const y = kind === "bars" ? c.height - height : (c.height - height) / 2;
-          if ((kind === "capsules" || kind === "ribbon") && typeof g.roundRect === "function") {
+          const y = kind === "bars" || kind === "mini" ? c.height - height : (c.height - height) / 2;
+          if ((kind === "capsules" || kind === "ribbon" || kind==="mini") && typeof g.roundRect === "function") {
             g.beginPath(); g.roundRect(x, y, barWidth, height, Math.min(barWidth / 2, height / 2)); g.fill();
           } else g.fillRect(x, y, barWidth, height);
         }
@@ -147,15 +149,17 @@ export default function OttAudioSpectrum({ media, compact = false, variant = "ca
     const themeObserver = new MutationObserver(invalidateColor);
     const tvRoot = canvas.current?.closest(".nexo-tv");
     if (tvRoot) themeObserver.observe(tvRoot, {attributes:true, attributeFilter:["style","class"]});
+    const visibility=typeof IntersectionObserver!=="undefined"?new IntersectionObserver(entries=>{inView=entries[0]?.isIntersecting??true;draw();}):null;
+    if(canvas.current)visibility?.observe(canvas.current);
     document.addEventListener("visibilitychange", draw);
     draw();
     window.addEventListener("pointerdown", resume); window.addEventListener("keydown", resume);
     return () => {
-      themeObserver.disconnect(); clearTimeout(frame); window.removeEventListener("pointerdown", resume); window.removeEventListener("keydown", resume);
+      visibility?.disconnect();themeObserver.disconnect(); clearTimeout(frame); window.removeEventListener("pointerdown", resume); window.removeEventListener("keydown", resume);
       for (const event of mediaEvents) element?.removeEventListener(event, draw);
       document.removeEventListener("visibilitychange", draw);
       releaseCapture(); analyser?.disconnect(); silentSink?.disconnect(); void context?.close().catch(() => {});
     };
   }, [media]);
-  return <canvas ref={canvas} className={`ott-real-spectrum ${compact ? "ott-spectrum-compact" : ""} ${variant === "ribbon" ? "ott-spectrum-ribbon" : ""}`} data-variant={variant} width={variant === "ribbon" ? 420 : 320} height={variant === "ribbon" ? 96 : 48} role="img" aria-label="Espectro do áudio da transmissão" />;
+  return <canvas ref={canvas} className={`ott-real-spectrum ${compact ? "ott-spectrum-compact" : ""} ${variant === "ribbon" ? "ott-spectrum-ribbon" : ""}`} data-variant={variant} width={variant === "mini" ? 80 : variant === "ribbon" ? 420 : 320} height={variant === "ribbon" ? 96 : 48} role="img" aria-label="Espectro do áudio da transmissão" />;
 }

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { playerSupabase } from "@/integrations/supabase/playerClient";
 import { getActiveEnquete, getBrasiliaDateTime } from "@/lib/scheduledItemUtils";
+import { useParams } from "react-router-dom";
+import { localListenerBase, readLocalListenerPoll } from "@/lib/localListenerPoll";
 
 type ScheduledPoll = {
   id: string;
@@ -17,6 +19,7 @@ type ScheduledPoll = {
 /** Consulta a MESMA fonte publica usada no painel Enquete. Nao altera votos. */
 export function useOttActivePoll(radioUserId?: string | null): boolean {
   const [active, setActive] = useState(false);
+  const localBase=localListenerBase(useParams().userSlug);
 
   useEffect(() => {
     let cancelled = false;
@@ -29,6 +32,11 @@ export function useOttActivePoll(radioUserId?: string | null): boolean {
       if (inFlight || document.hidden) return;
       inFlight = true;
       try {
+        if(localBase){
+          const poll=await readLocalListenerPoll(localBase,radioUserId);
+          if(!cancelled)setActive(Boolean(poll));
+          return;
+        }
         const { today, currentTime } = getBrasiliaDateTime();
         const params = new URLSearchParams({ uid: radioUserId, date: today, time: currentTime });
         const { data, error } = await playerSupabase.functions.invoke<{ enquetes: ScheduledPoll[] }>(
@@ -50,7 +58,7 @@ export function useOttActivePoll(radioUserId?: string | null): boolean {
     const wake = () => { if (!document.hidden) void refresh(); };
     document.addEventListener("visibilitychange", wake);
     return () => { cancelled = true; window.clearInterval(interval); document.removeEventListener("visibilitychange", wake); };
-  }, [radioUserId]);
+  }, [radioUserId,localBase]);
 
   return active;
 }

@@ -1,0 +1,51 @@
+
+.ott-web .r30-catalog {
+  --u:var(--ott-u);position:absolute;inset:0;color:white;line-height:1.4;pointer-events:none;
+}
+.ott-web .r30-catalog button,.ott-web .r30-catalog [data-ott-scroll] {pointer-events:auto}
+.ott-web .r30-catalog>h1 {
+  position:absolute;left:calc(140 * var(--u));top:calc(410 * var(--u));font-size:calc(25 * var(--u));font-weight:300;
+}
+.ott-web .r30-categories,.ott-web .r30-episodes,.ott-web .r30-catalog .r30-ranking>div {
+  position:absolute;left:calc(105 * var(--u));top:calc(470 * var(--u));width:calc(1645 * var(--u));
+  padding:calc(10 * var(--u));display:flex;gap:calc(20 * var(--u));overflow:auto;scrollbar-width:none;
+  mask-image:linear-gradient(90deg,black 94%,transparent);scroll-snap-type:x proximity;
+}
+.ott-web .r30-categories {height:calc(600 * var(--u));animation:r30-reveal .65s var(--r30-ease)}
+.ott-web .r30-catalog>h1 {animation:r30-reveal .65s var(--r30-ease)}
+@keyframes r30-reveal {from{opacity:0}to{opacity:1}}
+.nexo-tv.ott-web .r30-catalog button {
+  flex:none;display:flex;position:relative;flex-direction:column;justify-content:end;align-items:center;
+  width:calc(344 * var(--u));height:calc(504 * var(--u));border-radius:calc(24 * var(--u))!important;
+  overflow:hidden;background:#222226;color:white;isolation:isolate;scroll-snap-align:start;
+  padding:0!important;font-size:calc(30 * var(--u));transition:scale .28s var(--r30-ease);
+}
+.nexo-tv.ott-web .r30-catalog button:is(:hover,:focus-visible) {scale:1.025}
+.ott-web .r30-categories img:not(.r30-catalog-logo) {position:absolute;inset:0;z-index:-2;width:100%;height:100%;object-fit:cover}
+.ott-web .r30-categories button:after {content:"";position:absolute;inset:auto 0 0;z-index:-1;height:calc(145 * var(--u));background:linear-gradient(transparent,#000d)}
+.ott-web .r30-categories .r30-catalog-logo {width:100%;height:calc(147 * var(--u));padding:calc(20 * var(--u));object-fit:contain}
+.ott-web .r30-categories button>b {padding:calc(20 * var(--u))}
+.ott-web .r30-categories em {position:absolute;top:5%;left:6%;border:1px solid white;border-radius:99px;font-size:calc(16 * var(--u));padding:.25em .875em;font-style:normal}
+.ott-web .r30-cover-title {display:grid;place-content:center;width:100%;height:100%;font-size:calc(67 * var(--u));font-weight:800;line-height:1;background:linear-gradient(140deg,var(--r30-brand),#16161a);text-shadow:0 2px 5px #0004}
+.ott-web .r30-cover-title small {font-size:calc(27 * var(--u));font-weight:500}
+.ott-web .r30-cover-title b {font-size:calc(105 * var(--u));font-weight:900}
+.ott-web .r30-catalog article>:is(img,h1,h2,p,[role=status]),.ott-web .r30-catalog .r30-ranking h2 {
+  position:absolute;left:calc(115 * var(--u));top:calc(475 * var(--u));font-size:calc(40 * var(--u));font-weight:700;
+}
+.ott-web .r30-catalog article>img {top:calc(355 * var(--u));width:calc(350 * var(--u));height:calc(205 * var(--u));object-fit:contain;object-position:left}
+.ott-web .r30-catalog article>p {top:calc(565 * var(--u));width:calc(900 * var(--u));font-size:calc(21 * var(--u));font-weight:400;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ott-web .r30-catalog article>h2 {top:calc(650 * var(--u));font-size:calc(26 * var(--u));font-weight:600}
+.ott-web .r30-catalog article>[role=status] {top:calc(720 * var(--u));font-size:calc(23 * var(--u))}
+.ott-web .r30-catalog .r30-ranking {position:static;padding:0;margin:0}
+.ott-web .r30-episodes,.ott-web .r30-catalog .r30-ranking>div {top:calc(700 * var(--u));height:calc(330 * var(--u))}
+.nexo-tv.ott-web .r30-catalog :is(.r30-episodes,.r30-ranking) button {width:calc(370 * var(--u));height:calc(310 * var(--u));font-size:calc(20 * var(--u));justify-content:start;text-align:left}
+.nexo-tv.ott-web .r30-catalog .r30-ranking button {width:calc(250 * var(--u))}
+.ott-web .r30-episodes img {width:100%;aspect-ratio:16/9;object-fit:cover}
+.ott-web .r30-episodes b {padding:.65em;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.ott-web .r30-catalog .r30-ranking>:is(p,small,button) {position:absolute;left:6%;top:62%}
+@media (orientation:portrait){
+ .ott-web .r30-catalog {--u:min(.105vw,.085dvh);top:20%;height:70%}
+ .ott-web .r30-categories,.ott-web .r30-episodes,.ott-web .r30-catalog .r30-ranking>div {width:94vw;left:3vw}
+ .ott-web .r30-catalog article>p {width:90vw}
+}
+@media(prefers-reduced-motion:reduce){.ott-web .r30-catalog * {animation:none!important;transition:none!important}}

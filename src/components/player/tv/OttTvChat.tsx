@@ -23,6 +23,7 @@ interface ChatMessage {
 interface Props {
   radioUserId?: string | null;
   onClose: () => void;
+  embedded?: boolean;
 }
 
 const validRadio = (id?: string | null) => isRadioId(id) ? id : null;

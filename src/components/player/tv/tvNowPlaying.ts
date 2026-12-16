@@ -101,13 +101,19 @@ function accept(s:Store,data:any,key:string){
  if(!title || /^sem t[ií]tulo$/i.test(title))return;
  const next:TvTrack={titulo:title,artista:normalizeTvMusicText(raw.artista||''),capa:raw.capa||'',duracao:Number(raw.duracao)||Number(data?.duracao)||0,horario:raw.horario||''};
  const now=Date.now();
- let value=nexoLote9IsBreak(next.titulo,next.artista)?(nexoLote9Time(data.musicStartTime ?? raw.startTime ?? raw.startedAt) ?? NaN):Number(data.musicStartTime ?? raw.startTime ?? raw.startedAt);
+ let value=nexoLote9Time(data.musicStartTime ?? raw.startTime ?? raw.startedAt) ?? NaN;
  const meta=nexoLote9BreakMeta.get(s);
  // nexo-lote13-break-meta: enrich only the same active BREAK, from the existing subscription.
  if(nexoLote9IsBreak(next.titulo,next.artista)&&meta&&meta.title===next.titulo&&meta.artist===next.artista&&(meta.start===value||(!Number.isFinite(value)&&now-meta.received<15000))){if(!Number.isFinite(value))value=meta.start;if(next.duracao<=0)next.duracao=meta.duration;}
  const serverNow=now+(s.clockOffset||0);
  // A missing, future or implausible timestamp never blocks a new track.
  const start=Number.isFinite(value)&&value>0&&value<=serverNow+1000&&serverNow-value<24*60*60*1000?value:null;
+ // R07: an authoritative non-BREAK snapshot ends commercial playback immediately.
+ // The HLS clock can be parked while Smart Break owns the media output.
+ if(s.track&&nexoLote9IsBreak(s.track.titulo,s.track.artista)&&!nexoLote9IsBreak(next.titulo,next.artista)){
+   clearTimeout(s.releaseTimer);s.releaseTimer=undefined;s.queue=[];s.lastRaw=next;s.lastStart=start;
+   nexoLote9BreakMeta.delete(s);emit(s,{track:next,start,received:now,due:now},key);return;
+ }
  const repeat=sameSong(s.lastRaw,next);
  const exact=repeat&&JSON.stringify(s.lastRaw)===JSON.stringify(next)&&start===s.lastStart;
  if(exact){release(s,key);return;}
@@ -179,10 +185,13 @@ export function useTvNowPlaying(slug:string|undefined,owner:string|null|undefine
  if(!s.stop){
  const generation=++s.generation;
  let activeController:AbortController|undefined;
+ let realtimeVersion=0;
+ let realtimeHealthy=false;
+ let lastPoll=0;
  const refresh=async(force=false)=>{
  if(generation!==s.generation)return;
  if(s.busy){if(force)s.pending=true;return;}
- s.busy=true;s.pending=false;
+ s.busy=true;s.pending=false;lastPoll=Date.now();
  const controller=new AbortController();activeController=controller;
  let timeout:ReturnType<typeof setTimeout>|undefined;
  try{
@@ -191,11 +200,11 @@ export function useTvNowPlaying(slug:string|undefined,owner:string|null|undefine
  const base=String(import.meta.env.VITE_SUPABASE_URL||'').replace(/\/$/,'');
  const apiKey=String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY||'');
  if(!base||!apiKey)throw new Error('Missing public player configuration');
- const sent=Date.now();
+ const sent=Date.now(),version=realtimeVersion;
  const data=await Promise.race([
  measuredSupabaseFetch(`${base}/functions/v1/public-player-data`,{method:'POST',headers:{apikey:apiKey,'Content-Type':'application/json'},body:JSON.stringify({slug:key,section:'now_playing'}),cache:'no-store',signal:controller.signal}).then(async response=>{if(!response.ok)throw new Error(`now_playing HTTP ${response.status}`);if(generation===s.generation&&!controller.signal.aborted)updateClockOffset(s,response.headers.get("date"),sent,Date.now());return response.json();}),
  new Promise<never>((_,reject)=>{timeout=setTimeout(()=>{controller.abort();reject(new Error('now_playing timeout'));},6000);})]);
- if(generation===s.generation&&!controller.signal.aborted&&data&&!data.error&&(!s.owner||!data.userId||data.userId===s.owner))accept(s,data,key);
+ if(generation===s.generation&&version===realtimeVersion&&!controller.signal.aborted&&data&&!data.error&&(!s.owner||!data.userId||data.userId===s.owner))accept(s,data,key);
  }catch(error){if(generation===s.generation&&!controller.signal.aborted)console.warn('[TV now playing]',error);}
  finally{clearTimeout(timeout);if(generation===s.generation){activeController=undefined;s.busy=false;if(s.pending)void refresh();}}
  };
@@ -222,9 +231,17 @@ export function useTvNowPlaying(slug:string|undefined,owner:string|null|undefine
      const previous=musicFingerprint(payload.old)??lastEventFingerprint;
      lastEventFingerprint=next;
      if(next!==undefined&&previous===next)return;
+     realtimeVersion++;
+     // A station-scoped Realtime event is newer than a snapshot already in flight.
+     if(items&&typeof items.music_current_title==="string"&&s.track&&nexoLote9IsBreak(s.track.titulo,s.track.artista)){
+       const title=normalizeTvMusicText(items.music_current_title),artist=normalizeTvMusicText(String(items.music_current_artist||""));
+       if(title&&!/^sem t[ií]tulo$/i.test(title)&&!nexoLote9IsBreak(title,artist)){
+         accept(s,{musicData:{titulo:title,artista:artist,capa:String(items.music_current_cover||""),duracao:Number(items.music_current_duration)||0},musicStartTime:nexoLote9Time(items.music_start_time)},key);
+       }
+     }
      void refresh(true);
    });
-   channel.subscribe(status=>{if(status==='SUBSCRIBED')void refresh(true);});
+   channel.subscribe(status=>{if(generation!==s.generation)return;realtimeHealthy=status==='SUBSCRIBED';void refresh(true);});
   }catch(error){
    console.warn('[TV now playing] Realtime unavailable; polling remains active',error);
    if(channel){try{void playerSupabase.removeChannel(channel).catch(()=>{});}catch{}}
@@ -232,7 +249,11 @@ export function useTvNowPlaying(slug:string|undefined,owner:string|null|undefine
   }
  }
 
- s.timer=setInterval(()=>void refresh(),2000);
+ s.timer=setInterval(()=>{
+ const inBreak=!!s.track&&nexoLote9IsBreak(s.track.titulo,s.track.artista);
+ // Keep the original two-second safety net during breaks or degraded Realtime.
+ if(!realtimeHealthy||inBreak||Date.now()-lastPoll>=8000)void refresh();
+ },2000);
  const wake=()=>void refresh(true);window.addEventListener('online',wake);window.addEventListener('focus',wake);document.addEventListener('visibilitychange',wake);
  s.stop=()=>{document.getElementById("nexo-smart-sync-debug")?.remove();s.generation++;clearTimeout(s.releaseTimer);s.releaseTimer=undefined;s.queue=[];s.lastRaw=undefined;s.lastStart=undefined;s.delay=undefined;s.clockSource=undefined;s.lastClockAt=undefined;activeController?.abort();if(channel){try{void playerSupabase.removeChannel(channel).catch(()=>{});}catch{}}clearInterval(s.timer);s.timer=undefined;s.busy=false;s.pending=false;window.removeEventListener('online',wake);window.removeEventListener('focus',wake);document.removeEventListener('visibilitychange',wake);};void refresh();
  }

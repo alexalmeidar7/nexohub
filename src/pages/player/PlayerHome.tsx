@@ -1,4 +1,6 @@
+import {stationChannels} from "@/components/player/tv/r30Channels";
 import { gatewayEnabled } from "@/lib/houseMixGateway";
+import { resolveHouseMixSchedule } from "@/lib/houseMixSchedule";
 import { useTvNowPlaying } from "@/components/player/tv/tvNowPlaying";
 import { normalizeTvMusicText } from "@/lib/tvMusicEncoding";
 import { useEffect, useState, useRef, useCallback, useMemo, Suspense } from "react";
@@ -1436,8 +1438,17 @@ const CACHE_KEY = "player_home_cache";
 const tvHomeMemory = new Map<string, any>();
 const CACHE_TTL = 5 * 60 * 1000; // 5 min
 
+export function primePublicHome(slug:string, data:Record<string,unknown>) {
+  const key="pub_"+slug;
+  tvHomeMemory.set(key,{...data,_ts:Date.now()});
+  if(tvHomeMemory.size>4) tvHomeMemory.delete(tvHomeMemory.keys().next().value!);
+}
+
 function readCache(cacheId: string) {
-  if (isPlayerOtt() && tvHomeMemory.has(cacheId)) return tvHomeMemory.get(cacheId);
+  if (isPlayerOtt() && tvHomeMemory.has(cacheId)) {
+    const entry=tvHomeMemory.get(cacheId);
+    if (Date.now()-entry._ts<CACHE_TTL) return entry;
+  }
   try {
     const raw = localStorage.getItem(CACHE_KEY + "_" + cacheId);
     if (!raw) return null;
@@ -1673,7 +1684,7 @@ export default function PlayerHome({ onBackToAccess, tvGuestMode = false, tvProf
   const [visibleSection, setVisibleSection] = useState<Section>("home");
   const [sectionFading, setSectionFading] = useState(false);
   const [fadeOut, setFadeOut] = useState(false);
-  const [channels, setChannels] = useState<Channel[]>(() => cached?.channels ?? []);
+  const [channels, setChannels] = useState<Channel[]>(() => isPlayerOtt()&&!isPlayerTvApp()?stationChannels<Channel>(cached?.channels??[],cached?.ownerUserId):cached?.channels ?? []);
   const [logoUrl, setLogoUrl] = useState<string | null>(() => cached?.logoUrl ?? null);
   const [channelName, setChannelName] = useState(() => cached?.channelName ?? "");
   const [timezone, setTimezone] = useState<string | null>(cached?.timezone || null);
@@ -1693,8 +1704,8 @@ export default function PlayerHome({ onBackToAccess, tvGuestMode = false, tvProf
   const [playlistVideos, setPlaylistVideos] = useState<Record<string, PlaylistVideo[]>>({});
   const useGatewayMusic = gatewayEnabled(userSlug);
   const [nowPlaying, setNowPlaying] = useState<{ musica: string; artista: string; capa?: string } | null>(() => isPlayerOtt() && !useGatewayMusic ? cached?.nowPlaying || null : null);
-  const [shopProducts, setShopProducts] = useState<any[]>([]);
-  const [shopActive, setShopActive] = useState(true);
+  const [shopProducts, setShopProducts] = useState<any[]>(cached?.shopProducts??[]);
+  const [shopActive, setShopActive] = useState(cached?.shopActive??true);
   const [showGrade, setShowGrade] = useState(false);
   const [apresentadores, setApresentadores] = useState<Apresentador[]>(() => cached?.presenters || []);
   const [activeCatalog, setActiveCatalog] = useState<string | null>(null);
@@ -1924,22 +1935,25 @@ export default function PlayerHome({ onBackToAccess, tvGuestMode = false, tvProf
         ]);
         if (cancelled) return;
         if (error || data?.error || !Array.isArray(data?.channels)) throw error || new Error("Dados publicos indisponiveis");
-        setChannels(data.channels as Channel[]);
+        const programs = await resolveHouseMixSchedule(slug, data.userId, data.programas);
+        if (cancelled) return;
+        const stationRows=isPlayerOtt()&&!isPlayerTvApp()?stationChannels<Channel>(data.channels,data.userId):data.channels as Channel[];
+        setChannels(stationRows);
         setOwnerUserId(data.userId || null);
         if (data.empresa?.logo) setLogoUrl(data.empresa.logo);
         if (data.empresa?.nome) setChannelName(data.empresa.nome);
         if (data.empresa?.timezone) setTimezone(data.empresa.timezone);
-        setProgramas((data.programas ?? []) as Programa[]);
+        setProgramas(programs as Programa[]);
         setApresentadores((data.apresentadores ?? []) as Apresentador[]);
         setShopProducts((data.shopProducts ?? []) as any);
         if (typeof data.shopActive === "boolean") setShopActive(data.shopActive);
         setLoadProgress(100);
         setDataLoaded(true);
         writeCache(cacheId, {
-          channels: data.channels,
+          channels: stationRows,
           logoUrl: data.empresa?.logo || null,
           channelName: data.empresa?.nome || "",
-          programas: data.programas ?? [],
+          programas: programs,
           presenters: data.apresentadores ?? [], timezone: data.empresa?.timezone || null,
           nowPlaying: data.musicData?.titulo ? {musica:data.musicData.titulo, artista:data.musicData.artista || "", capa:data.musicData.capa || ""} : cached?.nowPlaying,
           ownerUserId: data.userId || null,
@@ -2092,14 +2106,20 @@ export default function PlayerHome({ onBackToAccess, tvGuestMode = false, tvProf
       const entries = cats
         .map(ch => {
           if (!ch.url) return null;
-          const plMatch = ch.url.match(/[?&]list=([a-zA-Z0-9_-]+)/);
+          const plMatch = ch.url.replace(/&amp;/gi,"&").match(/[?&]list=([a-zA-Z0-9_-]+)/i);
           return plMatch?.[1] ? { id: ch.id, playlistId: plMatch[1] } : null;
         })
         .filter(Boolean) as { id: string; playlistId: string }[];
       if (entries.length === 0) return;
+      const requests=new Map<string,ReturnType<typeof loadPlaylist>>();
+      function loadPlaylist(playlistId:string) {
+        return playerSupabase.functions.invoke("youtube-playlist",{body:{playlistId}});
+      }
       const settled = await Promise.allSettled(
         entries.map(async (e) => {
-          const { data, error } = await playerSupabase.functions.invoke("youtube-playlist", { body: { playlistId: e.playlistId } });
+          const pending=requests.get(e.playlistId)??loadPlaylist(e.playlistId);
+          requests.set(e.playlistId,pending);
+          const { data, error } = await pending;
           if (!error && data?.videos) {
             const sorted = [...data.videos].sort((a: any, b: any) =>
               (a.published && b.published) ? new Date(b.published).getTime() - new Date(a.published).getTime() : 0
@@ -2330,7 +2350,7 @@ export default function PlayerHome({ onBackToAccess, tvGuestMode = false, tvProf
   const { bgColors: top10Colors } = useBgPalette(heroChannel?.logo_url || undefined);
   const top10Gradient = `radial-gradient(ellipse at 20% 20%, ${top10Colors[0]} 0%, transparent 60%), radial-gradient(ellipse at 85% 90%, ${top10Colors[1]} 0%, transparent 65%), linear-gradient(135deg, ${top10Colors[0]} 0%, ${top10Colors[1]} 100%)`;
 
-  if (isPlayerOtt() && visibleSection !== "catalog-detail" && visibleSection !== "top10") return <OttHome authenticated={!!tvUser} radioUserId={ownerUserId} channels={channels} programs={programas} presenters={apresentadores} onDemandVideos={playlistVideos} currentProgramId={currentProgram?.id} radioName={channelName} logo={logoUrl} background={currentProgram?.thumb || currentProgram?.capa || heroChannel?.cover_url || heroChannel?.background_url || currentPresenterFoto} program={currentProgram?.nome} nextProgram={nextProgram} nowPlaying={nowPlaying} presenter={currentPresenterName} presenterPhoto={currentPresenterFoto} loading={!dataLoaded} loadError={loadError} onRetry={()=>setReloadToken(v=>v+1)} profileName={tvDisplayName} avatar={tvAvatar} onProfile={area=>onBackToAccess?.(false,area)} onPlay={goToPlayer} onCatalog={goToCatalog} onPlayVideo={(channelId,videoId)=>goToPlayer(channelId,videoId)} />;
+  if (isPlayerOtt() && visibleSection !== "catalog-detail" && visibleSection !== "top10") return <OttHome authenticated={!!tvUser} listenerId={tvUser?.id} radioUserId={ownerUserId} channels={channels} programs={programas} presenters={apresentadores} onDemandVideos={playlistVideos} currentProgramId={currentProgram?.id} radioName={channelName} logo={logoUrl} background={currentProgram?.thumb || currentProgram?.capa || heroChannel?.cover_url || heroChannel?.background_url || currentPresenterFoto} program={currentProgram?.nome} nextProgram={nextProgram} nowPlaying={nowPlaying} presenter={currentPresenterName} presenterPhoto={currentPresenterFoto} loading={!dataLoaded} loadError={loadError} onRetry={()=>setReloadToken(v=>v+1)} profileName={tvDisplayName} avatar={tvAvatar} onProfile={area=>onBackToAccess?.(false,area)} onPlay={goToPlayer} onCatalog={goToCatalog} onPlayVideo={(channelId,videoId)=>goToPlayer(channelId,videoId)} />;
 
 
   return (

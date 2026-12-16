@@ -79,9 +79,10 @@ export default function OttCircularSpectrum({ media }: { media: () => HTMLMediaE
       }
     };
 
+    let inView=true;
     const draw = () => {
       clearTimeout(timer);
-      if (document.hidden) return;
+      if (document.hidden||!inView) {releaseCapture();return;}
       const now = performance.now();
       const element = media();
       if (element !== observed) {
@@ -129,10 +130,12 @@ export default function OttCircularSpectrum({ media }: { media: () => HTMLMediaE
       graphics.restore();
     };
 
+    const visibility=typeof IntersectionObserver!=="undefined"?new IntersectionObserver(entries=>{inView=entries[0]?.isIntersecting??true;draw();}):null;
+    visibility?.observe(canvas);
     document.addEventListener("visibilitychange", draw);
     draw();
     return () => {
-      clearTimeout(timer);
+      visibility?.disconnect();clearTimeout(timer);
       document.removeEventListener("visibilitychange", draw);
       events.forEach(event => observed?.removeEventListener(event, draw));
       releaseCapture();

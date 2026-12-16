@@ -1,5 +1,7 @@
+import {R06WeatherIcon} from "./NexoRoundedWeather";
 import { OttSkeletonContent } from "./OttSkeleton";
 import { useEffect, useState } from "react";
+import { isPlayerTvApp } from "@/lib/playerTvApp";
 import { Umbrella } from "lucide-react";
 import { playerSupabase } from "@/integrations/supabase/playerClient";
 
@@ -9,6 +11,8 @@ type ForecastDay = {
   min: number | null;
   max: number | null;
   rain: number | null;
+  chance: number | null;
+  humidity: number | null;
 };
 type Coordinates = { lat: number; lon: number };
 const numeric = (x: unknown): number | null => typeof x === "number" && Number.isFinite(x) ? x : null;
@@ -37,6 +41,7 @@ function devicePosition(): Promise<Coordinates | null> {
 
 /* Traços brancos, animação nos elementos do clima (nunca no tamanho do ícone). */
 export function ClimateIcon({code,large=false}:{code:number;large?:boolean}) {
+  if(!isPlayerTvApp())return <R06WeatherIcon code={code} large={large}/>;
   const sunny = code===0;
   const partly = code===1 || code===2;
   const storm = code>=95;
@@ -59,6 +64,8 @@ export function ClimateIcon({code,large=false}:{code:number;large?:boolean}) {
 }
 
 export default function NexoTvWeatherPanel({radioUserId}:{radioUserId?:string|null}) {
+  const [selected,setSelected] = useState<string|null>(null);
+  const web=!isPlayerTvApp();
   const [days,setDays] = useState<ForecastDay[]>([]);
   const [temp,setTemp] = useState<number|null>(null);
   const [loading,setLoading] = useState(true);
@@ -86,7 +93,7 @@ export default function NexoTvWeatherPanel({radioUserId}:{radioUserId?:string|nu
         const next:ForecastDay[]=daily.time.slice(0,8).map((date:string,i:number)=>({
           date,code:numeric(daily.weather_code?.[i])??0,
           min:numeric(daily.temperature_2m_min?.[i]),max:numeric(daily.temperature_2m_max?.[i]),
-          rain:numeric(daily.precipitation_sum?.[i]),
+          rain:numeric(daily.precipitation_sum?.[i]),chance:numeric(daily.precipitation_probability_max?.[i]),humidity:numeric(daily.relative_humidity_2m_max?.[i]),
         }));
         if (!disposed) {setDays(next);setTemp(numeric(data.data?.current?.temperature_2m));}
       } catch(e) {
@@ -103,6 +110,9 @@ export default function NexoTvWeatherPanel({radioUserId}:{radioUserId?:string|nu
   </div>;
   if (error && !days.length) return <div className="nexo-tv-weather nexo-tv-weather-loading" role="alert">{error}</div>;
   const today=days[0];
+  const detail=web?days.find(day=>day.date===selected):undefined;
+  const shown=detail??today;
+  const condition=(code:number)=>code===0?"Céu limpo":code<=2?"Parcialmente nublado":code===3?"Nublado":code===45||code===48?"Neblina":code>=95?"Tempestade":code>=71&&code<=77?"Neve":code>=51?"Chuva":"Condição indisponível";
   return <div className="nexo-tv-weather" data-nexo-weather-wheel aria-label="Previsão do tempo dos próximos sete dias"
     onWheel={event => {
       const list = event.currentTarget.querySelector<HTMLDivElement>(".nexo-tv-weather-days");
@@ -111,18 +121,19 @@ export default function NexoTvWeatherPanel({radioUserId}:{radioUserId?:string|nu
         event.stopPropagation();
       }
     }}>
-    {today && <div className="nexo-tv-weather-current">
+    {shown && <div className="nexo-tv-weather-current">
       <div className="nexo-tv-weather-current-copy">
-        <strong className="nexo-tv-weather-eyebrow">tempo agora</strong>
-        <span className="nexo-tv-weather-degree">{degree(temp)}</span>
-        <span>min. {degree(today.min)}</span>
-        <span>máx. {degree(today.max)}</span>
-        <span className="nexo-tv-weather-rain"><Umbrella aria-hidden="true"/> {today.rain===null?"—":`${Math.round(today.rain)}mm`}</span>
+        <strong className="nexo-tv-weather-eyebrow">{detail?`${dayNum(detail.date)} ${monthName(detail.date)} · ${dayName(detail.date)}`:"tempo agora"}</strong>
+        <span className="nexo-tv-weather-degree">{degree(detail?detail.max:temp)}</span>
+        <span>min. {degree(shown.min)}</span>
+        <span>máx. {degree(shown.max)}</span>
+        <span className="nexo-tv-weather-rain"><Umbrella aria-hidden="true"/> {shown.rain===null?"—":`${shown.rain.toLocaleString("pt-BR")} mm`}</span>
+        {detail&&<><span>{condition(detail.code)}</span><span>Chance de chuva: {detail.chance===null?"—":`${detail.chance}%`}</span><span>Umidade máxima: {detail.humidity===null?"—":`${detail.humidity}%`}</span><button type="button" className="r04-weather-now" onClick={()=>setSelected(null)}>Tempo agora</button></>}
       </div>
-      <ClimateIcon code={today.code} large/>
+      <ClimateIcon code={shown.code} large/>
     </div>}
     <div className="nexo-tv-weather-days" role="list" aria-label="Próximos dias">
-      {days.slice(1,8).map((day, index)=><button type="button" key={day.date} className="nexo-tv-weather-day" data-forecast-card
+      {days.slice(1,8).map((day, index)=><button type="button" key={day.date} className="nexo-tv-weather-day" data-forecast-card aria-pressed={web?selected===day.date:undefined} onClick={web?()=>setSelected(s=>s===day.date?null:day.date):undefined}
         onFocus={event => event.currentTarget.scrollIntoView({block:"nearest",inline:"nearest"})}
         aria-label={`Previsão de ${dayNum(day.date)} de ${monthName(day.date)}: mínima ${degree(day.min)}, máxima ${degree(day.max)}`}
         onKeyDown={event => {
