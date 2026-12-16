@@ -265,7 +265,11 @@ function NexoTvScheduleGridPortraits({ programs, presenters = [], studio, curren
           <span>{String(data.getDate()).padStart(2, "0")}/{String(data.getMonth() + 1).padStart(2, "0")}</span>
         </div>)}
       </div>
-      <div ref={viewport} className="nexo-grade-rolagem" data-ott-scroll onKeyDown={navega} tabIndex={-1}>
+      <div ref={viewport} className="nexo-grade-rolagem" data-ott-scroll onKeyDown={navega} tabIndex={-1}
+        onScroll={({currentTarget}) => {
+          const header = currentTarget.previousElementSibling;
+          if (header && header.scrollLeft !== currentTarget.scrollLeft) header.scrollLeft = currentTarget.scrollLeft;
+        }}>
         <div className="nexo-grade-corpo">
           <div className="nexo-grade-escala" aria-label="Horários em intervalos de trinta minutos">
             {DIAS.map(minuto => <div key={minuto} className="nexo-grade-horario" role="gridcell" tabIndex={0} data-atual={minuto === slotAtual ? "true" : "false"}>

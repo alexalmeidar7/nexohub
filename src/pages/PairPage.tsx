@@ -105,7 +105,7 @@ function PairPage() {
   // O saldo real será conectado quando houver uma fonte oficial de pontuação.
   useEffect(() => {
     if (preview || !user?.id || user.is_anonymous || !userSlug) return;
-    try { const stored = sessionStorage.getItem(`nexo-pair-ok:${userSlug}:${user.id}`); if (stored && (!initialCode || stored === initialCode)) setStatus(prev => prev.kind === "idle" ? {kind:"ok"} : prev); } catch { /* storage unavailable */ }
+    try { const key = `nexo-pair-ok:${userSlug}:${user.id}`; const stored = (userSlug === "positivafm" ? localStorage.getItem(key) : null) || sessionStorage.getItem(key); if (stored && userSlug === "positivafm") localStorage.setItem(key, stored); if (stored && (!initialCode || stored === initialCode)) setStatus(prev => prev.kind === "idle" ? {kind:"ok"} : prev); } catch { /* storage unavailable */ }
   }, [preview, user?.id, user?.is_anonymous, userSlug, initialCode]);
 
   const canConfirm = useMemo(() => /^\d{4}$/.test(code), [code]);
@@ -167,7 +167,7 @@ function PairPage() {
         setConfirming(false);
         return;
       }
-      try { sessionStorage.setItem(`nexo-pair-ok:${userSlug}:${user.id}`, code); } catch { /* optional */ }
+      try { sessionStorage.setItem(`nexo-pair-ok:${userSlug}:${user.id}`, code); if (userSlug === "positivafm") localStorage.setItem(`nexo-pair-ok:${userSlug}:${user.id}`, code); } catch { /* optional */ }
       setStatus({ kind: "ok", message: "TV pareada com sucesso!" });
     } catch (e: any) {
       setStatus({ kind: "error", message: String(e?.message || e) });
@@ -316,3 +316,5 @@ function PairLiveLikes({radioId,userId}:{radioId?:string;userId?:string}){
  const channel=db.channel("pair-likes-"+userId+"-"+radioId).on("postgres_changes",{event:"INSERT",schema:"public",table:"music_likes",filter:"user_id=eq."+userId},()=>void load()).on("postgres_changes",{event:"DELETE",schema:"public",table:"music_likes"},()=>void load()).subscribe((state:string)=>{if(state==="SUBSCRIBED")void load();});void load();const timer=window.setInterval(()=>{if(!document.hidden)void load();},15000);const visible=()=>{if(!document.hidden)void load();};document.addEventListener("visibilitychange",visible);return()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",visible);void db.removeChannel(channel);};},[radioId,userId]);
  return <>{status&&<p role="status">{status}</p>}{items.map(item=><article key={item.id}>{(String(item.capa||"").startsWith("https://")||String(item.capa||"").startsWith("http://"))?<img src={item.capa} alt="" style={{width:56,height:56,objectFit:"cover",borderRadius:10}}/>:<span className="pair11-song-art">♫</span>}<div><strong>{item.titulo||item.musica}</strong><small>{item.artista}</small></div><button type="button" aria-label="Descurtir música" onClick={async()=>{const {error}=await (playerSupabase as any).from("music_likes").delete().eq("id",item.id).eq("user_id",userId).eq("radio_user_id",radioId);if(error){setStatus("Não foi possível remover a curtida.");return;}setItems(prev=>prev.filter(x=>x.id!==item.id));}}>♥</button></article>)}</>;
 }
+
+// NEXO_POSITIVA_RODADA_10B

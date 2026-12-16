@@ -1,3 +1,5 @@
+import {R06WeatherIcon} from "./NexoRoundedWeather";
+import {isPlayerTvApp} from "@/lib/playerTvApp";
 import { OttSkeletonContent } from "./OttSkeleton";
 import { useEffect, useRef, useState } from "react";
 import { Cloud, CloudDrizzle, CloudLightning, CloudRain, CloudSnow, CloudSun, Sun, Umbrella } from "lucide-react";
@@ -8,6 +10,7 @@ type Coordinates = { lat: number; lon: number };
 const MANUAL_CITY_KEY = "nexo_tv_manual_city";
 
 function WeatherSymbol({ code, size = 38 }: { code: number; size?: number }) {
+  if(!isPlayerTvApp())return <span style={{display:"inline-flex",width:size,height:size}}><R06WeatherIcon code={code}/></span>;
   const Icon = code === 0 ? Sun : code <= 2 ? CloudSun : code === 3 || code === 45 || code === 48 ? Cloud : code >= 71 && code <= 77 ? CloudSnow : code >= 95 ? CloudLightning : code === 51 || code === 53 || code === 55 ? CloudDrizzle : CloudRain;
   return <Icon aria-hidden="true" size={size} strokeWidth={1.4} />;
 }

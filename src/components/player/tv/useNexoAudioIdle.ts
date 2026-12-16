@@ -2,7 +2,7 @@ import {useLayoutEffect,useRef} from 'react';
 
 const hiddenControls='.ott-watch-back,.ott-transport,.ott-channel-up,.ott-open-schedule,.ott-channel-down,.ott-watch-schedule-button,.ott-album-like';
 const externalDialogs='.nexo-tv-cep-overlay,.nexo-tv-commercial-playback,.nexo-home-commercial-qr,[role="dialog"][aria-modal="true"]';
-const IDLE_MS=5000;
+
 
 /** Only the audio chrome: no state changes to playback, track or profile. */
 export function useNexoAudioIdle(getRoot:()=>HTMLDivElement|null,enabled:boolean,channelKey?:string){
@@ -28,13 +28,14 @@ export function useNexoAudioIdle(getRoot:()=>HTMLDivElement|null,enabled:boolean
    activeRoot=latest.current.getRoot();idle=false;
    if(activeRoot&&latest.current.enabled&&activeRoot.classList.contains('ott-audio'))activeRoot.setAttribute('data-nexo-lote15-audio-idle','false');
   };
-  const arm=(delay=IDLE_MS)=>{clear();if(latest.current.enabled)timer=window.setTimeout(check,delay);};
+  const idleDelay=()=>latest.current.getRoot()?.classList.contains("ott-web")?8000:5000;
+  const arm=(delay=idleDelay())=>{clear();if(latest.current.enabled)timer=window.setTimeout(check,delay);};
   function check(){
    timer=undefined;const root=latest.current.getRoot();
    if(!latest.current.enabled||!root||!root.classList.contains('ott-audio')){show();return;}
    if(hasDialog()){wasBlocked=true;if(idle)show();arm(500);return;}
    if(wasBlocked){wasBlocked=false;last=performance.now();arm();return;}
-   const remaining=IDLE_MS-(performance.now()-last);if(remaining>0){arm(Math.ceil(remaining));return;}
+   const remaining=idleDelay()-(performance.now()-last);if(remaining>0){arm(Math.ceil(remaining));return;}
    measure(root);
    const focused=document.activeElement;
    previousFocus=focused instanceof HTMLElement&&root.contains(focused)&&focused.closest(hiddenControls)?focused:null;

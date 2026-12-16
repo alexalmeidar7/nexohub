@@ -659,3 +659,6 @@ A inspeção estática de `src/integrations/supabase/types.ts` identificou 20 ca
 ### 14/12/2026 - PR #384, launcher Interativa
 
 Base a4d7248e0. Restaurado native_tv_tile.png da Interativa a partir de native_tv_launcher.png original. Validados formato PNG, recurso unico e dimensoes 1280 x 720 de tile e banner nodpi em Positiva e Interativa. CI Compose e teste fisico pendentes no momento do commit. Sem alteracoes no House Mix.
+
+## 16/12/2026 - Player Web R30, rodada 10
+Base local ec0188b5f, proposta sobre 525d56620. src/components/player, src/pages/Player.tsx, src/pages/player, PairPage, houseMixSchedule e localListenerPoll, docs/PLAYER_WEB_R30 e scripts/audit-player-r30.mjs. Ajustada consulta por nome em R30Port.test.tsx e atualizado invent?rio. TypeScript, 314 testes Vitest, 4 de ?udio Node, auditoria e build dist passaram na ?rvore local. Sem regress?es detectadas nesses testes. Pendentes CI da sele??o, aparelho e valida??o das RPCs em ambiente integrado. Sem migra??o ou escrita no banco.

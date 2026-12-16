@@ -1,9 +1,16 @@
+import {stationChannels,videoSourceKey,isRegisteredPositivaCast} from "@/components/player/tv/r30Channels";
+import {installWebSmartAudio} from "@/components/player/tv/r09SmartAudio";
 import { gatewayEnabled } from "@/lib/houseMixGateway";
+import { resolveHouseMixSchedule } from "@/lib/houseMixSchedule";
 import { useTvNowPlaying, registerTvSyncClock, readTvHlsClock } from "@/components/player/tv/tvNowPlaying";
 // NEXO_V716_POSITIVA_VIDEO
 // NEXO_V7_13_CONTINUOUS_AUDIO
 import { createLiveMediaRecovery } from "@/lib/liveMediaRecovery";
 import { isPlayerOtt, isPlayerTvApp } from "@/lib/playerTvApp";
+import OttCommercialSlot from "@/components/player/tv/OttCommercialSlot";
+import {PauseCard} from "@/components/player/tv/R30Pause";
+import {R30Vod} from "@/components/player/tv/R30Vod";
+import {getPlayerSessionUserId} from "@/lib/playerSession";
 import { OttFrame } from "@/components/player/tv/OttFrame";
 import {OttGuestNotice} from "@/components/player/tv/OttInteractionShared";
 import { stopTvAudio, getTvAudioMedia, retainTvAudio, tvRadioVolume, setTvRadioStandby } from "@/components/player/tv/tvAudio";
@@ -487,6 +494,7 @@ export default function PlayerPage() {
   const isTop10Mode = searchParams.get("top10") === "1";
   const navigate = useNavigate();
   const location = useLocation();
+  useEffect(()=>installWebSmartAudio(),[userSlug]);
   // NEXO_LOADING_UNICO_V1: dados da Home chegam pela navegacao, sem novo splash.
   const tvBootstrap = isPlayerOtt()
     ? (location.state as { tvBootstrap?: {
@@ -566,14 +574,17 @@ export default function PlayerPage() {
   const tvAudioAdoptedRef = useRef(false);
   const hlsRef = useRef<HlsType | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [stationCanais, setCanais] = useState<Canal[]>(() => hasTvBootstrap ? tvBootstrap!.channels : []);
+  const [stationCanais, setCanais] = useState<Canal[]>(() => hasTvBootstrap ? isPlayerTvApp()?tvBootstrap!.channels:stationChannels(tvBootstrap!.channels,tvBootstrap!.ownerUserId) : []);
   // Virtual channel only for the Positiva TV watch route; never written to the database.
   const canais = useMemo(() => {
     if (!isPlayerOtt() || !isWatchRoute || !/^(positiva|positivafm)$/i.test(userSlug || "")) return stationCanais;
     const main = stationCanais.find(c => c.type === "video_live" && c.active !== false && !!c.url && !/cast|podcast/i.test(c.name));
     if (!main) return stationCanais;
     const cast = { ...main, id: "nexo-positiva-twitch", name: "Positiva Cast", url: "https://youtu.be/uPeZ68nIPUY", numero_canal: "2" };
-    const registeredCast = stationCanais.find(c => c.type === "video_live" && c.url === cast.url);
+    const webWatch = !isPlayerTvApp();
+    const registeredCast = stationCanais.find(c => c.type === "video_live" && (webWatch ? videoSourceKey(c.url||"")===videoSourceKey(cast.url) : c.url === cast.url));
+    // A real, active station Cast must not be followed by a second virtual card.
+    if(webWatch && !registeredCast && stationCanais.some(c=>c.type==="video_live" && c.active!==false && !!c.url && isRegisteredPositivaCast(c.name||"")))return stationCanais;
     return registeredCast
       ? stationCanais.map(c => c.id === registeredCast.id ? { ...c, id: cast.id } : c)
       : [...stationCanais, cast];
@@ -744,6 +755,12 @@ export default function PlayerPage() {
   const tvCommercial = useTvCommercialPlayback({enabled:isPlayerOtt()&&isWatchRoute&&!!adsEntryChannel&&adsEntryChannel.id!=="nexo-positiva-twitch"&&["audio_live","audio","video_live","video"].includes(adsEntryChannel.type),radioId:profileRadioUserId,channelKey:adsEntryChannel?.id,programId:adsProgramId,audio:adsEntryAudio,breakActive:isSmartBreak(musicData?.titulo,musicData?.artista),paused:tvUserPausedRef.current,trackChannel:isPlayerOtt()&&isWatchRoute&&!!adsEntryChannel&&["audio_live","audio","video_live","video","video_youtube","youtube"].includes(adsEntryChannel.type)});
   const tvPrerollGate = isPlayerOtt() && isWatchRoute && Boolean(adsEntryChannel && adsEntryChannel.id!=="nexo-positiva-twitch" && ["audio_live","audio","video_live","video"].includes(adsEntryChannel.type)) && (tvCommercial.checking || tvCommercial.run?.kind === "preroll");
   const tvAdsBlocked=tvCommercial.blocked;
+  // A check is not a commercial. Keep the already playing Web radio attached
+  // until the decision, then use the normal gate for a confirmed spot or break.
+  const checkingWebRadio = isPlayerOtt() && !isPlayerTvApp() && tvCommercial.checking &&
+    !tvCommercial.run && adsEntryAudio;
+  const checkingWebRadioRef=useRef(false);
+  checkingWebRadioRef.current=checkingWebRadio;
   const tvAudioWarmRef=useRef<{channel:string;audio:boolean;phase:"warming"|"fading";session:number;frame?:number}|null>(null);
   const tvAdsBlockedRef=useRef(false);tvAdsBlockedRef.current=tvAdsBlocked;
   const tvDigitalPrerollRef=useRef(false);
@@ -821,12 +838,16 @@ export default function PlayerPage() {
     destroyMiniAudio();
     if (tv) {
       setTvRadioStandby(false);
-      navigate(typeof destination === "string" ? destination : playerHomePath, {state:{tvInternal:true}});
+      const entry=location.state?.r30Catalog;
+      const detail=entry?.detail || (location.state?.r30FromCatalog ? "top" : null);
+      const r30Return=detail&&typeof destination!=="string" ? {detail,user:entry?.user||location.state?.r30Listener,
+        owner:entry?.owner||location.state?.ownerUserId}:undefined;
+      navigate(typeof destination === "string" ? destination : playerHomePath, {state:{tvInternal:true,r30Return}});
       return;
     }
     setPageFadeOut(true);
     setTimeout(() => navigate(playerHomePath), 400);
-  }, [playerHomePath, navigate, isAudio, canal?.url, profileRadioUserId, empresaNome]);
+  }, [playerHomePath, navigate, isAudio, canal?.url, profileRadioUserId, empresaNome,location.state]);
 
   tvProfileNavigation.current = (area=false) => handleHomeClick(`${playerWelcomePath}?${isPlayerTvApp() ? "tv=1&" : ""}step=profiles${area&&user?"&area=1":""}${searchParams.get("tvGuest") === "1" ? "&tvGuest=1" : ""}`);
 
@@ -946,7 +967,7 @@ export default function PlayerPage() {
   const handleTvAudioAdopt = useCallback((hls: HlsType | null, _userPaused: boolean) => {
     // OttAudioHost foi montado: nao chamar playStream novamente para esta mesma radio.
     hlsRef.current = hls;
-    if(tvAdsBlockedRef.current){audioRef.current?.pause();return;}
+    if(tvAdsBlockedRef.current&&!checkingWebRadioRef.current){audioRef.current?.pause();return;}
     // Entering the live audio channel requests playback, even if Home was paused.
     tvUserPausedRef.current = false;
     tvAudioAdoptedRef.current = true;
@@ -958,7 +979,7 @@ export default function PlayerPage() {
     setStreamLoading(false);
     const resume = () => {
       const media = audioRef.current;
-      if (!tvUserPausedRef.current && media?.paused) void media.play().then(() => { if (!tvUserPausedRef.current) setPlaying(true); }).catch(error => {
+      if (!tvAdsBlockedRef.current && !tvUserPausedRef.current && media?.paused) void media.play().then(() => { if (!tvUserPausedRef.current) setPlaying(true); }).catch(error => {
         if (error?.name === "NotAllowedError") setTvPlaybackBlocked(true);
       });
     };
@@ -1275,14 +1296,16 @@ export default function PlayerPage() {
           }
 
           const ownerId = typeof data.userId === "string" ? data.userId : null;
+          const programs = ownerId ? await resolveHouseMixSchedule(slug, ownerId, data.programas) : data.programas || [];
+          if (cancelled) return;
           setPublicUserId(ownerId);
           setPlayerColorUserId(ownerId);
-          const ownerChannels = ((data.channels || []) as Canal[])
+          const ownerChannels = (isPlayerOtt()&&!isPlayerTvApp()?stationChannels<Canal>(data.channels,ownerId):(data.channels || []) as Canal[])
             .filter((c) => !ownerId || !c.user_id || c.user_id === ownerId)
             .filter(c => c.type !== "catalog" || c.id === requestedChannelId);
           setCanais(ownerChannels);
           if(!autoPlayedRef.current && requestedChannelId){const requested=ownerChannels.findIndex(c=>c.id===requestedChannelId);if(requested>=0)setCurrentIndex(requested);else if(requestedChannelId!=="nexo-positiva-twitch")setCurrentIndex(-1)}
-          setProgramas((data.programas || []) as Programa[]);
+          setProgramas(programs as Programa[]);
           setApresentadores((data.apresentadores || []) as Apresentador[]);
           setShopProducts(data.shopProducts || []);
           if (data.empresa?.telefone_participacao) setWhatsappPhone(data.empresa.telefone_participacao);
@@ -1612,7 +1635,7 @@ export default function PlayerPage() {
     });
   }, [userSlug, isPublicMode, isWatchRoute, canal?.id, canal?.type, isAudio, isYoutube]);
   const tvTrack = useTvNowPlaying(userSlug, publicUserId, (isPlayerOtt() || useGatewayMusic) && isPublicMode);
-  useEffect(() => { if(useGatewayMusic)setMusicData(tvTrack);else if (isPlayerOtt() && isPublicMode && tvTrack) setMusicData(tvTrack); }, [tvTrack, isPublicMode,useGatewayMusic]);
+  useEffect(() => { if(useGatewayMusic)setMusicData(tvTrack);else if (isPlayerOtt() && isPublicMode) setMusicData(tvTrack); }, [tvTrack, isPublicMode,useGatewayMusic]);
   useEffect(() => {
     if (useGatewayMusic || isPlayerOtt() && isPublicMode) return;
     const isPlaceholderTrack = (track: { titulo?: string; artista?: string }) => {
@@ -3275,9 +3298,9 @@ export default function PlayerPage() {
 
   const currentProg = getCurrentProgram(filteredProgramas);
   useLayoutEffect(()=>{
-    if(!tvAdsBlocked)return;
+    if(!tvAdsBlocked || (checkingWebRadio && tvAudioAdoptedRef.current && !audioRef.current?.paused))return;
     stopAllPlayback();tvAudioAdoptedRef.current=false;
-  },[tvAdsBlocked,canal?.id,stopAllPlayback]);
+  },[tvAdsBlocked,checkingWebRadio,canal?.id,stopAllPlayback]);
   useEffect(()=>{
     if(tvCommercial.run?.kind!=="preroll")return;
     setPrerollDone(true);setPrerollShowing(false);setPrerollUrl(null);setPrerollYoutubeUrl(null);
@@ -3614,7 +3637,13 @@ export default function PlayerPage() {
       </div>
     </OttFrame>
   );
+  if (isPlayerOtt()&&!isPlayerTvApp()&&isTop10Mode&&!top10Playlist?.length)
+    return <OttFrame className="ott-media-connecting"><button onClick={handleHomeClick}>Playlist indisponível. Voltar</button></OttFrame>;
   if (loading || (isPlayerOtt()&&authLoading)) return isPlayerOtt() ? tvConnectionView : <PlayerSyncLoader />;
+  const webVod=isPlayerOtt()&&!isPlayerTvApp()&&isWatchRoute&&(isCatalog||isTop10Mode);
+
+  if(webVod && (!user||getPlayerSessionUserId()!==user.id||searchParams.get("tvGuest")==="1"))
+    return <OttFrame className="ott-home-gradient"><OttGuestNotice onClose={()=>handleHomeClick()} onLogin={()=>tvProfileNavigation.current()}/></OttFrame>;
   if(isPlayerOtt()&&!user&&(isCatalog||isTop10Mode))return <OttFrame className="ott-home-gradient"><OttGuestNotice onClose={()=>handleHomeClick()} onLogin={()=>tvProfileNavigation.current()}/></OttFrame>;
   if (isPlayerOtt() && !canal && !isTop10Mode) {
     return <OttFrame className="ott-media-connecting">
@@ -3634,7 +3663,33 @@ export default function PlayerPage() {
       <Suspense fallback={isPlayerOtt() ? tvConnectionView : <PlayerSyncLoader />}>
         <div className="relative min-h-screen" style={tvPrerollGate ? {backgroundColor:"#000"} : undefined}>
         <div aria-hidden={tvPrerollGate || undefined} ref={node=>{node?.toggleAttribute("inert",tvPrerollGate);}} style={tvPrerollGate ? {visibility:"hidden",pointerEvents:"none"} : undefined}>
-        <AudioPlayerScreen
+        {webVod && user && requestedVideoId ? (() => {
+          const state=location.state;
+          const group=state?.r30Catalog;
+          const owner=isTop10Mode?top10OwnerUserId:profileRadioUserId;
+          const scoped=owner && (isTop10Mode ? state?.r30Listener===user.id :
+            group?.user===user.id && group.owner===owner && canal.id===requestedChannelId);
+          const queue=scoped?(isTop10Mode?top10Playlist:group.episodes):undefined;
+          const single={videoId:requestedVideoId,title:canal.name,thumbnail:canal.cover_url||""};
+          if(!owner || (!scoped&&isTop10Mode))return <button onClick={handleHomeClick}>Voltar</button>;
+          return <R30Vod key={requestedVideoId} queue={queue?.length?queue:[single]} selected={requestedVideoId}
+            user={user.id} owner={owner} top={isTop10Mode} catalog={scoped?group?.name||"Seu Top10":canal.name}
+            logo={empresaLogo} muted={muted} mute={setPlayerMuted} volume={volume}
+            alternate={async (clip,invalidVideoIds,signal)=>{
+              const query=[clip.artist,clip.title].filter(Boolean).join(" ").trim();
+              if(!query||signal.aborted)return;
+              const queries=[query,`${query} videoclipe oficial`,`${query} ao vivo`,`${query} DVD`,`${query} acústico`,`${query} música`];
+              const {data,error}=await playerSupabase.functions.invoke("youtube-search",{body:{queries,invalidVideoIds:[...new Set(invalidVideoIds)]},signal});
+              if(error||signal.aborted){if(!signal.aborted)console.warn("[Top 10] busca alternativa",error);return;}
+              const normalize=(v:string)=>v.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+              const tokens=normalize(clip.title).split(" ").filter(t=>t.length>2);
+              const rows=Array.isArray(data?.results)?data.results:[];
+              return rows.find((row:{videoId?:string;title?:string})=>row.videoId&&/^[A-Za-z0-9_-]{11}$/.test(row.videoId)&&!invalidVideoIds.includes(row.videoId)&&tokens.every(t=>normalize(row.title||"").includes(t)))?.videoId;
+            }}
+            pauseAd={(episode,resume)=><OttCommercialSlot radioId={owner} programId={adsProgramId} placement="pause_ads"
+              pauseCard={<PauseCard resume={resume} episode={isTop10Mode?"SEU TOP 10":"ON DEMAND"} title={episode.title} photo={episode.thumbnail}/>}/>}
+            blocked={tvAdsBlocked||isPrerollVisible||midrollActive} exit={()=>handleHomeClick()}/>;
+        })() : <AudioPlayerScreen
           audioRef={audioRef}
           onTvAudioAdopt={handleTvAudioAdopt}
           tvPlaybackBlocked={tvPlaybackBlocked}
@@ -3685,7 +3740,7 @@ export default function PlayerPage() {
           onAvatarChange={(url) => { setProfileAvatar(url); emitProfileChanged({ userId: user?.id ?? null, radioUserId: profileRadioUserId, avatar_url: url, reason: "avatar" }); }}
           isVideoChannel={isVideo}
           isCatalog={isCatalog}
-        />
+        />}
         </div>
         {tvPrerollGate && !tvCommercial.run && <div role="status" aria-label="Preparando reprodução" style={{position:"fixed",inset:0,background:"#000",zIndex:99,display:"grid",placeItems:"center"}}><span className="h-8 w-8 animate-spin rounded-full border-2 border-white/25 border-t-white" aria-hidden="true" /></div>}
         {tvCommercial.run && <TvCommercialPlayback key={`${tvCommercial.run.key}:${tvCommercial.run.kind}:${tvCommercial.run.serial}`} run={tvCommercial.run} audio={adsEntryAudio} onStarted={tvCommercial.started} muted={muted} volume={volume} onFinish={tvCommercial.finish} onBack={handleHomeClick} onWarmStream={warmCommercialStream} commercialPhone={commercialPhone} radioId={profileRadioUserId} authenticated={!!user} breakDuration={tvTrack?.duracao} breakStartedAt={tvTrack?.startedAt}/>}

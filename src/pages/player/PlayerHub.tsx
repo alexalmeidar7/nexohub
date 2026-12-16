@@ -1,4 +1,6 @@
+import {stationChannels} from "@/components/player/tv/r30Channels";
 import { gatewayEnabled } from "@/lib/houseMixGateway";
+import { resolveHouseMixSchedule } from "@/lib/houseMixSchedule";
 import { prepareVideoStatuses } from "@/components/player/tv/tvVideoStatus";
 import { warmTvProfile } from "@/components/player/tv/tvProfileWarm";
 // NEXO_V7_15_AUDIO_HISTORICO_FLUIDEZ
@@ -15,11 +17,12 @@ import { preloadImage } from "@/hooks/usePreloadImages";
 import SplashScreen, { TvSplashVisual } from "./SplashScreen";
 import AccessScreen from "./AccessScreen";
 import WelcomeScreen from "./WelcomeScreen";
-import PlayerHome from "./PlayerHome";
+import PlayerHome, { primePublicHome } from "./PlayerHome";
+import { R30Startup } from "@/components/player/tv/R30Startup";
 import { resolveEffectiveOnAir } from "@/lib/onAirResolver";
 import { getStationLogoFallback } from "@/lib/playerBranding";
 import { clearPlayerSession, getPlayerSessionUserId } from "@/lib/playerSession";
-import { ensureTvRadio, unlockTvRadio, setTvRadioStandby } from "@/components/player/tv/tvAudio";
+import { ensureTvRadio, unlockTvRadio, setTvRadioStandby, getTvAudioMedia, stopTvAudio } from "@/components/player/tv/tvAudio";
 import { isPlayerOtt, isPlayerTvApp } from "@/lib/playerTvApp";
 
 // Injects <link rel="preload" as="image"> for the LCP background so the
@@ -90,6 +93,7 @@ export default function PlayerHub() {
     (!webOtt && !tvStartup && typeof window !== "undefined" && window.localStorage.getItem(storageKey) === "1");
   const [step, setStep] = useState<Step>((internalTv || (webOtt && tvGuestMode)) && searchParams.get("step") === "profiles" ? "welcome" : webOtt && searchParams.get("step") === "profiles" ? "welcome" : webOtt && searchParams.get("step") !== "home" ? "splash" : tvStartup && searchParams.get("step") !== "home" ? "splash" : skipToHome ? "home" : "login");
   const [prepareError, setPrepareError] = useState(false);
+  const [startupStage,setStartupStage] = useState(0);
   const [radioSource, setRadioSource] = useState<string>(initialCache?.channels?.find((c:any)=>c.type === "audio_live" && c.active !== false)?.url || "");
   useEffect(() => {
  if(!tvStartup||!radioSource||!['splash','welcome','home'].includes(step))return;
@@ -155,6 +159,9 @@ export default function PlayerHub() {
 
 
   useEffect(() => {
+    let cancelled = false;
+    const webStartup = webOtt && !tvStartup && step === "splash" && !!userSlug;
+    let prepared: HTMLMediaElement | null = null;
     const pickChannelThumb = (channels: any[] | null | undefined): string | null => {
       if (!channels || channels.length === 0) return null;
       const live = channels.filter((c) => c?.active !== false && (c?.type === "audio_live" || c?.type === "video_live"));
@@ -214,7 +221,7 @@ export default function PlayerHub() {
     const fetchLogo = async () => {
       setLoadProgress(10);
       const userId = user?.id;
-      if (userId && !(tvStartup && userSlug)) {
+      if (userId && !((webOtt || tvStartup) && userSlug)) {
         setLoadProgress(25);
         const [empRes, chRes, progRes] = await Promise.all([
           playerSupabase.from("empresa_config").select("logo, nome, timezone").eq("user_id", userId).single(),
@@ -230,7 +237,7 @@ export default function PlayerHub() {
         }
         const programThumb = pickCurrentProgramThumb(progRes.data as any[] | null, "auth", tz);
         const channelThumb = pickChannelThumb(chRes.data as any[] | null);
-        const bg = tvStartup ? null : (programThumb || channelThumb);
+        const bg = tvStartup || (webOtt&&userSlug==="positivafm") ? null : (programThumb || channelThumb);
         console.log("[WelcomeBG:auth] resultado final →", { programThumb, channelThumb, escolhido: bg });
         setLoadProgress(85);
         if (bg) {
@@ -250,16 +257,65 @@ export default function PlayerHub() {
         setLoadProgress(30);
         try {
           const { data, error } = await Promise.race([playerSupabase.functions.invoke("public-player-data", { body: { slug: userSlug } }), new Promise<never>((_, reject) => setTimeout(() => reject(new Error("station timeout")), 12000))]);
+          if (cancelled) return;
           setLoadProgress(75);
           if (!error && data && !data.error) {
+            const rows = webStartup ? stationChannels<any>(data.channels,data.userId) : [];
+            if (webStartup) {
+              if (!data.userId || !Array.isArray(data.channels)) throw new Error("Invalid station");
+              setPublicUserId(data.userId);
+              setStartupStage(1);
+              const source = rows.find(c=>c.type==="audio_live")?.url;
+              if (source && !getTvAudioMedia()) {
+                setTvRadioStandby(true);
+                void ensureTvRadio(source,userSlug);
+                prepared=getTvAudioMedia();
+              }
+            }
+            const programs = await resolveHouseMixSchedule(userSlug, data.userId, data.programas);
+            if (cancelled) return;
+            if (webStartup) {
+              // Same muted element on splash, profile selection and Home. No second HLS loader.
+              const media=prepared;
+              if (media && media.readyState<3 && !media.error) {
+                await new Promise<void>(done=>{
+                  const finish=()=>{
+                    clearTimeout(timer);
+                    media.removeEventListener("canplay",finish);
+                    media.removeEventListener("error",finish);
+                    done();
+                  };
+                  const timer=setTimeout(finish,3000);
+                  media.addEventListener("canplay",finish);
+                  media.addEventListener("error",finish);
+                });
+              }
+              if (cancelled) return;
+              setStartupStage(2);
+              const nowPlaying=!gatewayEnabled(userSlug)&&data.musicData?.titulo
+                ? {musica:data.musicData.titulo,artista:data.musicData.artista||"",capa:data.musicData.capa||""} : null;
+              primePublicHome(userSlug,{
+                channels:rows,ownerUserId:data.userId,programas:programs,presenters:data.apresentadores||[],
+                timezone:data.empresa?.timezone,logoUrl:data.empresa?.logo,channelName:data.empresa?.nome,nowPlaying,
+                shopProducts:data.shopProducts,shopActive:data.shopActive,
+              });
+              await Promise.race([Promise.allSettled([import("../Player"),import("./AudioPlayerScreen")]),
+                new Promise(resolve=>setTimeout(resolve,2500))]);
+              if (cancelled) return;
+              setStartupStage(3);
+              const artwork=[data.empresa?.logo,nowPlaying?.capa,data.musicDeezerArtistImg].filter(Boolean);
+              await Promise.race([Promise.allSettled([...new Set<string>(artwork)].map(src=>preloadImage(src))),
+                new Promise(resolve=>setTimeout(resolve,2500))]);
+              if (cancelled) return;
+            }
             // NEXO_V5_AUDIO_PREPARE: preconexao da emissora sem iniciar som antes da escolha do perfil.
             if (tvStartup) {
-              const channels = data.channels || [];
+              const channels = webOtt ? stationChannels<any>(data.channels,data.userId) : data.channels || [];
               setRadioSource(channels.find((c:any) => c.type === "audio_live" && c.active !== false)?.url || "");
-              const cache = {channels, logoUrl:data.empresa?.logo || data.empresa?.logo_url || getStationLogoFallback(userSlug), channelName:data.empresa?.nome || "", timezone:data.empresa?.timezone || null, programas:data.programas || [], presenters:data.apresentadores || [], ownerUserId:data.userId, artistBackground:data.musicDeezerArtistImg || null, nowPlaying:!gatewayEnabled(userSlug)&&data.musicData?.titulo ? {musica:data.musicData.titulo, artista:data.musicData.artista || "", capa:data.musicData.capa || ""} : null, _ts:Date.now()};
+              const cache = {channels, logoUrl:data.empresa?.logo || data.empresa?.logo_url || getStationLogoFallback(userSlug), channelName:data.empresa?.nome || "", timezone:data.empresa?.timezone || null, programas:programs, presenters:data.apresentadores || [], ownerUserId:data.userId, artistBackground:data.musicDeezerArtistImg || null, nowPlaying:!gatewayEnabled(userSlug)&&data.musicData?.titulo ? {musica:data.musicData.titulo, artista:data.musicData.artista || "", capa:data.musicData.capa || ""} : null, _ts:Date.now()};
               try { localStorage.setItem("player_home_cache_pub_"+userSlug, JSON.stringify(cache)); } catch {}
               const images = [cache.logoUrl, cache.artistBackground, cache.nowPlaying?.capa,
-                pickCurrentProgramThumb(data.programas, "public", cache.timezone)].filter(Boolean) as string[];
+                webOtt&&userSlug==="positivafm"?null:pickCurrentProgramThumb(programs, "public", cache.timezone)].filter(Boolean) as string[];
               // Prepare critical chunks before leaving Splash, bounded to avoid blocking profiles.
               const portraits=(data.apresentadores||[]).map((person:any)=>person.foto).filter(Boolean).slice(0,8) as string[];
               const modulePrep=Promise.allSettled([
@@ -286,9 +342,9 @@ export default function PlayerHub() {
             if (!data.programas) {
               console.warn("[WelcomeBG:public] Edge Function public-player-data não retornou a lista de programas — verifique se a função está atualizada.");
             }
-            const programThumb = pickCurrentProgramThumb(data.programas, "public", data.empresa?.timezone || null);
+            const programThumb = pickCurrentProgramThumb(programs, "public", data.empresa?.timezone || null);
             const channelThumb = pickChannelThumb(data.channels);
-            const bg = tvStartup ? null : (programThumb || channelThumb);
+            const bg = tvStartup || (webOtt&&userSlug==="positivafm") ? null : (programThumb || channelThumb);
             console.log("[WelcomeBG:public] resultado final →", { programThumb, channelThumb, escolhido: bg });
             if (bg) {
               preloadAsLinkTag(bg);
@@ -300,12 +356,13 @@ export default function PlayerHub() {
               setLoadProgress(100);
             }
           } else {
-            if (tvStartup) setPrepareError(true);
+            if (tvStartup || webStartup) setPrepareError(true);
             console.warn("public-player-data error:", error || data?.error);
             setLoadProgress(100);
           }
         } catch (e) {
-          if (tvStartup) setPrepareError(true);
+          if (cancelled) return;
+          if (tvStartup || webStartup) setPrepareError(true);
           console.warn("Failed to fetch player data:", e);
           setLoadProgress(100);
         }
@@ -315,7 +372,15 @@ export default function PlayerHub() {
       setDataReady(true);
     };
     fetchLogo();
-  }, [tvStartup ? null : user?.id, userSlug, tvStartup]);
+    return () => {
+      cancelled=true;
+      if (prepared && prepared===getTvAudioMedia() && prepared.muted
+        && window.location.pathname.split("/")[1]!==userSlug) {
+        stopTvAudio();
+        setTvRadioStandby(false);
+      }
+    };
+  }, [tvStartup || webOtt ? null : user?.id, userSlug, tvStartup, webOtt]);
 
 
   const [welcomeAreaOnMount,setWelcomeAreaOnMount]=useState(searchParams.get("area")==="1");
@@ -377,7 +442,13 @@ export default function PlayerHub() {
     transitionTo("welcome");
   }, [transitionTo]);
 
+  // Wait for the guest URL before entering Home. The auth guard runs on each render.
+  useEffect(() => {
+    if (webOtt && tvGuestMode && searchParams.get("step") === "home") setStep("home");
+  }, [webOtt, tvGuestMode, searchParams]);
+
   const onWelcomeContinue = useCallback(() => {
+    if (webOtt) setTvRadioStandby(false);
     if (!tvGuestMode) {
       try { window.localStorage.setItem(storageKey, "1"); } catch {}
     }
@@ -389,7 +460,7 @@ export default function PlayerHub() {
       next.set("step", "home");
       setSearchParams(next, { replace: true });
     }
-    transitionTo("home");
+    if (!webOtt || user || tvGuestMode) transitionTo("home");
   }, [transitionTo, storageKey, searchParams, setSearchParams, tvGuestMode, tvStartup, webOtt, user]);
 
   // NEXO_V7_15_PRELOAD: pre-carregamento de modulos, sem solicitar audio/video.
@@ -408,20 +479,21 @@ export default function PlayerHub() {
   // which then collapse to the wrapper's 0px height and become invisible.
   // NEXO_V5_NO_FULL_SCREEN_FADE: nao apagar a tela inteira nas transicoes internas da TV.
   useEffect(() => {
-    if (!tvStartup || loading || !user || !publicUserId) return;
+    if ((!tvStartup && !webOtt) || loading || !user || !publicUserId) return;
     // WelcomeScreen shares this request and owns the profile loading/error state.
     void warmTvProfile(user, publicUserId, user.email?.split("@")[0] || "Visitante")
       .then(profile => Promise.allSettled(
         [profile.avatar_url, ...(profile.sub_profiles || []).map(item => item.avatar_url)]
           .filter(Boolean).slice(0, 8).map(preloadImage),
       )).catch(() => {});
-  }, [tvStartup, loading, user, publicUserId]);
+  }, [tvStartup, webOtt, loading, user, publicUserId]);
   const wrapperClass = tvStartup || webOtt ? "player-scope" : `player-scope transition-opacity duration-700 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] ${fadeOut ? "opacity-0" : "opacity-100"}`;
 
   // A native TV must finish restoring its verified session before the login route can redirect.
   if (tvStartup && step === "splash" && prepareError && !publicUserId) return <div className="player-scope" data-nexo-startup-surface="retry"> <div className="fixed inset-0 bg-black text-white flex flex-col items-center justify-center gap-4"><p>Não foi possível preparar a rádio.</p><button autoFocus onClick={()=>window.location.reload()}>Tentar novamente</button></div></div>;
   if (step === "login" && tvStartup && user) return <TvSplashVisual logoUrl={logoUrl} />;
-  if (webOtt && loading && !tvGuestMode && step !== "welcome") return <TvSplashVisual logoUrl={logoUrl} />;
+  if (webOtt && step==="splash" && prepareError) return <div className="fixed inset-0 grid place-content-center gap-4 bg-black text-white"><p>Não foi possível preparar a rádio.</p><button autoFocus onClick={()=>window.location.reload()}>Tentar novamente</button></div>;
+  if (webOtt && loading && !tvGuestMode && step !== "welcome" && step!=="splash") return <R30Startup slug={userSlug||""} logo={logoUrl} />;
   if (!webOtt && ((step === "login") || (!loading && !user && !tvGuestMode && !tvStartup && !(isPlayerTvApp() && searchParams.get("step") === "profiles")))) {
     return (
       <div className={wrapperClass} data-nexo-startup-surface={tvStartup ? "login" : undefined}>
@@ -465,8 +537,9 @@ export default function PlayerHub() {
         <SplashScreen
           logoUrl={logoUrl}
           onFinish={onSplashFinish}
-          ready={tvStartup ? !loading && dataReady : tvGuestMode ? true : !loading && dataReady}
-          maxDurationMs={tvStartup ? 100 : tvGuestMode ? 4200 : 5000}
+          startupStage={webOtt ? startupStage : undefined}
+          ready={tvStartup || webOtt ? !loading && dataReady : tvGuestMode ? true : !loading && dataReady}
+          maxDurationMs={webOtt ? 380 : tvStartup ? 100 : tvGuestMode ? 4200 : 5000}
           progress={loadProgress}
         />
       </div>

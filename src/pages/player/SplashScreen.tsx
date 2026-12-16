@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import ElegantLoader from "@/components/player/ElegantLoader";
 import { isPlayerOtt } from "@/lib/playerTvApp";
 import { getStationLogoFallback } from "@/lib/playerBranding";
+import { R30Startup } from "@/components/player/tv/R30Startup";
 export function TvSplashVisual({logoUrl, leaving=false}:{logoUrl?:string|null;leaving?:boolean}) {
   const slug=window.location.pathname.split("/")[1];
   const fallback=getStationLogoFallback(slug);
@@ -18,6 +19,7 @@ interface SplashScreenProps {
   onFinish: () => void;
   ready?: boolean;
   maxDurationMs?: number;
+  startupStage?: number;
   progress?: number;
   logoUrl?: string | null;
 }
@@ -26,6 +28,7 @@ export default function SplashScreen({
   onFinish,
   ready = true,
   maxDurationMs = 3000,
+  startupStage,
   logoUrl,
 }: SplashScreenProps) {
   const [fadeOut, setFadeOut] = useState(false);
@@ -54,6 +57,7 @@ export default function SplashScreen({
 
   const fadeDuration = reducedMotion ? 150 : 650;
 
+  if (startupStage!==undefined) return <R30Startup slug={window.location.pathname.split("/")[1]} logo={logoUrl} stage={startupStage}/>;
   if (isPlayerOtt()) return <TvSplashVisual logoUrl={logoUrl} leaving={fadeOut} />;
 
   return (

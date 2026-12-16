@@ -1,3 +1,5 @@
+import {isPlayerTvApp as nativePreview} from "@/lib/playerTvApp";
+import {useLayoutEffect as useDigitLayout, useRef as digitRef} from "react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { NexoRoundedWeather } from "./NexoRoundedWeather";
@@ -168,14 +170,14 @@ export default function NexoTvClimateHeader({ radioUserId, onRestricted }: { rad
   const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   return <>
     <div className="nexo-tv-climate-header">
-      <span className="nexo-tv-climate-clock" aria-label={`Horário atual ${time}`}>{time}</span>
+      <span className="nexo-tv-climate-clock" aria-label={`Horário atual ${time}`}><RollingDigits value={time}/></span>
       <span className="nexo-tv-climate-divider" aria-hidden="true">|</span>
       <button ref={trigger} className="nexo-tv-climate-trigger" type="button"
         aria-label="Configurar previsão do tempo pelo CEP"
         aria-haspopup="dialog" aria-expanded={open}
         onClick={() => { if(onRestricted){onRestricted();return;} const saved=storedCep();setCep(saved);setEditingCep(codeDigits(saved).length!==8);setMessage("");setOpen(true); }}>
         <span className="nexo-tv-climate-glyph nexo-lote5-weather">{!weather || weather.code === null ? <span aria-label="Clima indisponível">—</span> : <NexoRoundedWeather code={weather.code} night={weather.isDay === false || (weather.isDay === null && (now.getHours() < 6 || now.getHours() >= 18))} />}</span>
-        <span className="nexo-tv-climate-degree">{weather ? `${weather.temp}°` : nexoWeatherPending ? <span className="nexo-lote14-bone nexo-lote14-weather-bone" role="status" aria-label="Carregando temperatura"/> : "--°"}</span>
+        <span className="nexo-tv-climate-degree">{weather ? <RollingDigits value={`${weather.temp}°`}/> : nexoWeatherPending ? <span className="nexo-lote14-bone nexo-lote14-weather-bone" role="status" aria-label="Carregando temperatura"/> : "--°"}</span>
         <span className="nexo-tv-climate-settings" aria-hidden="true"><Settings2 strokeWidth={1.65}/></span>
       </button>
     </div>
@@ -197,4 +199,17 @@ export default function NexoTvClimateHeader({ radioUserId, onRestricted }: { rad
       </section>
     </div>, document.body)}
   </>;
+}
+
+function RollingDigits({value}:{value:string}){
+ const last=digitRef(value);
+ const old=last.current;
+ useDigitLayout(()=>{last.current=value},[value]);
+ if(nativePreview())return <>{value}</>;
+ const down=Number(value.replace(/[:°]/g,""))<Number(old.replace(/[:°]/g,"")) && !(old.startsWith("23:")&&value.startsWith("00:"));
+ let order=0;
+ return <>{Array.from(value).map((digit,i)=>({digit,i})).reverse().map(({digit,i})=>{
+  const changed=/[0-9]/.test(digit)&&old[i]!==digit;
+  return <span key={i+digit} className={changed?"r30-digit":undefined} style={changed?{animationDelay:order++*120+"ms","--direction":down?"-80%":"80%"} as React.CSSProperties:undefined}>{digit}</span>
+ }).reverse()}</>
 }

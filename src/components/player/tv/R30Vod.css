@@ -1,0 +1,50 @@
+
+.ott-web.r30-vod {--u:var(--ott-u);background:#000;color:white}
+.r30-vod :is(.r30-screen,.r30-vod-surface,.r30-controls) {position:absolute;inset:0}
+.r30-vod .r30-screen iframe {pointer-events:none;width:100%;height:100%}
+.r30-vod .r30-controls {
+  background:linear-gradient(#000a,transparent 16.2%,transparent 64.35%,#000d);
+  pointer-events:none;animation:r30-appear .25s;
+}
+.r30-vod .r30-vod-brand {position:absolute;left:5.2%;top:5.83%;width:4.69%;height:8.33%;object-fit:contain}
+.r30-controls :is(button,input,aside) {pointer-events:auto}
+.r30-controls section {position:absolute;left:5.47%;top:68.06%;width:59.9%;display:grid;justify-items:start;gap:calc(8 * var(--u));line-height:1.25}
+.r30-controls section[data-top=true] {top:72.4%}
+.r30-controls section span {padding:.2em .75em;border:1px solid white;border-radius:2em;font-size:calc(18 * var(--u))}
+.r30-controls section strong {font-size:calc(37 * var(--u));max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.r30-controls section small {font-size:calc(23 * var(--u));font-weight:300}
+.r30-controls input,.r30-controls>div,.r30-controls nav {position:absolute;left:5.47%;width:89.06%;display:flex;align-items:center}
+.r30-controls input {top:81.02%;height:4.17%;accent-color:var(--r30-brand);cursor:pointer}
+.r30-controls>div {top:84.44%;justify-content:space-between;font-size:calc(20 * var(--u));font-variant-numeric:tabular-nums}
+.r30-controls nav {top:88.89%;gap:calc(15 * var(--u))}
+.nexo-tv.ott-web .r30-controls button {
+  background:#ffffff28;color:white;height:calc(65 * var(--u));min-width:calc(65 * var(--u));
+  display:grid;place-items:center;font-size:calc(22 * var(--u));padding:0 calc(15 * var(--u))!important;
+  border-radius:calc(32 * var(--u))!important;border:1px solid #fff3;
+}
+.r30-controls svg {width:calc(29 * var(--u));height:auto}
+.r30-controls nav button:nth-child(6) {margin-left:auto}
+.r30-controls button:disabled {opacity:.38}
+.r30-controls aside {position:absolute;left:63.02%;top:18.05%;width:31.51%;height:62.5%;overflow:auto;display:flex;flex-direction:column;gap:calc(10 * var(--u));background:#1d1d20;border-radius:calc(26 * var(--u));padding:calc(20 * var(--u))}
+.nexo-tv.ott-web .r30-controls aside button {flex:none;height:calc(110 * var(--u));display:flex;gap:.75em;text-align:left;overflow:hidden}
+.r30-controls aside img {height:75%;width:25%;object-fit:cover}
+.nexo-tv.ott-web .r30-controls aside [aria-current=true] {background:var(--r30-brand);color:var(--r30-ink)}
+.r30-controls .r30-vod-error {position:absolute;top:45%;left:50%;transform:translateX(-50%)}
+@media(orientation:portrait) {
+  .ott-web.r30-vod {--u:min(.13vw,.1dvh)}
+  .r30-controls section {width:89%;top:68%}
+  .r30-controls section strong {font-size:5vw}
+  .r30-controls section small,.r30-controls>div,.r30-controls section span {font-size:3.4vw}
+  .nexo-tv.ott-web .r30-controls button {min-width:9vw;height:10vw;padding:0 1vw!important;font-size:3vw}
+  .r30-controls nav {gap:1vw}
+  .r30-controls svg {width:5vw}
+  .r30-controls aside {width:90%;left:5%;padding:3vw;gap:1vw}
+  .nexo-tv.ott-web .r30-controls aside button {height:16vw}
+}
+
+.ott-web .r30-clip-info {position:absolute;left:5.46875%;top:82.4074%;width:59.89583%;height:11.574%;display:flex;align-items:center;gap:calc(22 * var(--u));animation:r30-info-in .24s both;pointer-events:none;text-shadow:0 2px 6px black}
+.r30-clip-info img {width:calc(104 * var(--u));aspect-ratio:1;object-fit:cover;border-radius:calc(22 * var(--u))}
+.r30-clip-info div {display:grid;justify-items:start;line-height:1.25;font-size:calc(23 * var(--u))}
+.r30-clip-info strong {font-size:calc(35 * var(--u));font-weight:700}
+.r30-clip-info small {border:1px solid white;padding:calc(4 * var(--u)) calc(13 * var(--u));border-radius:2em;font-size:calc(17 * var(--u))}
+@keyframes r30-info-in {from{opacity:0;translate:0 33.33%}}

@@ -21,15 +21,16 @@ export function useTwitchCast(active:boolean,muted:boolean,volume:number,warm:bo
  const apply=(p:YTPlayer)=>{p.setVolume(Math.round(Math.min(1,Math.max(0,prefs.current.volume))*100));if(prefs.current.muted)p.mute();else p.unMute();};
  useEffect(()=>{if(!warm)return;void loadPlayer().catch(()=>{});for(const href of ["https://www.youtube.com","https://i.ytimg.com"]){if(!document.head.querySelector(`link[rel="preconnect"][href="${href}"]`)){const link=document.createElement("link");link.rel="preconnect";link.href=href;document.head.appendChild(link);}}},[warm]);
  useEffect(()=>{
-  if(!active)return;const el=host.current;if(!el)return;let alive=true;let p:YTPlayer|null=null;let lastTime=-1,lastProgress=Date.now(),lastRecovery=0,recoveries=0;ready.current=false;pausedByUser.current=false;setStatus("loading");
+  if(!active)return;const el=host.current;if(!el)return;let alive=true;let p:YTPlayer|null=null;let lastTime=-1,lastProgress=Date.now(),lastRecovery=0,recoveries=0;ready.current=false;pausedByUser.current=false;setStatus("loading");setLiveStatus("unknown");
   const timeout=window.setTimeout(()=>{if(alive)setStatus(s=>s==="loading"?"error":s);},30000);
-  const target=document.createElement("div");el.replaceChildren(target);
+  const target=document.createElement("iframe");target.title="Canal de vídeo";target.referrerPolicy="strict-origin-when-cross-origin";target.allow="autoplay; encrypted-media; fullscreen; picture-in-picture";target.allowFullscreen=true;target.tabIndex=-1;
   loadPlayer().then(YT=>{if(!alive)return;
+   target.src="https://www.youtube.com/embed/"+encodeURIComponent(videoId)+"?"+new URLSearchParams({autoplay:"1",controls:"0",playsinline:"1",rel:"0",origin:location.origin,enablejsapi:"1"});el.replaceChildren(target);
    p=new YT.Player(target,{width:"100%",height:"100%",videoId,playerVars:{autoplay:1,controls:0,playsinline:1,rel:0,origin:window.location.origin,enablejsapi:1},events:{
-    onReady:(event:{target:YTPlayer})=>{if(!alive)return;const instance=event.target;player.current=instance;ready.current=true;const frame=instance.getIframe();frame.tabIndex=-1;frame.setAttribute("allow","autoplay; encrypted-media; fullscreen");apply(instance);instance.playVideo();},
-    onStateChange:(event:{data:number;target:YTPlayer})=>{if(!alive)return;switch(event.data){case 1:clearTimeout(timeout);lastProgress=Date.now();setStatus("playing");if(event.target.getVideoData?.()?.isLive===true)setLiveStatus("live");break;case 2:setStatus("paused");break;case 3:setStatus("loading");break;case 0:setStatus("paused");setLiveStatus("offline");break;}},
+    onReady:(event:{target:YTPlayer})=>{if(!alive)return;const instance=event.target;player.current=instance;ready.current=true;const frame=instance.getIframe();frame.tabIndex=-1;frame.setAttribute("allow","autoplay; encrypted-media; fullscreen");frame.referrerPolicy="strict-origin-when-cross-origin";apply(instance);instance.playVideo();},
+    onStateChange:(event:{data:number;target:YTPlayer})=>{if(!alive)return;switch(event.data){case 1:clearTimeout(timeout);lastProgress=Date.now();setStatus("playing");setLiveStatus("live");break;case 2:setStatus(s=>pausedByUser.current?"paused":s==="error"||s==="offline"?s:"loading");break;case 3:setStatus("loading");break;case 0:setStatus("offline");setLiveStatus("offline");break;}},
     onAutoplayBlocked:()=>{if(alive){clearTimeout(timeout);setStatus("blocked");}},
-    onError:()=>{if(alive){clearTimeout(timeout);setStatus("error");}}
+    onError:()=>{if(alive){clearTimeout(timeout);setStatus("error");setLiveStatus("offline");}}
    }});player.current=p;
   }).catch(()=>{if(alive){clearTimeout(timeout);setStatus("error");}});
   const stop=()=>{try{p?.pauseVideo();}catch{}};
@@ -50,5 +51,5 @@ export function useTwitchCast(active:boolean,muted:boolean,volume:number,warm:bo
  return {host,status,toggle,liveStatus};
 }
 export function TwitchCastSurface({host,status,hideError=false}:{host:RefObject<HTMLDivElement>;status:Status;hideError?:boolean}){
- return <><div ref={host} style={{position:"absolute",inset:0,background:"black",width:"100%",height:"100%",pointerEvents:status==="blocked"||status==="error"?"auto":"none",cursor:"none"}}/>{!hideError&&(status==="error"||status==="offline"||status==="blocked")&&<div style={{position:"absolute",top:"45%",left:"10%",right:"10%",textAlign:"center",color:"white",pointerEvents:"none"}}>{status==="blocked"?"Pressione Play para assistir":"YouTube indisponível. Pressione Play para tentar novamente."}</div>}</>;
+ return <><div ref={host} style={{position:"absolute",inset:0,background:"black",width:"100%",height:"100%",visibility:hideError&&(status==="offline"||status==="error")?"hidden":"visible",pointerEvents:status==="blocked"?"auto":"none",cursor:"none"}}/>{!hideError&&(status==="error"||status==="offline"||status==="blocked")&&<div style={{position:"absolute",top:"45%",left:"10%",right:"10%",textAlign:"center",color:"white",pointerEvents:"none"}}>{status==="blocked"?"Pressione Play para assistir":"YouTube indisponível. Pressione Play para tentar novamente."}</div>}</>;
 }
