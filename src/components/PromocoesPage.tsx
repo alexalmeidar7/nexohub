@@ -584,6 +584,7 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
                   >
                     <td style={{ padding: "14px 20px", fontSize: 13, fontWeight: 700, color: DARK }}>
                       {item.nome || "Sem Nome"}
+                      {ownerId && <PromotionListeners key={ownerId+item.id} radio={ownerId} promotion={item.id}/>}
                     </td>
                     <td 
                       style={{ padding: "14px 14px", width: "150px", maxWidth: "160px", fontSize: 13, color: DARK }}
@@ -647,4 +648,29 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
       </section>
     </div>
   );
+}
+
+function PromotionListeners({radio,promotion}:{radio:string;promotion:string}){
+  const [page,setPage]=useState<{count:number;listeners:{id:string;name:string;at:string}[]}|null>(null);
+  const [offset,setOffset]=useState(0);
+  const [busy,setBusy]=useState(false);
+  const [failed,setFailed]=useState(false);
+  async function load(start:number){
+    setBusy(true);
+    setFailed(false);
+    try{
+      const {data,error}=await (supabase as any).rpc("nexo_mobile_promotion_list",{p_radio:radio,p_promotion:promotion,p_offset:start});
+      if(error||!Array.isArray(data?.listeners))throw Error();
+      setPage(data);
+      setOffset(start);
+    }catch{setFailed(true)}finally{setBusy(false)}
+  }
+  return <details onToggle={e=>{if(e.currentTarget.open&&!busy)void load(0)}}>
+    <summary className="cursor-pointer">Inscritos{page&&" ("+page.count+")"}</summary>
+    {busy?"Carregando…":failed?<button type="button" onClick={()=>load(offset)}>Tentar novamente</button>:<>
+      {page?.listeners.map(row=><p key={row.id}>{row.name} · {row.id.slice(0,8)} · {new Date(row.at).toLocaleString("pt-BR")}</p>)}
+      {offset>0&&<button type="button" onClick={()=>load(offset-100)}>Anterior</button>}
+      {page&&offset+100<page.count&&<button type="button" onClick={()=>load(offset+100)}>Próxima</button>}
+    </>}
+  </details>
 }
