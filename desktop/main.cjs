@@ -64,6 +64,11 @@ let latestUpdateStatus = { status: "idle" };
 let updateInstallTimer = null;
 let installingDownloadedUpdate = false;
 let localMusicSources = null;
+let localRoteiroSources = null;
+function getLocalRoteiroSources() {
+  if (!localRoteiroSources) localRoteiroSources = createLocalMusicSourceManager(path.join(app.getPath("userData"), "roteiro-sources"));
+  return localRoteiroSources;
+}
 let pendingPlayerOAuthCallback = null;
 const auxiliaryWindows = new WeakSet();
 
@@ -453,6 +458,24 @@ function configureDesktopIpc() {
   ipcMain.handle("housemix:music-read", async (event, stationId) => {
     if (!isTrustedDesktopRenderer(event)) throw new Error("untrusted_renderer");
     return getLocalMusicSources().read(stationId);
+  });
+  const trustedRoteiro = (event) => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+  };
+  ipcMain.handle("housemix:roteiro-source", (event, id) => {
+    trustedRoteiro(event); return getLocalRoteiroSources().getSource(id);
+  });
+  ipcMain.handle("housemix:roteiro-pick", async (event, id) => {
+    trustedRoteiro(event); getLocalRoteiroSources().getSource(id);
+    const picker = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender) || mainWindow, {
+      title: "Selecionar XML do roteiro", properties: ["openFile"], filters: [{name: "Roteiro XML", extensions: ["xml"]}]
+    });
+    if (picker.canceled || picker.filePaths.length !== 1) return null;
+    if (path.extname(picker.filePaths[0]).toLowerCase() !== ".xml") throw new Error("Selecione um arquivo XML.");
+    return getLocalRoteiroSources().savePickedSource(id, picker.filePaths[0]);
+  });
+  ipcMain.handle("housemix:roteiro-read", (event, id) => {
+    trustedRoteiro(event); return getLocalRoteiroSources().read(id);
   });
   const credentialPath = () => path.join(app.getPath("userData"), "remembered-login.enc");
   const trustedLogin = (event) => {
@@ -1129,6 +1152,7 @@ app.on("before-quit", (event) => {
   clearTimeout(localApiRestart);
   ndiBridge?.stop();
   localMusicSources?.close();
+  localRoteiroSources?.close();
   if (updateInstallTimer) clearTimeout(updateInstallTimer);
   if (updateCheckTimer) clearInterval(updateCheckTimer);
   if (isQuitting || !localApiHost) return;

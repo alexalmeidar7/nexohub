@@ -2,12 +2,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { useRef, useEffect, useState } from "react";
 import {
   Apple, ChevronLeft, ChevronRight, ExternalLink, Facebook, Globe2, Instagram, Link as LinkIcon,
-  MapPin, MessageCircle, Mic2, Smartphone, Youtube,
+  MapPin, MessageCircle, Mic2, Smartphone, Youtube, Music, Headphones, Gift, Calendar, Phone, Mail, ShoppingBag, Star, PlayCircle,
 } from "lucide-react";
-import { type LinkBioConfig, type LinkBioOnAir, normalizeLinkBioWhatsApp, normalizeLinkBioUrl } from "@/lib/linkBio";
+import { type LinkBioConfig, type LinkBioOnAir, normalizeLinkBioWhatsApp, normalizeLinkBioUrl, normalizeLinkBioButtons, resolveLinkBioButtonOrder, type LinkBioCustomIcon } from "@/lib/linkBio";
 
 import { linkBioImageCandidates } from "@/lib/linkBioImages";
 
+export const LINK_BIO_ICON_MAP: Record<LinkBioCustomIcon, typeof Globe2> = { link: LinkIcon, youtube: Youtube, instagram: Instagram, facebook: Facebook, globe: Globe2, music: Music, headphones: Headphones, gift: Gift, calendar: Calendar, map: MapPin, phone: Phone, mail: Mail, message: MessageCircle, shopping: ShoppingBag, star: Star, play: PlayCircle };
 interface Props {
   config: LinkBioConfig;
   onAir: LinkBioOnAir | null;
@@ -170,6 +171,9 @@ export default function LinkBioVisual({ config, onAir: liveOnAir, preview = fals
   const appEnabled = Boolean(appStore || googlePlay);
   const hasSocial = Boolean(safeLink(config.instagram_url) || safeLink(config.facebook_url) || safeLink(config.youtube_url)) || preview;
   const name = config.station_name || "A sua rádio";
+  const customButtons = normalizeLinkBioButtons(config.custom_buttons);
+  const buttonOrder = resolveLinkBioButtonOrder(config.button_order, customButtons);
+  const buttonStyle = { background: config.button_color, textColor: config.button_text_color, circleColor: config.icon_background_color, iconColor: config.icon_color, preview };
   return (
     <div
       className={"relative isolate overflow-hidden text-white "+(preview?"":"min-h-svh")}
@@ -208,7 +212,7 @@ export default function LinkBioVisual({ config, onAir: liveOnAir, preview = fals
           )}
         </div>
         {/* Hero mirrors the approved reference: presenter cutout at left, live show at right. */}
-        <section className="relative overflow-hidden mb-[-4px] h-[168px] shrink-0 sm:h-[188px]" aria-label="Programa no ar">
+        <section className="relative overflow-hidden mb-[-4px] h-[235px] shrink-0 sm:h-[263px]" aria-label="Programa no ar">
           {schedule.length > 1 && <>
             <button type="button" aria-label="Programa anterior" disabled={Boolean(pendingProgram)} onClick={() => moveProgram(-1)} className="absolute left-0 top-1/2 z-30 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white hover:bg-black/70 focus-visible:ring-2 focus-visible:ring-white"><ChevronLeft size={20}/></button>
             <button type="button" aria-label="Próximo programa" disabled={Boolean(pendingProgram)} onClick={() => moveProgram(1)} className="absolute right-0 top-1/2 z-30 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white hover:bg-black/70 focus-visible:ring-2 focus-visible:ring-white"><ChevronRight size={20}/></button>
@@ -220,11 +224,11 @@ export default function LinkBioVisual({ config, onAir: liveOnAir, preview = fals
               src={activePresenter.photo}
               alt={activePresenter.name ? "Foto de " + activePresenter.name : "Apresentador no ar"}
               loading="eager"
-              className="pointer-events-none absolute bottom-0 left-0 h-[96%] w-[42%] object-contain object-bottom"
+              className="pointer-events-none absolute bottom-0 left-0 z-0 h-[96%] w-[58.8%] object-contain object-bottom"
               style={{ filter: "drop-shadow(0 12px 28px rgba(0,0,0,0.16))", animation: rotating ? "linkBioPortraitSmoothV6 4s linear both" : undefined }}
             />
           )}
-          <div className={"absolute inset-y-0 right-0 flex w-[58%] flex-col justify-center pb-2 pl-1 " +
+          <div className={"absolute inset-y-0 right-0 z-10 flex w-[58%] flex-col justify-center pb-2 pl-1 " +
             (!activePresenter?.photo ? "!w-full items-center pl-0 text-center" : "")}>
             <div className="mb-1 text-[clamp(13px,3.6vw,17px)] font-black tracking-tight sm:mb-1" style={{ color: config.button_color }}>
               <LinkBioFitLabelV10 label={onAir ? (onAir.isLive === false ? (onAir.hasEndedV10 ? "já foi" : "hoje na " + name) : "agora no ar:") : "nossa programação"}/>
@@ -253,11 +257,14 @@ export default function LinkBioVisual({ config, onAir: liveOnAir, preview = fals
         {/* The black link deck, four red pills, social tray and bottom station mark. */}
         <main style={{ background: config.background_middle === "#330000" ? "linear-gradient(180deg,#490000,#1a0000,#000000)" : "linear-gradient(180deg," + config.background_middle + ",#000000)" }} className="relative z-10 rounded-[31px] px-4 pb-7 pt-6 sm:rounded-[22px] sm:px-6 sm:pb-6 sm:pt-6">
           <nav aria-label="Links da rádio" className="flex flex-col gap-1.5 sm:gap-1.5">
-            <BioButton title="whats estúdio" href={normalizeLinkBioWhatsApp(config.whatsapp_url)} icon={MessageCircle} background={config.button_color} textColor={config.button_text_color} circleColor={config.icon_background_color} iconColor={config.icon_color} preview={preview}/>
-            <BioButton title="site" href={config.site_url} icon={LinkIcon} background={config.button_color} textColor={config.button_text_color} circleColor={config.icon_background_color} iconColor={config.icon_color} preview={preview}/>
-            <BioButton title="localização" href={config.map_url} icon={MapPin} background={config.button_color} textColor={config.button_text_color} circleColor={config.icon_background_color} iconColor={config.icon_color} preview={preview}/>
-            <BioButton title="app" icon={Smartphone} background={config.button_color} textColor={config.button_text_color} circleColor={config.icon_background_color} iconColor={config.icon_color}
-              preview={preview} onClick={appEnabled ? () => setStoresOpen(previous => !previous) : undefined}/>
+            {buttonOrder.map(id => {
+              if (id === "whatsapp") return <BioButton key={id} title="whats estúdio" href={normalizeLinkBioWhatsApp(config.whatsapp_url)} icon={MessageCircle} {...buttonStyle}/>;
+              if (id === "site") return <BioButton key={id} title="site" href={config.site_url} icon={LinkIcon} {...buttonStyle}/>;
+              if (id === "map") return <BioButton key={id} title="localização" href={config.map_url} icon={MapPin} {...buttonStyle}/>;
+              if (id === "app") return <BioButton key={id} title="app" icon={Smartphone} {...buttonStyle} onClick={appEnabled ? () => setStoresOpen(previous => !previous) : undefined}/>;
+              const custom = customButtons.find(button => button.id === id);
+              return custom ? <BioButton key={id} title={custom.title} href={custom.url} icon={LINK_BIO_ICON_MAP[custom.icon]} {...buttonStyle}/> : null;
+            })}
           </nav>
           {storesOpen && appEnabled && (
             <div className="mt-3 grid grid-cols-1 gap-2 rounded-2xl bg-black/60 p-3 sm:grid-cols-2" aria-label="Baixar aplicativo">

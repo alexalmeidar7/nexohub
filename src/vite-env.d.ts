@@ -50,6 +50,9 @@ interface Window {
     onUpdateStatus: (callback: (status: HouseMixDesktopUpdateStatus) => void) => () => void;
     downloadUpdate: () => Promise<boolean>;
     installUpdate: () => Promise<boolean>;
+    getLocalRoteiroSource?: (id: string) => Promise<{ configured: boolean; name: string }>;
+    pickLocalRoteiroSource?: (id: string) => Promise<{ configured: boolean; name: string } | null>;
+    readLocalRoteiroSource?: (id: string) => Promise<{ changed: boolean; name: string; content?: string; lastModified: number } | null>;
     getLocalMusicSource?: (stationId: string) => Promise<{ configured: boolean; name: string }>;
     pickLocalMusicSource?: (stationId: string) => Promise<{ configured: boolean; name: string } | null>;
     readLocalMusicSource?: (stationId: string) => Promise<{ changed: boolean; name: string; content?: string; lastModified: number } | null>;

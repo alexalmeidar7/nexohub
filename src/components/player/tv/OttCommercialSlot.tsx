@@ -39,9 +39,9 @@ export default function OttCommercialSlot({pauseCard,radioId,placement,programId
  useEffect(()=>{if(!qr)return;const fn=(e:KeyboardEvent)=>{if(['Escape','Backspace','BrowserBack','GoBack'].includes(e.key)||e.keyCode===461||e.keyCode===10009){e.preventDefault();e.stopImmediatePropagation();setQr(false);trigger.current?.focus()}};window.addEventListener('keydown',fn,true);return()=>window.removeEventListener('keydown',fn,true)},[qr]);
  const campaign=m?.localCampaignId;
  const reportPlacement=m?.placement||placement;
- const ready=Boolean(key&&failed!==key&&(loaded===key||isAdImageReady(key)));
+ const video=/\.mp4(?:[?#]|$)/i.test(key);const ready=Boolean(key&&failed!==key&&(loaded===key||(!video&&isAdImageReady(key))));
  const web=!isPlayerTvApp();
- const clickable=!!m?.clickable&&/^https?:\/\//i.test(m.link)&&placement!=='background_ads';
+ const clickable=!!m?.clickable&&/^https?:\/\//i.test(m.link)&&placement!=='background_ads'&&placement!=='mosaic_ads';
  useEffect(()=>{
    if(!visible||!ready||!radioId||!listener||!campaign||!anchor.current||typeof IntersectionObserver==="undefined")return;
    let intersecting=false;
@@ -56,6 +56,6 @@ export default function OttCommercialSlot({pauseCard,radioId,placement,programId
      void sendAdEvent(radioId,listener,campaign,"qr_open",Math.floor(Date.now()/FIVE),reportPlacement);
  },[qr,clickable,visible,radioId,listener,campaign,reportPlacement]);
  if(!visible||!m||failed===key)return <>{placement==="background_ads"?<div aria-hidden={false} style={{display:"contents"}}>{fallback}</div>:fallback}</>;
- const art=pauseCard&&pauseVideo(key)?<PauseVideo key={key} url={key} ready={setLoaded} failed={setFailed}/>:<><img src={m.url} alt="Publicidade" onLoad={()=>setLoaded(key)} onError={()=>setFailed(key)}/><span className="nexo-ad-label">publicidade</span></>;
+ const art=pauseCard&&pauseVideo(key)?<PauseVideo key={key} url={key} ready={setLoaded} failed={setFailed}/>:<>{video?<video key={key} src={m.url} muted loop autoPlay playsInline preload="auto" aria-label="Publicidade" onLoadedData={()=>setLoaded(key)} onError={()=>setFailed(key)}/>:<img key={key} src={m.url} alt="Publicidade" onLoad={()=>setLoaded(key)} onError={()=>setFailed(key)}/>}<span className="nexo-ad-label">publicidade</span></>;
  return <>{placement==="background_ads"?<div aria-hidden={ready} style={ready?{position:"absolute",inset:0,visibility:"hidden",pointerEvents:"none"}:{display:"contents"}}>{fallback}</div>:!ready&&fallback}<div ref={anchor} role={pauseCard&&ready?"dialog":undefined} aria-label={pauseCard&&ready?"Reprodução pausada":undefined} className={'nexo-ad-slot nexo-ad-'+placement+' '+className} data-ad-ready={ready?'true':'false'} style={!ready?{position:'absolute',visibility:'hidden',pointerEvents:'none'}:undefined}>{clickable?<button type="button" ref={trigger} aria-label={web?"Publicidade — Saiba mais":"Publicidade — abrir QR Code"} aria-expanded={web?undefined:qr} onClick={()=>{if(web){window.open(m.link,"_blank","noopener,noreferrer");if(radioId&&listener&&campaign)void sendAdEvent(radioId,listener,campaign,"click",Math.floor(Date.now()/FIVE),reportPlacement);}else setQr(v=>!v)}}>{art}{web&&<span className="r03-ad-cta">Saiba mais +</span>}</button>:<div className="nexo-ad-art">{art}</div>}{ready&&pauseCard}{!web&&qr&&clickable&&<aside className="nexo-ad-qr"><span>↗</span><div><QRCodeSVG value={m.link} size={240} level="M" includeMargin/></div></aside>}</div></>;
 }
