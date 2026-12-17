@@ -786,6 +786,62 @@ async function installDownloadedUpdate() {
     return false;
   }
 }
+// Recover only local application windows, without restarting the native host.
+function superviseDesktopRenderer(win, initialUrl) {
+  const wc = win.webContents;
+  let lastUrl = initialUrl;
+  let retryTimer = null;
+  let stableTimer = null;
+  let hangTimer = null;
+  let attempts = 0;
+  const local = (url) => typeof url === "string" && url.startsWith("housemix://desktop/");
+  const active = () => !isQuitting && !installingDownloadedUpdate && !win.isDestroyed() && !wc.isDestroyed();
+  const log = (reason) => {
+    try {
+      fs.appendFileSync(path.join(app.getPath("userData"), "renderer-recovery.log"),
+        JSON.stringify({ at: new Date().toISOString(), version: app.getVersion(), reason, attempts }) + "\n");
+    } catch {}
+  };
+  const recover = (reason) => {
+    if (!active() || retryTimer || !local(lastUrl)) return;
+    clearTimeout(stableTimer);
+    if (attempts >= 3) {
+      log("retry-limit:" + reason);
+      return;
+    }
+    attempts++;
+    log(reason);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (!active()) return;
+      void win.loadURL(lastUrl).catch(() => recover("reload-rejected"));
+    }, 2000 * attempts);
+  };
+  wc.on("did-start-navigation", (_event, url, _inPlace, isMainFrame) => {
+    if (isMainFrame && local(url)) lastUrl = url;
+  });
+  wc.on("did-fail-load", (_event, code, _description, url, isMainFrame) => {
+    if (isMainFrame && code !== -3 && local(url)) recover("load-failed:" + code);
+  });
+  wc.on("render-process-gone", (_event, details) => recover("renderer-gone:" + details.reason));
+  win.on("unresponsive", () => {
+    clearTimeout(hangTimer);
+    hangTimer = setTimeout(() => recover("unresponsive"), 30000);
+  });
+  win.on("responsive", () => clearTimeout(hangTimer));
+  wc.on("did-finish-load", () => {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    clearTimeout(stableTimer);
+    stableTimer = setTimeout(() => { attempts = 0; }, 60000);
+  });
+  win.on("closed", () => {
+    clearTimeout(retryTimer);
+    clearTimeout(stableTimer);
+    clearTimeout(hangTimer);
+  });
+}
+
 function openRestoredVmixControl() {
   if (BrowserWindow.getAllWindows().some(isVmixControlWindow)) return;
   const options = createWindowOptions(path.join(__dirname, "preload.cjs"));
@@ -806,7 +862,9 @@ function openRestoredVmixControl() {
     if (isAllowedExternalUrl(url)) void shell.openExternal(url);
   });
   win.once("ready-to-show", () => { win.show(); win.focus(); });
-  void win.loadURL("housemix://desktop/vmix-control/automation?resumeVmix=1");
+  const entry = "housemix://desktop/vmix-control/automation?resumeVmix=1";
+  superviseDesktopRenderer(win, entry);
+  void win.loadURL(entry).catch(() => {});
 }
 
 
@@ -940,8 +998,9 @@ function createMainWindow() {
     if (isAllowedExternalUrl(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
-  mainWindow.webContents.on("did-create-window", (child) => {
+  mainWindow.webContents.on("did-create-window", (child, details) => {
     auxiliaryWindows.add(child);
+    superviseDesktopRenderer(child, details.url);
     child.webContents.setWindowOpenHandler(({ url }) => {
       if (isAllowedExternalUrl(url)) void shell.openExternal(url);
       return { action: "deny" };
@@ -966,7 +1025,8 @@ function createMainWindow() {
 
   const entry = isProgramsHomologation ? (process.env.HOUSEMIX_HOMOLOGATION_DOMAIN === "music" ? "housemix://desktop/?app=music-homologation" : "housemix://desktop/?app=programs-homologation")
     : localWorkspace ? "housemix://desktop/?app=local-workspace" : isLocutor ? "housemix://desktop/?app=locutor" : "housemix://desktop/";
-  void mainWindow.loadURL(entry);
+  superviseDesktopRenderer(mainWindow, entry);
+  void mainWindow.loadURL(entry).catch(() => {});
 }
 
 function resolveLocalApiHostPath() {
