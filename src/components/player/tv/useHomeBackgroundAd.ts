@@ -12,7 +12,7 @@ export function useHomeBackgroundAd(owner:string|null|undefined,program:string|n
   const schedule=(ms:number)=>{clearTimeout(timer);timer=setTimeout(()=>void tick(),Math.max(0,ms));};
   async function tick(){
    if(!alive)return;if(document.hidden||latest.current.blocked){schedule(1000);return;}
-   const pool=eligibleAds(latest.current.rows,"background_ads",latest.current.program);
+   const pool=eligibleAds(latest.current.rows,"background_ads",latest.current.program).filter(m=>!/\.mp4(?:[?#]|$)/i.test(m.url));
    if(!pool.length){schedule(1000);return;}
    const item=pool[cursor++%pool.length],version=++generation;let timeout:ReturnType<typeof setTimeout>|undefined;
    const ready=await Promise.race([prepareAdImage(item.url).catch(()=>false),new Promise<boolean>(resolve=>{timeout=setTimeout(()=>resolve(false),6000);})]);clearTimeout(timeout);

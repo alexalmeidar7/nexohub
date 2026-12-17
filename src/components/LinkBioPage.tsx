@@ -6,7 +6,9 @@ import { useUserSlug } from "@/hooks/useUserSlug";
 import { findClientAccountById } from "@/lib/clientAuthAccounts";
 import { supabase } from "@/integrations/supabase/client";
 import LinkBioAds from "@/components/linkbio/LinkBioAds";
-import LinkBioVisual from "@/components/linkbio/LinkBioVisual";
+import LinkBioVisual, { LINK_BIO_ICON_MAP } from "@/components/linkbio/LinkBioVisual";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { LINK_BIO_CUSTOM_ICONS, normalizeLinkBioButtons, resolveLinkBioButtonOrder, type LinkBioCustomButton } from "@/lib/linkBio";
 import { LINK_BIO_EXTRA_COLORS, isLinkBioSlug, makeLinkBioDefaults, normalizeLinkBioUrl, resolveLinkBioOnAir, shortLinkBioUrl, type LinkBioConfig, type LinkBioOnAir } from "@/lib/linkBio";
 
 class AdsRecovery extends Component<{children:ReactNode},{failed:boolean}> {
@@ -104,6 +106,34 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
     finally { setValidatingLogo(false); }
   }
   const [hasSaved, setHasSaved] = useState(false);
+  const [buttonDraft, setButtonDraft] = useState<LinkBioCustomButton | null>(null);
+  const customButtons = normalizeLinkBioButtons(config.custom_buttons);
+  const buttonOrder = resolveLinkBioButtonOrder(config.button_order, customButtons);
+  const [dragButton, setDragButton] = useState<string | null>(null);
+  useEffect(() => { setButtonDraft(null); setDragButton(null); }, [ownerId]);
+  function moveButton(id: string, target: string) {
+    if (!canEdit || id === target) return;
+    setConfig(prev => {
+      const order = resolveLinkBioButtonOrder(prev.button_order, normalizeLinkBioButtons(prev.custom_buttons));
+      const from = order.indexOf(id), to = order.indexOf(target);
+      if (from < 0 || to < 0) return prev;
+      order.splice(from, 1); order.splice(to, 0, id);
+      return { ...prev, button_order: order };
+    });
+  }
+  function commitCustomButton() {
+    if (!buttonDraft || !canEdit) return;
+    const [valid] = normalizeLinkBioButtons([buttonDraft]);
+    if (!valid) { toast.error("Informe um nome e um link HTTP ou HTTPS válido."); return; }
+    setConfig(prev => {
+      const old = normalizeLinkBioButtons(prev.custom_buttons);
+      const exists = old.some(b => b.id === valid.id);
+      if (!exists && old.length >= 30) return prev;
+      const next = exists ? old.map(b => b.id === valid.id ? valid : b) : [...old, valid];
+      return { ...prev, custom_buttons: next, button_order: resolveLinkBioButtonOrder(prev.button_order, next) };
+    });
+    setButtonDraft(null);
+  }
   const publicUrl = useMemo(() => shortLinkBioUrl(config.slug || ""), [config.slug]);
 
   useEffect(() => {
@@ -325,7 +355,31 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
           </div>
         </Section>
 
-        <Section title="Links principais" subtitle="A ordem dos quatro botões segue exatamente o layout de referência.">
+        <Section title="Links principais" subtitle="Arraste para definir a ordem dos botões na página publicada.">
+          <div className="space-y-2">
+            {buttonOrder.map((id, index) => {
+              const item = customButtons.find(b => b.id === id);
+              const label = item?.title || ({ whatsapp: "Whats estúdio", site: "Site", map: "Localização", app: "App" } as Record<string, string>)[id];
+              const Icon = item ? LINK_BIO_ICON_MAP[item.icon] : Link2;
+              return <div key={id} draggable={canEdit && !saving} onDragStart={e => { setDragButton(id); e.dataTransfer.setData("text/plain", id); e.dataTransfer.effectAllowed = "move"; }} onDragEnd={() => setDragButton(null)} onDragOver={e => { if (dragButton) e.preventDefault(); }} onDrop={e => { e.preventDefault(); if (dragButton) moveButton(dragButton, id); setDragButton(null); }} className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-100 px-3 py-2 text-xs text-slate-700">
+                <span aria-hidden="true" className="cursor-grab">⋮⋮</span><Icon size={16}/><strong className="min-w-0 flex-1 break-words">{label}</strong>
+                <button type="button" aria-label={"Subir " + label} disabled={!canEdit || index === 0} onClick={() => moveButton(id, buttonOrder[index - 1])} className="rounded px-2 py-1 disabled:opacity-30">↑</button>
+                <button type="button" aria-label={"Descer " + label} disabled={!canEdit || index === buttonOrder.length - 1} onClick={() => moveButton(id, buttonOrder[index + 1])} className="rounded px-2 py-1 disabled:opacity-30">↓</button>
+                {item && <><button type="button" disabled={!canEdit} className="text-blue-700" onClick={() => setButtonDraft({...item})}>Editar</button><button type="button" disabled={!canEdit} className="text-red-600" onClick={() => setConfig(prev => { const next = normalizeLinkBioButtons(prev.custom_buttons).filter(b => b.id !== id); return {...prev, custom_buttons: next, button_order: resolveLinkBioButtonOrder(prev.button_order, next)}; })}>Excluir</button></>}
+              </div>;
+            })}
+            <button type="button" disabled={!canEdit || customButtons.length >= 30} onClick={() => setButtonDraft({id: "custom-" + crypto.randomUUID(), title: "", url: "", icon: "link"})} className={"rounded-xl px-4 py-3 text-xs font-bold disabled:opacity-40 " + blue}>+ Adicionar botão</button>
+          </div>
+          <Dialog open={!!buttonDraft} onOpenChange={open => { if (!open) setButtonDraft(null); }}>
+            <DialogContent className="max-w-md bg-white text-slate-900"><DialogHeader><DialogTitle>Botão personalizado</DialogTitle></DialogHeader>
+              {buttonDraft && <div className="space-y-4">
+                <FormField label="Nome do botão" value={buttonDraft.title} onChange={title => setButtonDraft(prev => prev ? {...prev,title} : prev)} placeholder="Ex.: Assista ao vivo"/>
+                <FormField label="Link de destino" value={buttonDraft.url} onChange={url => setButtonDraft(prev => prev ? {...prev,url} : prev)} placeholder="https://..."/>
+                <p className="text-xs font-bold">Escolha um ícone</p><div className="grid grid-cols-4 gap-2">{LINK_BIO_CUSTOM_ICONS.map(icon => { const Icon = LINK_BIO_ICON_MAP[icon]; return <button key={icon} type="button" aria-label={icon} aria-pressed={buttonDraft.icon === icon} className={"flex justify-center rounded-lg border p-3 " + (buttonDraft.icon === icon ? "border-blue-600 bg-blue-50" : "border-slate-200")} onClick={() => setButtonDraft(prev => prev ? {...prev,icon} : prev)}><Icon size={20}/></button>; })}</div>
+                <button type="button" className={"w-full rounded-xl px-4 py-3 text-xs font-bold " + blue} onClick={commitCustomButton}>Confirmar botão</button>
+              </div>}
+            </DialogContent>
+          </Dialog>
           <FormField label="Whats estúdio" value={config.whatsapp_url} onChange={v => change("whatsapp_url", v)}
             placeholder="https://wa.me/5562999999999 ou número com DDI" icon={MessageCircle}/>
           <FormField label="Site" value={config.site_url} onChange={v => change("site_url", v)}

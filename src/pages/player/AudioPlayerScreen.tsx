@@ -37,6 +37,7 @@ import { todayInBrasilia } from "@/lib/brasiliaDate";
 import { useTwitchCast, TwitchCastSurface } from "@/components/player/tv/TwitchCast";
 import { mosaicYoutubeId } from "@/components/player/tv/OttNativeMosaic";
 import OttWatch from "@/components/player/tv/OttWatch";
+import OttCommercialSlot from "@/components/player/tv/OttCommercialSlot";
 import OttInteractivity from "@/components/player/tv/OttInteractivity";
 import { localListenerBase } from "@/lib/localListenerPoll";
 import { MosaicSecondary,MosaicOffline,MosaicCaption,type MosaicStatus } from "@/components/player/tv/OttNativeMosaic";
@@ -1566,6 +1567,7 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
   />;
 
   if (isOttWatch) return <div className={`ott-media-host${mosaicGrid?" nexo-mosaic-grid":secondaryFull?" nexo-mosaic-secondary-full":""}`}>
+    {mosaicGrid&&!props.commercialPlayback&&<OttCommercialSlot radioId={radioUserId || effectiveUserId} placement="mosaic_ads" programId={currentProg?.id}/>}
     {!props.commercialPlayback && productAd}
     {isVideoChannel ? <audio ref={audioRef} crossOrigin="anonymous" preload="none" className="hidden" /> : <OttAudioHost mediaRef={audioRef} url={canal?.url} onAdopt={onTvAudioAdopt} />}
     <div style={tileStyle(primaryChannel?.id)} className={isVideoChannel?"nexo-mosaic-primary":"hidden"}>

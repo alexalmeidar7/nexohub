@@ -1,3 +1,5 @@
+import RoteiroFileMonitor from "./RoteiroFileMonitor";
+import { DEFAULT_HEADLINE_SETTINGS, normalizeHeadlineSettings, fitRoteiroText, complementarySubtitle, type RoteiroHeadlineSettings, type ImportedRoteiro } from "@/lib/roteiroImportSettings";
 import { imageForRoteiroSave, restorePendingRoteiroImage, type RoteiroImageFields } from "@/lib/roteiroImagePersistence";
 import { cleanRoteiroId, roteiroContentMatches } from "@/lib/roteiroPersistence";
 import { publishDesktopRoteiro, resolveDesktopRoteiroSlug } from "@/lib/desktopRoteiroPublish";
@@ -73,6 +75,8 @@ const nexoPillPrimary: React.CSSProperties = {
 };
 interface NewsItem {
   titulo: string;
+  subtitulo?: string;
+  numero?: number;
   imagemUrl: string;
   imagemOriginalUrl?: string;
   imagemPngPendente?: boolean;
@@ -443,6 +447,12 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
   const [blocos, setBlocos] = useState<Bloco[]>([{ noticias: [{ titulo: "", imagemUrl: "", escalada: false }] }]);
   const [fetchingLink, setFetchingLink] = useState<string | null>(null);
+  const [headlineSettings, setHeadlineSettings] = useState<RoteiroHeadlineSettings>(DEFAULT_HEADLINE_SETTINGS);
+  const [monitorEnabled, setMonitorEnabled] = useState(false);
+  const [monitorBatch, setMonitorBatch] = useState<{ source: string; links: string[]; revision: number } | null>(null);
+  const [monitorEnrichment, setMonitorEnrichment] = useState("");
+  const monitorRevision = useRef(0);
+  const [monitorMetadata, setMonitorMetadata] = useState<{data:string;diasemana:string;fechamento:string} | null>(null);
   const [showSchedulePopup, setShowSchedulePopup] = useState(false);
   const [scheduledRoteiros, setScheduledRoteiros] = useState<any[]>([]);
 
@@ -812,6 +822,9 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       setProgramaId(finalProgId);
       setSelectedProgTipo(finalTipo);
       setBlocos(normalizeBlocos(editData.blocos));
+      setHeadlineSettings(normalizeHeadlineSettings(editData.dadosAdicionais?.headlineSettings));
+      const savedMonitor = editData.dadosAdicionais?.monitorMetadata as {data?: unknown; diasemana?: unknown; fechamento?: unknown} | undefined;
+      setMonitorMetadata(savedMonitor && typeof savedMonitor.data === "string" && typeof savedMonitor.diasemana === "string" && typeof savedMonitor.fechamento === "string" ? {data:savedMonitor.data,diasemana:savedMonitor.diasemana,fechamento:savedMonitor.fechamento} : null);
       setCampoFixo(typeof editData.dadosAdicionais?.campoFixo === "string" ? editData.dadosAdicionais.campoFixo : "");
       noticiaRemovidaRef.current = false;
 
@@ -927,6 +940,49 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
   // Não há salvamento paralelo com dados antigos durante a edição.
   // One conversion pipeline for manual URLs, feed imports and existing roteiro editions.
   const imageOwner = effectiveUserId || user?.id || "";
+  // Imported XML is authoritative for ordering, title and image. Optional online
+  // enrichment never blocks local reading and never overwrites manually filled text.
+  useEffect(() => {
+    if (!monitorEnabled || !novoRoteiroOpen || !monitorBatch || monitorBatch.source !== imageOwner + "_" + programaId || isPodcast) return;
+    let active = true;
+    const batch = monitorBatch;
+    const controller = new AbortController();
+    const run = async () => {
+      let completed = 0, failed = 0;
+      for (const link of batch.links) {
+        if (!active || monitorRevision.current !== batch.revision) return;
+        if (!navigator.onLine) { failed += batch.links.length - completed - failed; break; }
+        setMonitorEnrichment(`Buscando matérias: ${completed + failed + 1}/${batch.links.length}`);
+        const timeout = setTimeout(() => controller.abort(), 25000);
+        try {
+          const { data, error } = await supabase.functions.invoke("fetch-rss", {
+            body: { url: link, generate_journalistic_text: configuracoes.producao_ai_habilitada, custom_prompt: configuracoes.prompt_ai },
+            signal: controller.signal,
+          });
+          if (!active || monitorRevision.current !== batch.revision) return;
+          if (error || !data?.ok) throw new Error("Matéria indisponível");
+          const resumo = typeof data.summary === "string" ? decodeHtmlEntities(data.summary) : typeof data.description === "string" ? decodeHtmlEntities(data.description) : "";
+          const texto = typeof data.journalisticText === "string" && !data.journalisticText.includes("ERRO:") ? data.journalisticText : "";
+          if (!resumo && !texto) throw new Error("Conteúdo indisponível");
+          setBlocos(prev => prev.map(b => ({ ...b, noticias: b.noticias.map(n => n.link !== link ? n : {
+            ...n, resumo: n.resumo || resumo, texto_materia: n.texto_materia || texto,
+            subtitulo: headlineSettings.subtitleEnabled ? n.subtitulo || complementarySubtitle(n.titulo, resumo, headlineSettings.subtitleLimit) : n.subtitulo,
+          }) })));
+          completed++;
+        } catch { failed++; }
+        finally { clearTimeout(timeout); }
+        if (controller.signal.aborted) { failed = batch.links.length - completed; break; }
+      }
+      if (active && monitorRevision.current === batch.revision) setMonitorEnrichment(`Matérias complementadas: ${completed}/${batch.links.length}${failed ? ` · ${failed} pendente(s) — XML preservado` : ""}`);
+    };
+    if (batch.links.length) void run(); else setMonitorEnrichment("");
+    return () => { active = false; controller.abort(); };
+  }, [monitorBatch, monitorEnabled, novoRoteiroOpen, imageOwner, programaId, isPodcast]);
+  const retryMonitorEnrichment = () => {
+    if (!monitorBatch) return;
+    const links = [...new Set(blocos.flatMap(b => b.noticias).filter(n => n.link && (!n.resumo || !n.texto_materia)).map(n => n.link!))];
+    setMonitorBatch({ ...monitorBatch, links, revision: ++monitorRevision.current });
+  };
   const originalFor = (raw:string, bs:Bloco[]) => bs.flatMap(b=>b.noticias||[]).find(n=>n.imagemUrl===raw && n.imagemOriginalUrl)?.imagemOriginalUrl;
   const prepareWithOrigin = async (raw:string, bs:Bloco[]) => {
     try { return await prepareRoteiroImage(raw,imageOwner,resolveDesktopRoteiroSlug(imageOwner)); }
@@ -973,7 +1029,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
   const saveInProgressRef = useRef(false);
   const autoSaveInFlightRef = useRef<Promise<void> | null>(null);
   useEffect(() => {
-    if (!editingId || !initialized || !user || !programaId || !novoRoteiroOpen || isPodcast || imagesPending) return;
+    if (monitorEnabled || !editingId || !initialized || !user || !programaId || !novoRoteiroOpen || isPodcast || imagesPending) return;
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
       if (saveInProgressRef.current || imageUrls(blocos,escaladaList).some(url=>!isPreparedRoteiroImage(url,imageOwner))) return;
@@ -986,7 +1042,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         if (participantes.length > 0) { html += `<h3 style="font-weight:bold;margin-top:16px;">👥 PARTICIPANTES</h3><ul>`; participantes.forEach(p => { html += `<li><strong>${p.nome}</strong>${p.cargo ? ` — ${p.cargo}` : ""}${p.instagram ? ` (@${p.instagram.replace("@", "")})` : ""}</li>`; }); html += `</ul>`; }
         if (escaladaList.length > 0) { html += `<h3 style="font-weight:bold;margin-top:16px;">📢 ESCALADA</h3><ul>`; escaladaList.forEach(e => { html += `<li><strong>${e.titulo}</strong></li>`; }); html += `</ul>`; }
         blocos.forEach((b, bi) => { html += `<h3 style="font-weight:bold;margin-top:16px;">📺 BLOCO ${bi + 1}</h3>`; b.noticias.forEach((n, ni) => { if (!n.titulo) return; html += `<div data-news-item="true" style="margin-bottom:12px;"><p><strong>Notícia ${ni + 1}:</strong> ${n.titulo}</p>`; if (n.resumo) html += `<p style="margin-top:4px;font-size:0.9em;opacity:0.9;">${n.resumo}</p>`; if (n.texto_materia) html += `<div style="margin-top:8px;padding:8px;background:#f8fafc;border-left:4px solid #3b82f6;font-size:0.95em;line-height:1.6;">${n.texto_materia.replace(/\n/g, "<br/>")}</div>`; if (n.imagemUrl) html += `<p><em>Imagem:</em> <a href="${n.imagemUrl}">${n.imagemUrl}</a></p>`; html += `</div>`; }); });
-        const blocosJson = JSON.stringify({ ...editData?.dadosAdicionais, blocos, participantes, escaladaList, campoFixo });
+        const blocosJson = JSON.stringify({ ...editData?.dadosAdicionais, headlineSettings, monitorMetadata, blocos, participantes, escaladaList, campoFixo });
         const autoTickerTitulos = blocos.flatMap(b => b.noticias.filter(n => n.titulo.trim()).map(n => n.titulo.trim())).join("  •  ");
         const nowIso = new Date().toISOString();
         const { data: savedRows, error: saveError } = await supabase.from("roteiros").update({
@@ -1015,7 +1071,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     }, 2000);
     return () => { if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editingId, estudio, programaId, blocos, participantes, escaladaList, campoFixo, initialized, novoRoteiroOpen, imagesPending, imageRevision, imageOwner]);
+  }, [editingId, estudio, programaId, blocos, participantes, escaladaList, campoFixo, initialized, novoRoteiroOpen, imagesPending, imageRevision, imageOwner, monitorEnabled, headlineSettings]);
 
   const handleSelectPrograma = async (selectedProgId: string) => {
     setProgramaId(selectedProgId);
@@ -1085,6 +1141,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     setParticipantes([]);
     setEscaladaList([]);
     setCampoFixo("");
+    setHeadlineSettings(DEFAULT_HEADLINE_SETTINGS);
+    setMonitorMetadata(null);
     noticiaRemovidaRef.current = false;
     setNoticiaParaRemover(null);
     setSearchNome("");
@@ -1362,7 +1420,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
         const decodeFull = (v: string) => { let s = v; for (let i = 0; i < 3; i++) { const d = decodeHtmlEntities(s); if (d === s) break; s = d; } return s; };
         
-        const extractedTitle = decodeFull(title || "Notícia");
+        const extractedTitle = fitRoteiroText(decodeFull(title || "Notícia"), headlineSettings.titleLimit);
         let extractedImage = decodeFull(image);
         if (extractedImage) {
           try {
@@ -1375,9 +1433,11 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         }
         const extractedSummary = decodeFull(summary);
         const extractedJournalisticText = data.journalisticText || "";
+        const extractedSubtitle = headlineSettings.subtitleEnabled ? complementarySubtitle(decodeFull(title || "Notícia"), extractedSummary, headlineSettings.subtitleLimit) : "";
 
         const resultItem: NewsItem = {
           titulo: extractedTitle,
+          subtitulo: extractedSubtitle,
           imagemUrl: extractedImage,
           resumo: extractedSummary,
           texto_materia: extractedJournalisticText,
@@ -1397,6 +1457,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
             if (title && (forceReprocess || !n.titulo || n.titulo.length < 5)) {
               updated.titulo = extractedTitle;
             }
+            if (headlineSettings.subtitleEnabled && (forceReprocess || !n.subtitulo || n.link !== url)) updated.subtitulo = extractedSubtitle;
             if (image && (forceReprocess || !n.imagemUrl)) {
               updated.imagemUrl = extractedImage;
             }
@@ -1473,7 +1534,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       xml += `  </roteiro>\n`;
     } else {
       if (overrideEscalada.length > 0) { xml += `  <escalada>\n`; overrideEscalada.forEach((e, i) => { xml += `    <item ordem="${i + 1}">\n      <titulo>${escXml(e.titulo)}</titulo>\n      <imagem>${escXml(e.imagemUrl)}</imagem>\n    </item>\n`; }); xml += `  </escalada>\n`; }
-      activeBlocos.forEach((b, bi) => { xml += `  <bloco numero="${bi + 1}">\n`; noticiasComCampoFixo(b?.noticias || [], campoFixo, bi === 0).forEach((n, ni) => { if (!n?.titulo) return; xml += `    <noticia ordem="${ni + 1}">\n      <titulo>${escXml(n.titulo)}</titulo>\n      <imagem>${escXml(n.imagemUrl)}</imagem>\n      <resumo>${escXml(n.resumo || "")}</resumo>\n      <texto_materia>${escXml(n.texto_materia || "")}</texto_materia>\n      <escalada>${n.escalada}</escalada>\n    </noticia>\n`; }); xml += `  </bloco>\n`; });
+      activeBlocos.forEach((b, bi) => { xml += `  <bloco numero="${bi + 1}">\n`; noticiasComCampoFixo(b?.noticias || [], campoFixo, bi === 0).forEach((n, ni) => { if (!n?.titulo) return; xml += `    <noticia ordem="${ni + 1}">\n      <titulo>${escXml(n.titulo)}</titulo>\n      ${headlineSettings.subtitleEnabled ? `<subtitulo>${escXml(n.subtitulo)}</subtitulo>\n      ` : ""}<imagem>${escXml(n.imagemUrl)}</imagem>\n      <resumo>${escXml(n.resumo || "")}</resumo>\n      <texto_materia>${escXml(n.texto_materia || "")}</texto_materia>\n      <escalada>${n.escalada}</escalada>\n    </noticia>\n`; }); xml += `  </bloco>\n`; });
     }
     xml += `</programaExpress>`;
     return xml;
@@ -1660,6 +1721,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     if (overrideBlocos) {
       setBlocos(overrideBlocos);
     }
+    if (!isPodcast) activeBlocos = activeBlocos.map(b => ({...b, noticias:b.noticias.map(n=>({...n,titulo:fitRoteiroText(n.titulo,headlineSettings.titleLimit),subtitulo:headlineSettings.subtitleEnabled?fitRoteiroText(n.subtitulo||"",headlineSettings.subtitleLimit):n.subtitulo}))}));
     if (isPodcast) {
       if (!podcastData.tituloTarja.trim() && podcastData.perguntas.every(p => !p.trim())) {
         toast.error("Preencha ao menos o título da tarja ou uma pergunta"); return false;
@@ -1706,8 +1768,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       }
 
       const blocosJson = isPodcast
-        ? JSON.stringify({ ...editData?.dadosAdicionais, blocos: activeBlocos, participantes, escaladaList: activeEscalada, podcastData, campoFixo })
-        : JSON.stringify({ ...editData?.dadosAdicionais, blocos: activeBlocos, participantes, escaladaList: activeEscalada, campoFixo });
+        ? JSON.stringify({ ...editData?.dadosAdicionais, headlineSettings, monitorMetadata, blocos: activeBlocos, participantes, escaladaList: activeEscalada, podcastData, campoFixo })
+        : JSON.stringify({ ...editData?.dadosAdicionais, headlineSettings, monitorMetadata, blocos: activeBlocos, participantes, escaladaList: activeEscalada, campoFixo });
 
       // Generate ticker titles from all news titles
       const allTitles = (activeBlocos || []).flatMap(b => (b?.noticias || []).filter(n => n?.titulo?.trim()).map(n => n.titulo.trim()));
@@ -2376,6 +2438,25 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           />
         )}
 
+        {!isPodcast && <RoteiroFileMonitor sourceId={imageOwner && programaId ? imageOwner + "_" + programaId : ""} open={novoRoteiroOpen} enrichment={monitorEnrichment} onRetryEnrichment={retryMonitorEnrichment} onEnabled={setMonitorEnabled} onImport={(parsed: ImportedRoteiro) => {
+          if (!programaId || (editingId && !initialized) || saving || autoSaving || fetchingLink || saveInProgressRef.current) return false;
+          setMonitorMetadata({data:parsed.data,diasemana:parsed.diasemana,fechamento:parsed.fechamento});
+          const existing = new Map(blocos.flatMap(b=>b.noticias).filter(n=>n.link).map(n=>[n.link,n]));
+          const next = parsed.blocos.map(b=>({noticias:b.noticias.map(n=>{
+            const old=existing.get(n.link);
+            const titulo=fitRoteiroText(n.titulo,headlineSettings.titleLimit);
+            const sameImage=old && (old.imagemOriginalUrl===n.imagemUrl || old.imagemUrl===n.imagemUrl);
+            return {...n,titulo,subtitulo:headlineSettings.subtitleEnabled?fitRoteiroText(n.subtitulo||old?.subtitulo||complementarySubtitle(n.titulo,old?.resumo||"",headlineSettings.subtitleLimit),headlineSettings.subtitleLimit):undefined,resumo:n.resumo||old?.resumo,texto_materia:n.texto_materia||old?.texto_materia,imagemUrl:sameImage?old!.imagemUrl:n.imagemUrl,imagemOriginalUrl:sameImage?old?.imagemOriginalUrl:undefined,escalada:old?.escalada||false};
+          })}));
+          setBlocos(next);
+          setMonitorBatch({ source: imageOwner + "_" + programaId, revision: ++monitorRevision.current,
+            links: [...new Set(next.flatMap(b=>b.noticias).filter(n=>n.link && (!n.resumo || !n.texto_materia)).map(n=>n.link))] });
+          setParticipantes(parsed.participantes);
+          setEscaladaList(next.flatMap(b=>b.noticias.filter(n=>n.escalada).map(n=>({titulo:n.titulo,imagemUrl:n.imagemUrl}))));
+          setOpenNoticia({}); setCollapsedBlocos(new Set());
+          return true;
+        }}/>}
+
         {/* New Contact */}
         {showNewContact && (
           <div className="rounded-xl p-3 space-y-2" style={{ border: "2px solid #268ffa", backgroundColor: "color-mix(in srgb, #268ffa 6%, transparent)" }}>
@@ -2701,7 +2782,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
                   {!collapsedBlocos.has(bi) && (
                     <div className="space-y-3">
                       {bloco.noticias.map((noticia, ni) => (
-                        <NoticiaItem key={ni} noticia={noticia} bi={bi} ni={ni} inputStyle={inputStyle} fetchingLink={fetchingLink} onUpdate={updateNoticia} imagePending={!isPreparedRoteiroImage(noticia.imagemUrl || "",imageOwner)} imageFailed={imageFailures.includes((noticia.imagemUrl||"").trim())} onRemove={removeNoticia} onFetchLink={fetchFromLink} canRemove editedFields={editingId ? editedFields : undefined} onRegenerateWeather={addWeatherInfo} onRegenerateFinance={addFinanceInfo} addingWeather={addingWeather} addingFinance={addingFinance} isOpen={openNoticia[bi] === ni} onToggleOpen={(open) => setOpenNoticia(prev => ({ ...prev, [bi]: open ? ni : null }))} onAddToEscalada={() => addToEscalada(noticia.titulo, noticia.imagemUrl)} alreadyInEscalada={escaladaList.some(e => e.titulo === noticia.titulo && !!noticia.titulo)} onMove={moveNoticia} canMoveUp={ni > 0} canMoveDown={ni < bloco.noticias.length - 1} />
+                        <NoticiaItem key={ni} headlineSettings={headlineSettings} onHeadlineSettings={setHeadlineSettings} noticia={noticia} bi={bi} ni={ni} inputStyle={inputStyle} fetchingLink={fetchingLink} onUpdate={updateNoticia} imagePending={!isPreparedRoteiroImage(noticia.imagemUrl || "",imageOwner)} imageFailed={imageFailures.includes((noticia.imagemUrl||"").trim())} onRemove={removeNoticia} onFetchLink={fetchFromLink} canRemove editedFields={editingId ? editedFields : undefined} onRegenerateWeather={addWeatherInfo} onRegenerateFinance={addFinanceInfo} addingWeather={addingWeather} addingFinance={addingFinance} isOpen={openNoticia[bi] === ni} onToggleOpen={(open) => setOpenNoticia(prev => ({ ...prev, [bi]: open ? ni : null }))} onAddToEscalada={() => addToEscalada(noticia.titulo, noticia.imagemUrl)} alreadyInEscalada={escaladaList.some(e => e.titulo === noticia.titulo && !!noticia.titulo)} onMove={moveNoticia} canMoveUp={ni > 0} canMoveDown={ni < bloco.noticias.length - 1} />
                       ))}
                       <div className="flex flex-wrap gap-2">
                         <button onClick={() => addNoticia(bi)} className="hover:opacity-80" style={nexoPillGhost}>
@@ -2912,7 +2993,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
 
 /* Sub-component for each noticia row */
-function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, imagePending, imageFailed, onRemove, onFetchLink, canRemove, editedFields, onRegenerateWeather, onRegenerateFinance, addingWeather, addingFinance, isOpen, onToggleOpen, onAddToEscalada, alreadyInEscalada, onMove, canMoveUp, canMoveDown }: {
+function NoticiaItem({ headlineSettings, onHeadlineSettings, noticia, bi, ni, inputStyle, fetchingLink, onUpdate, imagePending, imageFailed, onRemove, onFetchLink, canRemove, editedFields, onRegenerateWeather, onRegenerateFinance, addingWeather, addingFinance, isOpen, onToggleOpen, onAddToEscalada, alreadyInEscalada, onMove, canMoveUp, canMoveDown }: {
+  headlineSettings: RoteiroHeadlineSettings; onHeadlineSettings: (settings: RoteiroHeadlineSettings) => void;
   noticia: NewsItem; bi: number; ni: number;
   inputStyle: React.CSSProperties; fetchingLink: string | null;
   onUpdate: (bi: number, ni: number, field: keyof NewsItem, value: any) => void;
@@ -2935,6 +3017,7 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, imag
   canMoveDown: boolean;
 }) {
   const [linkInput, setLinkInput] = useState(noticia.link || "");
+  useEffect(() => { setLinkInput(noticia.link || ""); }, [noticia.link]);
   const collapsed = !isOpen;
   const setCollapsed = (v: boolean) => onToggleOpen(!v);
   const isFetching = fetchingLink === `${bi}-${ni}`;
@@ -3053,7 +3136,9 @@ function NoticiaItem({ noticia, bi, ni, inputStyle, fetchingLink, onUpdate, imag
       </div>
       <div className="w-full min-w-0 max-w-full overflow-hidden">
         <div className="flex items-center gap-1 mb-1"><Type size={10} style={{ color: "var(--layout-icon-color)" }} /><span className="text-[10px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>Título / Tarja</span>{editedFields?.has(`noticia-${bi}-${ni}-titulo`) && <EditedCheck />}</div>
-        <input value={noticia.titulo} onChange={e => onUpdate(bi, ni, "titulo", e.target.value)} placeholder="Título da matéria" className="block w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg text-[11px] outline-none font-bold" style={{ ...inputStyle, width: "100%", maxWidth: "100%", boxSizing: "border-box", fontWeight: 700 }} />
+        <div className="flex gap-2 items-center"><input value={noticia.titulo} maxLength={headlineSettings.titleLimit} onChange={e => onUpdate(bi, ni, "titulo", e.target.value)} placeholder="Título da matéria" className="block flex-1 min-w-0 px-3 py-1.5 rounded-lg text-[11px] outline-none font-bold" style={{ ...inputStyle, fontWeight: 700 }} /><label className="text-[9px] shrink-0">Limite<input aria-label="Limite da manchete" type="number" min={10} max={500} key={headlineSettings.titleLimit} defaultValue={headlineSettings.titleLimit} onBlur={e=>onHeadlineSettings(normalizeHeadlineSettings({...headlineSettings,titleLimit:Number(e.target.value)}))} className="ml-1 w-14 rounded p-1" style={inputStyle}/></label></div>
+        <p className="text-right text-[9px] text-slate-500">{noticia.titulo.length}/{headlineSettings.titleLimit}</p>
+        {!headlineSettings.subtitleEnabled?<button type="button" className="text-[10px] font-semibold text-blue-600 mt-1" onClick={()=>onHeadlineSettings({...headlineSettings,subtitleEnabled:true})}>+ Inserir subtítulo</button>:<div className="mt-2 space-y-1"><div className="flex items-center justify-between text-[10px] font-semibold"><label>Subtítulo</label><button type="button" className="text-red-600" onClick={()=>onHeadlineSettings({...headlineSettings,subtitleEnabled:false})}>Remover subtítulo de todas</button></div><div className="flex items-center gap-2"><input value={noticia.subtitulo||""} maxLength={headlineSettings.subtitleLimit} onChange={e=>onUpdate(bi,ni,"subtitulo",e.target.value)} placeholder="Complemento da manchete" className="flex-1 min-w-0 rounded-lg px-3 py-1.5 text-[11px]" style={inputStyle}/><label className="text-[9px] shrink-0">Limite<input aria-label="Limite do subtítulo" type="number" min={10} max={500} key={headlineSettings.subtitleLimit} defaultValue={headlineSettings.subtitleLimit} onBlur={e=>onHeadlineSettings(normalizeHeadlineSettings({...headlineSettings,subtitleLimit:Number(e.target.value)}))} className="ml-1 w-14 rounded p-1" style={inputStyle}/></label></div><p className="text-right text-[9px] text-slate-500">{(noticia.subtitulo||"").length}/{headlineSettings.subtitleLimit}</p></div>}
       </div>
       <div className="w-full min-w-0 max-w-full overflow-hidden">
         <div className="flex items-center gap-2 mb-1">

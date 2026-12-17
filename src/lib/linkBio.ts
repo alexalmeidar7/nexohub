@@ -1,4 +1,27 @@
+export const LINK_BIO_MAIN_BUTTONS = ["whatsapp", "site", "map", "app"] as const;
+export const LINK_BIO_CUSTOM_ICONS = ["link", "youtube", "instagram", "facebook", "globe", "music", "headphones", "gift", "calendar", "map", "phone", "mail", "message", "shopping", "star", "play"] as const;
+export type LinkBioCustomIcon = typeof LINK_BIO_CUSTOM_ICONS[number];
+export interface LinkBioCustomButton { id: string; title: string; url: string; icon: LinkBioCustomIcon }
+export function normalizeLinkBioButtons(value: unknown): LinkBioCustomButton[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  return value.flatMap((item: any) => {
+    if (!item || typeof item.id !== "string" || !/^custom-[a-zA-Z0-9-]{1,80}$/.test(item.id) || seen.has(item.id)) return [];
+    if (typeof item.title !== "string" || !item.title.trim() || typeof item.url !== "string") return [];
+    const url = normalizeLinkBioUrl(item.url);
+    if (!url) return [];
+    seen.add(item.id);
+    return [{ id: item.id, title: item.title.trim().slice(0, 80), url, icon: LINK_BIO_CUSTOM_ICONS.includes(item.icon) ? item.icon as LinkBioCustomIcon : "link" as const }];
+  }).slice(0, 30);
+}
+export function resolveLinkBioButtonOrder(order: unknown, buttons: LinkBioCustomButton[]): string[] {
+  const allowed: string[] = [...LINK_BIO_MAIN_BUTTONS, ...buttons.map(button => button.id)];
+  const existing = Array.isArray(order) ? order.filter((id): id is string => typeof id === "string" && allowed.includes(id)) : [];
+  return [...new Set([...existing, ...allowed])];
+}
 export interface LinkBioConfig {
+  custom_buttons?: LinkBioCustomButton[];
+  button_order?: string[];
   user_id: string;
   slug: string;
   station_name: string;

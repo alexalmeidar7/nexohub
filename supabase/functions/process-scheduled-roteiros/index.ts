@@ -125,7 +125,7 @@ function generateXml(roteiro: any, data: any): string {
       xml += `  <bloco numero="${bi + 1}">\n`;
       noticiasComCampoFixo(b.noticias || [], data.campoFixo, bi === 0).forEach((n: any, ni: number) => {
         if (!n?.titulo) return
-        xml += `    <noticia ordem="${ni + 1}">\n      <titulo>${escXml(n.titulo)}</titulo>\n      <imagem>${escXml(n.imagemUrl)}</imagem>\n      <resumo>${escXml(n.resumo || "")}</resumo>\n      <texto_materia>${escXml(n.texto_materia || "")}</texto_materia>\n      <escalada>${n.escalada}</escalada>\n    </noticia>\n`
+        xml += `    <noticia ordem="${ni + 1}">\n      <titulo>${escXml(n.titulo)}</titulo>\n      ${data?.headlineSettings?.subtitleEnabled === true || (data?.headlineSettings?.subtitleEnabled == null && typeof n.subtitulo === "string" && n.subtitulo.trim()) ? `<subtitulo>${escXml(n.subtitulo || "")}</subtitulo>\n      ` : ""}<imagem>${escXml(n.imagemUrl)}</imagem>\n      <resumo>${escXml(n.resumo || "")}</resumo>\n      <texto_materia>${escXml(n.texto_materia || "")}</texto_materia>\n      <escalada>${n.escalada}</escalada>\n    </noticia>\n`
       })
       xml += `  </bloco>\n`
     })

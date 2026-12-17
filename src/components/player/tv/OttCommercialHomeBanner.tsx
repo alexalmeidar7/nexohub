@@ -90,7 +90,7 @@ export function prepareAdImage(url:string):Promise<boolean>{
 export function warmCampaignImages(id:string,rows:Campaign[]){
  const today=day(Date.now());const active=rows.filter(c=>c.start_date<=today&&today<=c.end_date).flatMap(c=>c.media||[]);
  const priority=['home_banner','background_ads','cover_ads','naming_rights','pause_ads','splash_sponsor'];
- const urls=[...new Set(active.slice().sort((a,b)=>(priority.indexOf(a.placement)<0?99:priority.indexOf(a.placement))-(priority.indexOf(b.placement)<0?99:priority.indexOf(b.placement))).flatMap(m=>[...(!/_(audio|video)$/.test(m.placement)?[m.url]:[]),...(m.backgroundUrl?[m.backgroundUrl]:[])]).filter(u=>/^https?:\/\//i.test(u)))].slice(0,12);
+ const urls=[...new Set(active.slice().sort((a,b)=>(priority.indexOf(a.placement)<0?99:priority.indexOf(a.placement))-(priority.indexOf(b.placement)<0?99:priority.indexOf(b.placement))).flatMap(m=>[...(!/_(audio|video)$/.test(m.placement)?[m.url]:[]),...(m.backgroundUrl?[m.backgroundUrl]:[])]).filter(u=>/^https?:\/\//i.test(u)&&!/\.mp4(?:[?#]|$)/i.test(u)))].slice(0,12);
  const signature=JSON.stringify(urls);if(warmed.get(id)===signature||warming.has(id)||document.hidden)return;
  const connection=(navigator as Navigator&{connection?:{saveData?:boolean;effectiveType?:string}}).connection;
  if(connection?.saveData||/2g/i.test(connection?.effectiveType||''))return;
@@ -177,6 +177,8 @@ export default memo(function OttCommercialHomeBanner({radioId,listenerId,program
  const readyUrl = displayed?.radioId === radioId ? displayed?.media.url : undefined;
  useEffect(() => {
    if (!radioId || !candidateUrl || candidateUrl === readyUrl) return;
+   const latest = candidateRef.current;
+   if (/\.mp4(?:[?#]|$)/i.test(candidateUrl) && latest.campaign && latest.candidate) { setFailedUrl('');setDisplayed({radioId,campaign:latest.campaign,media:latest.candidate,renderUrl:candidateUrl});return; }
    let active = true;
    void prepareAdImage(candidateUrl).then(async ready => {
      if (!active || !ready) return;
@@ -219,7 +221,7 @@ export default memo(function OttCommercialHomeBanner({radioId,listenerId,program
  useEffect(()=>{if(!qr)return;const handler=(e:KeyboardEvent)=>{if(['Escape','Backspace','BrowserBack','GoBack'].includes(e.key)||e.keyCode===461||e.keyCode===10009){e.preventDefault();e.stopImmediatePropagation();close()}};window.addEventListener('keydown',handler,true);return()=>window.removeEventListener('keydown',handler,true)},[qr]);
  if(!media||!key||failedUrl===media.url)return null;
  const clickable=media.clickable&&/^https?:\/\//i.test(media.link);
- const image=<img className="nexo-home-commercial-image" key={key} src={displayed?.renderUrl || media.url} alt="Publicidade" onLoad={()=>setLoadedAdKey(key)} onError={()=>setFailedUrl(media.url)} />;
+ const image=/\.mp4(?:[?#]|$)/i.test(media.url)?(visible?<video className="nexo-home-commercial-image" key={key} src={media.url} muted loop autoPlay playsInline onLoadedData={()=>setLoadedAdKey(key)} onError={()=>setFailedUrl(media.url)}/>:null):<img className="nexo-home-commercial-image" key={key} src={displayed?.renderUrl || media.url} alt="Publicidade" onLoad={()=>setLoadedAdKey(key)} onError={()=>setFailedUrl(media.url)} />;
  const label=<span className="nexo-home-commercial-label">publicidade</span>;
  return <div className="nexo-home-commercial-banner" aria-hidden={!visible||!interactive||undefined} ref={el=>{el?.toggleAttribute("inert",!interactive||!visible);}} style={{visibility:visible?'visible':'hidden'}} data-interactive={interactive&&visible?"true":"false"}>
    {clickable?<button className="nexo-home-commercial-trigger" ref={trigger} type="button" tabIndex={interactive&&visible?0:-1} aria-label="Publicidade — Saiba +" aria-expanded={open} aria-controls={open?'nexo-home-commercial-qr':undefined} onClick={()=>{if(!isPlayerTvApp()){window.open(media.link,"_blank","noopener,noreferrer");if(radioId&&listenerId&&campaignId)void sendAdEvent(radioId,listenerId,campaignId,"click",Math.floor(Date.now()/FIVE));}else if(open)close();else setQr({url:media.link,key})}}>{image}{label}{!isPlayerTvApp()&&<span className="r03-ad-cta">Saiba mais +</span>}</button>:<div className="nexo-home-commercial-art nexo-home-commercial-trigger" tabIndex={interactive&&visible?0:-1} aria-label="Publicidade" style={{cursor:"default"}}>{image}{label}</div>}

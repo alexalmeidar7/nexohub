@@ -92,6 +92,9 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     return () => ipcRenderer.removeListener("housemix:update-status", listener);
   },
   installUpdate: () => ipcRenderer.invoke("housemix:install-update"),
+  getLocalRoteiroSource: (id) => ipcRenderer.invoke("housemix:roteiro-source", id),
+  pickLocalRoteiroSource: (id) => ipcRenderer.invoke("housemix:roteiro-pick", id),
+  readLocalRoteiroSource: (id) => trackedLocalInvoke("read", "housemix:roteiro-read", id),
   getLocalMusicSource: (stationId) => ipcRenderer.invoke("housemix:music-source", stationId),
   pickLocalMusicSource: (stationId) => ipcRenderer.invoke("housemix:music-pick", stationId),
   readLocalMusicSource: (stationId) => trackedLocalInvoke("read", "housemix:music-read", stationId),
