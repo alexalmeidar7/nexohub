@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { CheckCircle2, AlertCircle, Bell, ArrowUpFromLine, ArrowDownToLine, Database } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useDesktopMusicMode } from "@/hooks/useDesktopMusicMode";
 import { dismissStatusNotice, useActivityStatus, type StatusTone } from "@/lib/activityStatus";
 
 const TONES: Record<StatusTone, { bg: string; border: string; color: string }> = {
@@ -13,6 +14,20 @@ const TONES: Record<StatusTone, { bg: string; border: string; color: string }> =
 export default function SystemStatusChip() {
   const { notice, active, lastByOrigin } = useActivityStatus();
   const reducedMotion = useReducedMotion();
+  const mode = useDesktopMusicMode();
+  const desktop = window.houseMixDesktop;
+  const [localStatus, setLocalStatus] = useState<{connected:boolean;role?:string;pending?:number|null;error?:string|null}|null>(null);
+  const [details, setDetails] = useState(false);
+  useEffect(() => {
+    const off = desktop?.onLocalMusicStatus?.(value => {
+      const status = value as {connected:boolean;role?:string;pending?:number|null;error?:string|null};
+      if (status && typeof status.connected === "boolean") setLocalStatus(status);
+    });
+    const offSnapshot = desktop?.onLocalMusic?.(value => {
+      if (value === null) setLocalStatus(null);
+    });
+    return () => { off?.(); offSnapshot?.(); };
+  }, [desktop]);
 
   useEffect(() => {
     document.body.classList.add("nexo-status-chip-on");
@@ -40,9 +55,31 @@ export default function SystemStatusChip() {
     pulse = true;
   }
 
+  // Activity is not proof of database authority. Only an authenticated
+  // local runtime connection can establish the source for Música no Ar.
+  if (desktop && mode.kind === "local") {
+    tone = "info";
+    Icon = Database;
+    pulse = false;
+    if (active.online.read || active.online.write) {
+      text = "Modo misto · Operação online";
+    } else if (localStatus?.connected && !localStatus.error) {
+      text = localStatus.role === "primary_server" ? "Música · Banco local ativo" :
+        localStatus.role === "workstation" ? "Música · LAN conectada" : "Música · Conexão local";
+    } else {
+      text = localStatus?.error ? "Música · Reconectando" : "Música · Aguardando conexão";
+    }
+  } else if (desktop && mode.kind === "blocked") {
+    tone = "error"; Icon = AlertCircle; text = "Banco local não autorizado";
+  } else if (desktop && mode.kind === "pending") {
+    tone = "info"; text = "Verificando banco local";
+  } else if (desktop && !operations.length && !notice) {
+    text = "Online · Banco local não ativo";
+  }
+
   const palette = tone === "idle" ? null : TONES[tone];
 
-  const showSyncTooltip = tone === "idle";
+  const showSyncTooltip = true;
   const formatActivity = (name: string, activity: typeof lastByOrigin.online) => {
     if (!activity) return `${name}: nenhuma operação registrada`;
     return `${name}: última ${activity.operation === "read" ? "leitura" : "gravação"} às ${new Date(activity.at).toLocaleString("pt-BR", {
@@ -58,7 +95,9 @@ export default function SystemStatusChip() {
       data-nexo-status-chip
       role="status"
       aria-live="polite"
-      onClick={notice ? dismissStatusNotice : undefined}
+      onClick={() => { if (notice) dismissStatusNotice(); setDetails(v => !v); }}
+      onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setDetails(v => !v); } }}
+      tabIndex={0}
       title={showSyncTooltip ? undefined : text}
       className="hidden sm:flex w-[220px] shrink-0 items-center overflow-hidden rounded-full py-2 text-xs font-semibold"
       style={{
@@ -69,7 +108,7 @@ export default function SystemStatusChip() {
         border: `1px solid ${palette ? palette.border : "rgba(255,255,255,0.16)"}`,
         color: palette ? palette.color : "var(--layout-nav-text, #ffffff)",
         backdropFilter: "blur(14px)",
-        cursor: notice ? "pointer" : "default",
+        cursor: "pointer",
         boxShadow: palette ? "0 4px 14px rgba(0,0,0,0.25)" : "none",
         transition:
           "background-color 300ms ease, border-color 300ms ease, box-shadow 300ms ease",
@@ -96,10 +135,14 @@ export default function SystemStatusChip() {
   // Keep Tooltip/Trigger mounted for every status; switching between a bare
   // chip and a Tooltip remounts the animated content and hides exit transitions.
   return (
-    <Tooltip open={showSyncTooltip ? undefined : false}>
+    <Tooltip open={details ? true : undefined}>
       <TooltipTrigger asChild>{chip}</TooltipTrigger>
       <TooltipContent side="bottom">
         {syncLabel.map(label => <p key={label} className="text-xs">{label}</p>)}
+        {desktop && <p className="text-xs">Banco de Música: {mode.kind === "local" ? (localStatus?.connected ? "conectado" : "aguardando conexão") : mode.kind === "cloud" ? "online" : mode.kind === "blocked" ? mode.reason : "verificando"}</p>}
+        {localStatus && <p className="text-xs">Fila de Música: {localStatus.pending ?? "não informada"}</p>}
+        {localStatus?.error && <p className="text-xs">Falha na conexão ou sincronização local.</p>}
+        {desktop && <p className="text-xs">O estado de Música não comprova migração dos demais módulos.</p>}
       </TooltipContent>
     </Tooltip>
   );
