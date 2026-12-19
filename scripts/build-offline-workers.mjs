@@ -8,6 +8,7 @@ const files=[];
 for(const [name,source] of Object.entries({
   "restore-received-point":"api/scripts/restore-received-point",
   "automatic-handoff":"api/scripts/automatic-handoff",
+  "station-takeover":"api/scripts/station-takeover",
   "distributor":"admin/distributor"
 })){
   const file=name+".mjs",outfile=join(root,file);

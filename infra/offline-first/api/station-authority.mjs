@@ -41,7 +41,7 @@ async function authority(tx,tenant){
  if(rows.length!==1)throw Error('authority_not_provisioned');return rows[0];
 }
 
-async function requireReconciledProgramReplica(tx, tenant) {
+export async function requireReconciledProgramReplica(tx, tenant) {
  const [schema]=await tx`SELECT to_regclass('public.housemix_reserve_program_events') IS NOT NULL AS replica,
    to_regclass('public.housemix_reserve_program_provenance') IS NOT NULL AS provenance`;
  if(!schema.replica)return;

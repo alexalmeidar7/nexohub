@@ -130,6 +130,8 @@ internal static class ManagedSchemaUpgrade
             await ApplyMigrationResourceAsync(connection, transaction, "031_listener_vote_changes.sql", cancellationToken);
         await ApplyAdditiveMigrationAsync(connection, transaction, "032_station_access.sql", cancellationToken,
             "housemix_access_log", "housemix_access_policy");
+        await ApplyAdditiveMigrationAsync(connection, transaction, "033_authority_takeover.sql", cancellationToken,
+            "housemix_authority_takeovers");
         await transaction.CommitAsync(cancellationToken);
     }
 

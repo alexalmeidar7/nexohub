@@ -7,6 +7,7 @@ const { spawn, execFile } = require("node:child_process");
 const { createWindowOptions, isAllowedExternalUrl, resolveRendererRequestPath } = require("./runtime.cjs");
 const { startLocalApiHost, hasProvisionedDatabase } = require("./local-api-host.cjs");
 const { createWorkstationPairing, workstationEnvironment } = require("./workstation-pairing.cjs");
+const { createWitnessController } = require("./witness-controller.cjs");
 const { createLocalProgramApi } = require("./local-program-api.cjs");
 const { createLocalMusicApi } = require("./local-music-api.cjs");
 const { createLocalMusicRuntime } = require("./local-music-runtime.cjs");
@@ -36,6 +37,7 @@ let localWorkspace = !isLocutor && (process.env.HOUSEMIX_LOCAL_WORKSPACE_APPROVE
   (isProgramsHomologation && require("../package.json").offlinePilot === true));
 let pairedWorkstation;
 let workstationPairing;
+let stopAuthorityWitness = () => {};
 if (isProgramsHomologation) {
   const profile = path.join(app.getPath("appData"), "House Mix Desktop Homologacao");
   fs.mkdirSync(profile, { recursive: true });
@@ -1356,7 +1358,21 @@ app.whenReady().then(async () => {
     if (app.isPackaged && (!isProgramsHomologation || localWorkspace) && !isLocutor && process.platform === "win32" && safeStorage.isEncryptionAvailable()) {
       workstationPairing = createWorkstationPairing({ filename: path.join(app.getPath("userData"), "workstation-pairing.enc"), encryption: safeStorage });
       const profile = await workstationPairing.load();
-      if (profile?.status === "paired") { pairedWorkstation = profile; localWorkspace = true; }
+      if (profile?.status === "paired") {
+        // A takeover recorded by the witness redirects this workstation to B.
+        const witness = createWitnessController({ filename: path.join(app.getPath("userData"), "authority-witness.enc"), encryption: safeStorage });
+        await witness.load().catch(() => console.warn("House Mix authority witness state unavailable"));
+        pairedWorkstation = witness.effectiveProfile(profile); localWorkspace = true;
+        stopAuthorityWitness = witness.start(profile, { onTakeover: async () => {
+          const choice = await dialog.showMessageBox(mainWindow ?? undefined, {
+            type: "warning", title: "Servidor reserva assumiu",
+            message: "O servidor principal ficou fora da rede da rádio e a reserva assumiu a operação.",
+            detail: "Reinicie o House Mix para esta estação passar a usar a reserva.",
+            buttons: ["Reiniciar agora", "Depois"], defaultId: 0, cancelId: 1,
+          });
+          if (choice.response === 0) { app.relaunch(); app.quit(); }
+        } });
+      }
       if(!isProgramsHomologation&&!pairedWorkstation){
         activation=createActivation({app,dialog,safeStorage,runtime:path.join(process.resourcesPath,"runtime"),
           root:path.join(process.env.LOCALAPPDATA,"HouseMix","OfflineFirst"),
@@ -1414,6 +1430,7 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", (event) => {
   if(activation?.isBusy()){event.preventDefault();return;}
+  stopAuthorityWitness();
   if (vmixRunner.busy()) {
     event.preventDefault();
     if (!drainingVmix) {

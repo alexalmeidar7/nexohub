@@ -25,6 +25,7 @@
     <EmbeddedResource Include="../../schema/030_local_interaction_media.sql" LogicalName="030_local_interaction_media.sql" />
     <EmbeddedResource Include="../../schema/031_listener_vote_changes.sql" LogicalName="031_listener_vote_changes.sql" />
     <EmbeddedResource Include="../../schema/032_station_access.sql" LogicalName="032_station_access.sql" />
+    <EmbeddedResource Include="../../schema/033_authority_takeover.sql" LogicalName="033_authority_takeover.sql" />
     <EmbeddedResource Include="../../schema/025_local_studio_catalog.sql" LogicalName="025_local_studio_catalog.sql" />
     <EmbeddedResource Include="../../schema/024_local_promo_screen.sql" LogicalName="024_local_promo_screen.sql" />
     <EmbeddedResource Include="../../schema/023_local_google_calendar.sql" LogicalName="023_local_google_calendar.sql" />

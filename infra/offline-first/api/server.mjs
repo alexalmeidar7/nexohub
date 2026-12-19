@@ -32,6 +32,7 @@ import { resolveTlsOptions } from "./tls-config.mjs";
 import { createSnapshotLanServer, lanWorkstationEnrollment } from "./snapshot-lan.mjs";
 import replicaPolicy from "../../../desktop/xml-replica-policy.cjs";
 import lanDiscovery from "../../../desktop/lan-discovery.cjs";
+import { authorityFence, loadNodeKeys, pinnedJsonRequest, readLimited, watchSuccessor } from "./station-takeover.mjs";
 
 const required = ["DATABASE_URL"];
 for (const key of required) {
@@ -66,6 +67,25 @@ const changeWaiters = new Map();
 let waitersCount = 0;
 app.disable("x-powered-by");
 app.use(express.json({ limit: "64kb", strict: true }));
+// Epoch fencing: only active for a provisioned authority with node keys.
+let stopSuccessorWatch = () => {};
+let standbyProfile = null;
+if (process.env.HOUSEMIX_AUTHORITY_APPROVED === "true" && process.env.HOUSEMIX_AUTHORITY_NODES_FILE) {
+  const nodes = await loadNodeKeys(process.env.HOUSEMIX_AUTHORITY_NODES_FILE);
+  const fence = authorityFence(db, {
+    tenantId: process.env.HOUSEMIX_AUTHORITY_TENANT_ID, plan: process.env.HOUSEMIX_AUTHORITY_PLAN, nodes,
+  });
+  app.use(fence.middleware);
+  if (process.env.HOUSEMIX_AUTHORITY_SUCCESSOR_URL && process.env.HOUSEMIX_AUTHORITY_SUCCESSOR_CERT_FILE) {
+    const certificate = await readLimited(process.env.HOUSEMIX_AUTHORITY_SUCCESSOR_CERT_FILE, 16_384);
+    const successor = new URL(process.env.HOUSEMIX_AUTHORITY_SUCCESSOR_URL);
+    if (successor.protocol !== "https:" || !lanDiscovery.privateAddress(successor.hostname)) throw Error("invalid_authority_successor");
+    const apiPort = Number(process.env.HOUSEMIX_AUTHORITY_SUCCESSOR_API_PORT || 8787);
+    if (!Number.isInteger(apiPort) || apiPort < 1024 || apiPort > 65535) throw Error("invalid_authority_successor");
+    standbyProfile = { certificate, apiPort, url: successor.href };
+    stopSuccessorWatch = watchSuccessor({ fetchJson: pinnedJsonRequest(certificate), url: successor, accept: fence.accept });
+  }
+}
 
 const hash = (value) => crypto.createHash("sha256").update(value, "utf8").digest();
 const constantTimeEqual = (a, b) => {
@@ -203,6 +223,13 @@ async function authenticateDevice(req, res, next) {
   }
 }
 
+// Paired workstations learn the standby address and certificate while the
+// primary is healthy, so they can attest its absence later.
+app.get("/v1/authority/standby", authenticateDevice, (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (req.device.device_role !== "workstation") return res.status(403).json({ error: "workstation_required" });
+  return standbyProfile ? res.json(standbyProfile) : res.status(404).json({ error: "standby_not_configured" });
+});
 const resolveOperatorSession = registerLocalOperatorRoutes(app, db, authenticateDevice);
 if(process.env.HOUSEMIX_HMO_GOOGLE_CLIENT_ID)registerLocalGoogleCalendar(app,db,authenticateDevice,resolveOperatorSession,{
   origin:process.env.HOUSEMIX_HMO_BROWSER_ORIGIN,clientId:process.env.HOUSEMIX_HMO_GOOGLE_CLIENT_ID,
@@ -796,6 +823,7 @@ if (lan) {
   });
 }
 async function shutdown() {
+  stopSuccessorWatch();
   stopAccess();
   await stopVmix();
   stopDiscovery();
