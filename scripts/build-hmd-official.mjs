@@ -6,7 +6,7 @@
 // Every file is checked against scripts/hmd-third-party.sha256 before use.
 // Nothing is published: the output is a local folder with the installer and a payload manifest.
 import {execFileSync} from "node:child_process";
-import {readFileSync as read,writeFileSync as write,existsSync as exists,mkdirSync,cpSync,rmSync,readdirSync} from "node:fs";
+import {readFileSync as read,writeFileSync as write,existsSync as exists,mkdirSync,cpSync,rmSync,readdirSync,lstatSync} from "node:fs";
 import {resolve,join,relative,dirname} from "node:path";
 import {createHash} from "node:crypto";
 import assert from "node:assert/strict";
@@ -27,6 +27,9 @@ const rel=(base,f)=>relative(base,f).replaceAll("\\","/");
 // 1. A clean tree: the installer must be traceable to exactly one commit.
 assert.equal(git("status","--porcelain"),"","working tree must be clean");
 const commit=git("rev-parse","HEAD");
+// electron-builder resolves the app's dependencies from node_modules: a link to another checkout
+// silently drops transitive modules (for example builder-util-runtime for electron-updater).
+assert(exists("node_modules")&&!lstatSync("node_modules").isSymbolicLink(),"run npm ci in this checkout first (node_modules must not be a link)");
 
 // 2. Third-party binaries, pinned by hash.
 const pins=read("scripts/hmd-third-party.sha256","utf8").trim().split("\n").map(l=>[l.slice(0,64),l.slice(66).trim()]);
@@ -60,6 +63,22 @@ for(const [project,to] of [["HouseMix.OfflineFirst.Host","local-api-host"],["Hou
 const pkgRoot=join(out,"package");
 run(process.execPath,["scripts/package-hmd-official-r5.mjs","--activation","--version",version,"--root",pkgRoot,"--runtime",rt]);
 const unpacked=join(pkgRoot,"output","win-unpacked"),release=join(pkgRoot,"release");
+
+// 6a. Every production dependency (and its own dependencies) must be inside the app.asar.
+const {listPackage}=await import("@electron/asar");
+const asarFiles=new Set(listPackage(join(unpacked,"resources","app.asar")).map(p=>p.replaceAll("\\","/")));
+const unpackedDir=join(unpacked,"resources","app.asar.unpacked");
+const packaged=[...asarFiles,...(exists(unpackedDir)?walk(unpackedDir).map(f=>"/"+rel(unpackedDir,f)):[])];
+const hasModule=name=>packaged.some(p=>p.endsWith("/node_modules/"+name+"/package.json"));
+const seen=new Set(),queue=Object.keys(JSON.parse(read("package.json","utf8")).dependencies??{});
+while(queue.length){
+  const name=queue.shift();
+  if(seen.has(name)||!exists(join("node_modules",name,"package.json")))continue;
+  seen.add(name);
+  assert(hasModule(name),"dependency missing from app.asar: "+name);
+  const meta=JSON.parse(read(join("node_modules",name,"package.json"),"utf8"));
+  queue.push(...Object.keys(meta.dependencies??{}),...Object.keys(meta.optionalDependencies??{}));
+}
 
 // 6. No client list in the installer: scan the unpacked web bundle for catalogue e-mails and UUIDs.
 const {extractAll}=await import("@electron/asar");
