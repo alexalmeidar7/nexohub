@@ -1295,3 +1295,17 @@ Base de trabalho local preservada. Sem publicação, instalação em emissoras o
 - Acervo em docs/INTERATIVA_ACERVO_20261218.md. Mais 20 versões verificadas no Git, nenhum conteúdo novo. As 89 referências ainda requerem originais ou hashes confiáveis. Não houve alteração de produção.
 - scripts/package-hmd-official-r5.mjs e check-settings-candidate.mjs. Candidata tmp/hmd-official-1.0.105-remote/release/House-Mix-Desktop-1.0.105-Setup.exe, 367595200 bytes, SHA-256 41f3fd31ac93d7fd5c721da6f7253ed265b462908f15354adab2e0ba98d0db22. Metadados, 391 JS, ASAR, API, migração 032, oito componentes extraídos e SHA-512 conferidos. Sem certificado de assinatura nos repositórios Windows consultados. Os nomes de configuração de assinatura exigidos pelo workflow estão ausentes no repositório GitHub. scripts/verify-hmd-signature.ps1 recusou a candidata NotSigned. Incluída verificação antes da publicação de 1.0.105 no workflow local housemix-desktop-release.yml. Nenhum push ou release.
 - Não aprovar distribuição. Faltam paridade integral de HMO/HMD e Players, validação de todo o acervo real, inicialização e pareamento em clientes reais, eleição segura sob perda abrupta do principal sem prova de congelamento, roteamento e retomada completos, revisão da matriz e assinatura. O teste de comutação utiliza concessões assinadas em laboratório, sem falha física de energia. Supabase preservado, migração definitiva desativada.
+
+## 19/12/2026 • Locutor: Realtime filtrado pela emissora e atualização por linha (base b22d0b9, branch perf/locutor-realtime-filtrado)
+- Arquivos: `src/pages/Promocoes.tsx`, novos `src/lib/locutorLiveRows.ts`, `src/lib/locutorLiveRows.test.ts` e `src/pages/Promocoes.realtime.test.tsx`.
+- Antes: um canal sem filtro em `testemunhais`, `promocoes`, `programas`, `logos_patrocinadores` e `user_settings`. Qualquer mudança visível ao usuário recarregava a página inteira (5 a 7 consultas) e invalidava todas as imagens, inclusive a cada faixa tocada (`user_settings`).
+- Agora:
+  - O canal é filtrado por `user_id` da emissora: dono e master do subusuário, ou o dono da página pública.
+  - Promoções, citações e programas da grade autenticada são atualizados pela própria linha do evento, com os mesmos filtros e o mesmo mapeamento do carregamento, mantendo o cache `nexohub_promocoes_*`/`nexohub_testemunhais_*` usado por outras telas.
+  - Logos releem só a lista de logos (`logosVersion` separado de `assetVersion`).
+  - `user_settings` só relê quando muda o fundo da tela ou o clima. As mudanças de música são ignoradas, sem consulta.
+  - A página pública relê pela edge function única, agrupada em 300 ms. Reconexão relê uma vez.
+  - Exclusões ficam num ouvinte sem filtro, porque o Supabase não filtra DELETE. Ele traz só a chave e ignora ids que não estão na página. Exclusão física de logo não é ouvida: fica para a recarga de foco ou a de 10 min.
+  - O broadcast `housemix-locutor-<dono>`, a recarga de 10 min e a de foco ficaram como estavam.
+- Testes realizados: 9 testes de unidade e 2 da página renderizada com cliente simulado em memória. Eles conferem filtros, patch sem releitura, faixa tocada sem consulta, logo relendo só logos, ajuste relendo uma vez e subusuário com `in.(dono,master)`. O teste da página falha contra a versão anterior. Também passaram 347 Vitest, tipos do app, lint (1 erro a menos que a base) e build do app e do Locutor.
+- Pendente: teste com Realtime real numa emissora (eventos, reconexão, página pública anônima) e medição de requisições antes e depois. Sem alteração de produção ou Supabase.
