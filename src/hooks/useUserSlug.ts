@@ -11,7 +11,12 @@ export function useUserSlug(userId?: string) {
   useEffect(() => {
     if (!userId) return;
     const acc = findClientAccountById(userId) || findClientAccountByEmail(userId);
-    if (acc?.slug) return;
+    if (acc?.slug) {
+      // Accounts resolved from the session carry their slug; on the desktop it is passed through
+      // desktopStationSlug again so the station's XML mirror folder stays registered, as before.
+      if (window.houseMixDesktop) void desktopStationSlug(acc.parentUserId || acc.id, acc.slug).catch(() => {});
+      return;
+    }
     let active = true;
     const resolvedId = acc?.parentUserId || acc?.id || userId;
     (async () => {
