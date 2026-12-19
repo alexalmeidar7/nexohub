@@ -49,6 +49,10 @@ const DEVICE_NAME_KEY = "masterview_device_name";
 const DEVICE_ID_KEY = "masterview_device_id";
 const DEFAULT_XML_URL = "";
 const LOCAL_SOURCE_GRACE_MS = 15000;
+// Online XML source: one read per cycle, paused on a hidden tab. A source counts as
+// "fresh" for three cycles so a single slow or failed read does not flip reader state.
+const ONLINE_XML_POLL_MS = 15_000;
+const ONLINE_XML_FRESH_MS = ONLINE_XML_POLL_MS * 3;
 
 function isValidXmlUrl(value: string): boolean {
   const trimmed = value.trim();
@@ -754,7 +758,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
   useEffect(() => {
     const checkDelay = setInterval(() => {
       const now = Date.now();
-      if (isOnlineSelected && hasValidOnlineUrl && lastOnlineSuccessRef.current > 0 && now - lastOnlineSuccessRef.current > 30000) {
+      if (isOnlineSelected && hasValidOnlineUrl && lastOnlineSuccessRef.current > 0 && now - lastOnlineSuccessRef.current > ONLINE_XML_FRESH_MS) {
         setOnlineDelay(true);
       }
       if (isLocalSelected && localMonitoring && lastLocalSuccessRef.current > 0 && now - lastLocalSuccessRef.current > 15000) {
@@ -1175,6 +1179,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
 
   // Online fetch — always active when URL exists (unified mode)
   const onlineReadBusyRef = useRef(false);
+  const lastOnlineAttemptRef = useRef(0);
   const fetchXml = useCallback(async () => {
     if (!isOnlineSelected) return;
     // Se a fonte local estiver ativa no leitor físico, o arquivo local tem soberania absoluta
@@ -1183,6 +1188,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
     if (!trimmed) return;
     if (!isValidXmlUrl(trimmed) || onlineReadBusyRef.current) return;
     onlineReadBusyRef.current = true;
+    lastOnlineAttemptRef.current = Date.now();
     try {
       const { data, error } = await supabase.functions.invoke("fetch-rss", {
         body: { url: xmlUrl.trim() },
@@ -1235,7 +1241,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
   useEffect(() => {
     const syncFromStorage = () => {
       // Se este navegador for o leitor físico ou leitor online ativo, NÃO permitir que mudanças externas de localStorage alterem a música
-      const isOnlineActiveOnClient = isOnlineSelected && hasValidOnlineUrl && !onlineError && lastOnlineSuccessRef.current > 0 && (Date.now() - lastOnlineSuccessRef.current < 20000);
+      const isOnlineActiveOnClient = isOnlineSelected && hasValidOnlineUrl && !onlineError && lastOnlineSuccessRef.current > 0 && (Date.now() - lastOnlineSuccessRef.current < ONLINE_XML_FRESH_MS);
       if (isLocalReaderActive() || (fileHandleRef.current && isLocalSelected) || isOnlineActiveOnClient) return;
 
       const raw = localStorage.getItem(MUSIC_DATA_KEY);
@@ -1269,9 +1275,15 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
 
   useEffect(() => {
     if (!isOnlineSelected || !hasValidOnlineUrl) return;
-    fetchXml();
-    fetchIntervalRef.current = setInterval(fetchXml, 2500);
-    return () => { if (fetchIntervalRef.current) clearInterval(fetchIntervalRef.current); };
+    // Paused while the tab is hidden; reads again as soon as it is visible.
+    const tick = () => { if (document.visibilityState === "visible") void fetchXml(); };
+    tick();
+    fetchIntervalRef.current = setInterval(tick, ONLINE_XML_POLL_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      if (fetchIntervalRef.current) clearInterval(fetchIntervalRef.current);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [fetchXml, hasValidOnlineUrl, isOnlineSelected]);
 
   // Background sync: upload to storage + log history (non-blocking)
@@ -1746,8 +1758,9 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
       if (e.data.id !== "staleCheck") return;
       const now = Date.now();
       const lastRead = Math.max(lastOnlineSuccessRef.current, lastLocalSuccessRef.current);
+      // Online reads follow the 15 s cadence; this only recovers a stalled timer (never retries failures every 2 s). Local reads keep 2 s.
+      if (isOnlineSelected && hasValidOnlineUrl && document.visibilityState === "visible" && now - lastOnlineAttemptRef.current > ONLINE_XML_POLL_MS * 2) void fetchXml();
       if (now - lastRead > 2000) {
-        if (isOnlineSelected && hasValidOnlineUrl) void fetchXml();
         if (isLocalSelected && !nativeSourceRef.current && (fileHandleRef.current || localFileRef.current)) void readLocalFile();
       }
     };
@@ -1849,7 +1862,7 @@ export default function MusicaNoAr({ effectiveUserId, autoStartReader = false, o
     const syncFromDatabase = async () => {
       // Apenas computadores secundários sincronizam do banco.
       // Computador com leitor local físico em disco OU leitor online ativo nunca deve sobrescrever a própria leitura.
-      const isOnlineActiveOnClient = isOnlineSelected && hasValidOnlineUrl && !onlineError && lastOnlineSuccessRef.current > 0 && (Date.now() - lastOnlineSuccessRef.current < 20000);
+      const isOnlineActiveOnClient = isOnlineSelected && hasValidOnlineUrl && !onlineError && lastOnlineSuccessRef.current > 0 && (Date.now() - lastOnlineSuccessRef.current < ONLINE_XML_FRESH_MS);
       if (isLocalReaderActive() || (fileHandleRef.current && isLocalSelected) || isOnlineActiveOnClient) return;
       if (syncInFlightRef.current) return;
       syncInFlightRef.current = true;
