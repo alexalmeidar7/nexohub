@@ -10,8 +10,12 @@ const nsis=require("app-builder-lib/out/targets/nsis/nsisUtil.js");
 const activation=process.argv.includes("--activation");
 const candidate=process.argv.includes("--candidate105");
 if(candidate)assert(activation);
-const runtimeSource=candidate?"tmp/central105":"tmp/hmd103";
-const version=candidate?"1.0.105":activation?"1.0.104":"1.0.102",root=resolve("tmp/hmd-official-"+version+(candidate?"-remote":""));
+// Optional overrides used by scripts/build-hmd-official.mjs (build from a clean commit).
+const option=name=>{const i=process.argv.indexOf("--"+name);return i>0?process.argv[i+1]:undefined};
+const runtimeSource=option("runtime")??(candidate?"tmp/central105":"tmp/hmd103");
+const version=option("version")??(candidate?"1.0.105":activation?"1.0.104":"1.0.102");
+assert(/^\d+\.\d+\.\d+$/.test(version),"version");
+const root=option("root")?resolve(option("root")):resolve("tmp/hmd-official-"+version+(candidate?"-remote":""));
 const dir=join(root,"nsis"),out=join(root,"release"),unpacked=join(root,"output","win-unpacked");
 const json=p=>JSON.parse(read(p,"utf8"));
 const pkg=json("package.json");
