@@ -1,3 +1,5 @@
+import { sessionStationAccounts } from "@/lib/sessionStationAccount";
+
 export interface ClientAccountInfo {
   id: string;
   email: string;
@@ -191,11 +193,18 @@ export const CLIENT_ACCOUNTS: ClientAccountInfo[] = [
   },
 ];
 
+// Embedded catalogue (empty in official desktop builds) followed by the
+// signed-in account resolved from its own data.
+function knownAccounts(): readonly ClientAccountInfo[] {
+  const session = sessionStationAccounts();
+  return session.length ? [...CLIENT_ACCOUNTS, ...session] : CLIENT_ACCOUNTS;
+}
+
 export function findClientAccountByEmail(email?: string | null): ClientAccountInfo | null {
   if (!email) return null;
   const clean = email.trim().toLowerCase();
   return (
-    CLIENT_ACCOUNTS.find(
+    knownAccounts().find(
       (c) =>
         c.email.toLowerCase() === clean ||
         (c.aliases && c.aliases.some((a) => a.toLowerCase() === clean))
@@ -207,7 +216,7 @@ export function findClientAccountById(id?: string | null): ClientAccountInfo | n
   if (!id) return null;
   const clean = id.trim().toLowerCase();
   return (
-    CLIENT_ACCOUNTS.find(
+    knownAccounts().find(
       (c) =>
         c.id.toLowerCase() === clean ||
         c.slug.toLowerCase() === clean ||

@@ -1,0 +1,107 @@
+// Official House Mix Desktop build from a clean git commit.
+//
+//   node scripts/build-hmd-official.mjs --version 1.0.107 --out D:/hmd-build --third-party D:/hmd-third-party
+//
+// --third-party holds the binaries that are not in git (node/, ndi-bridge/, postgres/).
+// Every file is checked against scripts/hmd-third-party.sha256 before use.
+// Nothing is published: the output is a local folder with the installer and a payload manifest.
+import {execFileSync} from "node:child_process";
+import {readFileSync as read,writeFileSync as write,existsSync as exists,mkdirSync,cpSync,rmSync,readdirSync,lstatSync} from "node:fs";
+import {resolve,join,relative,dirname} from "node:path";
+import {createHash} from "node:crypto";
+import assert from "node:assert/strict";
+
+const option=name=>{const i=process.argv.indexOf("--"+name);return i>0?process.argv[i+1]:undefined};
+const version=option("version"),outOption=option("out"),thirdParty=option("third-party");
+assert(/^\d+\.\d+\.\d+$/.test(version??""),"--version X.Y.Z");
+assert(outOption&&thirdParty,"--out DIR --third-party DIR");
+const out=resolve(outOption),vendor=resolve(thirdParty);
+assert(!exists(out),"--out must not exist: "+out);
+
+const run=(cmd,args)=>execFileSync(cmd,args,{stdio:"inherit"});
+const git=(...args)=>execFileSync("git",args,{encoding:"utf8"}).trim();
+const sha256=buf=>createHash("sha256").update(buf).digest("hex");
+const walk=d=>readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(join(d,e.name)):[join(d,e.name)]);
+const rel=(base,f)=>relative(base,f).replaceAll("\\","/");
+
+// 1. A clean tree: the installer must be traceable to exactly one commit.
+assert.equal(git("status","--porcelain"),"","working tree must be clean");
+const commit=git("rev-parse","HEAD");
+// electron-builder resolves the app's dependencies from node_modules: a link to another checkout
+// silently drops transitive modules (for example builder-util-runtime for electron-updater).
+assert(exists("node_modules")&&!lstatSync("node_modules").isSymbolicLink(),"run npm ci in this checkout first (node_modules must not be a link)");
+
+// 2. Third-party binaries, pinned by hash.
+const pins=read("scripts/hmd-third-party.sha256","utf8").trim().split("\n").map(l=>[l.slice(0,64),l.slice(66).trim()]);
+for(const [hash,path] of pins)assert.equal(sha256(read(join(vendor,path))),hash,"third-party mismatch: "+path);
+const runtime=resolve("desktop/runtime");
+for(const top of ["node","ndi-bridge","postgres"])rmSync(join(runtime,top),{recursive:true,force:true});
+for(const [,path] of pins){
+  mkdirSync(dirname(join(runtime,path)),{recursive:true});
+  cpSync(join(vendor,path),join(runtime,path));
+}
+// The packager copies these folders whole (postgres is filtered); nothing outside the pin list may ride along.
+const pinned=new Set(pins.map(([,p])=>p));
+for(const top of ["node","ndi-bridge"])for(const f of walk(join(runtime,top)))assert(pinned.has(rel(runtime,f)),"unpinned file: "+f);
+
+// 3. Web bundle in the official mode (catalogue removed, privacy check in vite-plugins/privateStationData.ts).
+rmSync("dist",{recursive:true,force:true});
+run(process.execPath,["node_modules/vite/bin/vite.js","build","--mode","hmd-r5","--base=/"]);
+write("dist/build-info.json",JSON.stringify({product:"House Mix Desktop",version,commit},null,2)+"\n");
+
+// 4. Local runtime: Node API, activation tools and .NET services, all from this commit.
+mkdirSync(out,{recursive:true});
+const rt=join(out,"runtime-src");
+run(process.execPath,["scripts/build-hmd-activation.mjs","--root",rt]);
+for(const [project,to] of [["HouseMix.OfflineFirst.Host","local-api-host"],["HouseMix.OfflineFirst.Provisioner","provisioner"]]){
+  run("dotnet",["publish",`infra/offline-first/desktop-client/${project}/${project}.csproj`,"--configuration","Release",
+    "--runtime","win-x64","--self-contained","true","-p:PublishSingleFile=true","-p:Deterministic=true",
+    "-p:ContinuousIntegrationBuild=true","-o",join(rt,"runtime",to)]);
+}
+
+// 5. Package (dir + NSIS with the templates that protect arquivos_locais).
+const pkgRoot=join(out,"package");
+run(process.execPath,["scripts/package-hmd-official-r5.mjs","--activation","--version",version,"--root",pkgRoot,"--runtime",rt]);
+const unpacked=join(pkgRoot,"output","win-unpacked"),release=join(pkgRoot,"release");
+
+// 6a. Every production dependency (and its own dependencies) must be inside the app.asar.
+const {listPackage}=await import("@electron/asar");
+const asarFiles=new Set(listPackage(join(unpacked,"resources","app.asar")).map(p=>p.replaceAll("\\","/")));
+const unpackedDir=join(unpacked,"resources","app.asar.unpacked");
+const packaged=[...asarFiles,...(exists(unpackedDir)?walk(unpackedDir).map(f=>"/"+rel(unpackedDir,f)):[])];
+const hasModule=name=>packaged.some(p=>p.endsWith("/node_modules/"+name+"/package.json"));
+const seen=new Set(),queue=Object.keys(JSON.parse(read("package.json","utf8")).dependencies??{});
+while(queue.length){
+  const name=queue.shift();
+  if(seen.has(name)||!exists(join("node_modules",name,"package.json")))continue;
+  seen.add(name);
+  assert(hasModule(name),"dependency missing from app.asar: "+name);
+  const meta=JSON.parse(read(join("node_modules",name,"package.json"),"utf8"));
+  queue.push(...Object.keys(meta.dependencies??{}),...Object.keys(meta.optionalDependencies??{}));
+}
+
+// 6. No client list in the installer: scan the unpacked web bundle for catalogue e-mails and UUIDs.
+const {extractAll}=await import("@electron/asar");
+const asarDir=join(out,"asar-check");
+extractAll(join(unpacked,"resources","app.asar"),asarDir);
+const catalogue=read("src/lib/clientAuthAccounts.ts","utf8").toLowerCase();
+const privateValues=[...new Set([
+  ...catalogue.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g)??[],
+  ...catalogue.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g)??[],
+])];
+assert(privateValues.length>0,"catalogue values not found");
+for(const f of walk(join(asarDir,"dist"))){
+  const text=read(f,"latin1").toLowerCase();
+  for(const v of privateValues)assert(!text.includes(v),"catalogue value in "+rel(asarDir,f));
+}
+rmSync(asarDir,{recursive:true,force:true});
+
+// 7. Payload manifest: compare two builds of the same commit with it (the NSIS exe itself carries timestamps).
+const manifest=walk(unpacked).map(f=>sha256(read(f))+"  "+rel(unpacked,f)).sort((a,b)=>a.slice(66)<b.slice(66)?-1:1);
+write(join(out,"payload.sha256"),manifest.join("\n")+"\n");
+const setup=`House-Mix-Desktop-${version}-Setup.exe`;
+const info={product:"House Mix Desktop",version,commit,installer:join(release,setup),
+  installerSha256:sha256(read(join(release,setup))),payloadFiles:manifest.length,
+  payloadSha256:sha256(manifest.join("\n")),catalogueValuesChecked:privateValues.length};
+write(join(out,"build-info.json"),JSON.stringify(info,null,2)+"\n");
+console.log(JSON.stringify({...info,installer:rel(out,info.installer)},null,2));
