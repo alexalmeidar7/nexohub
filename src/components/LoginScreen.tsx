@@ -333,7 +333,7 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
                 type={showPassword ? "text" : "password"}
                 name="password"
                 autoComplete={rememberLogin ? "current-password" : "off"}
-                placeholder="••••••••"
+                placeholder="Digite sua senha"
                 value={pass}
                 onChange={(e) => setPass(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !loading) handleSubmit(); }}
