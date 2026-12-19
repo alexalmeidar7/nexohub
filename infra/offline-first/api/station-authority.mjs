@@ -13,9 +13,18 @@ export async function frozenDigest(tx,tenant){
  await tx`SET LOCAL TIME ZONE 'UTC'`;
  await tx`SET LOCAL bytea_output='hex'`;
  const hash=createHash('sha256');
+ // Row-journal entries (034) and outbox entries set aside as divergence on a
+ // returning node describe history, not state: they never enter the digest.
+ // Without 034 this filter matches nothing and the digest is unchanged.
+ const [journal]=await tx`SELECT to_regclass('public.housemix_return_divergence') IS NOT NULL AS installed`;
  for(const table of tables){
   hash.update(table+'\n');
-  for await(const page of tx`SELECT encode(digest(to_jsonb(r)::text,'sha256'),'hex') AS hash FROM ${tx(table)} r WHERE tenant_id=${tenant} ORDER BY 1`.cursor(500)){
+  const rows=table==='sync_outbox'&&journal.installed
+   ?tx`SELECT encode(digest((to_jsonb(r)-'authority_epoch'-'source_plan'-'journal_seq')::text,'sha256'),'hex') AS hash FROM sync_outbox r
+      WHERE tenant_id=${tenant} AND journal_seq IS NULL AND NOT EXISTS (SELECT 1 FROM housemix_return_divergence d
+        WHERE d.tenant_id=r.tenant_id AND d.outbox_id=r.id) ORDER BY 1`
+   :tx`SELECT encode(digest(to_jsonb(r)::text,'sha256'),'hex') AS hash FROM ${tx(table)} r WHERE tenant_id=${tenant} ORDER BY 1`;
+  for await(const page of rows.cursor(500)){
    for(const row of page)hash.update(row.hash+'\n');
   }
  }
@@ -90,6 +99,8 @@ async function withFrozenReserve(source,db,{tenantId,plan,databaseName,freeze,so
 export async function syncReserveInteractivity(source,db,context){
  const {tenantId,plan}=context;
  return withFrozenReserve(source,db,context,async(input,tx,a)=>{
+  // Replica copies are the source station's history, already in its own journal.
+  await tx`SELECT set_config('housemix.journal_suppress','on',true)`;
   await tx`UPDATE housemix_local_authority SET frozen=false,target_plan=NULL WHERE tenant_id=${tenantId}`;
   const tables=await replayInteractionRows(input,tx,tenantId);
   await tx`UPDATE housemix_local_authority SET frozen=true,target_plan=${plan} WHERE tenant_id=${tenantId}`;
@@ -116,6 +127,8 @@ export async function syncReserveAds(source,db,context){
    const actual=new Map((await segments(tx)).map(segment=>[segment.prefix,segment]));
    const changed=expected.filter(segment=>actual.get(segment.prefix)?.checksum!==segment.checksum).map(segment=>segment.prefix);
    const total=expected.reduce((sum,segment)=>sum+segment.n,0);
+   // Replica copies are the source station's history, already in its own journal.
+   await tx`SELECT set_config('housemix.journal_suppress','on',true)`;
    await tx`UPDATE housemix_local_authority SET frozen=false,target_plan=NULL WHERE tenant_id=${tenantId}`;
    let copied=0,transferred=0;
    for await(const rows of input`SELECT id,campaign_id,event_type,source_record FROM housemix_ads_report_events
@@ -164,6 +177,8 @@ export async function materializeReservePrograms(db,{tenantId,plan,databaseName,
 
   // The locked authority row only changes inside this transaction. Other
   // writers wait for the lock and observe the original fence after commit.
+  // Replica copies are the source station's history, already in its own journal.
+  await tx`SELECT set_config('housemix.journal_suppress','on',true)`;
   await tx`UPDATE housemix_local_authority SET frozen=false,target_plan=NULL WHERE tenant_id=${tenantId}`;
   const programs=await tx`INSERT INTO housemix_local_programs(tenant_id,id,version,data)
     SELECT r.tenant_id,r.id,r.version,r.data FROM housemix_reserve_programs r

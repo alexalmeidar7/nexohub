@@ -132,6 +132,8 @@ internal static class ManagedSchemaUpgrade
             "housemix_access_log", "housemix_access_policy");
         await ApplyAdditiveMigrationAsync(connection, transaction, "033_authority_takeover.sql", cancellationToken,
             "housemix_authority_takeovers");
+        await ApplyAdditiveMigrationAsync(connection, transaction, "034_authority_row_journal.sql", cancellationToken,
+            "housemix_return_pending", "housemix_return_runs", "housemix_return_divergence");
         await transaction.CommitAsync(cancellationToken);
     }
 

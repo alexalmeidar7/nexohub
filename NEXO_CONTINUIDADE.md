@@ -1302,3 +1302,22 @@ Base de trabalho local preservada. Sem publicação, instalação em emissoras o
 - Arquivos: `infra/offline-first/schema/033_authority_takeover.sql` (aditiva, registrada no Host, Provisioner e .gitignore), `api/station-takeover.mjs`, `api/scripts/station-takeover.mjs`, `authority-control.mjs` (prova `takeover`), `station-authority.mjs`, `server.mjs` (cerca por época, `stale_epoch`, `X-HouseMix-Takeover`, consulta ao sucessor, `/v1/authority/standby`), `desktop/{authority-epoch,standby-witness,witness-controller}.cjs`, `local-program-tls.cjs`, `main.cjs`, `scripts/build-offline-workers.mjs`, `NEXO_BACKUP_INTEGRACAO.md`.
 - Testes realizados: PostgreSQL 17 descartável (scratch, porta própria), `station-takeover.test.mjs` (recusas, atestado, nonce, replay, histórico, autobloqueio do A, escrita isolada preservada), `takeover-tls.test.mjs` (TLS fixado, consulta ao sucessor, monitor), `desktop/standby-witness.test.cjs`. Regressão: 51 suítes da API aprovadas (as que usam 8080 em loopback isolado, clusters novos por suíte, `pg_dump` no PATH; `electron-workspace` com o runtime `tmp/central105`, comparado com a base). 24 testes do Desktop aprovados (`weather-replica` falhou uma vez sob carga e passou 3/3 ao repetir). Host e Provisioner compilam. Vitest não executado nesta fase (nenhum TS alterado).
 - Pendente: queda física de energia, LAN real, estações físicas, supervisor do Host reiniciando a API do B pelo `activatedFile`, envio do registro ao gateway central. Risco residual de partição parcial documentado. Sem alteração de produção ou Supabase.
+
+## 19/12/2026 • Fase 2 — retorno do A pelo diário do B (base 361823574, branch feature/housemix-retorno-diario, empilhada na fase 1)
+- Arquivos:
+  - `infra/offline-first/schema/034_authority_row_journal.sql`: aditiva, registrada no Host (`ManagedSchemaUpgrade.cs`, csproj), no Provisioner, no `.gitignore` e na lista de `station-database-backup.test.mjs`.
+  - `api/return-reconcile.mjs`, `api/scripts/return-reconcile.mjs` e `api/tests/return-reconcile.test.mjs`.
+  - `server.mjs`: rotas do diário só sob aprovação; `row:` fica fora do feed e não pode ser publicado.
+  - `station-authority.mjs`: digest compatível e diário suprimido nas cópias de réplica.
+  - `restore-received-point.mjs`: diário suprimido.
+  - `station-takeover.mjs`: `formerJournalSeq` na bifurcação e `maxBytes`.
+  - `scripts/build-offline-workers.mjs` e `NEXO_BACKUP_INTEGRACAO.md`.
+- Testes realizados, em PostgreSQL 17 descartável com 001–034:
+  - `return-reconcile.test.mjs`, 3 cenários. Divergência preservada; a segunda reconciliação não aplica nada e zero duplicados; exclusão do B e linha só do A pendentes; `pending_approval` e depois `ready_for_handoff` com digest igual; retorno planejado B→A na época 3.
+  - Regressão das 52 suítes da API. A primeira passada achou uma regressão real: a restauração do ponto recebido gerava chaves duplicadas no diário (23505). Corrigida com a supressão e reexecutadas as suítes afetadas: station-database-backup, station-authority, program-reserve-replay, sync-reserves, return-reconcile, station-takeover, backup-cycle e program-backup-recovery.
+  - 24 testes do Desktop, Host e Provisioner compilados (0 avisos), worker empacotado.
+- Pendente:
+  - aprovação humana das pendências pela interface (hoje só pela tabela);
+  - transferência de conteúdo de mídia criada no B;
+  - LAN real, estações físicas e queda de energia.
+- Sem alteração de produção ou Supabase.

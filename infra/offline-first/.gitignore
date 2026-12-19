@@ -29,3 +29,4 @@
 !schema/031_listener_vote_changes.sql
 !schema/032_station_access.sql
 !schema/033_authority_takeover.sql
+!schema/034_authority_row_journal.sql

@@ -33,6 +33,7 @@ import { createSnapshotLanServer, lanWorkstationEnrollment } from "./snapshot-la
 import replicaPolicy from "../../../desktop/xml-replica-policy.cjs";
 import lanDiscovery from "../../../desktop/lan-discovery.cjs";
 import { authorityFence, loadNodeKeys, pinnedJsonRequest, readLimited, watchSuccessor } from "./station-takeover.mjs";
+import { registerJournalRoutes } from "./return-reconcile.mjs";
 
 const required = ["DATABASE_URL"];
 for (const key of required) {
@@ -76,6 +77,13 @@ if (process.env.HOUSEMIX_AUTHORITY_APPROVED === "true" && process.env.HOUSEMIX_A
     tenantId: process.env.HOUSEMIX_AUTHORITY_TENANT_ID, plan: process.env.HOUSEMIX_AUTHORITY_PLAN, nodes,
   });
   app.use(fence.middleware);
+  // The successor serves its row journal to a returning former writer,
+  // authenticated by that node's Ed25519 key.
+  if (process.env.HOUSEMIX_AUTHORITY_JOURNAL_APPROVED === "true") {
+    registerJournalRoutes(app, db, {
+      tenantId: process.env.HOUSEMIX_AUTHORITY_TENANT_ID, plan: process.env.HOUSEMIX_AUTHORITY_PLAN, nodes,
+    });
+  }
   if (process.env.HOUSEMIX_AUTHORITY_SUCCESSOR_URL && process.env.HOUSEMIX_AUTHORITY_SUCCESSOR_CERT_FILE) {
     const certificate = await readLimited(process.env.HOUSEMIX_AUTHORITY_SUCCESSOR_CERT_FILE, 16_384);
     const successor = new URL(process.env.HOUSEMIX_AUTHORITY_SUCCESSOR_URL);
@@ -518,7 +526,7 @@ app.get(["/v1/weather-snapshot", "/v1/xml-snapshot"], authenticateDevice, async 
 
 app.post("/v1/sync/outbox", authenticateDevice, async (req, res) => {
   const { aggregate_type, aggregate_id, operation, payload, idempotency_key } = req.body || {};
-  if (typeof aggregate_type !== "string" || [WEATHER_AGGREGATE, XML_AGGREGATE].includes(aggregate_type) || aggregate_type.length < 1 || aggregate_type.length > 80 ||
+  if (typeof aggregate_type !== "string" || [WEATHER_AGGREGATE, XML_AGGREGATE].includes(aggregate_type) || aggregate_type.startsWith("row:") || aggregate_type.length < 1 || aggregate_type.length > 80 ||
       typeof aggregate_id !== "string" || aggregate_id.length < 1 || aggregate_id.length > 160 ||
       !["upsert", "delete"].includes(operation) ||
       typeof idempotency_key !== "string" || idempotency_key.length < 8 || idempotency_key.length > 160 ||
@@ -660,7 +668,7 @@ app.get("/v1/sync/changes", authenticateDevice, async (req, res) => {
           SELECT id, tenant_id, origin_device_id, aggregate_type, aggregate_id, operation, payload, created_at,
                  (extract(epoch FROM created_at) * 1000000)::bigint::text AS created_at_cursor_us
           FROM sync_outbox
-          WHERE tenant_id = ${req.device.tenant_id} AND aggregate_type NOT IN (${WEATHER_AGGREGATE}, ${XML_AGGREGATE})
+          WHERE tenant_id = ${req.device.tenant_id} AND aggregate_type NOT IN (${WEATHER_AGGREGATE}, ${XML_AGGREGATE}) AND aggregate_type NOT LIKE 'row:%'
             AND ((extract(epoch FROM created_at) * 1000000)::bigint, id) >
                 (${cursor.created_at_us}::bigint, ${cursor.id}::uuid)
           ORDER BY created_at ASC, id ASC
@@ -670,7 +678,7 @@ app.get("/v1/sync/changes", authenticateDevice, async (req, res) => {
           SELECT id, tenant_id, origin_device_id, aggregate_type, aggregate_id, operation, payload, created_at,
                  (extract(epoch FROM created_at) * 1000000)::bigint::text AS created_at_cursor_us
           FROM sync_outbox
-          WHERE tenant_id = ${req.device.tenant_id} AND aggregate_type NOT IN (${WEATHER_AGGREGATE}, ${XML_AGGREGATE})
+          WHERE tenant_id = ${req.device.tenant_id} AND aggregate_type NOT IN (${WEATHER_AGGREGATE}, ${XML_AGGREGATE}) AND aggregate_type NOT LIKE 'row:%'
           ORDER BY created_at ASC, id ASC
           LIMIT ${rawLimit + 1}
         `;

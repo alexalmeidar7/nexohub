@@ -385,3 +385,25 @@ Bloqueio do A antigo.
 - As estações aprendem o endereço e o certificado do B pelo A (`GET /v1/authority/standby`), guardam em `authority-witness.enc` (safeStorage) e, depois da assunção, pedem reinício para usar a API do B (`HOUSEMIX_AUTHORITY_SUCCESSOR_API_PORT`, padrão 8787).
 
 Risco residual. Numa partição parcial, o A pode seguir atendendo um cliente que ainda não viu a época nova, porque a regra proíbe o autobloqueio do A. Essas escritas ficam preservadas como divergência. Migração aditiva `schema/033_authority_takeover.sql`.
+
+## 19/12/2026 • Retorno do A pelo diário de escritas do B
+
+Diário de linhas. A migração aditiva `schema/034_authority_row_journal.sql` acrescenta à `sync_outbox` as colunas `authority_epoch`, `source_plan` e `journal_seq`. Uma trigger AFTER em cada tabela de negócio cercada por `housemix_authority_fence` grava `aggregate_type='row:<tabela>'`. O registro leva a chave primária, a linha inteira em jsonb (`content` de `housemix_station_media` omitido) e a operação, e usa `idempotency_key = row:<plano>:<época>:<seq>`. Restauração do ponto recebido, cópias de réplica para o B (Programas, interatividade, anúncios) e a aplicação do retorno desligam a trigger na própria transação (`housemix.journal_suppress`), porque essas linhas já estão no diário da origem. Eventos `row:` ficam fora de `/v1/sync/changes` e não podem ser publicados por `/v1/sync/outbox`. A `frozenDigest` ignora as colunas novas e as linhas do diário, então os digests dos pontos antigos continuam compatíveis.
+
+Rotas entre nós. Elas existem apenas com `HOUSEMIX_AUTHORITY_JOURNAL_APPROVED=true` e `HOUSEMIX_AUTHORITY_NODES_FILE`. Cada pedido é assinado com Ed25519 pelo nó, com validade de ±60 s.
+- `GET /v1/authority/journal?kind=row|feed` responde paginado e leva a autoridade e a prova de assunção com o ponto de bifurcação.
+- `POST /v1/authority/rows` devolve as linhas atuais das chaves pedidas.
+
+Reconciliação no A (`api/return-reconcile.mjs`, processo `api/scripts/return-reconcile.mjs` com `HOUSEMIX_RETURN_APPROVED=true` e sucessor só na LAN com certificado fixado):
+1. A divergência é registrada uma única vez em `housemix_return_runs` e `housemix_return_divergence`. Ela abrange as escritas do próprio A na época antiga depois da bifurcação e os eventos de dispositivo do A depois do cursor da bifurcação. Nada é apagado.
+2. O diário do B é aplicado em ordem de `journal_seq`. Primeiro o evento é inserido na `sync_outbox` do A com `ON CONFLICT DO NOTHING`, o que impede duplicar. Depois a linha recebe `upsert` só quando `IS DISTINCT FROM`. Uma segunda execução não aplica nada.
+3. Os eventos de dispositivo do B (XML, clima, outbox) são copiados com a mesma chave de idempotência.
+4. Conflitos: vale a versão do B, a do A fica na divergência. Uma linha que só o A alterou recebe a versão atual do B. Se o B não tiver essa linha, a decisão vai para `housemix_return_pending` como `former_only`.
+5. Exclusões feitas pelo B (`successor_deleted`) e conteúdo de mídia (`media_content_required`) não são aplicados automaticamente: ficam em `housemix_return_pending` até decisão humana.
+6. Fechamento. Com o B congelado pelo `freezeStation` e prova `frozen`, o processo devolve `pending_approval` enquanto houver pendência aberta. Sem pendência, compara a `frozenDigest`: se for igual, o A passa a `plan=B` na época do B, congelado, com destino A, e devolve `ready_for_handoff`; se for diferente, devolve `digest_mismatch`. O A volta a operar pela transferência planejada já existente (`readyStation`, concessão, `activateStation`, `epoch+1`).
+
+Limites conhecidos:
+- Exclusões, linhas só do A e mídia exigem aprovação ou transferência de arquivo.
+- `journal_seq` segue a ordem de alocação da sequência. Transações concorrentes no B podem confirmar fora dessa ordem, e a aplicação por chave primária com a versão atual da linha corrige o estado final.
+- Um dispositivo cadastrado só no B durante a partição chega como linha normal de `local_devices`. Uma linha dependente aplicada antes do pai falha e a execução para sem gravar.
+- Homologação física pendente.

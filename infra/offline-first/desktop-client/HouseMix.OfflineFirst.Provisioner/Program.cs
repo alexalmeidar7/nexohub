@@ -330,7 +330,8 @@ internal static class Program
             "030_local_interaction_media.sql",
             "031_listener_vote_changes.sql",
             "032_station_access.sql",
-            "033_authority_takeover.sql"
+            "033_authority_takeover.sql",
+            "034_authority_row_journal.sql"
         })
         {
             var path = Path.Combine(schemaDirectory, fileName);
