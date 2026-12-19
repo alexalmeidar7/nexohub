@@ -2286,3 +2286,9 @@ input.player-chat-entry-input:not([type="checkbox"]):not([type="radio"]):not([ty
 /* Lovable sync checkpoint: PR #72 integrated on 2026-10-19. */
 
 /* Lovable sync checkpoint: PR #73 integrated on 2026-10-18. */
+
+/* Shared login: consistent contrast even when desktop theme overrides inputs. */
+.nexo-shared-login input.login-input:not(:focus){background:#172640!important;color:#fff!important;-webkit-text-fill-color:#fff!important;caret-color:#fff!important;}
+.nexo-shared-login input.login-input:focus{background:#fff!important;color:#101827!important;-webkit-text-fill-color:#101827!important;caret-color:#101827!important;}
+.nexo-shared-login input.login-input:not(:focus):-webkit-autofill{-webkit-box-shadow:0 0 0 1000px #172640 inset!important;-webkit-text-fill-color:#fff!important;}
+.nexo-shared-login input.login-input:focus:-webkit-autofill{-webkit-box-shadow:0 0 0 1000px #fff inset!important;-webkit-text-fill-color:#101827!important;}

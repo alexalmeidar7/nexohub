@@ -376,6 +376,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
     }
 
+    let checkingAccess = false;
+    const checkAccess = async () => {
+      const active = lastGoodSessionRef.current;
+      if (!active || checkingAccess || manualSignOutRef.current || !mounted) return;
+      checkingAccess = true;
+      try {
+        const {data,error} = await supabase.functions.invoke("create-user", {body:{action:"housemix_check_access"}});
+        if (!error && data?.allowed === false && mounted && lastGoodSessionRef.current?.user.id === active.user.id) {
+          manualSignOutRef.current = true;
+          lastGoodSessionRef.current = null;
+          localStorage.setItem(EXPLICIT_LOGOUT_KEY,"true");
+          localStorage.setItem(SIGNED_OUT_FLAG,"true");
+          sessionStorage.setItem(SIGNED_OUT_FLAG,"true");
+          purgeStoredAuth();
+          await updateAuth(null);
+          await supabase.auth.signOut({scope:"local"}).catch(()=>{});
+          window.location.replace("/?signed_out=1");
+        }
+      } catch { /* preserve offline operation on transport failure */ }
+      finally { checkingAccess = false; }
+    };
+    const accessTimer = setInterval(() => {void checkAccess();}, 60000);
+    const checkOnOnline = () => {void checkAccess();};
+    window.addEventListener("online",checkOnOnline);
+    window.addEventListener("focus",checkOnOnline);
+    void checkAccess();
     let lastRefreshAt = Date.now();
     const proactiveRefresh = async (reason: string) => {
       if (!mounted || manualSignOutRef.current) return;
@@ -459,6 +485,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       timers.forEach(clearTimeout);
       subscription.unsubscribe();
       clearInterval(refreshInterval);
+      clearInterval(accessTimer);
+      window.removeEventListener("online",checkOnOnline);
+      window.removeEventListener("focus",checkOnOnline);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("focus", onVisibility);

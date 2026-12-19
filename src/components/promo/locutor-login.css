@@ -3,3 +3,9 @@
 .nexo-shared-login input.login-input::placeholder{color:#64748b!important;-webkit-text-fill-color:#64748b!important}
 .nexo-shared-login input.login-input:-webkit-autofill{-webkit-box-shadow:0 0 0 1000px #e7eeff inset!important;-webkit-text-fill-color:#101827!important}
 .nexo-shared-login input[name=password]{padding-right:42px!important}
+
+/* Shared login: consistent contrast even when desktop theme overrides inputs. */
+.nexo-shared-login input.login-input:not(:focus){background:#172640!important;color:#fff!important;-webkit-text-fill-color:#fff!important;caret-color:#fff!important;}
+.nexo-shared-login input.login-input:focus{background:#fff!important;color:#101827!important;-webkit-text-fill-color:#101827!important;caret-color:#101827!important;}
+.nexo-shared-login input.login-input:not(:focus):-webkit-autofill{-webkit-box-shadow:0 0 0 1000px #172640 inset!important;-webkit-text-fill-color:#fff!important;}
+.nexo-shared-login input.login-input:focus:-webkit-autofill{-webkit-box-shadow:0 0 0 1000px #fff inset!important;-webkit-text-fill-color:#101827!important;}

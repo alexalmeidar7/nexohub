@@ -182,12 +182,74 @@ export default function CortesVideoPage() {
   const [isUploadingLibrary, setIsUploadingLibrary] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [cutUrl, setCutUrl] = useState("");
+  const [cutMode, setCutMode] = useState<"video" | "channel">("video");
+  const [channelUrl, setChannelUrl] = useState("");
+  const [channelVideos, setChannelVideos] = useState<{id:string;title:string}[]>([]);
+  const [channelError, setChannelError] = useState("");
+  const [channelLoading, setChannelLoading] = useState(false);
+  const [previewId, setPreviewId] = useState("");
+  const previewFrame = useRef<HTMLIFrameElement>(null);
+  const [previewTime, setPreviewTime] = useState<number | null>(null);
+  const [previewDuration, setPreviewDuration] = useState<number | null>(null);
+  const channelRequest = useRef(false);
+  const formatPreviewTime = (seconds: number) => {
+    const n = Math.max(0, Math.floor(seconds));
+    return [Math.floor(n/3600), Math.floor(n/60)%60, n%60].map(v=>String(v).padStart(2,"0")).join(":");
+  };
+  useEffect(() => {
+    setPreviewTime(null); setPreviewDuration(null);
+    if (!previewId) return;
+    const origin = "https://www.youtube.com";
+    const receive = (event: MessageEvent) => {
+      if (event.origin !== origin || event.source !== previewFrame.current?.contentWindow) return;
+      try {
+        const msg = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+        if (msg.event !== "infoDelivery" && msg.event !== "initialDelivery") return;
+        if (Number.isFinite(msg.info?.currentTime)) setPreviewTime(msg.info.currentTime);
+        if (Number.isFinite(msg.info?.duration)) setPreviewDuration(msg.info.duration);
+      } catch { /* ignore malformed messages */ }
+    };
+    window.addEventListener("message", receive);
+    const timer = window.setInterval(() => {
+      previewFrame.current?.contentWindow?.postMessage(JSON.stringify({event:"listening",id:"smart-cut-preview"}),origin);
+      previewFrame.current?.contentWindow?.postMessage(JSON.stringify({event:"command",func:"addEventListener",args:["onStateChange"],id:"smart-cut-preview"}),origin);
+    }, 750);
+    return () => {window.removeEventListener("message", receive);window.clearInterval(timer);};
+  }, [previewId]);
+  const channelKey = "housemix.smartcut.channel." + (user?.id || "");
+  useEffect(() => { setChannelUrl(localStorage.getItem(channelKey) || ""); setChannelVideos([]); }, [channelKey]);
+  const loadChannel = async () => {
+    if (!cutBridge?.listLiveVideos || !channelUrl.trim() || channelRequest.current) return;
+    channelRequest.current = true;
+    setChannelLoading(true); setChannelError("");
+    try {
+      const videos = await cutBridge.listLiveVideos(channelUrl.trim());
+      setChannelVideos(videos);
+      localStorage.setItem(channelKey, channelUrl.trim());
+    } catch (e) { setChannelError(e instanceof Error ? e.message : "Falha ao consultar canal."); }
+    finally { channelRequest.current = false; setChannelLoading(false); }
+  };
+  useEffect(() => {
+    if (cutMode !== "channel" || !channelUrl.trim()) return;
+    const initial = window.setTimeout(() => { void loadChannel(); }, 650);
+    const timer = window.setInterval(() => { void loadChannel(); }, 120000);
+    return () => {window.clearTimeout(initial);window.clearInterval(timer);};
+  }, [cutMode, channelUrl, channelKey]);
+  const openCutPreview = (url: string) => {
+    try {
+      const u = new URL(url);
+      const id = u.hostname === "youtu.be" ? u.pathname.slice(1) : u.searchParams.get("v");
+      if (u.protocol !== "https:" || !["youtu.be","youtube.com","www.youtube.com","m.youtube.com"].includes(u.hostname) || !id || !/^[\w-]{11}$/.test(id)) throw Error();
+      setPreviewId(id); setChannelError("");
+    } catch { setPreviewId(""); setChannelError("Link de vídeo inválido."); }
+  };
   const [cutStart, setCutStart] = useState("00:00:00");
   const [cutEnd, setCutEnd] = useState("00:01:00");
   const [cutBusy, setCutBusy] = useState(false);
   const [cutPhase, setCutPhase] = useState("");
   const [cutPercent, setCutPercent] = useState<number | null>(null);
   const cutBridge = (window as unknown as {houseMixDesktop?: {
+    listLiveVideos?: (url: string) => Promise<{id:string;title:string}[]>;
     smartCut?: (request: {url: string; start: number; end: number}) => Promise<{name: string; bytes: Uint8Array}>;
     onSmartCutProgress?: (callback: (phase: string) => void) => () => void;
   }}).houseMixDesktop;
@@ -1366,7 +1428,14 @@ export default function CortesVideoPage() {
               <div className="border border-slate-200 rounded-lg p-3 space-y-2">
                 <div className="font-bold text-xs text-blue-600">Smart Corte — importar por link</div>
                 {cutBridge?.smartCut ? <>
-                  <input aria-label="Link do YouTube" placeholder="Link do YouTube" value={cutUrl} onChange={e => setCutUrl(e.target.value)} disabled={cutBusy} className="w-full border rounded p-2 text-xs text-slate-800" />
+                  <select aria-label="Origem do vídeo" value={cutMode} onChange={e => { setCutMode(e.target.value as "video" | "channel"); setPreviewId(""); setCutUrl(""); }} className="w-full border rounded p-2 text-xs text-slate-800"><option value="video">Link direto do YouTube</option><option value="channel">Monitorar canal — Ao vivo</option></select>
+                  {cutMode === "video" ? <><input aria-label="Link do YouTube" placeholder="Link do YouTube" value={cutUrl} onChange={e => {setCutUrl(e.target.value);setPreviewId("");}} disabled={cutBusy} className="w-full border rounded p-2 text-xs text-slate-800" /><button type="button" onClick={() => openCutPreview(cutUrl)} className="text-xs text-blue-600">Abrir preview</button></> : <>
+                    <input aria-label="Canal do YouTube" placeholder="https://www.youtube.com/@canal" value={channelUrl} onChange={e => {setChannelUrl(e.target.value);setChannelVideos([]);}} className="w-full border rounded p-2 text-xs text-slate-800" />
+                    <button type="button" disabled={channelLoading} onClick={() => void loadChannel()} className="text-xs text-blue-600">{channelLoading ? "Consultando…" : "Buscar últimas transmissões"}</button>
+                    <select aria-label="Últimas transmissões" value={previewId} onChange={e => {const id=e.target.value;setPreviewId(id);setCutUrl(id ? "https://www.youtube.com/watch?v="+id : "");}} className="w-full border rounded p-2 text-xs text-slate-800"><option value="">Selecione uma transmissão</option>{channelVideos.map(v => <option key={v.id} value={v.id}>{v.title}</option>)}</select>
+                  </>}
+                  {channelError && <p role="alert" className="text-xs text-red-600">{channelError}</p>}
+                  {previewId && <><iframe ref={previewFrame} id="smart-cut-preview" key={previewId} title="Preview YouTube" src={"https://www.youtube.com/embed/"+previewId+"?enablejsapi=1&playsinline=1"} className="w-full aspect-video rounded" allow="encrypted-media; fullscreen" allowFullScreen /><div className="text-xs text-slate-600">{previewTime === null ? "Aguardando reprodução…" : formatPreviewTime(previewTime)}{previewDuration !== null ? " / "+formatPreviewTime(previewDuration) : ""}</div><div className="grid grid-cols-2 gap-1"><button type="button" disabled={previewTime===null || cutBusy} onClick={()=>{if(previewTime!==null)setCutStart(formatPreviewTime(previewTime));}} className="rounded border p-1 text-xs text-blue-600 disabled:opacity-40">I · Marcar início</button><button type="button" disabled={previewTime===null || cutBusy} onClick={()=>{if(previewTime!==null)setCutEnd(formatPreviewTime(previewTime));}} className="rounded border p-1 text-xs text-blue-600 disabled:opacity-40">O · Marcar fim</button></div><p className="text-[10px] text-slate-500">Em transmissões ao vivo, o retrocesso depende do DVR disponível.</p></>}
                   <div className="grid grid-cols-2 gap-2">
                     <label className="text-xs text-slate-600">Início<input value={cutStart} onChange={e => setCutStart(e.target.value)} disabled={cutBusy} className="w-full border rounded p-1 text-slate-800" /></label>
                     <label className="text-xs text-slate-600">Fim<input value={cutEnd} onChange={e => setCutEnd(e.target.value)} disabled={cutBusy} className="w-full border rounded p-1 text-slate-800" /></label>
