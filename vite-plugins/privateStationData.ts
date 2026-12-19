@@ -102,6 +102,13 @@ export function privateStationData(isolated=false,official=false):Plugin{
       if(masked!==code)return {code:masked,map:null};
     }},
     generateBundle(_,bundle){
+      // Official desktop builds must not carry any client e-mail or ID either:
+      // the station is identified from the signed-in account's own data.
+      if(official&&!isolated)for(const file of Object.values(bundle)){
+        const text=file.type==="chunk"?file.code:typeof file.source==="string"?file.source:"";
+        const lower=text.toLowerCase();
+        if(privateValues.some(v=>lower.includes(v)))throw Error("Station identity in "+file.fileName);
+      }
       if(!isolated)return;
       for(const fileName of ["images/player-bg.png","images/ott-program-seal-gradient.png",
         "fonts/Roboto.ttf","fonts/Roboto-OFL.txt","favicon.png","placeholder.svg"]){

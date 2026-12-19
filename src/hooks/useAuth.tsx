@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { getChatOAuthReturn } from "@/lib/chatOAuthReturn";
 import type { User, Session } from "@supabase/supabase-js";
 import { ensureMusicScopeForUser } from "@/lib/musicStorageKeys";
+import { useSessionStationAccount } from "@/hooks/useSessionStationAccount";
 
 type AppRole = "admin" | "user";
 const SIGNED_OUT_FLAG = "nexohub_signed_out";
@@ -88,6 +89,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const manualSignOutRef = useRef(false);
   const loadingRef = useRef(!initialBackup);
   const lastGoodSessionRef = useRef<Session | null>(initialBackup);
+  // Station identity from the account's own data (HMD without catalogue).
+  useSessionStationAccount(user);
 
   const finishLoading = useCallback(() => {
     loadingRef.current = false;
