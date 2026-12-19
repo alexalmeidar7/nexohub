@@ -4,6 +4,7 @@ const { checkServerIdentity } = require("node:tls");
 const { request } = require("node:https");
 const { isIP } = require("node:net");
 const { managedStationHostname, privateAddress } = require("./lan-discovery.cjs");
+const { authorityEpoch } = require("./authority-epoch.cjs");
 
 function privateProgramTls(origin, env) {
   const host = origin?.hostname ?? "";
@@ -38,11 +39,12 @@ function privateProgramTls(origin, env) {
 }
 
 // A native, bounded, non-redirecting HTTPS transport; never weaken TLS to reconnect.
-function pinnedProgramFetch(tls) {
+function pinnedProgramFetch(tls, tracker = authorityEpoch) {
   return (url, options = {}) => new Promise((resolve, reject) => {
     const req = request(url, {
-      ...tls, method: options.method || "GET", headers: options.headers, signal: options.signal,
+      ...tls, method: options.method || "GET", headers: { ...tracker.headers(), ...options.headers }, signal: options.signal,
     }, res => {
+      tracker.observe(res.headers);
       if (res.statusCode >= 300 && res.statusCode < 400) {
         res.destroy();
         reject(new Error("programs_lan_redirect_refused"));

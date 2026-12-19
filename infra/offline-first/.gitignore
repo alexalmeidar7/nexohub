@@ -28,3 +28,4 @@
 !schema/030_local_interaction_media.sql
 !schema/031_listener_vote_changes.sql
 !schema/032_station_access.sql
+!schema/033_authority_takeover.sql
