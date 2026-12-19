@@ -27,6 +27,10 @@ const rel=(base,f)=>relative(base,f).replaceAll("\\","/");
 // 1. A clean tree: the installer must be traceable to exactly one commit.
 assert.equal(git("status","--porcelain"),"","working tree must be clean");
 const commit=git("rev-parse","HEAD");
+// core.autocrlf=true rewrites LF files as CRLF on checkout; raw-copied files (desktop/*.cjs, schema, API) would then
+// differ from the commit. Refuse any file stored as LF in git but present with CRLF in this checkout.
+const crlf=git("ls-files","--eol").split("\n").filter(l=>/^i\/lf\s+w\/(crlf|mixed)/.test(l)).map(l=>l.split("\t").pop());
+assert.equal(crlf.length,0,"checkout with CRLF in LF files (use git -c core.autocrlf=false): "+crlf.slice(0,5).join(", "));
 // electron-builder resolves the app's dependencies from node_modules: a link to another checkout
 // silently drops transitive modules (for example builder-util-runtime for electron-updater).
 assert(exists("node_modules")&&!lstatSync("node_modules").isSymbolicLink(),"run npm ci in this checkout first (node_modules must not be a link)");
