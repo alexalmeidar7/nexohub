@@ -51,6 +51,8 @@ export async function restoreReceivedPoint(options){
   const media=join(mediaParent,"staging-"+randomUUID());
   try{
     return await db.begin("isolation level serializable",async tx=>{
+      // Restored rows are the source station's history, already in its own journal.
+      await tx`SELECT set_config('housemix.journal_suppress','on',true)`;
       const installed=await tx`SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename`;
       check(installed.length===tables.size&&installed.every(r=>tables.has(r.tablename)),"schema_mismatch");
       for(const {tablename:name} of installed){

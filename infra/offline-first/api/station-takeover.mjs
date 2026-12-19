@@ -55,6 +55,15 @@ export async function executeTakeover(db,{tenantId,plan,sourcePlan,nodeKey,sourc
     const [outbox]=await tx`SELECT id,to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
       FROM sync_outbox WHERE tenant_id=${tenantId} ORDER BY created_at DESC,id DESC LIMIT 1`;
     const forkPoint={digest,programSequence:programs.sequence,outbox:outbox??null};
+    // With the row journal (034), record the former writer's last journal
+    // position present in this replica.
+    const [journal]=await tx`SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.sync_outbox'::regclass
+      AND attname='journal_seq' AND NOT attisdropped) AS installed`;
+    if(journal.installed){
+      const [former]=await tx`SELECT coalesce(max(journal_seq),0)::text AS seq FROM sync_outbox
+        WHERE tenant_id=${tenantId} AND source_plan=${sourcePlan} AND journal_seq IS NOT NULL`;
+      forkPoint.formerJournalSeq=former.seq;
+    }
     const proof=signAuthority("takeover",{tenantId,from:sourcePlan,to:plan,epoch:a.epoch,digest},nodeKey,bound);
     const next=(BigInt(a.epoch)+1n).toString();
     await tx`INSERT INTO housemix_authority_takeovers
@@ -146,7 +155,7 @@ export function createPeerMonitor({probe,intervalMs=5_000,now=Date.now}){
 }
 
 // Bounded HTTPS GET pinned to one certificate (LAN only, no redirects).
-export function pinnedJsonRequest(certificatePem,{timeoutMs=3_000}={}){
+export function pinnedJsonRequest(certificatePem,{timeoutMs=3_000,maxBytes=64*1024}={}){
   const certificate=new X509Certificate(certificatePem);
   const fingerprint=certificate.fingerprint256;
   return (url,{method="GET",headers={},body}={})=>new Promise((resolve,reject)=>{
@@ -156,7 +165,7 @@ export function pinnedJsonRequest(certificatePem,{timeoutMs=3_000}={}){
         return certificate.checkIP(host)?undefined:checkServerIdentity(host,cert);
       }},res=>{
       const chunks=[];let size=0;
-      res.on("data",c=>{size+=c.length;if(size>64*1024)res.destroy(Error("peer_response_too_large"));else chunks.push(c)});
+      res.on("data",c=>{size+=c.length;if(size>maxBytes)res.destroy(Error("peer_response_too_large"));else chunks.push(c)});
       res.on("error",reject);
       res.on("end",()=>{
         const text=Buffer.concat(chunks).toString("utf8");
