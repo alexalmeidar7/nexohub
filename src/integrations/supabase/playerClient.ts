@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./types";
 import { authResilientFetch } from "./authFetch";
+import { localDesktop, rejectCloudRequest } from "./localBoundary";
 import { realtimeConsumptionLogger } from "./consumption";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -8,14 +9,17 @@ const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 
 // Keep Player auth in a separate browser storage namespace. The dashboard can
 // sign in or out without replacing the Player session (and vice versa).
-export const playerSupabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  global: { fetch: authResilientFetch },
+export const playerSupabase = createClient<Database>(
+  localDesktop ? "https://offline.invalid" : SUPABASE_URL,
+  localDesktop ? "housemix-local" : SUPABASE_PUBLISHABLE_KEY, {
+  global: { fetch: localDesktop ? rejectCloudRequest : authResilientFetch },
   realtime: { logger: realtimeConsumptionLogger("player") },
   auth: {
     storageKey: "nexohub-player-auth-token",
     flowType: "pkce",
-    persistSession: true,
-    autoRefreshToken: true,
+    persistSession: !localDesktop,
+    autoRefreshToken: !localDesktop,
+    detectSessionInUrl: !localDesktop,
   },
 });
 

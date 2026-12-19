@@ -1,0 +1,8 @@
+BEGIN;
+ALTER TABLE housemix_commercial_records DROP CONSTRAINT housemix_commercial_records_domain_v5_check,
+  ADD CONSTRAINT housemix_commercial_records_domain_v6_check CHECK (domain IN
+    ('citations','promotions','campaigns','ads-categories','presenters','agenda','blitz','clients','blitz-history'));
+ALTER TABLE housemix_commercial_imports DROP CONSTRAINT housemix_commercial_imports_domain_v4_check,
+  ADD CONSTRAINT housemix_commercial_imports_domain_v5_check CHECK (domain IN
+    ('citations','promotions','campaigns','ads-categories','agenda','blitz','clients','blitz-history'));
+COMMIT;

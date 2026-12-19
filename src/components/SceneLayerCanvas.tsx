@@ -45,9 +45,9 @@ export function SceneLayerCanvas({content,orientation,count,data,slot=0,editing=
  </div></foreignObject>
  }))}</svg>;
 }
-export function SceneLayerEditor({content,onChange,orientation,count,uid}:{content:SceneContent;onChange:(patch:Partial<SceneContent>)=>void;orientation:Orientation;count:number;uid?:string|null}){
- const data=useSceneLive(uid);const dim=sceneDimensions(orientation,count);const [tab,setTab]=useState<'gradient'|LayerKind|'spectrum'>('gradient');const [program,setProgram]=useState('');const [programs,setPrograms]=useState<{id:string;nome:string}[]>([]);const original=content;const updateOriginal=onChange;
- useEffect(()=>{let alive=true;setPrograms([]);setProgram('');if(uid)void supabase.from('programas').select('id,nome').eq('user_id',uid).eq('ativo',true).order('nome').then(r=>{if(alive&&!r.error)setPrograms(r.data||[])});return()=>{alive=false}},[uid]);
+export function SceneLayerEditor({content,onChange,orientation,count,uid,localPrograms,localLive}:{content:SceneContent;onChange:(patch:Partial<SceneContent>)=>void;orientation:Orientation;count:number;uid?:string|null;localPrograms?:{id:string;nome:string}[];localLive?:SceneLive}){
+ const remote=useSceneLive(localPrograms ? undefined : uid);const data=localLive??remote;const dim=sceneDimensions(orientation,count);const [tab,setTab]=useState<'gradient'|LayerKind|'spectrum'>('gradient');const [program,setProgram]=useState('');const [programs,setPrograms]=useState<{id:string;nome:string}[]>([]);const original=content;const updateOriginal=onChange;
+ useEffect(()=>{let alive=true;setPrograms(localPrograms??[]);setProgram('');if(uid&&!localPrograms)void supabase.from('programas').select('id,nome').eq('user_id',uid).eq('ativo',true).order('nome').then(r=>{if(alive&&!r.error)setPrograms(r.data||[])});return()=>{alive=false}},[uid,localPrograms]);
  content=presetFor(original,program);onChange=patch=>{if(!program){updateOriginal(patch);return}const {programPresets,...base}=content;updateOriginal({programPresets:{...original.programPresets,[program]:{...base,...patch}}})};
  const togglePreset=()=>{const {programPresets,...base}=original;updateOriginal({programPresets:{...programPresets,[program]:base}})};
  const change=(kind:LayerKind,next:Placement[])=>onChange({placements:{...content.placements,[kind]:next}});

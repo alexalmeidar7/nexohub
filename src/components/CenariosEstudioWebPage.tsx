@@ -1,4 +1,7 @@
-import { SceneLayerEditor } from "@/components/SceneLayerCanvas";
+import {useLocalStudioLive} from "@/hooks/useLocalStudioLive";
+import type {LocalMusicSnapshot} from "@/lib/localMusicProjection";
+import {useLocalCommercial,type LocalProgramsRequest} from "@/hooks/useLocalCommercial";
+import { SceneLayerCanvas, SceneLayerEditor } from "@/components/SceneLayerCanvas";
 import type { SceneContent } from "@/lib/sceneLayers";
 import { sceneGradientSlice,sceneAspect,sceneDimensions } from "@/lib/sceneGeometry";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -41,13 +44,63 @@ function SceneGradientControls({content,onChange,orientation,count}:{content:Web
  </div>;
 }
 
-export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
+export default function CenariosEstudioWebPage({ effectiveUserId,localRequest,localPrograms,previewId,previewSlot,observeMusic,stationSlug,onSessionLost,onLocalPreview }: {
+  effectiveUserId?: string | null;
+  localRequest?: LocalProgramsRequest;
+  localPrograms?: {id:string;nome:string}[];
+  previewId?: string;
+  previewSlot?: number;
+  stationSlug?:string;
+  onSessionLost?:()=>void;
+  onLocalPreview?:(id:string)=>void;
+  observeMusic?: (listener:(snapshot:LocalMusicSnapshot|null)=>void)=>()=>void;
+} = {}) {
   const { user } = useAuth();
   const targetUserId = effectiveUserId || user?.id;
+  const localLive=useLocalStudioLive(localRequest,observeMusic);
+  const directPreview=Boolean(previewId&&localRequest?.studioScene);
+  const catalogue = useLocalCommercial("studio-web",directPreview?undefined:localRequest);
+  const [displayScene,setDisplayScene]=useState<WebScene>();
+  const [displayError,setDisplayError]=useState("");
+  useEffect(()=>{
+    const read=localRequest?.studioScene;
+    if(!read||!previewId)return;
+    let live=true,reading=false,queued=false;
+    setDisplayScene(undefined);
+    setDisplayError("");
+    const refresh=async()=>{
+      if(!live)return;
+      if(reading){queued=true;return;}
+      reading=true;
+      try{
+        const result=await read(previewId);
+        if(!live)return;
+        if(result.id!==previewId) throw Error("local_scene_not_found");
+        setDisplayScene({...result.data,id:result.id} as unknown as WebScene);
+        setDisplayError("");
+      }catch(error){
+        if(!live)return;
+        const message=String(error);
+        if(/invalid_local_session|invalid_device_credentials/.test(message)){onSessionLost?.();return;}
+        if(/local_scene_not_found|invalid_commercial_page/.test(message)){
+          setDisplayScene(undefined);
+          setDisplayError("Cenário indisponível.");
+        }else setDisplayError("Conexão local indisponível.");
+      }finally{
+        reading=false;
+        if(queued&&live){queued=false;void refresh();}
+      }
+    };
+    const off=localRequest.subscribeCommercial?.(()=>{void refresh();});
+    void refresh();
+    return ()=>{live=false;off?.();};
+  },[localRequest,previewId,onSessionLost]);
   const [scenes, setScenes] = useState<WebScene[]>([]);
   const [userSlug, setUserSlug] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [editVersion,setEditVersion]=useState<number>();
+  const [outputSlots,setOutputSlots]=useState<Record<string,number>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showWizard, setShowWizard] = useState(false);
   const [wizard, setWizard] = useState<Omit<WebScene, "id">>({
@@ -62,7 +115,7 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
   const getLocalStorageKey = (uId: string) => `nexohub_cenarios_web_${uId}`;
 
   const load = useCallback(async () => {
-    if (!targetUserId) return;
+    if (!targetUserId || localRequest) return;
     setLoading(true);
     let rows: WebScene[] = [];
     try {
@@ -83,18 +136,41 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
 
     setScenes(rows);
     setLoading(false);
-  }, [targetUserId]);
+  }, [targetUserId,localRequest]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const buildUrl = (id: string) => `${window.location.origin}/cenario-estudio-web/${userSlug}/${id}`;
+  useEffect(() => {
+    if (!localRequest || directPreview) return;
+    setScenes(previous => catalogue.rows.map(({id,data}) =>
+      id===editingId ? previous.find(row=>row.id===id)??({...data,id} as unknown as WebScene) :
+        ({...data,id} as unknown as WebScene)));
+    setLoading(catalogue.loading);
+  }, [localRequest,catalogue.rows,catalogue.loading,editingId,directPreview]);
+
+  const buildUrl = (id: string) => localRequest
+    ? `${window.location.origin}/cenario-estudio-web/${encodeURIComponent(stationSlug??"")}/${encodeURIComponent(id)}?hmo=local`
+    : `${window.location.origin}/cenario-estudio-web/${userSlug}/${id}`;
+
+  function commitScene(scene:Omit<WebScene,"id">,id:string|null) {
+    const current = id ? catalogue.rows.find(row=>row.id===id) : undefined;
+    if (!catalogue.canWrite || (id && !current)) throw Error("Gravacao local indisponivel.");
+    const {nome,orientation,tv_count,content}=scene;
+    return catalogue.commit(id,id===editingId ? editVersion??0 : current?.version??0,{nome,orientation,tv_count,content});
+  }
 
   const createScene = async () => {
     if (!targetUserId) return;
     setSavingId("__new__");
     try {
+      if (localRequest) {
+        await commitScene(wizard,null);
+        setShowWizard(false);
+        toast.success("Cenário web criado");
+        return;
+      }
       const { data, error } = await (supabase as any)
         .from("cenario_estudio_web")
         .insert({
@@ -129,6 +205,12 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
     if (!targetUserId) return;
     setSavingId(scene.id);
     try {
+      if (localRequest) {
+        await commitScene(scene,scene.id);
+        setEditingId(null);
+        toast.success("Cenário salvo");
+        return;
+      }
       const { data, error } = await (supabase as any)
         .from("cenario_estudio_web")
         .update({ nome: scene.nome, orientation: scene.orientation, tv_count: scene.tv_count, content: scene.content })
@@ -156,6 +238,12 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
     if (!targetUserId) return;
     if (!(await confirmDialog("Excluir este cenário web?"))) return;
     try {
+      if (localRequest) {
+        const current = catalogue.rows.find(row=>row.id===id);
+        if (!current || !catalogue.canWrite) throw Error("Gravacao local indisponivel.");
+        await catalogue.commit(id,current.version,null,true);
+        return;
+      }
       const { data, error } = await (supabase as any).from("cenario_estudio_web")
         .delete().eq("id", id).eq("user_id", targetUserId).select("id").maybeSingle();
       if (error) throw error;
@@ -180,6 +268,18 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
     toast.success("Link copiado");
   };
 
+  if (directPreview) return displayScene ?
+    <SceneLayerCanvas content={displayScene.content||{}} orientation={displayScene.orientation}
+      count={displayScene.tv_count} slot={previewSlot} data={localLive}/> :
+    <p role="status" className="p-4">{displayError||"Carregando cenário..."}</p>;
+
+  if (localRequest && previewId && !loading) {
+    const scene = scenes.find(row=>row.id===previewId);
+    return scene ? <SceneLayerCanvas content={scene.content||{}} orientation={scene.orientation}
+      count={scene.tv_count} slot={previewSlot} data={localLive}/> :
+      <p role="status">{catalogue.error || "Cenário não encontrado."}</p>;
+  }
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -191,6 +291,7 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
 
   return (
     <div className="space-y-5">
+      {catalogue.error && <p role="alert">{catalogue.error}</p>}
       {/* Header handled by Dashboard Portal */}
       <div id="module-header-title" style={{ display: "none" }}>
         vMix — Cenário Web
@@ -283,7 +384,7 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
             </div>
           </div>
 
-          <SceneLayerEditor content={wizard.content} orientation={wizard.orientation} count={wizard.tv_count} uid={targetUserId} onChange={patch=>setWizard(prev=>({...prev,content:{...prev.content,...patch}}))}/>
+          <SceneLayerEditor content={wizard.content} orientation={wizard.orientation} count={wizard.tv_count} uid={targetUserId} localPrograms={localRequest ? (localPrograms??[]) : undefined} localLive={localRequest ? localLive : undefined} onChange={patch=>setWizard(prev=>({...prev,content:{...prev.content,...patch}}))}/>
           <div className="flex justify-end gap-2 pt-2 border-t">
             <Button variant="ghost" onClick={() => setShowWizard(false)}>
               Cancelar
@@ -308,7 +409,10 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
 
       {scenes.map((s) => {
         const editing = editingId === s.id;
-        const url = buildUrl(s.id);
+        const slot=(outputSlots[s.id]??0)<=s.tv_count?(outputSlots[s.id]??0):0;
+        const output=new URL(buildUrl(s.id));
+        if(localRequest&&slot)output.searchParams.set("slot",String(slot));
+        const url=output.toString();
         return (
           <Card key={s.id} className="p-4 space-y-3">
             <div className="flex flex-col md:flex-row md:items-center gap-3">
@@ -340,7 +444,7 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
                   </>
                 ) : (
                   <>
-                    <Button size="sm" variant="outline" onClick={() => setEditingId(s.id)}>
+                    <Button size="sm" variant="outline" onClick={() => {setEditVersion(catalogue.rows.find(row=>row.id===s.id)?.version);setEditingId(s.id);}}>
                       <Pencil className="h-3.5 w-3.5 mr-1" /> Editar
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => removeScene(s.id)} className="text-red-600 hover:text-red-700">
@@ -401,8 +505,18 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
               </div>
             )}
 
-            {editing&&<SceneLayerEditor content={s.content||{}} orientation={s.orientation} count={s.tv_count} uid={targetUserId} onChange={patch=>setScenes(prev=>prev.map(item=>item.id===s.id?{...item,content:{...item.content,...patch}}:item))}/>}
+            {editing&&<SceneLayerEditor content={s.content||{}} orientation={s.orientation} count={s.tv_count} uid={targetUserId} localPrograms={localRequest ? (localPrograms??[]) : undefined} localLive={localRequest ? localLive : undefined} onChange={patch=>setScenes(prev=>prev.map(item=>item.id===s.id?{...item,content:{...item.content,...patch}}:item))}/>}
+            {localRequest && s.tv_count>1 && <label className="flex items-center gap-2 text-xs">
+              Saída do cenário
+              <select className="rounded border bg-background px-2 py-1" value={slot}
+                onChange={event=>setOutputSlots(previous=>({...previous,[s.id]:Number(event.target.value)}))}>
+                <option value={0}>Todas as TVs</option>
+                {Array.from({length:s.tv_count},(_,index)=>
+                  <option key={index+1} value={index+1}>TV {index+1}</option>)}
+              </select>
+            </label>}
             {/* URL para vMix */}
+            {onLocalPreview?<Button type="button" variant="outline" onClick={()=>onLocalPreview(s.id)}>Abrir prévia</Button>:
             <div className="flex items-center gap-2 bg-slate-50 border border-[#00BFF0]/20 rounded-full pl-4 pr-1 py-1">
               <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
               <code className="text-[11px] font-mono truncate flex-1 text-[#0A2540]">{url}</code>
@@ -416,12 +530,12 @@ export default function CenariosEstudioWebPage({ effectiveUserId }: { effectiveU
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => window.open(url, "_blank")}
+                onClick={() => window.open(url,"_blank","noopener,noreferrer")}
                 className="h-7 px-3 rounded-full text-[10px] font-bold uppercase tracking-wider"
               >
                 Abrir
               </Button>
-            </div>
+            </div>}
           </Card>
         );
       })}

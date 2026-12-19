@@ -25,6 +25,18 @@ public sealed class LocalDatabaseCredentialStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task CreateOnly_PreservesThePreviouslyProtectedCredential()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var store = new LocalDatabaseCredentialStore(Path.Combine(_directory, "database-credential.bin"));
+        const string original = "postgres://housemix_local:original@127.0.0.1/housemix_local";
+        await store.SaveAsync(original, createOnly: true);
+        await Assert.ThrowsAsync<IOException>(() => store.SaveAsync(
+            "postgres://housemix_local:replacement@127.0.0.1/housemix_local", createOnly: true));
+        Assert.Equal(original, await store.LoadAsync());
+    }
+
+    [Fact]
     public async Task Load_ReturnsNullWhenCredentialHasNotBeenProvisioned()
     {
         if (!OperatingSystem.IsWindows()) return;

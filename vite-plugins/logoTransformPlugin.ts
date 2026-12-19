@@ -180,7 +180,7 @@ export function logoTransformPlugin(): Plugin {
 
               // Prepare multipart form-data for OpenAI image edits endpoint
               const formData = new FormData();
-              const blob = new Blob([originalBuf], { type: "image/png" });
+              const blob = new Blob([new Uint8Array(originalBuf)], { type: "image/png" });
               formData.append("image", blob, "logo.png");
               formData.append("prompt", TRANSFORM_PROMPT);
               formData.append("model", "dall-e-2");

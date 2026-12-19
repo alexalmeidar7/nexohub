@@ -39,7 +39,7 @@ jobs:
         run: |
           node --check infra/offline-first/api/server.mjs
           node --check infra/offline-first/api/local-operator-routes.mjs
-          node --test infra/offline-first/api/tests/local-operator-password.test.mjs desktop/local-program-api.test.cjs desktop/local-journal-replica.test.cjs desktop/local-music-outbox.test.cjs desktop/local-music-runtime.test.cjs desktop/local-music-xml.test.cjs
+          node --test infra/offline-first/api/tests/local-operator-password.test.mjs desktop/local-program-api.test.cjs desktop/local-journal-replica.test.cjs desktop/local-music-outbox.test.cjs desktop/local-music-runtime.test.cjs desktop/local-music-xml.test.cjs desktop/locutor-local-session.test.cjs
 
       - name: Testar gravação local somente quando XML muda
         run: node --test desktop/local-xml-write.test.cjs
@@ -60,7 +60,7 @@ jobs:
         run: bunx vitest run src/lib/housemixRevisionSync.test.ts
 
       - name: Testar redução de polling de música no HMD
-        run: bunx vitest run src/lib/musicSyncPolling.test.ts src/hooks/useGlobalMusicSync.test.ts src/lib/localMusicReader.test.ts src/lib/localCuriosityImport.test.ts src/hooks/useDesktopMusicMode.test.ts src/lib/localMusicProjection.test.ts src/lib/houseMixGateway.test.ts
+        run: bunx vitest run src/lib/musicSyncPolling.test.ts src/hooks/useGlobalMusicSync.test.ts src/lib/localMusicReader.test.ts src/lib/localCuriosityImport.test.ts src/hooks/useDesktopMusicMode.test.ts src/lib/localMusicProjection.test.ts src/lib/houseMixGateway.test.ts src/lib/houseMixSchedule.test.ts src/components/player/tv/tvNowPlaying.test.ts src/components/__tests__/LocalInteractivity.test.tsx
 
       - name: Testar metadados da página Downloads
         run: bunx vitest run src/lib/desktopRelease.test.ts

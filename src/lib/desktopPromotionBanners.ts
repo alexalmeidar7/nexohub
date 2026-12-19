@@ -126,6 +126,13 @@ function enqueue<T>(slug: string, filename: string, task: () => Promise<T>): Pro
   return result;
 }
 
+import { xmlMirror } from "./desktopStationSlug";
+async function writeBoth(desktop: Pick<Desktop,"saveXml">,slug:string,filename:string,xml:string){
+  const saved=await desktop.saveXml(slug,filename,xml);
+  const mirror=xmlMirror(slug);
+  if(saved && mirror) await desktop.saveXml(mirror,filename,xml);
+  return saved;
+}
 export function saveDesktopXml(desktop: Pick<Desktop, "saveXml">, slug: string, filename: string, xml: string) {
   return enqueue(slug, filename, () => {
     if (filename === "logos.xml") {
@@ -135,7 +142,7 @@ export function saveDesktopXml(desktop: Pick<Desktop, "saveXml">, slug: string, 
         throw new Error("logos.xml rejeitado: PNG local ausente");
       }
     }
-    return desktop.saveXml(slug, filename, applyLocalOnAirXml(applyLocalPromotionBanner(xml, slug), slug, filename));
+    return writeBoth(desktop,slug, filename, applyLocalOnAirXml(applyLocalPromotionBanner(xml, slug), slug, filename));
   });
 }
 
@@ -146,7 +153,7 @@ export function refreshLocalOnAirFile(desktop: Pick<Desktop, "readXml" | "saveXm
     const base = old || (filename === "cenarios-estudio.xml" ? "<cenarios_estudio/>" : "");
     if (!base) return;
     const next = applyLocalOnAirXml(base, slug, filename);
-    if (next !== old) await desktop.saveXml(slug, filename, next);
+    if (next !== old || xmlMirror(slug)) await writeBoth(desktop,slug, filename, next);
   });
 }
 
@@ -155,6 +162,6 @@ export function rotateDesktopBanner(desktop: Pick<Desktop, "readXml" | "saveXml"
     const xml = await desktop.readXml(slug, filename);
     if (!xml) return;
     const next = applyLocalPromotionBanner(xml, slug);
-    if (next !== xml) await desktop.saveXml(slug, filename, next);
+    if (next !== xml) await writeBoth(desktop,slug, filename, next);
   });
 }

@@ -1,3 +1,4 @@
+import {cleanTpText,type TpLocal} from "./tp-local";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { Settings, Minus, Plus, Play, Pause, RotateCcw, Type, FileText, Maximize, FlipHorizontal2, FlipVertical2, MessageSquare, LogOut } from "lucide-react";
@@ -8,10 +9,11 @@ import { ensureActiveTeleprompter } from "./tp-db";
 
 interface TpScreenProps {
   user: User | null;
+  local?:TpLocal;
   onBack: () => void;
 }
 
-export default function TpScreen({ user, onBack }: TpScreenProps) {
+export default function TpScreen({ user, onBack, local }: TpScreenProps) {
   const [scrolling, setScrolling] = useState(false);
   const [fontSize, setFontSize] = useState(60);
   const [speed, setSpeed] = useState(2);
@@ -66,7 +68,8 @@ export default function TpScreen({ user, onBack }: TpScreenProps) {
 
   function persistEditableContent() {
     if (!editableRef.current) return;
-    const html = editableRef.current.innerHTML;
+    const html = cleanTpText(editableRef.current.innerHTML,true);
+    if(local)void local.save(html,true).catch(console.error);
     setDisplayText(html);
     setIsHtmlContent(true);
     if (activeTpIdRef.current) {
@@ -338,7 +341,7 @@ export default function TpScreen({ user, onBack }: TpScreenProps) {
       case "flipV": setFlipV(f => !f); break;
       case "loadText":
         if (typeof cmd.value?.text === "string") {
-          applyLoadedText(cmd.value.text, !!cmd.value.html);
+          applyLoadedText(cleanTpText(cmd.value.text,!!cmd.value.html), !!cmd.value.html);
           if (activeTpIdRef.current) {
             (supabase as any)
               .from("teleprompters")
@@ -349,6 +352,13 @@ export default function TpScreen({ user, onBack }: TpScreenProps) {
         }
         break;
       case "loadTextFromDb": {
+        if(local){
+          void local.active().then(row=>{
+            const html=row?.data.is_html===true;
+            applyLoadedText(cleanTpText(String(row?.data.texto_atual??""),html),html);
+          }).catch(console.error);
+          break;
+        }
         const currentUserId = userIdRef.current;
         if (!currentUserId) break;
         void (async () => {
@@ -375,7 +385,7 @@ export default function TpScreen({ user, onBack }: TpScreenProps) {
         queueStateBroadcast(true);
         break;
     }
-  }, []);
+  }, [local]);
 
   function connectCmdChannel() {
     if (!user) return;
@@ -579,6 +589,12 @@ export default function TpScreen({ user, onBack }: TpScreenProps) {
 
     if (!force && signature === lastBroadcastRef.current) return;
     lastBroadcastRef.current = signature;
+    if(local){
+      if(stateSendingRef.current)return;
+      stateSendingRef.current=true;
+      void local.send({event:"tp-state",payload}).catch(console.error).finally(()=>{stateSendingRef.current=false;});
+      return;
+    }
     pendingStateRef.current = payload;
     void flushStateQueue();
   }
@@ -591,9 +607,9 @@ export default function TpScreen({ user, onBack }: TpScreenProps) {
     if (!scrolling) return;
     const id = setInterval(() => {
       queueStateBroadcast(true);
-    }, 100);
+    }, local?500:100);
     return () => clearInterval(id);
-  }, [scrolling]);
+  }, [scrolling,local]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -602,7 +618,26 @@ export default function TpScreen({ user, onBack }: TpScreenProps) {
     return () => clearInterval(id);
   }, [user]);
 
+  useEffect(()=>{
+    if(!local)return;
+    let active=true;
+    void local.scripts().then(rows=>{if(active)setRoteiros(rows);}).catch(console.error);
+    void local.active().then(row=>{
+      if(!active||!row)return;
+      const html=row.data.is_html===true;
+      applyLoadedText(cleanTpText(String(row.data.texto_atual??""),html),html);
+    }).catch(console.error);
+    const off=local.subscribe(({event,payload})=>{
+      if(event==="tp-command")handleCommand({payload});
+      if(event==="tp-message"&&typeof payload.text==="string")
+        enqueueMessage({text:payload.text,subject:"Mensagem"});
+    });
+    return ()=>{active=false;off();};
+  },[local,handleCommand]);
+
   function applyText(text: string, html = false) {
+    text=cleanTpText(text,html);
+    if(local)void local.save(text,html).catch(console.error);
     setDisplayText(text);
     setIsHtmlContent(html);
     scrollPosRef.current = 50;
@@ -622,6 +657,7 @@ export default function TpScreen({ user, onBack }: TpScreenProps) {
   function handleSaveManual() { if (inputText.trim()) applyText(inputText, false); }
 
   function handleLoadRoteiro() {
+    if(local&&selectedRoteiroId){void local.script(selectedRoteiroId).then(text=>applyText(text,false)).catch(console.error);return;}
     const r = roteiros.find((x) => x.id === selectedRoteiroId);
     if (r) {
       const parsed = extractRoteiroHtml(r.conteudo_html);
@@ -794,12 +830,12 @@ export default function TpScreen({ user, onBack }: TpScreenProps) {
               onBlur={persistEditableContent}
               onMouseUp={() => setShowFormatBar(true)}
               onKeyUp={() => setShowFormatBar(true)}
-              dangerouslySetInnerHTML={{ __html: isHtmlContent ? displayText : displayText.replace(/\n/g, "<br>") }}
+              dangerouslySetInnerHTML={{ __html: isHtmlContent ? cleanTpText(displayText,true) : displayText.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\n/g,"<br>") }}
               className="outline-none focus:outline-none caret-tp-accent"
               style={{ minHeight: "1em", cursor: "text" }}
             />
           ) : (
-            isHtmlContent ? <span dangerouslySetInnerHTML={{ __html: displayText }} /> : displayText
+            isHtmlContent ? <span dangerouslySetInnerHTML={{ __html: cleanTpText(displayText,true) }} /> : displayText
           )}
         </div>
 

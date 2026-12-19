@@ -471,6 +471,9 @@ serve(async (req) => {
         const image = await toVmixImageUrl(noticia.imagemUrl || "");
         xmlParts.push(`        <noticia ordem="${ni + 1}">`);
         xmlParts.push(`          <titulo>${esc(noticia.titulo || "")}</titulo>`);
+        if (roteiroData?.headlineSettings?.subtitleEnabled === true || (roteiroData?.headlineSettings?.subtitleEnabled == null && typeof noticia.subtitulo === "string" && noticia.subtitulo.trim())) {
+          xmlParts.push(`          <subtitulo>${esc(noticia.subtitulo || "")}</subtitulo>`);
+        }
         xmlParts.push(`          <imagem_url>${esc(image)}</imagem_url>`);
         xmlParts.push(`          <escalada>${noticia.escalada ? "1" : "0"}</escalada>`);
         xmlParts.push('        </noticia>');

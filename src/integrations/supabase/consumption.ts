@@ -70,11 +70,13 @@ export async function measuredSupabaseFetch(input: RequestInfo | URL, init?: Req
   } catch {
     return fetch(input, init);
   }
-  const [service, version, route] = url.pathname.split("/").filter(Boolean);
+  const [service, version, route, procedure] = url.pathname.split("/").filter(Boolean);
   if (version !== "v1" || !["rest", "auth", "functions", "storage"].includes(service)) return fetch(input, init);
   // Keep only endpoint names. Paths within buckets, queries and credentials are excluded.
   const endpoint = /^(rest|functions)$/.test(service) && /^[a-z][a-z0-9_-]{0,79}$/.test(route || "") ? route : null;
-  const metric = recordFor(endpoint ? `${service}/v1/${endpoint}` : `${service}/v1`);
+  const rpc = service === "rest" && route === "rpc" && /^[a-z][a-z0-9_-]{0,79}$/.test(procedure || "")
+    ? `rest/v1/rpc/${procedure}` : null;
+  const metric = recordFor(rpc ?? (endpoint ? `${service}/v1/${endpoint}` : `${service}/v1`));
   metric.requests++;
   try {
     const response = await fetch(input, init);

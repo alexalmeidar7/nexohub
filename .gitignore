@@ -52,3 +52,9 @@ tools/NexoHubBridge/obj/
 
 # Locutor renderer output
 dist-locutor/
+
+# Backups e caches locais (mantidos no disco, fora do Git)
+/*.tar
+/node-compile-cache/
+/node-jiti/
+/system-commandline-sentinel-files/

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using HouseMix.OfflineFirst.Transport;
 using Npgsql;
 
@@ -11,7 +12,7 @@ internal static class Program
     private const string RuntimeRole = "housemix_runtime";
     private const int PostgreSqlPort = 5432;
 
-    private static async Task<int> Main()
+    private static async Task<int> Main(string[] args)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -19,32 +20,112 @@ internal static class Program
             return 1;
         }
 
+        if (args is ["--bind-access"])
+        {
+            if (!Console.IsInputRedirected) return 2;
+            try
+            {
+                var binding = await System.Text.Json.JsonSerializer.DeserializeAsync<StationAccessStore.Binding>(Console.OpenStandardInput());
+                if (binding is null) return 2;
+                StationAccessStore.Bind(binding);
+                return 0;
+            }
+            catch { Console.Error.WriteLine("access_binding_refused"); return 2; }
+        }
+        if (args is ["--activation-worker"])
+        {
+            try
+            {
+                if (!Console.IsInputRedirected || !Console.IsOutputRedirected) return 2;
+                var url = await new LocalDatabaseCredentialStore().LoadAsync();
+                if (url is null || new Uri(url).Host != "127.0.0.1" || new Uri(url).Port != ManagedPostgres.DefaultPort) return 2;
+                var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+                var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(root,"node","node.exe"))
+                    { UseShellExecute=false, WorkingDirectory=root, CreateNoWindow=true };
+                start.ArgumentList.Add(Path.Combine(root,"tools","activate-station.mjs"));
+                start.Environment.Clear();
+                foreach(var k in new[]{"SystemRoot","WINDIR","LOCALAPPDATA","TEMP","TMP"})
+                    start.Environment[k]=Environment.GetEnvironmentVariable(k);
+                start.Environment["HMD_LOCAL_DATABASE"]=url;
+                using var worker=System.Diagnostics.Process.Start(start);
+                if(worker is null) return 2;
+                await worker.WaitForExitAsync();
+                return worker.ExitCode;
+            }
+            catch { return 1; }
+        }
+        if (args is ["--validate-schema"])
+        {
+            try
+            {
+                var schema = await LoadSchemaAsync();
+                Console.WriteLine($"Pacote validado. {schema.Count} migrations locais disponíveis.");
+                return 0;
+            }
+            catch (Exception exception)
+            {
+                Console.Error.WriteLine($"Pacote incompleto: {Classify(exception)}");
+                return 1;
+            }
+        }
+        if (args is ["--prepare-station-lan"])
+        {
+            try
+            {
+                if (await new LocalDatabaseCredentialStore().LoadAsync() is null)
+                    throw new InvalidOperationException("Provisioning is required before enabling the LAN.");
+                await StationLanIdentity.ForCurrentUser().PrepareAsync();
+                return 0;
+            }
+            catch (Exception exception)
+            {
+                Console.Error.WriteLine($"House Mix LAN: {Classify(exception)}");
+                return 1;
+            }
+        }
+        var autonomous = args is ["--managed", _];
+        if (args.Length != 0 && !autonomous)
+        {
+            Console.Error.WriteLine("Opção de provisionamento desconhecida.");
+            return 2;
+        }
+
         Console.WriteLine("HOUSE MIX — Preparação do banco local");
-        Console.WriteLine("Este assistente conecta somente ao PostgreSQL neste computador (127.0.0.1).");
-        Console.Write("Nome da rádio: ");
-        var stationName = Console.ReadLine()?.Trim();
+        var stationName = autonomous ? args[1].Trim() : ReadStationName();
         if (string.IsNullOrWhiteSpace(stationName) || stationName.Length > 160)
         {
             Console.Error.WriteLine("Informe um nome de rádio com até 160 caracteres.");
             return 2;
         }
 
-        Console.Write("Senha do administrador PostgreSQL (usuário postgres): ");
-        var adminPassword = ReadSecret();
-        if (string.IsNullOrEmpty(adminPassword))
-        {
-            Console.Error.WriteLine("A senha do administrador é obrigatória.");
-            return 2;
-        }
-
-        var runtimePassword = Convert.ToBase64String(RandomNumberGenerator.GetBytes(36))
-            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
         try
         {
+            var managed = autonomous ? new ManagedPostgres(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "postgres"))) : null;
+            var port = managed?.Port ?? PostgreSqlPort;
+            var credentialStore = new LocalDatabaseCredentialStore();
+            if (await credentialStore.LoadAsync() is not null)
+            {
+                if (autonomous) return 0;
+                throw new InvalidOperationException("Já existe uma credencial local provisionada.");
+            }
+            var schema = await LoadSchemaAsync();
+            using var setupLock = managed?.AcquireSetupLock();
+            if (managed is not null && await credentialStore.LoadAsync() is not null) return 0;
+            var pendingAdmin = managed is null ? null : new LocalDatabaseCredentialStore(managed.PendingAdminPath);
+            var pendingRuntime = managed is null ? null : new LocalDatabaseCredentialStore(managed.PendingRuntimePath);
+            var adminPassword = pendingAdmin is null ? ReadAdministratorPassword()
+                : await GetOrCreatePasswordAsync(pendingAdmin, "postgres", "postgres", port, managed!.IsInitialized);
+            var runtimePassword = pendingRuntime is null ? GeneratePassword()
+                : await GetOrCreatePasswordAsync(pendingRuntime, RuntimeRole, DatabaseName, port, managed!.IsInitialized);
+            if (managed is not null)
+            {
+                if (!managed.IsInitialized) await managed.InitializeAsync(adminPassword);
+                await managed.StartAsync();
+            }
             var adminBuilder = new NpgsqlConnectionStringBuilder
             {
                 Host = "127.0.0.1",
-                Port = PostgreSqlPort,
+                Port = port,
                 Database = "postgres",
                 Username = "postgres",
                 Password = adminPassword,
@@ -57,15 +138,19 @@ internal static class Program
             await using (var admin = new NpgsqlConnection(adminBuilder.ConnectionString))
             {
                 await admin.OpenAsync();
-                await EnsureFreshTargetAsync(admin);
-                await CreateRuntimeRoleAsync(admin, runtimePassword);
-                await CreateDatabaseAsync(admin);
+                if (managed is null)
+                {
+                    await EnsureFreshTargetAsync(admin);
+                    await CreateRuntimeRoleAsync(admin, runtimePassword);
+                    await CreateDatabaseAsync(admin);
+                }
+                else await PrepareManagedDatabaseAsync(admin, managed, runtimePassword);
             }
 
             var runtimeBuilder = new NpgsqlConnectionStringBuilder
             {
                 Host = "127.0.0.1",
-                Port = PostgreSqlPort,
+                Port = port,
                 Database = DatabaseName,
                 Username = RuntimeRole,
                 Password = runtimePassword,
@@ -73,25 +158,43 @@ internal static class Program
                 Timeout = 5,
                 CommandTimeout = 60
             };
+            Guid tenantId;
+            int postgresMajor;
             await using (var runtime = new NpgsqlConnection(runtimeBuilder.ConnectionString))
             {
                 await runtime.OpenAsync();
-                await ApplySchemaAsync(runtime);
-                await CreateTenantAsync(runtime, stationName);
+                postgresMajor = runtime.PostgreSqlVersion.Major;
+                await using var transaction = await runtime.BeginTransactionAsync();
+                var existing = managed is null ? null : await TryReadCompletedStationAsync(runtime, transaction, stationName);
+                if (existing is null)
+                {
+                    foreach (var migration in schema)
+                    {
+                        await using var command = new NpgsqlCommand(migration, runtime, transaction);
+                        await command.ExecuteNonQueryAsync();
+                    }
+                    tenantId = await CreateTenantAsync(runtime, transaction, stationName);
+                }
+                else tenantId = existing.Value;
                 await using var verify = new NpgsqlCommand(
-                    "SELECT to_regclass('public.tenants') IS NOT NULL AND to_regclass('public.sync_outbox') IS NOT NULL",
-                    runtime);
+                    "SELECT count(*) = 1 FROM public.tenants", runtime, transaction);
                 if (await verify.ExecuteScalarAsync() is not true)
-                    throw new InvalidOperationException("A validação das tabelas locais falhou.");
+                    throw new InvalidOperationException("A validação da emissora local falhou.");
+                await transaction.CommitAsync();
             }
 
-            var connectionUri = $"postgres://{RuntimeRole}:{Uri.EscapeDataString(runtimePassword)}@127.0.0.1:{PostgreSqlPort}/{DatabaseName}";
-            var credentialStore = new LocalDatabaseCredentialStore();
-            await credentialStore.SaveAsync(connectionUri);
+            var connectionUri = $"postgres://{RuntimeRole}:{Uri.EscapeDataString(runtimePassword)}@127.0.0.1:{port}/{DatabaseName}";
+            await credentialStore.SaveAsync(connectionUri, createOnly: true);
+            await ConfigureBackupAsync(tenantId, postgresMajor, managed?.PgDumpPath);
+            if (pendingAdmin is not null && pendingRuntime is not null)
+            {
+                await pendingAdmin.DeleteAsync();
+                await pendingRuntime.DeleteAsync();
+            }
             Console.WriteLine();
             Console.WriteLine("BANCO LOCAL CONFIGURADO COM SUCESSO.");
             Console.WriteLine("A credencial de execução foi protegida pelo DPAPI da conta Windows atual.");
-            Console.WriteLine("O House Mix ainda não inicia automaticamente a API nesta etapa.");
+            Console.WriteLine("O House Mix Desktop inicia a API local ao abrir nesta conta Windows.");
             Console.WriteLine("Mantenha o PostgreSQL em execução. Não compartilhe a senha administrativa.");
             return 0;
         }
@@ -100,11 +203,62 @@ internal static class Program
             Console.Error.WriteLine($"Falha no provisionamento: {Classify(exception)}");
             return 1;
         }
-        finally
+    }
+
+    private static string? ReadStationName()
+    {
+        Console.Write("Nome da rádio: ");
+        return Console.ReadLine()?.Trim();
+    }
+
+    private static string ReadAdministratorPassword()
+    {
+        Console.Write("Senha do administrador PostgreSQL (usuário postgres): ");
+        var password = ReadSecret();
+        return password.Length > 0 ? password : throw new ArgumentException("Senha administrativa obrigatória.");
+    }
+
+    private static string GeneratePassword() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(36))
+        .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    private static async Task<string> GetOrCreatePasswordAsync(LocalDatabaseCredentialStore store, string role, string database, int port, bool initialized)
+    {
+        var previous = await store.LoadAsync();
+        if (previous is not null) return Uri.UnescapeDataString(new Uri(previous).UserInfo.Split(':', 2)[1]);
+        if (initialized) throw new InvalidOperationException("Credencial da preparação anterior indisponível.");
+        var password = GeneratePassword();
+        await store.SaveAsync($"postgres://{role}:{password}@127.0.0.1:{port}/{database}", createOnly: true);
+        return password;
+    }
+
+    private static async Task PrepareManagedDatabaseAsync(NpgsqlConnection admin, ManagedPostgres managed, string runtimePassword)
+    {
+        await using var directory = new NpgsqlCommand("SHOW data_directory", admin);
+        if (await directory.ExecuteScalarAsync() is not string actual ||
+            !string.Equals(Path.GetFullPath(actual), managed.DataDirectory, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("A porta local pertence a outra instância PostgreSQL.");
+        await using var role = new NpgsqlCommand("SELECT 1 FROM pg_roles WHERE rolname = 'housemix_runtime'", admin);
+        if (await role.ExecuteScalarAsync() is null) await CreateRuntimeRoleAsync(admin, runtimePassword);
+        await using var database = new NpgsqlCommand(
+            "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'housemix_local'", admin);
+        var owner = await database.ExecuteScalarAsync();
+        if (owner is null) await CreateDatabaseAsync(admin);
+        else if (owner is not RuntimeRole) throw new InvalidOperationException("O banco local tem um proprietário inesperado.");
+    }
+
+    private static async Task<Guid?> TryReadCompletedStationAsync(NpgsqlConnection runtime, NpgsqlTransaction transaction, string stationName)
+    {
+        await using var tables = new NpgsqlCommand(
+            "SELECT to_regclass('public.tenants') IS NOT NULL, to_regclass('public.housemix_local_authority') IS NOT NULL", runtime, transaction);
+        await using (var reader = await tables.ExecuteReaderAsync())
         {
-            adminPassword = string.Empty;
-            runtimePassword = string.Empty;
+            await reader.ReadAsync();
+            if (!reader.GetBoolean(0) && !reader.GetBoolean(1)) return null;
+            if (!reader.GetBoolean(0) || !reader.GetBoolean(1)) throw new InvalidOperationException("Schema existente não reconhecido.");
         }
+        await using var query = new NpgsqlCommand("SELECT id FROM tenants WHERE display_name = @name", runtime, transaction);
+        query.Parameters.AddWithValue("name", stationName);
+        return await query.ExecuteScalarAsync() as Guid? ?? throw new InvalidOperationException("A emissora da preparação anterior é diferente.");
     }
 
     private static async Task EnsureFreshTargetAsync(NpgsqlConnection admin)
@@ -140,9 +294,10 @@ internal static class Program
         await create.ExecuteNonQueryAsync();
     }
 
-    private static async Task ApplySchemaAsync(NpgsqlConnection runtime)
+    private static async Task<List<string>> LoadSchemaAsync()
     {
         var schemaDirectory = Path.Combine(AppContext.BaseDirectory, "schema");
+        var migrations = new List<string>();
         foreach (var fileName in new[]
         {
             "001_local_control_plane.sql",
@@ -155,27 +310,71 @@ internal static class Program
             "008_local_music_import.sql",
             "009_local_music_catalog.sql",
             "010_local_music_blocked.sql",
-            "011_local_authority_fence.sql"
+            "011_local_authority_fence.sql",
+            "012_local_scripts.sql",
+            "013_local_commercial.sql",
+            "014_local_interactivity.sql",
+            "017_local_listener_votes.sql",
+            "018_local_ad_campaigns.sql",
+            "019_local_ads_reporting.sql",
+            "020_local_presenter_catalog.sql",
+            "021_local_operations_catalog.sql",
+            "022_local_blitz_history.sql",
+            "023_local_google_calendar.sql",
+            "024_local_promo_screen.sql",
+            "025_local_studio_catalog.sql",
+            "026_local_studio_images.sql",
+            "027_local_teleprompters.sql",
+            "028_local_interaction_history.sql",
+            "029_local_interaction_schedule.sql",
+            "030_local_interaction_media.sql",
+            "031_listener_vote_changes.sql",
+            "032_station_access.sql"
         })
         {
             var path = Path.Combine(schemaDirectory, fileName);
             if (!File.Exists(path))
                 throw new FileNotFoundException("Arquivo de schema do House Mix não encontrado.", path);
             var sql = await File.ReadAllTextAsync(path, Encoding.UTF8);
-            await using var command = new NpgsqlCommand(sql, runtime) { CommandTimeout = 60 };
-            await command.ExecuteNonQueryAsync();
+            // The SQL also runs standalone in CI. The provisioner owns one
+            // transaction covering every migration and the initial tenant.
+            var begin = Regex.Match(sql, @"(?m)^BEGIN;\r?$");
+            var commit = Regex.Match(sql, @"(?m)^COMMIT;\s*\z");
+            if (!begin.Success || !commit.Success || commit.Index <= begin.Index)
+                throw new InvalidDataException($"Limites de transação inválidos em {fileName}.");
+            migrations.Add(sql[(begin.Index + begin.Length)..commit.Index]);
         }
+        return migrations;
     }
 
-    private static async Task CreateTenantAsync(NpgsqlConnection runtime, string stationName)
+    private static async Task<Guid> CreateTenantAsync(NpgsqlConnection runtime, NpgsqlTransaction transaction, string stationName)
     {
         var slug = $"radio-{Guid.NewGuid():N}";
         await using var command = new NpgsqlCommand(
             "INSERT INTO tenants (slug, display_name, status) VALUES (@slug, @name, 'active') " +
-            "ON CONFLICT (slug) DO NOTHING", runtime);
+            "RETURNING id", runtime, transaction);
         command.Parameters.AddWithValue("slug", slug);
         command.Parameters.AddWithValue("name", stationName);
-        await command.ExecuteNonQueryAsync();
+        return (Guid)(await command.ExecuteScalarAsync() ?? throw new InvalidOperationException("A emissora local não foi criada."));
+    }
+
+    private static async Task ConfigureBackupAsync(Guid tenantId, int postgresMajor, string? bundledPgDump)
+    {
+        var pgDump = bundledPgDump ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "PostgreSQL", postgresMajor.ToString(System.Globalization.CultureInfo.InvariantCulture), "bin", "pg_dump.exe");
+        if (!File.Exists(pgDump))
+        {
+            Console.WriteLine("Backup automático aguarda o pg_dump compatível no diretório padrão do PostgreSQL.");
+            return;
+        }
+        try
+        {
+            await new LocalBackupCredentialStore().CreateAsync(tenantId, pgDump);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException or CryptographicException)
+        {
+            Console.WriteLine("A credencial de backup não pôde ser criada. Credenciais anteriores foram preservadas.");
+        }
     }
 
     private static string ReadSecret()

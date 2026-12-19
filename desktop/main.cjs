@@ -3,9 +3,10 @@ const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { pathToFileURL, fileURLToPath } = require("node:url");
 const { app, BrowserWindow, dialog, shell, protocol, net, Notification, ipcMain, safeStorage, nativeImage, session } = require("electron");
-const { spawn } = require("node:child_process");
+const { spawn, execFile } = require("node:child_process");
 const { createWindowOptions, isAllowedExternalUrl, resolveRendererRequestPath } = require("./runtime.cjs");
-const { startLocalApiHost } = require("./local-api-host.cjs");
+const { startLocalApiHost, hasProvisionedDatabase } = require("./local-api-host.cjs");
+const { createWorkstationPairing, workstationEnvironment } = require("./workstation-pairing.cjs");
 const { createLocalProgramApi } = require("./local-program-api.cjs");
 const { createLocalMusicApi } = require("./local-music-api.cjs");
 const { createLocalMusicRuntime } = require("./local-music-runtime.cjs");
@@ -14,19 +15,27 @@ const { openLocalJournalReplica } = require("./local-journal-replica.cjs");
 const { createWeatherReplica, weatherReplicaConfig } = require("./weather-replica.cjs");
 const { createImageDownloadCoordinator } = require("./image-download-coordinator.cjs");
 const { startNdiBridge } = require("./ndi-bridge.cjs");
-const { fetchVmixApi } = require("./vmix-api.cjs");
+const { fetchVmixApi, createVmixRunner } = require("./vmix-api.cjs");
+const vmixRunner = createVmixRunner();
+let drainingVmix = false;
 const { generateLocalText } = require("./local-free-ai.cjs");
 const { transcribeLocalAudio } = require("./local-whisper.cjs");
 const { appendTranscription, listTranscriptions } = require("./local-transcription-store.cjs");
 const { writeXmlIfChanged } = require("./local-xml-write.cjs");
+const {startStudioFeeds}=require("./studio-feed-publisher.cjs");
 const { readStationRole, writeStationRole } = require("./lan-role-preference.cjs");
 const { getDesktopDeviceIdentity } = require("./device-identity.cjs");
+const { createActivation, sessionEnv } = require("./station-activation.cjs");
+let activation, primarySession;
 const { createLocalMusicSourceManager } = require("./local-music-source.cjs");
 const { saveVmixUpdateRestore, takeVmixUpdateRestore } = require("./auto-update-schedule.cjs");
 
 const isLocutor = app.getName() === "House Mix - Locutor";
 const isProgramsHomologation = app.getName() === "House Mix Desktop Homologacao";
-const localWorkspace = !isProgramsHomologation && !isLocutor && process.env.HOUSEMIX_LOCAL_WORKSPACE_APPROVED === "true";
+let localWorkspace = !isLocutor && (process.env.HOUSEMIX_LOCAL_WORKSPACE_APPROVED === "true" ||
+  (isProgramsHomologation && require("../package.json").offlinePilot === true));
+let pairedWorkstation;
+let workstationPairing;
 if (isProgramsHomologation) {
   const profile = path.join(app.getPath("appData"), "House Mix Desktop Homologacao");
   fs.mkdirSync(profile, { recursive: true });
@@ -47,6 +56,7 @@ protocol.registerSchemesAsPrivileged([{
 
 let mainWindow;
 let localApiHost;
+let localServerStatus = "inactive";
 let localApiRestart;
 let localApiFailures = 0;
 let weatherReplica;
@@ -64,6 +74,11 @@ let latestUpdateStatus = { status: "idle" };
 let updateInstallTimer = null;
 let installingDownloadedUpdate = false;
 let localMusicSources = null;
+let localRoteiroSources = null;
+function getLocalRoteiroSources() {
+  if (!localRoteiroSources) localRoteiroSources = createLocalMusicSourceManager(path.join(app.getPath("userData"), "roteiro-sources"));
+  return localRoteiroSources;
+}
 let pendingPlayerOAuthCallback = null;
 const auxiliaryWindows = new WeakSet();
 
@@ -95,6 +110,8 @@ if (hasSingleInstanceLock) {
 }
 
 function getLocalAssetsRoot() {
+  if(isProgramsHomologation||!app.isPackaged&&process.env.HOUSEMIX_DEV_ASSETS_IN_PROFILE==="true")
+    return path.join(app.getPath("userData"),"arquivos_locais");
   const programFiles = process.env.ProgramFiles || "C:\\Program Files";
   return isLocutor ? path.join(app.getPath("userData"), "arquivos_locais") : path.join(programFiles, "House Mix Desktop", "arquivos_locais");
 }
@@ -113,6 +130,7 @@ function safeXmlName(value) {
   return typeof value === "string" && /^[a-z0-9][a-z0-9_-]{0,79}\.xml$/i.test(value);
 }
 
+const {studioPaths,publishPaths}=require("./station-xml-paths.cjs");
 function xmlFilePath(accountSlug, filename) {
   if (!safeXmlName(filename)) throw new Error("Invalid XML filename");
   return path.join(accountAssetsRoot(accountSlug), "xmls", filename);
@@ -406,6 +424,8 @@ async function migrateAccountXmlToPng(slug) {
 
 async function initializeLocalAssetFolders() {
   await fs.promises.mkdir(getLocalAssetsRoot(), { recursive: true });
+  // Never rewrite existing XML merely because the desktop was updated.
+  if (process.env.HOUSEMIX_MIGRATE_XML_PNG_APPROVED !== "true") return;
   const accounts = await fs.promises.readdir(getLocalAssetsRoot(), { withFileTypes: true });
   for (const account of accounts) {
     if (account.isDirectory() && account.name !== "imagens" && safeAccountSlug(account.name)) await migrateAccountXmlToPng(account.name);
@@ -413,6 +433,69 @@ async function initializeLocalAssetFolders() {
 }
 
 function configureDesktopIpc() {
+  const localEnv = primarySession ? {...process.env,...sessionEnv(primarySession)} : workstationEnvironment(pairedWorkstation, process.env);
+  let provisioning = false;
+  const provisioner = path.join(path.dirname(path.dirname(resolveLocalApiHostPath())),
+    "provisioner", "HouseMix.OfflineFirst.Provisioner.exe");
+  const prepareStationLan = () => new Promise((resolve, reject) => {
+    execFile(provisioner, ["--prepare-station-lan"], { windowsHide: true, timeout: 20_000 },
+      error => error ? reject(new Error("station_lan_setup_failed")) : resolve());
+  });
+  const requireSetupRenderer = event => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+  };
+  ipcMain.handle("housemix:station-activation", async(event,action,args)=>{
+    if (action === "activate" && ["1.0.104","1.0.105"].includes(app.getVersion())) throw Error("Ativação definitiva desabilitada nesta versão.");
+    requireSetupRenderer(event);
+    if(!activation||event.sender!==mainWindow?.webContents||localWorkspace)throw Error("activation_unavailable");
+    return activation.handle(mainWindow,action,args);
+  });
+  ipcMain.handle("housemix:can-pair-workstation", (event, recovery) => {
+    requireSetupRenderer(event);
+    return Boolean(workstationPairing && Boolean(pairedWorkstation) === (recovery === true) &&
+      !hasProvisionedDatabase(process.env));
+  });
+  ipcMain.handle("housemix:pair-workstation", async (event, invite, label) => {
+    requireSetupRenderer(event);
+    if (!workstationPairing || provisioning || hasProvisionedDatabase(process.env)) {
+      throw new Error("workstation_pairing_unavailable");
+    }
+    provisioning = true;
+    try {
+      if (pairedWorkstation) {
+        const confirmation = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+          type: "question", title: "Recuperar pareamento",
+          message: "Confirmar o novo pareamento desta estação com a mesma rádio?",
+          detail: "O perfil atual será preservado até o servidor confirmar o novo pareamento.",
+          buttons: ["Verificar novo convite", "Cancelar"], defaultId: 1, cancelId: 1,
+        });
+        if (confirmation.response !== 0) return false;
+      }
+      const pending = await workstationPairing.pendingAttempt();
+      let certificate = pending?.status === "pending" ? pending.certificate : undefined;
+      if (!certificate) {
+        const picker = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+          title: "Escolher o certificado público do servidor principal",
+          properties: ["openFile"], filters: [{ name: "Certificado PEM", extensions: ["pem", "crt", "cer"] }],
+        });
+        if (picker.canceled || picker.filePaths.length !== 1) return false;
+        const file = picker.filePaths[0];
+        const info = await fs.promises.lstat(file);
+        if (!info.isFile() || info.size > 16_384) throw new Error("invalid_station_certificate");
+        certificate = await fs.promises.readFile(file, "utf8");
+      }
+      await workstationPairing.pair({ invite, label, certificate, replacePrevious: Boolean(pairedWorkstation) });
+      app.relaunch();
+      app.quit();
+      return true;
+    } finally {
+      provisioning = false;
+    }
+  });
+  ipcMain.handle("housemix:local-server-status", event => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+    return localServerStatus;
+  });
   ipcMain.handle("housemix:smart-cut", (event, request) => {
     if (!isTrustedDesktopRenderer(event)) throw new Error("untrusted_renderer");
     return require("./smart-corte.cjs").cutVideo(request, phase => {
@@ -433,13 +516,21 @@ function configureDesktopIpc() {
     listTranscriptions(app.getPath("userData"), stationId));
   ipcMain.handle("housemix:local-transcripts-append", (_event, stationId, content, start, end) =>
     appendTranscription(app.getPath("userData"), stationId, content, start, end));
+  const musicRuntimes = new WeakMap();
+  const operationalMusic = (!isProgramsHomologation || localWorkspace) && !isLocutor && localEnv.HOUSEMIX_ENABLE_LOCAL_MUSIC === "true" && localEnv.HOUSEMIX_MUSIC_OPERATIONAL_APPROVED === "true";
+  const authorizeMusicSource = (event, stationId) => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+    if (!operationalMusic && !localWorkspace) return;
+    if (stationId !== localEnv.HOUSEMIX_MUSIC_SOURCE_OWNER_ID?.toLowerCase() ||
+        !musicRuntimes.get(event.sender)?.runtime.canCapture()) throw new Error("local_music_primary_required");
+  };
   // Electron-native station files: explicit selection ONCE, then reconnect on every start.
   ipcMain.handle("housemix:music-source", (event, stationId) => {
-    if (!isTrustedDesktopRenderer(event)) throw new Error("untrusted_renderer");
+    authorizeMusicSource(event, stationId);
     return getLocalMusicSources().getSource(stationId);
   });
   ipcMain.handle("housemix:music-pick", async (event, stationId) => {
-    if (!isTrustedDesktopRenderer(event)) throw new Error("untrusted_renderer");
+    authorizeMusicSource(event, stationId);
     getLocalMusicSources().getSource(stationId); // validates station before dialog
     const parent = BrowserWindow.fromWebContents(event.sender);
     const picker = await dialog.showOpenDialog(parent || mainWindow, {
@@ -448,11 +539,32 @@ function configureDesktopIpc() {
       filters: [{ name: "Automação XML / TXT", extensions: ["xml", "txt", "log", "nowplaying"] }],
     });
     if (picker.canceled || picker.filePaths.length !== 1) return null;
+    authorizeMusicSource(event, stationId);
     return getLocalMusicSources().savePickedSource(stationId, picker.filePaths[0]);
   });
   ipcMain.handle("housemix:music-read", async (event, stationId) => {
-    if (!isTrustedDesktopRenderer(event)) throw new Error("untrusted_renderer");
-    return getLocalMusicSources().read(stationId);
+    authorizeMusicSource(event, stationId);
+    const file = await getLocalMusicSources().read(stationId);
+    authorizeMusicSource(event, stationId);
+    return file;
+  });
+  const trustedRoteiro = (event) => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+  };
+  ipcMain.handle("housemix:roteiro-source", (event, id) => {
+    trustedRoteiro(event); return getLocalRoteiroSources().getSource(id);
+  });
+  ipcMain.handle("housemix:roteiro-pick", async (event, id) => {
+    trustedRoteiro(event); getLocalRoteiroSources().getSource(id);
+    const picker = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender) || mainWindow, {
+      title: "Selecionar XML do roteiro", properties: ["openFile"], filters: [{name: "Roteiro XML", extensions: ["xml"]}]
+    });
+    if (picker.canceled || picker.filePaths.length !== 1) return null;
+    if (path.extname(picker.filePaths[0]).toLowerCase() !== ".xml") throw new Error("Selecione um arquivo XML.");
+    return getLocalRoteiroSources().savePickedSource(id, picker.filePaths[0]);
+  });
+  ipcMain.handle("housemix:roteiro-read", (event, id) => {
+    trustedRoteiro(event); return getLocalRoteiroSources().read(id);
   });
   const credentialPath = () => path.join(app.getPath("userData"), "remembered-login.enc");
   const trustedLogin = (event) => {
@@ -511,23 +623,48 @@ function configureDesktopIpc() {
       return false;
     }
   });
-  ipcMain.handle("housemix:install-update", () => installDownloadedUpdate());
+  ipcMain.handle("housemix:install-update", async (event) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
+        !isTrustedDesktopRenderer(event) || !updateDownloaded || installingDownloadedUpdate) return false;
+    const version = latestUpdateStatus.version;
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: "question", buttons: ["Agora não", "Instalar e reiniciar"], defaultId: 0, cancelId: 0,
+      message: "Instalar a versão " + version + " do House Mix Desktop?",
+      detail: "O aplicativo será reiniciado. Escolha um horário seguro para a emissora."
+    });
+    return response === 1 && version === latestUpdateStatus.version && installDownloadedUpdate();
+  });
   ipcMain.handle("housemix:assets-init", (_event, slug) => ensureAccountLocalAssetFolders(slug));
   const programSessions = new WeakMap();
+  const studioFeeds = new WeakMap();
   const programLoginAttempts = new WeakMap();
   const programWatches = new WeakMap();
+  const scriptWatches = new WeakMap();
+  const commercialWatches = new WeakMap();
   ipcMain.handle("housemix:local-programs", async (event, operation, value) => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
-    const api = createLocalProgramApi(process.env);
-    if (localWorkspace && (!api || api.owner !== process.env.HOUSEMIX_MUSIC_TENANT_ID?.toLowerCase())) throw new Error("local_workspace_station_mismatch");
-    if (operation === "status") return api ? { owner: api.owner } : null;
+    const api = createLocalProgramApi(localEnv);
+    if (localWorkspace && (!api || api.owner !== localEnv.HOUSEMIX_MUSIC_TENANT_ID?.toLowerCase())) throw new Error("local_workspace_station_mismatch");
+    if (operation === "status") return api ? { owner: api.owner, primaryConnection: api.localWriterAllowed } : null;
     if (!api) throw new Error("local_programs_disabled");
     if (operation === "unwatch" || operation === "login" || operation === "logout") {
       programWatches.get(event.sender)?.();
       programWatches.delete(event.sender);
       if (operation === "unwatch") return;
     }
+    if (["script-unwatch", "login", "logout"].includes(operation)) {
+      scriptWatches.get(event.sender)?.();
+      scriptWatches.delete(event.sender);
+      if (operation === "script-unwatch") return;
+    }
+    if (["commercial-unwatch", "login", "logout"].includes(operation)) {
+      commercialWatches.get(event.sender)?.();
+      commercialWatches.delete(event.sender);
+      if (operation === "commercial-unwatch") return;
+    }
     if (operation === "logout") {
+      studioFeeds.get(event.sender)?.stop();
+      studioFeeds.delete(event.sender);
       programLoginAttempts.delete(event.sender);
       const previous = programSessions.get(event.sender);
       programSessions.delete(event.sender);
@@ -535,6 +672,8 @@ function configureDesktopIpc() {
       return true;
     }
     if (operation === "login") {
+      studioFeeds.get(event.sender)?.stop();
+      studioFeeds.delete(event.sender);
       const attempt = Symbol("local-login");
       programLoginAttempts.set(event.sender, attempt);
       const previous = programSessions.get(event.sender);
@@ -545,8 +684,8 @@ function configureDesktopIpc() {
       if (localWorkspace) {
         try {
           const binding = await api.binding(result.token);
-          if (binding.sourceOwner !== process.env.HOUSEMIX_MUSIC_SOURCE_OWNER_ID?.toLowerCase() ||
-              binding.slug !== safeAccountSlug(process.env.HOUSEMIX_MUSIC_STATION_SLUG)) throw new Error("local_workspace_station_mismatch");
+          if (binding.sourceOwner !== localEnv.HOUSEMIX_MUSIC_SOURCE_OWNER_ID?.toLowerCase() ||
+              binding.slug !== safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG)) throw new Error("local_workspace_station_mismatch");
         } catch (error) { await api.logout(result.token).catch(() => {}); throw error; }
       }
       if (event.sender.isDestroyed() || programLoginAttempts.get(event.sender) !== attempt) {
@@ -555,12 +694,181 @@ function configureDesktopIpc() {
       }
       programLoginAttempts.delete(event.sender);
       programSessions.set(event.sender, result.token);
+      if(localWorkspace&&api.localWriterAllowed&&result.deviceRole==="primary_server"&&event.sender===mainWindow?.webContents){
+        const sender=event.sender,token=result.token;
+        const slug=safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG);
+        const active=()=>!sender.isDestroyed()&&programSessions.get(sender)===token;
+        const publisher=startStudioFeeds({
+          active,
+          onError:(filename,error)=>console.warn("Local studio feed",filename,error.message),
+          fetchXml:kind=>api.studioXml(token,kind,true),
+          async exists(filename){
+            const files=filename==="broadcast.xml"?[filename,"geral.xml"]:[filename];
+            try{return (await Promise.all(files.flatMap(name=>studioPaths(primarySession,slug,name,xmlFilePath))
+              .map(target=>fs.promises.lstat(target)))).every(stat=>stat.isFile());}
+            catch(error){if(error?.code==="ENOENT")return false;throw error;}
+          },
+          async materialize(hash){
+            const target=path.join(accountAssetsRoot(slug),"imagens","diversas","studio-local",hash+".png");
+            try{
+              const stat=await fs.promises.lstat(target);
+              if(stat.isFile()&&stat.size>8)return target;
+              throw Error("invalid_local_studio_artwork");
+            }catch(error){if(error?.code!=="ENOENT")throw error;}
+            const source=await api.media(token,hash);
+            const image=/^data:(image\/(?:png|jpeg|gif|webp|avif));base64,([A-Za-z0-9+/=]+)$/.exec(source);
+            if(!active()||!image)throw Error("invalid_local_studio_artwork");
+            await writePng(target,Buffer.from(image[2],"base64"),image[1]);
+            return target;
+          },
+          async persist(filename,xml){
+            if(active())await publishPaths(studioPaths(primarySession,slug,filename,xmlFilePath),xml,active,{
+              emit:activity=>{if(active())sender.send("housemix:local-activity",activity);},
+            });
+            if(filename==="broadcast.xml"&&active()){
+              const {generalXml}=require("./local-general-xml.cjs");
+              const results=await Promise.allSettled(studioPaths(primarySession,slug,"geral.xml",xmlFilePath).map(async file=>{
+                const old=await fs.promises.readFile(file,"utf8").catch(error=>{
+                  if(error.code!=="ENOENT")throw error;
+                  return "";
+                });
+                const next=generalXml(old,xml,path.basename(path.dirname(path.dirname(file))));
+                if(next!==old)await publishPaths([file],next,active);
+              }));
+              const failed=results.find(r=>r.status==="rejected");
+              if(failed)throw failed.reason;
+            }
+          },
+        });
+        const cleanup=()=>{sender.removeListener("destroyed",cleanup);publisher.stop();};
+        studioFeeds.set(sender,{stop:cleanup,refresh:publisher.refresh});
+        sender.once("destroyed",cleanup);
+      }
       return true;
     }
     const token = programSessions.get(event.sender);
     if (!token) throw new Error("invalid_local_session");
-    if (operation === "list") return api.read(token);
-    if (operation === "media") return api.media(token, value);
+    if (operation === "operator-session" || operation === "interactivity") {
+      const result = await (operation === "operator-session" ? api.operatorSession(token) : api.interactivity(token, value));
+      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
+      return result;
+    }
+    if (operation === "database-status" || operation === "operator-list" || operation === "operator-revoke") {
+      const result = await (operation === "database-status" ? api.databaseStatus(token) : operation === "operator-list" ? api.listOperators(token, value) : api.revokeOperator(token, value));
+      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
+      return result;
+    }
+    if (operation === "invite-workstation") {
+      const invite = await api.inviteWorkstation(token);
+      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
+      const certificatePath = process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA,
+        "HouseMix", "OfflineFirst", "station-lan-certificate.pem");
+      if (app.isPackaged && !isProgramsHomologation && certificatePath && hasProvisionedDatabase(process.env)) {
+        const parent = BrowserWindow.fromWebContents(event.sender);
+        if (!fs.existsSync(certificatePath)) {
+          const confirmation = await dialog.showMessageBox(parent, {
+            type: "question", title: "Rede local do House Mix",
+            message: "Permitir o pareamento na rede privada da rádio?",
+            buttons: ["Permitir pareamento", "Cancelar"], defaultId: 1, cancelId: 1,
+          });
+          if (confirmation.response !== 0) throw new Error("station_lan_setup_cancelled");
+          await prepareStationLan();
+        }
+        const target = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+          title: "Salvar o certificado público para enviar à estação",
+          defaultPath: "housemix-servidor.pem",
+          filters: [{ name: "Certificado PEM", extensions: ["pem"] }],
+        });
+        if (!target.canceled && target.filePath) {
+          const entry = await fs.promises.lstat(certificatePath);
+          if (!entry.isFile() || entry.size > 16_384) throw new Error("invalid_station_certificate");
+          const certificate = await fs.promises.readFile(certificatePath, "utf8");
+          if (!/^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----$/.test(certificate.trim())) {
+            throw new Error("invalid_station_certificate");
+          }
+          await fs.promises.writeFile(target.filePath, certificate);
+        }
+        if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
+      }
+      return invite;
+    }
+    if (operation === "list" || operation === "media") {
+      const result = await (operation === "list" ? api.read(token) : api.media(token, value));
+      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
+      return result;
+    }
+    if (["commercial-report","blitz-history","interactivity-history","agenda-script","script-ticker","studio-xml","studio-scene","teleprompter"].includes(operation)) {
+      const result=await (operation==="commercial-report"?api.commercialReport(token,value):
+        operation==="blitz-history"?api.blitzHistory(token):operation==="agenda-script"?
+        api.agendaScript(token,value):operation==="script-ticker"?api.scriptTicker(token,value):
+        operation==="studio-xml"?api.studioXml(token,value):operation==="studio-scene"?api.studioScene(token,value):operation==="teleprompter"?
+        api.teleprompter(token,value):api.interactivityHistory(token,value));
+      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
+      return result;
+    }
+    if (["commercial-list", "commercial-save", "commercial-upload"].includes(operation)) {
+      const result = await (operation === "commercial-list" ? api.commercialList(token, value) :
+        operation === "commercial-save" ? api.commercialSave(token, value) : api.commercialUpload(token, value));
+      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
+      if(operation==="commercial-save"&&["broadcast","studio-images","clients","agenda","presenters"].includes(value?.domain))
+        studioFeeds.get(event.sender)?.refresh();
+      return result;
+    }
+    if (operation === "commercial-watch") {
+      if (!safeStorage.isEncryptionAvailable()) throw new Error("secure_storage_unavailable");
+      const sender = event.sender;
+      if (commercialWatches.has(sender)) return;
+      const replica = openLocalJournalReplica(path.join(app.getPath("userData"), "local-commercial", api.owner),
+        safeStorage, { scope: api.owner, applyEvent: rows => rows });
+      const publish = value => {
+        if (!sender.isDestroyed() && programSessions.get(sender) === token) sender.send("housemix:local-commercial-update", value);
+      };
+      const stop = api.watch(token, replica, publish, () => publish(null), "commercial");
+      const cleanup = () => { sender.removeListener("destroyed", cleanup); stop(); };
+      commercialWatches.set(sender, cleanup);
+      sender.once("destroyed", cleanup);
+      return;
+    }
+    if (operation === "script-publish") {
+      const { xml, slug } = await api.scriptFmXml(token, value);
+      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
+      const station = safeAccountSlug(slug);
+      if (!station || (localWorkspace && station !== safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG)) ||
+          typeof xml !== "string" || Buffer.byteLength(xml) > 1024 * 1024) throw new Error("invalid_script_publication");
+      await ensureAccountLocalAssetFolders(station);
+      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
+      const filename = "roteiro.xml";
+      const target = xmlFilePath(station, filename);
+      await publishPaths(studioPaths(primarySession,station,filename,xmlFilePath),xml,
+        ()=>programSessions.get(event.sender)===token);
+      if (await fs.promises.readFile(target, "utf8") !== xml) throw new Error("script_publication_superseded");
+      void weatherReplica?.publish(station, xml, filename).catch(() => {});
+      return true;
+    }
+    if (["script-list", "script-get", "script-save"].includes(operation)) {
+      const result = await (operation === "script-list" ? api.scripts(token, value) :
+        operation === "script-get" ? api.script(token, value) : api.saveScript(token, value));
+      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
+      return result;
+    }
+    if (operation === "script-watch") {
+      if (!safeStorage.isEncryptionAvailable()) throw new Error("secure_storage_unavailable");
+      const sender = event.sender;
+      if (scriptWatches.has(sender)) return;
+      const replica = openLocalJournalReplica(path.join(app.getPath("userData"), "local-scripts", api.owner),
+        safeStorage, { scope: api.owner, applyEvent: rows => rows });
+      const publish = value => {
+        if (!sender.isDestroyed() && programSessions.get(sender) === token) sender.send("housemix:local-scripts-update", value);
+      };
+      const stop = api.watch(token, replica, publish, () => publish(null), "scripts");
+      const cleanup = () => {
+        sender.removeListener("destroyed", cleanup);
+        stop();
+      };
+      scriptWatches.set(sender, cleanup);
+      sender.once("destroyed", cleanup);
+      return;
+    }
     if (operation === "write") return api.write(token, value);
     if (operation === "watch") {
       if (!safeStorage.isEncryptionAvailable()) throw new Error("secure_storage_unavailable");
@@ -586,13 +894,11 @@ function configureDesktopIpc() {
     }
     throw new Error("invalid_local_programs_operation");
   });
-  const musicRuntimes = new WeakMap();
-  const operationalMusic = !isProgramsHomologation && !isLocutor && process.env.HOUSEMIX_ENABLE_LOCAL_MUSIC === "true" && process.env.HOUSEMIX_MUSIC_OPERATIONAL_APPROVED === "true";
   ipcMain.handle("housemix:local-music", async (event, operation, value) => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
-    const api = createLocalMusicApi(process.env);
-    const sourceOwner = (process.env.HOUSEMIX_MUSIC_SOURCE_OWNER_ID || (isProgramsHomologation ? api?.owner : "") || "").toLowerCase();
-    const slug = safeAccountSlug(process.env.HOUSEMIX_MUSIC_STATION_SLUG);
+    const api = createLocalMusicApi(localEnv);
+    const sourceOwner = (localEnv.HOUSEMIX_MUSIC_SOURCE_OWNER_ID || (isProgramsHomologation ? api?.owner : "") || "").toLowerCase();
+    const slug = safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG);
     if (api && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(sourceOwner)) throw new Error("invalid_music_source_owner");
     if (operationalMusic && !slug) throw new Error("invalid_music_station_slug");
     if (operation === "status") return api ? {owner:api.owner,sourceOwner,operational:operationalMusic,slug} : null;
@@ -603,6 +909,10 @@ function configureDesktopIpc() {
     const previous = musicRuntimes.get(sender);
     if (operation === "logout") {
       musicRuntimes.delete(sender);
+      if (previous && !sender.isDestroyed()) {
+        sender.send("housemix:local-music-update", null);
+        sender.send("housemix:local-music-status", null);
+      }
       await previous?.cleanup();
       return true;
     }
@@ -610,7 +920,8 @@ function configureDesktopIpc() {
       if (previous) throw new Error("local_music_login_already_active");
       const send = (channel, payload) => { if (!sender.isDestroyed()) sender.send(channel, payload); };
       const directory = path.join(app.getPath("userData"), "local-music");
-      const sink = createLocalMusicXmlSink(directory, api.scope, operationalMusic ? xmlFilePath(slug,"musica.xml") : undefined);
+      const sink = createLocalMusicXmlSink(directory, api.scope, operationalMusic ? xmlFilePath(slug,"musica.xml") : undefined,
+        operationalMusic ? studioPaths(primarySession,slug,"musica.xml",xmlFilePath).slice(1) : []);
       const runtime = createLocalMusicRuntime({ api, directory,
         encryption: safeStorage, expectedBinding: operationalMusic ? {sourceOwner,slug} : null, onSnapshot: payload => {
           send("housemix:local-music-update", payload);
@@ -634,6 +945,7 @@ function configureDesktopIpc() {
     }
     if (!previous) throw new Error("invalid_local_session");
     if (operation === "list") return previous.runtime.read();
+    if (operation === "distribution-status") return previous.runtime.distributionStatus();
     if (operation === "enqueue") return previous.runtime.enqueue(value);
     if (operation === "catalog") return previous.runtime.catalog(value);
     if (operation === "save-blocked") return previous.runtime.saveBlocked(value);
@@ -665,6 +977,12 @@ function configureDesktopIpc() {
     return null;
   });
   ipcMain.handle("housemix:vmix-api", (_event, base, apiPath, username, password) => fetchVmixApi(base, apiPath, username, password));
+  ipcMain.handle("housemix:vmix-batch", (event, base, paths, username, password) => {
+    if (drainingVmix || installingDownloadedUpdate || isQuitting ||
+        event.senderFrame !== event.sender.mainFrame ||
+        !event.senderFrame.url.startsWith("housemix://desktop/")) throw Error("vmix_batch_unavailable");
+    return vmixRunner.run(base, paths, username, password);
+  });
   ipcMain.handle("housemix:xml-path", (_event, slug, filename) => xmlFilePath(slug, filename));
   ipcMain.handle("housemix:xml-save", async (event, slug, filename, content) => {
     if (operationalMusic && safeAccountSlug(slug) === safeAccountSlug(process.env.HOUSEMIX_MUSIC_STATION_SLUG) && String(filename).toLowerCase() === "musica.xml") throw new Error("local_music_xml_authority");
@@ -760,8 +1078,10 @@ function isVmixControlWindow(win) {
   } catch { return false; }
 }
 async function installDownloadedUpdate() {
+  if(activation?.isBusy())return false;
   if (!updateDownloaded || !desktopAutoUpdater || installingDownloadedUpdate) return false;
   installingDownloadedUpdate = true;
+  await vmixRunner.drain();
   if (updateInstallTimer) clearTimeout(updateInstallTimer);
   if (updateCheckTimer) clearInterval(updateCheckTimer);
   // Do not persist passwords or login tokens. The existing Electron session and
@@ -964,8 +1284,9 @@ function createMainWindow() {
     if (isAllowedExternalUrl(targetUrl)) void shell.openExternal(targetUrl);
   });
 
-  const entry = isProgramsHomologation ? (process.env.HOUSEMIX_HOMOLOGATION_DOMAIN === "music" ? "housemix://desktop/?app=music-homologation" : "housemix://desktop/?app=programs-homologation")
-    : localWorkspace ? "housemix://desktop/?app=local-workspace" : isLocutor ? "housemix://desktop/?app=locutor" : "housemix://desktop/";
+  const entry = localWorkspace ? "housemix://desktop/?app=local-workspace" :
+    isProgramsHomologation ? (process.env.HOUSEMIX_HOMOLOGATION_DOMAIN === "music" ? "housemix://desktop/?app=music-homologation" : "housemix://desktop/?app=programs-homologation")
+    : isLocutor ? "housemix://desktop/?app=locutor" : "housemix://desktop/";
   void mainWindow.loadURL(entry);
 }
 
@@ -978,12 +1299,19 @@ function resolveLocalApiHostPath() {
 
 async function startLocalRuntime() {
   if (isQuitting || localApiHost) return;
-  let host;
+  let host,channel;
   try {
-    host = startLocalApiHost({ executablePath: resolveLocalApiHostPath(), env: process.env, spawnProcess: spawn });
+    if(primarySession&&activation){
+      try{channel=await activation.backupChannel(primarySession);}
+      catch{console.warn("NEXO_BACKUP_CHANNEL_UNAVAILABLE");}
+    }
+    if(isQuitting||localApiHost)return;
+    host = startLocalApiHost({ executablePath: resolveLocalApiHostPath(), env: {...process.env,...channel?.env}, spawnProcess: spawn });
     if (!host.configured) return;
     localApiHost = host;
+    publishLocalServerStatus("starting");
     await host.ready;
+    publishLocalServerStatus("ready");
     const started = Date.now();
     await host.exited;
     if (Date.now() - started > 120_000) localApiFailures = 0;
@@ -991,13 +1319,20 @@ async function startLocalRuntime() {
     console.warn("House Mix local API unavailable");
     await host?.stop().catch(() => {});
   } finally {
+    channel?.close();
     if (host && localApiHost === host) localApiHost = null;
   }
   if (!isQuitting) {
+    publishLocalServerStatus("retrying");
     localApiFailures = Math.min(localApiFailures + 1, 6);
     localApiRestart = setTimeout(() => void startLocalRuntime(), 1000 * 2 ** localApiFailures + crypto.randomInt(1000));
     localApiRestart.unref();
   }
+}
+
+function publishLocalServerStatus(status) {
+  localServerStatus = status;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("housemix:local-server-status", status);
 }
 
 function startWeatherReplica() {
@@ -1018,6 +1353,18 @@ function startWeatherReplica() {
 
 app.whenReady().then(async () => {
   try {
+    if (app.isPackaged && (!isProgramsHomologation || localWorkspace) && !isLocutor && process.platform === "win32" && safeStorage.isEncryptionAvailable()) {
+      workstationPairing = createWorkstationPairing({ filename: path.join(app.getPath("userData"), "workstation-pairing.enc"), encryption: safeStorage });
+      const profile = await workstationPairing.load();
+      if (profile?.status === "paired") { pairedWorkstation = profile; localWorkspace = true; }
+      if(!isProgramsHomologation&&!pairedWorkstation){
+        activation=createActivation({app,dialog,safeStorage,runtime:path.join(process.resourcesPath,"runtime"),
+          root:path.join(process.env.LOCALAPPDATA,"HouseMix","OfflineFirst"),
+          ready:()=>localServerStatus==="ready",start:startLocalRuntime,paired:()=>!!pairedWorkstation});
+        const saved=activation.load();
+        if(saved){primarySession=saved;localWorkspace=true}
+      }
+    }
     if (isProgramsHomologation) {
       session.defaultSession.webRequest.onBeforeRequest(
         (request, respond) => respond({ cancel: /^(?:https?|wss?):/i.test(request.url) }),
@@ -1030,12 +1377,13 @@ app.whenReady().then(async () => {
     if (localWorkspace) {
       // Candidate workspace deliberately does not mount cloud AuthProvider or
       // start remote image/weather/update jobs. Native local API still starts.
+      if (app.isPackaged) configureDesktopStartup();
       session.defaultSession.webRequest.onBeforeRequest(
         (request, respond) => respond({ cancel: /^(?:https?|wss?):/i.test(request.url) }),
       );
       configureDesktopIpc();
       await registerRendererProtocol();
-      void startLocalRuntime();
+      if (!pairedWorkstation) void startLocalRuntime();
       createMainWindow();
       return;
     }
@@ -1065,10 +1413,20 @@ app.whenReady().then(async () => {
 });
 
 app.on("before-quit", (event) => {
+  if(activation?.isBusy()){event.preventDefault();return;}
+  if (vmixRunner.busy()) {
+    event.preventDefault();
+    if (!drainingVmix) {
+      drainingVmix = true;
+      void vmixRunner.drain().then(() => app.quit());
+    }
+    return;
+  }
   weatherReplica?.stop();
   clearTimeout(localApiRestart);
   ndiBridge?.stop();
   localMusicSources?.close();
+  localRoteiroSources?.close();
   if (updateInstallTimer) clearTimeout(updateInstallTimer);
   if (updateCheckTimer) clearInterval(updateCheckTimer);
   if (isQuitting || !localApiHost) return;

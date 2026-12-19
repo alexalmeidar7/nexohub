@@ -1,0 +1,95 @@
+
+.ott-web .r30-overlay {
+  --u:var(--ott-u);position:absolute;inset:0;display:grid;place-items:center;z-index:1200;
+  background:#0009;color:white;line-height:1.4;
+}
+.ott-web .r30-overlay section {
+  display:flex;flex-direction:column;width:calc(760 * var(--u));padding:calc(20 * var(--u));
+  gap:calc(12 * var(--u));background:#242529;border-radius:calc(26 * var(--u));max-height:94%;overflow:auto;
+}
+.ott-web .r30-overlay section>div:first-child,.ott-web .r30-keys>div,.ott-web .r30-confirm section>div {
+  display:flex;gap:calc(12 * var(--u));align-items:center;
+}
+.nexo-tv.ott-web .r30-overlay section button {
+  display:flex;align-items:center;justify-content:center;flex:none;
+  color:white;background:#ffffff20;border:1px solid #ffffff38;border-radius:calc(21 * var(--u))!important;
+  height:calc(62 * var(--u));font-weight:500;font-size:calc(22 * var(--u));padding:0 calc(20 * var(--u))!important;
+}
+.nexo-tv.ott-web .r30-overlay section button:hover {background:#ffffff38}
+.nexo-tv.ott-web .r30-search input.ott-home-search-input {
+  width:0!important;flex:1;min-width:0;height:calc(60 * var(--u))!important;
+  font-size:calc(23 * var(--u))!important;padding:calc(12 * var(--u))!important;
+  background:#303030!important;border-radius:calc(18 * var(--u))!important;color:white;
+}
+.nexo-tv.ott-web .r30-search>div:first-child button {
+  padding:0!important;width:calc(50 * var(--u));height:calc(50 * var(--u));
+}
+.ott-web .r30-search svg {width:calc(29 * var(--u))}
+.ott-web .r30-keys {display:grid;gap:calc(5 * var(--u))}
+.ott-web .r30-keys>div {gap:calc(4 * var(--u))}
+.nexo-tv.ott-web .r30-search .r30-keys button {height:calc(46 * var(--u));width:calc(62 * var(--u));padding:0!important}
+.ott-web .r30-keys>div:last-child {gap:calc(8 * var(--u))}
+.nexo-tv.ott-web .r30-search .r30-keys>div:last-child button {width:auto;height:calc(48 * var(--u));padding:0 calc(20 * var(--u))!important}
+.nexo-tv.ott-web .r30-search .r30-hits {
+  display:flex!important;flex-direction:column;gap:calc(8 * var(--u));position:static!important;
+  padding:calc(16 * var(--u))!important;max-height:calc(300 * var(--u))!important;overflow:auto;
+  background:#303030;font-size:calc(19 * var(--u));border-radius:calc(18 * var(--u));width:100%;
+}
+.nexo-tv.ott-web .r30-search .r30-hits button:has(span) {
+  background:#404040;height:calc(76 * var(--u));border-radius:calc(16 * var(--u))!important;
+  gap:calc(16 * var(--u));justify-content:start;padding:calc(10 * var(--u))!important;text-align:left;
+}
+.ott-web .r30-hits button>span:first-child {width:calc(56 * var(--u));height:100%;position:relative;flex:none;overflow:hidden;border-radius:calc(8 * var(--u))}
+.ott-web .r30-hits button>span:last-child {display:grid;min-width:0}
+.ott-web .r30-hits :is(b,small) {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ott-web .r30-confirm {background:#0000006b;animation:r30-appear .28s var(--r30-ease)}
+.ott-web .r30-confirm section {
+  width:calc(780 * var(--u));align-items:center;padding:calc(40 * var(--u));gap:calc(28 * var(--u));
+  border-radius:calc(30 * var(--u));animation:r30-confirm .28s var(--r30-ease);
+}
+.ott-web .r30-confirm section[data-login=true] {width:calc(900 * var(--u))}
+.ott-web .r30-confirm section h2 {font-size:calc(32 * var(--u));font-weight:600;text-align:center;line-height:1.4}
+.ott-web .r30-confirm section>div {gap:calc(20 * var(--u))}
+.ott-web .r30-confirm[data-closing=true] {animation:r30-dismiss .18s forwards}
+@keyframes r30-confirm {from{transform:translateY(calc(26 * var(--u)))}}
+@keyframes r30-dismiss {to{opacity:0}}
+.ott-web .r30-loading i {position:absolute;background:white;animation:r30-bone .85s var(--r30-ease) infinite alternate}
+@keyframes r30-bone {from{opacity:.1}to{opacity:.23}}
+@media (orientation:portrait) {
+  .ott-web .r30-overlay {--u:min(.123vw,.128dvh)}
+  .ott-web .r30-confirm section {max-width:94vw}
+  .ott-web .r30-confirm section>div {flex-direction:column}
+  .nexo-tv.ott-web .r30-overlay section button {font-size:max(14px,calc(22 * var(--u)));min-height:36px}
+  .nexo-tv.ott-web .r30-search input.ott-home-search-input {font-size:16px!important;min-height:42px}
+  .nexo-tv.ott-web .r30-search .r30-hits {font-size:14px;max-height:32dvh!important}
+  .nexo-tv.ott-web .r30-search .r30-hits button:has(span) {min-height:52px}
+}
+@media(prefers-reduced-motion:reduce){
+  .ott-web .r30-overlay,.ott-web .r30-overlay section {animation:none}
+  .ott-web .r30-loading i {animation:none;opacity:.2}
+}
+
+/* R09: skeleton follows real Web cards; background remains branded and still. */
+.nexo-tv.ott-web .r09-home-loading{--sk-u:var(--ott-u);--sk-card:calc(1140 * var(--sk-u));--sk-height:calc(480 * var(--sk-u));--sk-left:calc(265 * var(--sk-u));--sk-top:calc(260 * var(--sk-u));}
+.nexo-tv.ott-web .r09-home-loading i{position:relative;display:block;flex:none;background:#ffffff1a;border-radius:calc(12 * var(--sk-u));overflow:hidden;animation:none;opacity:1;}
+.nexo-tv.ott-web .r09-home-loading i::after{content:"";position:absolute;inset:0;transform:translateX(-100%);background:linear-gradient(100deg,transparent 15%,#ffffff20 48%,transparent 80%);animation:r09-sk-shimmer 1.7s ease-in-out infinite;}
+@keyframes r09-sk-shimmer{to{transform:translateX(100%)}}
+.r09-sk-header{position:absolute;left:5.2%;right:5.2%;top:7%;height:calc(76 * var(--sk-u));display:flex;align-items:center;gap:calc(34 * var(--sk-u));}
+.r09-sk-header .r09-sk-logo{width:calc(64 * var(--sk-u));height:calc(64 * var(--sk-u));}
+.r09-sk-mini{width:calc(400 * var(--sk-u));height:100%;display:flex;align-items:center;gap:calc(12 * var(--sk-u));padding:calc(10 * var(--sk-u));background:#0002;border-radius:calc(16 * var(--sk-u));}
+.r09-sk-mini>i:first-child{width:calc(56 * var(--sk-u));height:calc(56 * var(--sk-u));}
+.r09-sk-mini>span,.r09-sk-song>span{flex:1;min-width:0;display:grid;gap:calc(9 * var(--sk-u));}
+.r09-sk-mini>span i:first-child{width:90%;height:calc(22 * var(--sk-u));}.r09-sk-mini>span i:last-child{width:66%;height:calc(16 * var(--sk-u));}.r09-sk-mini .r09-sk-play{width:calc(24 * var(--sk-u));height:calc(24 * var(--sk-u));}
+.r09-sk-right{margin-left:auto;display:flex;gap:calc(20 * var(--sk-u));}.r09-sk-right i{height:calc(56 * var(--sk-u));width:calc(56 * var(--sk-u));border-radius:999px!important;}.r09-sk-right i+ i{width:calc(230 * var(--sk-u));}
+.r09-sk-rail{position:absolute;left:calc(96 * var(--sk-u));top:calc(254 * var(--sk-u));width:calc(102 * var(--sk-u));height:calc(432 * var(--sk-u));border-radius:999px;background:#0002;display:flex;flex-direction:column;align-items:center;justify-content:space-evenly;}
+.r09-sk-rail i{width:calc(62 * var(--sk-u));height:calc(62 * var(--sk-u));border-radius:50%!important;}
+.r09-sk-highlights{position:absolute;left:var(--sk-left);right:0;top:var(--sk-top);overflow:hidden;}
+.r09-sk-track{display:flex;gap:calc(50 * var(--sk-u));}.r09-sk-card{position:relative;flex:0 0 var(--sk-card);height:var(--sk-height);background:#0003;border-radius:calc(32 * var(--sk-u));overflow:hidden;padding:calc(44 * var(--sk-u));}
+.r09-sk-program{width:52%;display:grid;gap:calc(16 * var(--sk-u));}.r09-sk-program i:nth-child(1){width:calc(90 * var(--sk-u));height:calc(31 * var(--sk-u));}.r09-sk-program i:nth-child(2){width:95%;height:calc(39 * var(--sk-u));}.r09-sk-program i:nth-child(3){width:30%;height:calc(23 * var(--sk-u));}.r09-sk-program i:nth-child(4){width:76%;height:calc(25 * var(--sk-u));}
+.r09-sk-card .r09-sk-portrait{position:absolute!important;right:calc(90 * var(--sk-u));bottom:0;width:34%;height:92%;border-radius:calc(100 * var(--sk-u)) calc(100 * var(--sk-u)) 0 0!important;background:linear-gradient(0deg,#ffffff09,#ffffff16);}
+.r09-sk-top .r09-sk-seal{width:calc(252 * var(--sk-u));height:calc(106 * var(--sk-u));}.r09-sk-song{position:absolute;left:calc(44 * var(--sk-u));bottom:calc(45 * var(--sk-u));width:65%;display:flex;align-items:center;gap:calc(23 * var(--sk-u));}.r09-sk-song>i{width:calc(116 * var(--sk-u));height:calc(116 * var(--sk-u));}.r09-sk-song span i:first-child{width:88%;height:calc(29 * var(--sk-u));}.r09-sk-song span i:last-child{width:55%;height:calc(23 * var(--sk-u));}
+.r09-sk-bars{display:flex;gap:calc(10 * var(--sk-u));margin-top:calc(32 * var(--sk-u));}.r09-sk-bars i{width:calc(64 * var(--sk-u));height:calc(6 * var(--sk-u));border-radius:999px!important;}
+.nexo-tv.ott-web .r09-home-loading>.r09-sk-banner{position:absolute;left:var(--sk-left);bottom:calc(54 * var(--sk-u));width:min(calc(1320 * var(--sk-u)),calc(100% - var(--sk-left) - 80px));height:calc(140 * var(--sk-u));}
+.nexo-tv.ott-web .r09-home-loading>.r09-sk-interaction{position:absolute;right:5.2%;bottom:calc(54 * var(--sk-u));width:calc(60 * var(--sk-u));height:calc(60 * var(--sk-u));border-radius:50%;}
+@media (orientation:portrait){.nexo-tv.ott-web .r09-home-loading{--sk-left:23vw;--sk-top:23%;--sk-card:70vw;--sk-height:clamp(200px,34dvh,420px);}.r09-sk-header{gap:8px;}.r09-sk-mini{width:48%;}.r09-sk-right{gap:6px;}.r09-sk-right i+ i{width:70px;}.r09-sk-rail{left:4%;top:23%;width:48px;height:min(260px,50dvh);}.r09-sk-rail i{width:38px;height:38px;}.r09-sk-card{padding:14px;}.r09-sk-card .r09-sk-portrait{right:8px;}.nexo-tv.ott-web .r09-home-loading>.r09-sk-banner{height:clamp(45px,9dvh,90px);width:70vw;bottom:8%;}}
+@media(prefers-reduced-motion:reduce){.nexo-tv.ott-web .r09-home-loading i::after{animation:none;}}

@@ -90,7 +90,14 @@ test("a permanent snapshot rejection is retained across restart without blocking
     for (let n = 0; !delivered.length && n < 100; n++) await delay(10);
     assert.deepEqual(delivered, ["roteiro.xml"]);
     assert.equal(replica.status().rejectedSnapshots, 1);
-    await delay(50);
+    const queueFile=path.join(directory,(await fs.readdir(directory)).find(name=>name.endsWith(".enc")));
+    let persisted;
+    for(let n=0;n<200;n++){
+      persisted=JSON.parse(await fs.readFile(queueFile,"utf8"));
+      if(persisted.items.length===0)break;
+      await delay(10);
+    }
+    assert.deepEqual(persisted.items,[]);
     replica.stop();
     replica = createWeatherReplica(options);
     for (let n = 0; !replica.status().rejectedSnapshots && n < 100; n++) await delay(10);

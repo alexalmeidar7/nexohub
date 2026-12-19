@@ -29,7 +29,7 @@ function openLocalMusicOutbox(filename,encryption,{scope}){
     if(!Buffer.isBuffer(bytes)||bytes.length>maxBytes)throw Error("music_outbox_capacity");
     await fs.mkdir(path.dirname(filename),{recursive:true});
     const temp=filename+"."+randomUUID()+".tmp";
-    try{await fs.writeFile(temp,bytes,{flag:"wx",mode:0o600,flush:true});await fs.rename(temp,filename);}
+    try{await fs.writeFile(temp,bytes,{flag:"wx",mode:0o600,flush:true});await require("./atomic-publish.cjs").publishAtomically(fs,temp,filename);}
     finally{await fs.unlink(temp).catch(e=>{if(e.code!=="ENOENT")throw e;});}
   }
   return {

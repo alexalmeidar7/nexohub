@@ -215,7 +215,7 @@ serve(async (req) => {
             const n = noticias[ni];
             if (!n?.titulo) continue;
             const image = await ensureVmixPngUrl(sb, n.imagemUrl || "", `vmix-roteiro/${ownerId}`);
-            xml += `    <noticia ordem="${ni + 1}">\n      <titulo>${esc(n.titulo)}</titulo>\n      <imagem>${esc(image)}</imagem>\n      <escalada>${n.escalada ? "true" : "false"}</escalada>\n    </noticia>\n`;
+            xml += `    <noticia ordem="${ni + 1}">\n      <titulo>${esc(n.titulo)}</titulo>\n      ${parts?.headlineSettings?.subtitleEnabled === true || (parts?.headlineSettings?.subtitleEnabled == null && typeof n.subtitulo === "string" && n.subtitulo.trim()) ? `<subtitulo>${esc(n.subtitulo || "")}</subtitulo>\n      ` : ""}<imagem>${esc(image)}</imagem>\n      <escalada>${n.escalada ? "true" : "false"}</escalada>\n    </noticia>\n`;
           }
           xml += `  </bloco>\n`;
         }

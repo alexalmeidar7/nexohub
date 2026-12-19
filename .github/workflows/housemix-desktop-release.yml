@@ -87,6 +87,10 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
+      - name: Stage verified PostgreSQL runtime
+        shell: pwsh
+        run: ./scripts/bundle-housemix-postgres.ps1
+
       - name: Publish offline-first runtime
         shell: pwsh
         run: |
@@ -128,6 +132,9 @@ jobs:
           $locutorMetadata = "release-locutor/locutor.yml"
           foreach ($file in @($installer, $blockmap, $metadata, $locutor, $locutorBlockmap, $locutorMetadata)) {
             if (-not (Test-Path -LiteralPath $file)) { throw "Missing updater file: $file" }
+          }
+          if ($env:VERSION -eq '1.0.105') {
+            ./scripts/verify-hmd-signature.ps1 -Installer $installer -Metadata $metadata -Version $env:VERSION
           }
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {

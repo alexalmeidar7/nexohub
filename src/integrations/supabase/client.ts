@@ -2,6 +2,7 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 import { dashboardAuthStorage } from './sessionStorage';
+import { localDesktop, rejectCloudRequest } from "./localBoundary";
 import { authResilientFetch } from './authFetch';
 import { realtimeConsumptionLogger } from './consumption';
 /* NEXO_CHAT_GOOGLE_RETURN_V3 */
@@ -11,26 +12,30 @@ export { authResilientFetch } from './authFetch';
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+const isLocalHmo = localDesktop || (typeof window !== "undefined" && window.location.protocol === "https:" &&
+  window.location.pathname === "/housemix-local" && String(import.meta.env.VITE_HOUSEMIX_LOCAL_HMO_ENABLED) === "true");
 const isPlayerAuthRoute = typeof window !== "undefined" && (
   /^\/(?:[^/]+\/)?player(?:\/|$)/.test(window.location.pathname) ||
   window.location.pathname.endsWith("/auth/popup-callback") ||
-  /^\/[^/]+\/pair\/?$/.test(window.location.pathname) ||
+  /^\/[^/]+\/(?:pair|mobile)\/?$/.test(window.location.pathname) ||
   (window.location.pathname === "/" && Boolean(getChatOAuthReturn()))
 );
 
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
 
-export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  global: { fetch: authResilientFetch },
+export const supabase = createClient<Database>(
+  localDesktop ? "https://offline.invalid" : isLocalHmo ? window.location.origin : SUPABASE_URL,
+  isLocalHmo ? "housemix-local" : SUPABASE_PUBLISHABLE_KEY, {
+  global: { fetch: isLocalHmo ? rejectCloudRequest : authResilientFetch },
   realtime: { logger: realtimeConsumptionLogger("dashboard") },
   auth: {
-    persistSession: true,
+    persistSession: !isLocalHmo,
     storage: dashboardAuthStorage,
-    autoRefreshToken: true,
+    autoRefreshToken: !isLocalHmo,
     // The Player OAuth callback is handled only by playerSupabase with its own
     // storage key. The dashboard client must never consume Player URL tokens.
-    detectSessionInUrl: typeof window === "undefined" || !isPlayerAuthRoute,
+    detectSessionInUrl: !isLocalHmo && !isPlayerAuthRoute,
   }
 });
 

@@ -40,10 +40,10 @@ function OAuthReturnHandler() {
   const location = useLocation();
 
   useEffect(() => {
-    if (location.pathname === "/auth/popup-callback" || /^\/[^/]+\/pair\/?$/.test(location.pathname)) return;
+    if (location.pathname === "/auth/popup-callback" || /^\/[^/]+\/(?:pair|mobile)\/?$/.test(location.pathname)) return;
     // NEXO_CHAT_OAUTH_GUARD_V5: retorno do ouvinte nao e login administrativo.
     if ((location.pathname === "/" && getChatOAuthReturn()) ||
-        (/^\/[^/]+\/pair\/?$/.test(location.pathname) && new URLSearchParams(location.search).get("mode") === "chat")) return;
+        (/^\/[^/]+\/(?:pair|mobile)\/?$/.test(location.pathname) && new URLSearchParams(location.search).get("mode") === "chat")) return;
     const target = consumeOAuthReturnPath();
     if (!target) return;
     if (target === `${location.pathname}${location.search}${location.hash}`) return;
@@ -103,7 +103,7 @@ import { isChunkErrorMessage, lazyRetry, recoverFromChunkFailure } from "@/lib/l
 const PlayerHub = lazyRetry(() => import("./pages/player/PlayerHub"));
 const PlayerPage = lazyRetry(() => import("./pages/Player"));
 const PlayerTvWelcome = lazyRetry(() => import("./pages/player/PlayerTvWelcome"));
-const PairPage = lazyRetry(() => import("./pages/PairPage"));
+const NexoMobilePage = lazyRetry(() => import("./pages/PairPage"));
 const EntregaPremio = lazyRetry(() => import("./pages/EntregaPremio"));
 const GoogleCheckPage = lazyRetry(() => import("./pages/GoogleCheckPage"));
 const OAuthPopupCallback = lazyRetry(() => import("./pages/OAuthPopupCallback"));
@@ -357,7 +357,8 @@ const App = () => (
             <Route path="/:userSlug/player" element={<SlugGuard><PlayerHub /></SlugGuard>} />
             <Route path="/:userSlug/player/tv" element={<SlugGuard><PlayerTvWelcome /></SlugGuard>} />
             <Route path="/player/tv" element={<Navigate to="/" replace />} />
-            <Route path="/:userSlug/pair" element={<PairPage />} />
+            <Route path="/:userSlug/mobile" element={<NexoMobilePage />} />
+            <Route path="/:userSlug/pair" element={<NexoMobilePage />} />
             <Route path="/entrega/:token" element={<EntregaPremio />} />
             <Route path="/google-check" element={<GoogleCheckPage />} />
             <Route path="/:userSlug/google-check" element={<GoogleCheckPage />} />

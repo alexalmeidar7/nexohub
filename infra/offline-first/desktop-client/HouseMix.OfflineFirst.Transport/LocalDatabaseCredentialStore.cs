@@ -24,7 +24,7 @@ public sealed class LocalDatabaseCredentialStore
             "HouseMix", "OfflineFirst", "database-credential.bin");
     }
 
-    public async Task SaveAsync(string connectionUrl, CancellationToken cancellationToken = default)
+    public async Task SaveAsync(string connectionUrl, CancellationToken cancellationToken = default, bool createOnly = false)
     {
         ValidateConnectionUrl(connectionUrl);
         var clearBytes = Encoding.UTF8.GetBytes(connectionUrl);
@@ -45,7 +45,7 @@ public sealed class LocalDatabaseCredentialStore
         try
         {
             await File.WriteAllBytesAsync(temporaryPath, protectedBytes, cancellationToken).ConfigureAwait(false);
-            File.Move(temporaryPath, _path, overwrite: true);
+            File.Move(temporaryPath, _path, overwrite: !createOnly);
         }
         finally
         {

@@ -1,3 +1,4 @@
+import { resolveHmoEntry } from "./lib/hmoEntry";
 import { createRoot } from "react-dom/client";
 
 import "./index.css";
@@ -100,12 +101,25 @@ const isMusicHomologation = window.location.protocol === "housemix:" &&
 const isLocalWorkspace = window.location.protocol === "housemix:" &&
   new URLSearchParams(window.location.search).get("app") === "local-workspace";
 const isAuthorityAdmin = window.location.protocol==="https:" && window.location.pathname==="/housemix-contingencia" && String(import.meta.env.VITE_HOUSEMIX_AUTHORITY_ADMIN_ENABLED)==="true";
-if(isAuthorityAdmin){
-  void import("./components/AuthorityAdminPanel").then(({default:Panel})=>root.render(<main className="max-w-4xl mx-auto p-6 space-y-4"><h1 className="text-xl font-semibold">Nexo • Contingência por emissora</h1><Panel/></main>))
-    .catch(()=>root.render(<p>Não foi possível abrir a administração de contingência.</p>));
+const localHmoEntry = resolveHmoEntry(window.location, String(import.meta.env.VITE_HOUSEMIX_LOCAL_HMO_ENABLED)==="true");
+const listenerPath=/^\/housemix-votar\/([a-z0-9][a-z0-9-]{1,62})$/.exec(window.location.pathname);
+if(listenerPath && window.location.protocol==="https:"){
+  void import("./components/LocalVoteEntry").then(({default:Entry})=>root.render(<Entry slug={listenerPath[1]}/>))
+    .catch(()=>root.render(<p>Votação local indisponível.</p>));
+}else if(localHmoEntry){
+  void import("./components/LocalHmoCommercial").then(({default:Panel})=>root.render(<Panel initialTab={localHmoEntry.tab} onlineHref={localHmoEntry.onlineHref} scene={localHmoEntry.scene} tpView={localHmoEntry.tpView}/>))
+    .catch(()=>root.render(<p>Operação comercial local indisponível.</p>));
+}
+else if((window.location.pathname.startsWith("/cenario-estudio-web/")||window.location.pathname==="/tp-externo")&&new URLSearchParams(window.location.search).get("hmo")==="local"){
+  root.render(<p role="alert">Operação local indisponível.</p>);
+}
+else if(isAuthorityAdmin){
+  void import("./components/AuthorityAdminPanel").then(({default:Panel})=>root.render(<main className="max-w-4xl mx-auto p-6 space-y-4"><h1 className="text-xl font-semibold">Nexo • Reserva por emissora</h1><Panel/></main>))
+    .catch(()=>root.render(<p>Não foi possível abrir a administração do modo reserva.</p>));
 }
 else if (isLocalWorkspace) {
-  void import("./components/LocalHouseMixWorkspace").then(({default:Workspace})=>root.render(<Workspace/>))
+  void Promise.all([import("./components/LocalHouseMixWorkspace"),import("react-router-dom")])
+    .then(([{default:Workspace},{MemoryRouter}])=>root.render(<MemoryRouter><Workspace/></MemoryRouter>))
     .catch(()=>root.render(<p>Não foi possível abrir o espaço local do House Mix.</p>));
 }
 else if (isMusicHomologation) {

@@ -1,0 +1,114 @@
+"use strict";
+
+function createLocutorLocalSession(api, profile, watch) {
+  let session;
+  let stopWatching;
+  let generation = 0;
+  let cachedBytes = 0;
+  const mediaCache = new Map();
+  const pendingMedia = new Map();
+
+  function clearMedia() {
+    cachedBytes = 0;
+    mediaCache.clear();
+    pendingMedia.clear();
+  }
+
+  function loadMedia(token, sha, attempt) {
+    if (!/^[a-f0-9]{64}$/.test(typeof sha === "string" ? sha : "")) throw Error("invalid_media_reference");
+    const cached = mediaCache.get(sha);
+    if (cached) return Promise.resolve(cached);
+    if (!pendingMedia.has(sha)) {
+      const request = api.media(token, sha).then(value => {
+        if (generation === attempt && typeof value === "string" && value.length <= 8 * 1024 * 1024) {
+          while (cachedBytes + value.length > 8 * 1024 * 1024) {
+            const oldest = mediaCache.keys().next().value;
+            cachedBytes -= mediaCache.get(oldest).length;
+            mediaCache.delete(oldest);
+          }
+          mediaCache.set(sha, value);
+          cachedBytes += value.length;
+        }
+        return value;
+      }).finally(() => { if (pendingMedia.get(sha) === request) pendingMedia.delete(sha); });
+      pendingMedia.set(sha, request);
+    }
+    return pendingMedia.get(sha);
+  }
+
+  async function invalidate() {
+    generation++;
+    const previous = session;
+    session = undefined;
+    clearMedia();
+    stopWatching?.();
+    stopWatching = undefined;
+    if (previous) await api.logout(previous).catch(() => {});
+  }
+
+  return {
+    async login(credentials) {
+      const attempt = ++generation;
+      const previous = session;
+      session = undefined;
+      clearMedia();
+      stopWatching?.();
+      stopWatching = undefined;
+      if (previous) await api.logout(previous).catch(() => {});
+      const { token, user } = await api.session(credentials);
+      if (typeof token !== "string" || !token) throw Error("invalid_local_session");
+      try {
+        const binding = await api.binding(token);
+        if (binding?.sourceOwner !== profile.sourceOwner || binding.slug !== profile.slug) {
+          throw Error("local_station_mismatch");
+        }
+        if (!["owner", "admin", "operator", "viewer"].includes(user?.role)) throw Error("invalid_local_role");
+        if (generation !== attempt) throw Error("invalid_local_session");
+        stopWatching = watch?.(api, token, () => {
+          if (generation === attempt) void invalidate();
+        });
+        session = token;
+        return { slug: profile.slug, role: user.role === "viewer" ? "viewer" : "operator" };
+      } catch (error) {
+        await api.logout(token).catch(() => {});
+        throw error;
+      }
+    },
+    logout: invalidate,
+    async run(operation, value) {
+      const token = session;
+      if (!token) throw Error("invalid_local_session");
+      const attempt = generation;
+      try {
+        let result;
+        if (operation === "snapshot") {
+          const [programs, promotions, citations] = await Promise.all([
+            api.read(token),
+            api.commercialList(token, "promotions").catch(unimported),
+            api.commercialList(token, "citations").catch(unimported),
+          ]);
+          result = { programs, promotions, citations };
+        } else if (operation === "media") {
+          result = await loadMedia(token, value, attempt);
+        } else if (operation === "interactivity") {
+          if (value?.method !== "GET" && value?.method !== "POST") throw Error("invalid_locutor_local_operation");
+          result = await api.interactivity(token, value);
+        } else throw Error("invalid_locutor_local_operation");
+        if (generation !== attempt || session !== token) throw Error("invalid_local_session");
+        return result;
+      } catch (error) {
+        if (generation === attempt && /^(?:invalid_local_session|invalid_device_credentials)$/.test(error.message)) {
+          await invalidate();
+        }
+        throw error;
+      }
+    },
+  };
+}
+
+function unimported(error) {
+  if (error.message === "commercial_import_required") return null;
+  throw error;
+}
+
+module.exports = { createLocutorLocalSession };

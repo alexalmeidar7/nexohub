@@ -1,3 +1,4 @@
+import type {TpLocal} from "./tp-local";
 import { useState, useEffect, useRef } from "react";
 import { MessageSquare, SlidersHorizontal, Monitor, LogOut, Trash2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -8,17 +9,24 @@ import { toast } from "sonner";
 
 interface TpMenuProps {
   onMessage: () => void;
+  local?:TpLocal;
   onControl: () => void;
   onOpenTp: () => void;
   onLogout: () => void;
 }
 
-export default function TpMenu({ onMessage, onControl, onOpenTp, onLogout }: TpMenuProps) {
+export default function TpMenu({ onMessage, onControl, onOpenTp, onLogout, local }: TpMenuProps) {
   const { user } = useAuth();
   const [tpOnline, setTpOnline] = useState(false);
 
   // Poll DB for cross-network TP status
   useEffect(() => {
+    if(local){
+      let seen=0;
+      const off=local.subscribe(({event})=>{if(event==="tp-state"){seen=Date.now();setTpOnline(true);}});
+      const timer=setInterval(()=>setTpOnline(Date.now()-seen<8000),1000);
+      return ()=>{off();clearInterval(timer);};
+    }
     if (!user) {
       setTpOnline(false);
       return;
@@ -54,12 +62,19 @@ export default function TpMenu({ onMessage, onControl, onOpenTp, onLogout }: TpM
       active = false;
       clearInterval(interval);
     };
-  }, [user]);
+  }, [user,local]);
 
   async function handleClearText() {
-    if (!user) return;
+    if (!user&&!local) return;
     if (!(await confirmDialog("Limpar o texto salvo no TP?"))) return;
     try {
+      if(local){
+        await local.save("",false);
+        await local.send({event:"tp-command",payload:{action:"loadTextFromDb"}});
+        toast.success("Texto do TP limpo.");
+        return;
+      }
+      if(!user)return;
       const { data, error } = await (supabase as any)
         .from("teleprompters")
         .update({ texto_atual: "", is_html: false })

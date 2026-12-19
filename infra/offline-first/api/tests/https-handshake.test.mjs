@@ -17,7 +17,7 @@ function createCertificateFixture() {
     "req", "-x509", "-newkey", "rsa:2048", "-nodes",
     "-keyout", keyPath, "-out", certPath, "-days", "1",
     "-subj", "/CN=localhost",
-    "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"
+    "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:127.0.0.2"
   ], { stdio: "ignore" });
   return { dir, keyPath, certPath };
 }

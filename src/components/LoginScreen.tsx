@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, Loader2, CheckCircle, X, Eye, EyeOff } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import HouseMixBrandLogo from "@/components/HouseMixBrandLogo";
+import PairWorkstation from "@/components/PairWorkstation";
 
 const AUTH_TIMEOUT_MS = 12000;
 const MAX_RETRIES = 3;
@@ -105,6 +106,7 @@ const inputStyle: React.CSSProperties = {
 };
 
 export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (authId: string) => Promise<void> } = {}) {
+  const desktop = onLocutorLogin ? undefined : window.houseMixDesktop;
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState(() => {
     try {
@@ -437,6 +439,8 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
             </div>
           </div>
         </div>
+
+        {desktop?.canPairWorkstation && <PairWorkstation desktop={desktop} />}
 
         {/* Forgot Password Sub-Card */}
         <div

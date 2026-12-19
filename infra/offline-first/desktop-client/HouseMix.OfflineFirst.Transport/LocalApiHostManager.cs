@@ -62,11 +62,58 @@ public sealed class LocalApiHostManager : IAsyncDisposable
             };
             startInfo.ArgumentList.Add(_options.ServerScriptPath);
             startInfo.Environment["DATABASE_URL"] = _options.DatabaseUrl;
+            foreach (var key in new[] { "HOUSEMIX_ACCESS_CONFIG", "HOUSEMIX_ACCESS_UNLOCK", "HOUSEMIX_ACCESS_TENANT" })
+                startInfo.Environment.Remove(key);
+            if (OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    var binding = StationAccessStore.Read();
+                    if (binding != null)
+                    {
+                        startInfo.Environment["HOUSEMIX_ACCESS_CONFIG"] = binding.Vault;
+                        startInfo.Environment["HOUSEMIX_ACCESS_UNLOCK"] = binding.Password;
+                        startInfo.Environment["HOUSEMIX_ACCESS_TENANT"] = binding.Tenant.ToString();
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
+                    System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
+                {
+                    Console.Error.WriteLine("access_binding_unavailable");
+                }
+            }
             startInfo.Environment["HOUSEMIX_API_HOST"] = "127.0.0.1";
             startInfo.Environment["HOUSEMIX_API_PORT"] = _options.Port.ToString(
                 System.Globalization.CultureInfo.InvariantCulture);
             // Do not inherit a caller-provided LAN override into the child process.
             startInfo.Environment.Remove("HOUSEMIX_ALLOW_LAN");
+            startInfo.Environment.Remove("HOUSEMIX_SNAPSHOT_LAN_CERT_PEM");
+            startInfo.Environment.Remove("HOUSEMIX_SNAPSHOT_LAN_KEY_PEM");
+            if (_options.Lan is { } lan)
+            {
+                startInfo.Environment["HOUSEMIX_SNAPSHOT_LAN_APPROVED"] = "true";
+                startInfo.Environment["HOUSEMIX_SNAPSHOT_LAN_HOST"] = lan.Address;
+                startInfo.Environment["HOUSEMIX_SNAPSHOT_LAN_CIDRS"] = lan.Cidr;
+                startInfo.Environment.Remove("HOUSEMIX_SNAPSHOT_LAN_CERT_FILE");
+                startInfo.Environment.Remove("HOUSEMIX_SNAPSHOT_LAN_KEY_FILE");
+                startInfo.Environment["HOUSEMIX_SNAPSHOT_LAN_CERT_PEM"] = lan.Certificate;
+                startInfo.Environment["HOUSEMIX_SNAPSHOT_LAN_KEY_PEM"] = lan.PrivateKey;
+                startInfo.Environment["HOUSEMIX_ENABLE_LOCAL_PROGRAMS"] = "true";
+                startInfo.Environment["HOUSEMIX_ENABLE_LOCAL_MUSIC"] = "true";
+                startInfo.Environment["HOUSEMIX_PROGRAMS_LAN_APPROVED"] = "true";
+                startInfo.Environment["HOUSEMIX_MUSIC_LAN_APPROVED"] = "true";
+                startInfo.Environment["HOUSEMIX_LAN_WORKSTATION_ENROLLMENT_APPROVED"] = "true";
+            }
+            startInfo.Environment.TryGetValue("HOUSEMIX_BACKUP_CYCLE_APPROVED", out var backupSetting);
+            if (_options.Backup is { } backup && backupSetting != "false")
+            {
+                startInfo.Environment["HOUSEMIX_BACKUP_CYCLE_APPROVED"] = "true";
+                startInfo.Environment["HOUSEMIX_BACKUP_TENANT_ID"] = backup.TenantId.ToString();
+                startInfo.Environment["HOUSEMIX_BACKUP_KEY"] = backup.Key;
+                startInfo.Environment["HOUSEMIX_PG_DUMP"] = backup.PgDumpPath;
+                startInfo.Environment["HOUSEMIX_DB_BACKUP_MAX_BYTES"] = LocalBackupConfiguration.MaximumBytes.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture);
+            }
 
             var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             if (!process.Start())
@@ -77,12 +124,12 @@ public sealed class LocalApiHostManager : IAsyncDisposable
 
             _process = process;
             // Drain both pipes to avoid a child process blocking when its output buffers fill.
-            _ = process.StandardOutput.ReadToEndAsync();
-            _ = process.StandardError.ReadToEndAsync();
+            _ = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
+            _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
 
             var healthUri = new Uri($"http://127.0.0.1:{_options.Port}/health");
-            var deadline = DateTimeOffset.UtcNow + _options.StartupTimeout;
-            while (DateTimeOffset.UtcNow < deadline)
+            var startup = Stopwatch.StartNew();
+            while (startup.Elapsed < _options.EffectiveStartupTimeout)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (process.HasExited)
@@ -93,7 +140,10 @@ public sealed class LocalApiHostManager : IAsyncDisposable
                 {
                     using var response = await _healthClient.GetAsync(
                         healthUri, cancellationToken).ConfigureAwait(false);
-                    if (response.StatusCode == HttpStatusCode.OK)
+                    if (response.StatusCode == HttpStatusCode.OK &&
+                        response.Headers.TryGetValues("X-HouseMix-Local-Process", out var values) &&
+                        values.SequenceEqual([process.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)]) &&
+                        !process.HasExited)
                         return;
                 }
                 catch (HttpRequestException)
@@ -119,6 +169,12 @@ public sealed class LocalApiHostManager : IAsyncDisposable
         {
             _gate.Release();
         }
+    }
+
+    public Task WaitForExitAsync(CancellationToken cancellationToken = default)
+    {
+        var process = _process ?? throw new InvalidOperationException("The House Mix local API has not started.");
+        return process.WaitForExitAsync(cancellationToken);
     }
 
     public async ValueTask DisposeAsync()
@@ -172,7 +228,9 @@ public sealed record LocalApiHostOptions(
     string WorkingDirectory,
     string DatabaseUrl,
     int Port = 8787,
-    TimeSpan? StartupTimeout = null)
+    TimeSpan? StartupTimeout = null,
+    LocalBackupConfiguration? Backup = null,
+    StationLanBinding? Lan = null)
 {
     public TimeSpan EffectiveStartupTimeout => StartupTimeout ?? TimeSpan.FromSeconds(20);
 

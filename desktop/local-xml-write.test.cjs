@@ -4,6 +4,15 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { writeXmlIfChanged } = require("./local-xml-write.cjs");
+test("temporary Windows sharing errors retry only the final rename",async()=>{
+  let attempts=0,staged=0;
+  const io={readFile:async()=>"old",writeFile:async()=>{staged++;},rename:async()=>{
+    if(!attempts++)throw Object.assign(Error("sharing"),{code:"EPERM"});
+  }};
+  assert.equal((await writeXmlIfChanged("general.xml","updated",{io})).changed,true);
+  assert.equal(staged,1);
+  assert.equal(attempts,2);
+});
 
 test("identical XML never touches disk or emits a fake save", async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "housemix-xml-write-"));

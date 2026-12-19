@@ -913,7 +913,7 @@ export default function SuperAdminHeader({
 
             {String(import.meta.env.VITE_HOUSEMIX_AUTHORITY_ADMIN_ENABLED)==="true"&&<Dialog>
               <DialogTrigger asChild><button type="button" className="text-sm font-semibold px-3 py-1.5 text-slate-700 hover:text-black">Banco A/B/C</button></DialogTrigger>
-              <DialogContent className="max-w-3xl max-h-[85vh] overflow-auto"><DialogHeader><DialogTitle>Contingência por emissora</DialogTitle></DialogHeader><AuthorityAdminPanel/><a className="text-sm underline" href="/housemix-contingencia" target="_blank" rel="noopener noreferrer">Abrir painel independente do login Supabase</a></DialogContent>
+              <DialogContent className="max-w-3xl max-h-[85vh] overflow-auto"><DialogHeader><DialogTitle>Reserva por emissora</DialogTitle></DialogHeader><AuthorityAdminPanel/><a className="text-sm underline" href="/housemix-contingencia" target="_blank" rel="noopener noreferrer">Abrir painel independente do login Supabase</a></DialogContent>
             </Dialog>}
             {/* Produtos Dropdown (Mouse over abrindo para baixo) */}
             <div

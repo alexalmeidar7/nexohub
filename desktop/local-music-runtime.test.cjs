@@ -10,7 +10,7 @@ test("native runtime persists while offline, recovers historical play, and rejec
   const directory=await mkdtemp(join(tmpdir(),"hm-runtime-music-"));t.after(()=>rm(directory,{recursive:true,force:true}));
   let mode="offline",role="primary_server",watchError,watchSnapshot;
   const sent=[],replayed=[],states=[],statuses=[];
-  const api={owner:"station",scope:"d".repeat(64),
+  const api={owner:"station",scope:"d".repeat(64),serverHostname:"127.0.0.1",localWriterAllowed:true,
     session:async()=>({token:"token",deviceRole:role,user:{role:"operator"}}),
     logout:async()=>true,
     watch(_token,_replica,snapshot,error){watchSnapshot=snapshot;watchError=error;return()=>{};},
@@ -41,6 +41,11 @@ test("native runtime persists while offline, recovers historical play, and rejec
     assert.deepEqual(replayed,[queued.operation_id]);
     watchSnapshot({cursor:"1",state:{start_ms:track.start_ms,curiosity:"old",curiosity_expires_ms:1},history:[]});
     assert.equal((await runtime.read()).snapshot.state.curiosity,"");
+    await runtime.flush();
+    assert.equal(statuses.at(-1).connected,true);
+    assert.equal(statuses.at(-1).serverHostname,"127.0.0.1");
+    assert.equal(statuses.at(-1).transport,"loopback");
+    assert.ok(statuses.at(-1).lastSyncAt>=track.start_ms);
     watchError("invalid_local_session");
     assert.equal(states.at(-1),null);
     await assert.rejects(runtime.read(),/invalid_local_session/);

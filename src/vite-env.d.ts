@@ -13,16 +13,24 @@ interface HouseMixDesktopUpdateStatus {
   installAt?: string;
 }
 
+type HouseMixLocalServerStatus = "inactive" | "starting" | "ready" | "retrying";
+
 interface Window {
   showOpenFilePicker?: (options?: any) => Promise<FileSystemFileHandle[]>;
   houseMixDesktop?: {
     isDesktop: true;
-    localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush" | "catalog" | "save-curiosity" | "save-blocked" | "import-curiosities", value?: unknown) => Promise<unknown>;
+    canPairWorkstation?: (recovery?: boolean) => Promise<boolean>;
+    pairWorkstation?: (invite: string, label: string) => Promise<boolean>;
+    getLocalServerStatus?: () => Promise<HouseMixLocalServerStatus>;
+    onLocalServerStatus?: (callback: (status: HouseMixLocalServerStatus) => void) => () => void;
+    localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush" | "catalog" | "save-curiosity" | "save-blocked" | "import-curiosities" | "distribution-status", value?: unknown) => Promise<unknown>;
     onLocalMusic?: (callback: (snapshot: unknown) => void) => () => void;
     onLocalMusicXmlStatus?: (callback: (status: {path:string;ok:boolean}) => void) => () => void;
     onLocalMusicStatus?: (callback: (status: unknown) => void) => () => void;
-    localPrograms?: (operation: "status" | "login" | "logout" | "list" | "write" | "watch" | "unwatch" | "media", value?: unknown) => Promise<unknown>;
+    localPrograms?: (operation: "status" | "login" | "logout" | "list" | "write" | "watch" | "unwatch" | "media" | "invite-workstation" | "database-status" | "operator-list" | "operator-revoke" | "operator-session" | "interactivity" | "interactivity-history" | "script-list" | "script-get" | "script-save" | "script-watch" | "script-unwatch" | "script-publish" | "commercial-list" | "commercial-save" | "commercial-upload" | "commercial-watch" | "commercial-unwatch" | "commercial-report" | "blitz-history" | "agenda-script" | "script-ticker" | "studio-xml" | "studio-scene" | "teleprompter", value?: unknown) => Promise<unknown>;
     onLocalPrograms?: (callback: (snapshot: unknown) => void) => () => void;
+    onLocalCommercial?: (callback: (snapshot: { cursor: string } | null) => void) => () => void;
+    onLocalScripts?: (callback: (snapshot: { cursor: string } | null) => void) => () => void;
     generateLocalText?: (system: string, prompt: string) => Promise<string>;
     transcribeLocalAudio?: (streamUrl: string) => Promise<string>;
     listLocalTranscriptions?: (stationId: string) => Promise<Array<{id:string; texto_transcrito:string; timestamp_inicio:string; timestamp_fim:string|null}>>;
@@ -35,12 +43,15 @@ interface Window {
       ok?: boolean;
     }) => void) => () => void;
     fetchVmixApi?: (base: string, path: string, username?: string, password?: string) => Promise<string>;
+    runVmixBatch?: (base: string, paths: string[], username?: string, password?: string) => Promise<boolean[]>;
+    serverSchedulesVmix?: boolean;
     platform: string;
     version: string;
     openExternal: (url: string) => Promise<boolean>;
     onPlayerOAuthCallback: (callback: (url: string) => void) => () => void;
     getAppVersion: () => Promise<string>;
     getDeviceIdentity?: () => Promise<{ deviceId: string; deviceName: string }>;
+    stationActivation?: (action:string,args:{owner:string;token?:string;password?:string}) => Promise<unknown>;
     getLanRole?: (stationId: string) => Promise<{selected:"principal"|"secondary"; effective:"cloud"|"lan"; lanActive:boolean; transport:string; message:string}>;
     setLanRole?: (stationId:string, role:"principal"|"secondary") => Promise<{selected:"principal"|"secondary"; effective:"cloud"|"lan"; lanActive:boolean; transport:string; message:string}>;
     onLanRoleChanged?: (callback:(status:{stationId:string;selected:"principal"|"secondary";effective:"cloud"|"lan";lanActive:boolean;transport:string;message:string})=>void)=>()=>void;
@@ -50,6 +61,9 @@ interface Window {
     onUpdateStatus: (callback: (status: HouseMixDesktopUpdateStatus) => void) => () => void;
     downloadUpdate: () => Promise<boolean>;
     installUpdate: () => Promise<boolean>;
+    getLocalRoteiroSource?: (id: string) => Promise<{ configured: boolean; name: string }>;
+    pickLocalRoteiroSource?: (id: string) => Promise<{ configured: boolean; name: string } | null>;
+    readLocalRoteiroSource?: (id: string) => Promise<{ changed: boolean; name: string; content?: string; lastModified: number } | null>;
     getLocalMusicSource?: (stationId: string) => Promise<{ configured: boolean; name: string }>;
     pickLocalMusicSource?: (stationId: string) => Promise<{ configured: boolean; name: string } | null>;
     readLocalMusicSource?: (stationId: string) => Promise<{ changed: boolean; name: string; content?: string; lastModified: number } | null>;

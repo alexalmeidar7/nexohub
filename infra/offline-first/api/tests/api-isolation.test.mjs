@@ -6,6 +6,10 @@ import postgres from "postgres";
 const port = Number(process.env.HOUSEMIX_API_TEST_PORT || 18787 + Math.floor(Math.random() * 1000));
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
+const testDatabase = new URL(databaseUrl);
+if (testDatabase.pathname !== "/housemix_test" || !["localhost", "127.0.0.1"].includes(testDatabase.hostname)) {
+  throw new Error("Requires a disposable housemix_test database");
+}
 const sql = postgres(databaseUrl, { max: 5 });
 const server = spawn(process.execPath, ["infra/offline-first/api/server.mjs"], {
   env: { ...process.env, DATABASE_URL: databaseUrl, HOUSEMIX_API_HOST: "127.0.0.1", HOUSEMIX_API_PORT: String(port) },
@@ -81,6 +85,16 @@ try {
   assert.equal(enrollB.status, 201);
   assert.equal(bodyB.device.tenant_slug, tenantB);
   assert.equal(bodyB.device.device_role, "workstation");
+
+  const [tenantC] = await sql`INSERT INTO tenants (slug, display_name) VALUES (${"test-gamma-" + suffix}, 'CI Gamma') RETURNING id`;
+  const primaryGrants = await Promise.all([issueGrant(tenantC.id, "primary_server"), issueGrant(tenantC.id, "primary_server")]);
+  const primaryEnrollments = await Promise.all(primaryGrants.map((enrollment_token, index) =>
+    post("/v1/devices/enroll", { enrollment_token, device_key: randomKey(), label: "Gamma primary " + index })));
+  assert.deepEqual(primaryEnrollments.map(response => response.status).sort(), [201, 409]);
+  assert.deepEqual(await primaryEnrollments.find(response => response.status === 409).json(),
+    { error: "station_primary_already_enrolled" });
+  assert.equal((await sql`SELECT id FROM local_devices WHERE tenant_id=${tenantC.id} AND device_role='primary_server'
+    AND status='active'`).length, 1);
 
   const meA = await fetch(baseUrl + "/v1/me", { headers: auth(keyA) });
   assert.equal((await meA.json()).device.tenant_slug, tenantA);
@@ -255,16 +269,17 @@ try {
   `).length, 1, "repeated revocation does not duplicate audit events");
 
   const reserveKey = randomKey();
-  const reserve = await post("/v1/devices/enroll", {
-    enrollment_token: await issueGrant(idA, "primary_server"), device_key: reserveKey, label: "Second authorized primary",
-  });
-  assert.equal(reserve.status, 201);
+  const reservation = {
+    enrollment_token: await issueGrant(idA, "primary_server"), device_key: reserveKey, label: "Replacement primary",
+  };
+  assert.equal((await post("/v1/devices/enroll", reservation)).status, 409);
   const replacement = { ...weather, observed_at: new Date().toISOString(), idempotency_key: crypto.randomUUID() };
-  assert.equal((await post("/v1/weather-snapshot", replacement, auth(reserveKey))).status, 403);
+  assert.equal((await post("/v1/weather-snapshot", replacement, auth(reserveKey))).status, 401);
   await sql`UPDATE local_devices SET status = 'revoked' WHERE id = ${bodyA.device.id}`;
   const revokedA = await fetch(baseUrl + "/v1/me", { headers: auth(keyA) });
   assert.equal(revokedA.status, 401, "revoked device credentials stop working immediately");
   assert.equal((await fetch(weatherUrl, { headers: auth(peerKey) })).status, 404, "no snapshot from the revoked primary is reused");
+  assert.equal((await post("/v1/devices/enroll", reservation)).status, 201, "a denied grant remains usable after revocation");
   assert.equal((await post("/v1/weather-snapshot", replacement, auth(reserveKey))).status, 202);
   assert.equal((await fetch(weatherUrl, { headers: auth(peerKey) })).status, 200);
   console.log("PASS: enrollment, authentication, tenant isolation, revocation, idempotency, pagination and HTTP input boundaries");

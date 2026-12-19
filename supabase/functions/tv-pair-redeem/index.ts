@@ -13,6 +13,17 @@ function constantTimeEqual(a: string, b: string) {
 function isPairCode(code: string) {
   return /^\d{4}$/.test(code) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(code);
 }
+async function listenerAssertion(owner: string, listener: string) {
+  const configured = Deno.env.get("HOUSEMIX_LISTENER_PAIRING_KEY");
+  if (!configured || !/^[a-f0-9]{64}$/.test(configured)) return undefined;
+  const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll("+","-").replaceAll("/","_").replace(/=+$/,"");
+  const utf8 = new TextEncoder();
+  const payload = encode(utf8.encode(JSON.stringify({ owner, listener, exp: Math.floor(Date.now()/1000)+300 })));
+  const raw = Uint8Array.from(configured.match(/../g)!, value => parseInt(value,16));
+  const key = await crypto.subtle.importKey("raw",raw,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const signature = await crypto.subtle.sign("HMAC",key,utf8.encode("housemix-listener-pair-v1."+payload));
+  return payload+"."+encode(new Uint8Array(signature));
+}
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return reply({ ok: false, reason: "method_not_allowed" }, 405);
@@ -28,7 +39,7 @@ Deno.serve(async (req: Request) => {
     if (!url || !secret) return reply({ ok: false, reason: "server_configuration" }, 503);
     const admin = createClient(url, secret, { auth: { autoRefreshToken: false, persistSession: false } });
     const { data: row, error: dbError } = await admin.from("tv_pairing_codes")
-      .select("code,status,expires_at,tv_session_id,proof_hash,paired_user_id,paired_email")
+      .select("code,status,expires_at,tv_session_id,proof_hash,paired_user_id,paired_email,slug_user_id")
       .eq("code", code).maybeSingle();
     if (dbError || !row || row.status !== "claimed" || row.tv_session_id !== tvSessionId ||
         !row.proof_hash || !row.paired_user_id) return reply({ ok: false, reason: "not_authorized" }, 403);
@@ -50,7 +61,8 @@ Deno.serve(async (req: Request) => {
       .update({ status: "redeemed" }).eq("code", code).eq("status", "claimed")
       .eq("tv_session_id", tvSessionId).select("code").maybeSingle();
     if (updateError || !changed) return reply({ ok: false, reason: "already_redeemed" }, 409);
-    return reply({ ok: true, token_hash: link.properties.hashed_token });
+    const assertion = row.slug_user_id ? await listenerAssertion(row.slug_user_id, found.user.id).catch(() => undefined) : undefined;
+    return reply({ ok: true, token_hash: link.properties.hashed_token, listener_assertion: assertion });
   } catch (error) {
     console.error("[tv-pair-redeem] error", error);
     return reply({ ok: false, reason: "server_error" }, 500);

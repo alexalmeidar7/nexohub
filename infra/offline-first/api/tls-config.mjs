@@ -14,16 +14,24 @@ export function resolveTlsOptions(env = process.env, readFile = readFileSync) {
 
   const certPath = env.HOUSEMIX_TLS_CERT_FILE;
   const keyPath = env.HOUSEMIX_TLS_KEY_FILE;
-  if (typeof certPath !== "string" || certPath.trim() === "" ||
-      typeof keyPath !== "string" || keyPath.trim() === "") {
+  const certPem = env.HOUSEMIX_TLS_CERT_PEM;
+  const keyPem = env.HOUSEMIX_TLS_KEY_PEM;
+  const suppliedPem = certPem !== undefined || keyPem !== undefined;
+  if (suppliedPem && (certPath || keyPath ||
+      typeof certPem !== "string" || !certPem.length || certPem.length > 16_384 ||
+      typeof keyPem !== "string" || !keyPem.length || keyPem.length > 16_384)) {
+    throw new Error("HTTPS requires both inline PEM values and no file paths.");
+  }
+  if (!suppliedPem && (typeof certPath !== "string" || certPath.trim() === "" ||
+      typeof keyPath !== "string" || keyPath.trim() === "")) {
     throw new Error("HTTPS requires both HOUSEMIX_TLS_CERT_FILE and HOUSEMIX_TLS_KEY_FILE.");
   }
 
   let cert;
   let key;
   try {
-    cert = readFile(certPath);
-    key = readFile(keyPath);
+    cert = suppliedPem ? certPem : readFile(certPath);
+    key = suppliedPem ? keyPem : readFile(keyPath);
     // Parse and validate the PEM material and matching key pair before opening a socket.
     createSecureContext({ cert, key, minVersion: "TLSv1.2" });
   } catch {

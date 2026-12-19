@@ -24,7 +24,7 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
     let mounted=true;active.current=true;
     void desktop?.localMusic?.("status").then(value=>{if(mounted){if(value){const next=value as Config;if(operational&&(!next.operational||next.sourceOwner!==expectedOwner))setError("Emissora local não autorizada.");else setConfig(next);}else setError("Piloto local de Música desativado");}}).catch(e=>{if(mounted)setError(message(e));});
     const off=desktop?.onLocalMusic?.(value=>{if(mounted)setSnapshot(value as Snapshot|null);});
-    const offStatus=desktop?.onLocalMusicStatus?.(value=>{if(mounted){const s=value as Status;setStatus(s);if(s.error==="invalid_local_session"){setReader(false);setLogin(null);setSnapshot(null);void desktop.localMusic?.("logout").catch(()=>{});}}});
+    const offStatus=desktop?.onLocalMusicStatus?.(value=>{if(mounted){const s=value as Status|null;setStatus(s);if(s?.error==="invalid_local_session"){setReader(false);setLogin(null);setSnapshot(null);void desktop.localMusic?.("logout").catch(()=>{});}}});
     const offXml=desktop?.onLocalMusicXmlStatus?.(value=>{if(mounted)setXml(value);});
     return()=>{mounted=false;active.current=false;off?.();offStatus?.();offXml?.();void desktop?.localMusic?.("logout").catch(()=>{});};
   },[desktop,operational,expectedOwner]);

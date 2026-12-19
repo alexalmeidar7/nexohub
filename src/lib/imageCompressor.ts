@@ -10,7 +10,8 @@ export async function compressImage(
   file: File,
   maxWidth = 1920,
   maxHeight = 1920,
-  quality = 0.8
+  quality = 0.8,
+  format: "image/webp" | "image/png" = "image/webp"
 ): Promise<File> {
   // Skip non-image files or SVGs
   if (!file.type.startsWith("image/") || file.type === "image/svg+xml") {
@@ -43,16 +44,16 @@ export async function compressImage(
       ctx.drawImage(img, 0, 0, width, height);
 
       // Use WebP if supported, fallback to JPEG
-      const outputType = "image/webp";
+      const outputType = format;
       canvas.toBlob(
         (blob) => {
           if (!blob) { resolve(file); return; }
-          const compressedFile = new File([blob], file.name.replace(/\.[^.]+$/, ".webp"), {
+          const compressedFile = new File([blob], file.name.replace(/\.[^.]+$/, format === "image/png" ? ".png" : ".webp"), {
             type: outputType,
             lastModified: Date.now(),
           });
           // Only use compressed if it's actually smaller
-          resolve(compressedFile.size < file.size ? compressedFile : file);
+          resolve(format === "image/png" || compressedFile.size < file.size ? compressedFile : file);
         },
         outputType,
         quality

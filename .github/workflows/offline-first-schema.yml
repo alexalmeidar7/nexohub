@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_DB: housemix_test
           POSTGRES_USER: housemix_test
@@ -83,10 +83,38 @@ jobs:
         env:
           PGPASSWORD: test-only-password
         run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/011_local_authority_fence.sql
+      - name: Apply local script revisions
+        env:
+          PGPASSWORD: test-only-password
+        run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/012_local_scripts.sql
+      - name: Apply local commercial catalogue
+        env:
+          PGPASSWORD: test-only-password
+        run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/013_local_commercial.sql
+      - name: Apply local interactivity
+        env:
+          PGPASSWORD: test-only-password
+        run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/014_local_interactivity.sql
       - name: Verify tenant isolation constraints
         env:
           PGPASSWORD: test-only-password
-        run: psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/tests/tenant_isolation_smoke.sql
+        run: |
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/017_local_listener_votes.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/018_local_ad_campaigns.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/019_local_ads_reporting.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/020_local_presenter_catalog.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/021_local_operations_catalog.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/022_local_blitz_history.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/023_local_google_calendar.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/024_local_promo_screen.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/025_local_studio_catalog.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/026_local_studio_images.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/027_local_teleprompters.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/028_local_interaction_history.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/029_local_interaction_schedule.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/030_local_interaction_media.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/031_listener_vote_changes.sql
+          psql -h localhost -U housemix_test -d housemix_test -v ON_ERROR_STOP=1 -f infra/offline-first/schema/tests/tenant_isolation_smoke.sql
       - name: Install API dependencies
         run: bun install
       - name: Test local API tenant isolation
@@ -98,14 +126,26 @@ jobs:
           DATABASE_URL: postgres://housemix_test:test-only-password@localhost:5432/housemix_test
         run: |
           node --test infra/offline-first/api/tests/local-operator-password.test.mjs infra/offline-first/api/tests/storage-export-plan.test.mjs infra/offline-first/api/tests/program-backup.test.mjs infra/offline-first/api/tests/program-backup-recovery.test.mjs infra/offline-first/api/tests/program-backup-checkpoint.test.mjs infra/offline-first/api/tests/database-backup.test.mjs infra/offline-first/api/tests/backup-cycle.test.mjs infra/offline-first/api/tests/gateway-music.test.mjs infra/offline-first/api/tests/gateway-receiver.test.mjs
-          node --test infra/offline-first/api/tests/program-realtime-heartbeat.test.mjs infra/offline-first/api/tests/program-lan.test.mjs
+          node --test infra/offline-first/api/tests/program-realtime-heartbeat.test.mjs infra/offline-first/api/tests/program-lan.test.mjs infra/offline-first/api/tests/smart-distribution.test.mjs infra/offline-first/api/tests/scheduled-backup.test.mjs infra/offline-first/api/tests/station-storage.test.mjs infra/offline-first/api/tests/station-file-backup.test.mjs
           node infra/offline-first/api/tests/local-operator-api.test.mjs
+          node --test infra/offline-first/api/tests/commercial-data.test.mjs
           node infra/offline-first/api/tests/station-import.test.mjs
           node --test infra/offline-first/api/tests/music-state.test.mjs
           node infra/offline-first/api/tests/music-api.test.mjs
           node infra/offline-first/api/tests/music-import.test.mjs
           node --test infra/offline-first/api/tests/authority-control.test.mjs infra/offline-first/api/tests/authority-gateway.test.mjs
           node infra/offline-first/api/tests/station-authority.test.mjs
+          node --test infra/offline-first/api/tests/program-reserve-replay.test.mjs
+
+      - name: Verify local interactivity and tenant isolation
+        env:
+          HOUSEMIX_INTERACTIVITY_TEST_DATABASE_URL: postgres://housemix_test:test-only-password@localhost:5432/housemix_test
+        run: node --test infra/offline-first/api/tests/interactivity-api.test.mjs infra/offline-first/api/tests/gateway-listener-votes.test.mjs
+
+      - name: Verify browser access and commercial event scope
+        env:
+          HOUSEMIX_INTERACTIVITY_TEST_DATABASE_URL: postgres://housemix_test:test-only-password@localhost:5432/housemix_test
+        run: node --test infra/offline-first/api/tests/hmo-browser.test.mjs infra/offline-first/api/tests/local-campaigns.test.mjs
 
       - name: Verify encrypted station database backup and isolated restore
         env:

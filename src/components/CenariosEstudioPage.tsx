@@ -1,3 +1,4 @@
+import {useLocalCommercial,type LocalProgramsRequest} from "@/hooks/useLocalCommercial";
 import { POSITIVA_USER_ID } from "@/lib/clientAuthAccounts";
 import { notifyLocalOnAir } from "@/lib/desktopLocalOnAir";
 import { watchHouseMixRevisions } from "@/lib/housemixRevisionTransport";
@@ -62,6 +63,14 @@ const fileToDataUrl = (file: File): Promise<string> =>
     reader.readAsDataURL(file);
   });
 
+async function prepareStudioPng(file:File) {
+  for(const size of [3840,3200,2560,1920]){
+    const png=await compressImage(file,size,size,0.9,"image/png");
+    if(png.type==="image/png"&&png.size<=8*1024*1024)return png;
+  }
+  throw Error("Não foi possível preparar a arte PNG de até 8 MiB.");
+}
+
 const isValidUuid = (val: any): boolean => {
   if (typeof val !== "string") return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
@@ -94,12 +103,13 @@ const layoutAccentSoft: React.CSSProperties = {
 };
 const layoutAccent: React.CSSProperties = { color: "var(--layout-accent-color, #2563eb)" };
 
-export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string | null }>(
-  ({ effectiveUserId }, ref) => {
+export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string | null;localRequest?:LocalProgramsRequest }>(
+  ({ effectiveUserId,localRequest }, ref) => {
     const { user } = useAuth();
     const [resolvedTenant,setResolvedTenant]=useState<{auth:string;owner:string}|null>(null);
-    const targetUserId=resolvedTenant?.auth===user?.id?resolvedTenant?.owner:undefined;
-    useEffect(()=>{let active=true;if(!user?.id)return;const auth=user.id;void (supabase.rpc as any)("current_tenant_user_id").then(({data,error}:any)=>{if(!active)return;if(error||!data){setLoading(false);toast.error("Não foi possível identificar a emissora dos cenários");return;}setResolvedTenant({auth,owner:String(data)});});return()=>{active=false;};},[user?.id,effectiveUserId]);
+    const targetUserId=localRequest?(effectiveUserId??undefined):resolvedTenant?.auth===user?.id?resolvedTenant?.owner:undefined;
+    const local=useLocalCommercial("studio-images",localRequest);
+    useEffect(()=>{let active=true;if(localRequest||!user?.id)return;const auth=user.id;void (supabase.rpc as any)("current_tenant_user_id").then(({data,error}:any)=>{if(!active)return;if(error||!data){setLoading(false);toast.error("Não foi possível identificar a emissora dos cenários");return;}setResolvedTenant({auth,owner:String(data)});});return()=>{active=false;};},[user?.id,effectiveUserId,localRequest]);
     const [grupos, setGrupos] = useState<Grupo[]>([]);
     const [programas, setProgramas] = useState<Programa[]>([]);
     const [loading, setLoading] = useState(true);
@@ -113,6 +123,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
   syncGuard.current.editing = Boolean(savingId || editingIds.size);
   const loadAll = useCallback(async (background = false): Promise<boolean> => {
     const ownerId = targetUserId;
+    if(localRequest){local.refresh();return true;}
     if (!ownerId || (background && (syncGuard.current.editing || syncGuard.current.busy))) return false;
     const request = ++syncGuard.current.request;
     syncGuard.current.busy = true;
@@ -244,11 +255,35 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
     return () => { syncGuard.current.request++; syncGuard.current.busy = false; };
   }, [loadAll]);
   useEffect(() => {
-    if (!targetUserId) return;
+    if (!targetUserId || localRequest) return;
     return watchHouseMixRevisions(targetUserId, ["scenes", "programs"], () => loadAll(true));
-  }, [targetUserId, loadAll]);
+  }, [targetUserId,loadAll,localRequest]);
 
 
+
+  const versions=useRef(new Map<string,number>());
+  const editingLocal=useRef(editingIds);
+  editingLocal.current=editingIds;
+  useEffect(()=>{
+    if(!localRequest)return;
+    setLoading(local.loading);
+    if(!local.loading){
+      setGrupos(previous=>local.rows.map(({id,data,version})=>{
+        const draft=editingLocal.current.has(id)?previous.find(row=>row.id===id):undefined;
+        if(draft)return draft;
+        versions.current.set(id,version);
+        return {...data,id,user_id:targetUserId??"",tvs:Array.isArray(data.tvs)?data.tvs:[]} as unknown as Grupo;
+      }));
+    }
+  },[localRequest,local.rows,local.loading,targetUserId]);
+  useEffect(()=>{
+    if(!localRequest?.subscribePrograms)return;
+    return localRequest.subscribePrograms(value=>{
+      const snapshot=value as {programs?:{id:string;data:Programa}[]}|null;
+      if(snapshot?.programs)setProgramas(snapshot.programs
+        .filter(row=>row.data.ativo).map(row=>({...row.data,id:row.id})));
+    });
+  },[localRequest]);
 
   const addGrupo = async () => {
     const ownerId = targetUserId;
@@ -264,6 +299,14 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
       tvs: [{ posicao: 0, imagem_url: "" }],
     };
     try {
+      if(localRequest){
+        if(!local.canWrite)throw Error("Gravação local indisponível.");
+        const row=await local.commit(null,0,{nome:newGrupo.nome,rows:1,cols:2,programa_ids:[],art:""});
+        versions.current.set(row.id,row.version);
+        setGrupos(previous=>[...previous.filter(item=>item.id!==row.id),{...newGrupo,id:row.id}]);
+        setEditingIds(previous=>new Set(previous).add(row.id));
+        return;
+      }
       const { data, error } = await (supabase as any)
         .from("cenario_estudio_grupos")
         .insert({ id: newId, user_id: ownerId, nome: "Novo template", rows: 1, cols: 2, programa_ids: [] })
@@ -285,14 +328,14 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
     }
   };
 
-  useEffect(()=>{registerAddTemplate(()=>addGrupo());},[targetUserId]);
+  useEffect(()=>{registerAddTemplate(()=>addGrupo());},[targetUserId,localRequest,local.canWrite,local.commit]);
   useImperativeHandle(ref, () => ({ addGrupo }), [addGrupo]);
 
   const updateGrupo = (id: string, patch: Partial<Grupo>) => {
     setGrupos((prev) => {
       const next = prev.map((g) => (g.id === id ? { ...g, ...patch } : g));
       const ownerId = targetUserId;
-      if (ownerId) {
+      if (ownerId&&!localRequest) {
         try { localStorage.setItem(`nexohub_cenarios_grupos_${ownerId}`, JSON.stringify(next)); } catch {}
       }
       return next;
@@ -304,6 +347,12 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
     const ownerId = targetUserId;
     if (!ownerId) return;
     try {
+      if(localRequest){
+        if(!local.canWrite)throw Error("Gravação local indisponível.");
+        await local.commit(id,versions.current.get(id)??0,null,true);
+        setEditingIds(previous=>new Set([...previous].filter(value=>value!==id)));
+        return;
+      }
       if (isValidUuid(id)) {
         const { data, error } = await (supabase as any).from("cenario_estudio_grupos")
           .delete().eq("id", id).eq("user_id", ownerId).select("id").maybeSingle();
@@ -329,7 +378,10 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
 
   // Single artwork per group: stored at posicao=0
   const setGrupoArte = async (grupoId: string, file: File) => {
-    const compressed = await compressImage(file, 3840, 3840, 0.9);
+    let compressed:File;
+    try {
+      compressed=localRequest?await prepareStudioPng(file):await compressImage(file,3840,3840,0.9);
+    } catch(error) {toast.error(String(error));return;}
     const dataUrl = await fileToDataUrl(compressed);
     setGrupos((prev) =>
       prev.map((g) => {
@@ -366,6 +418,26 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
     setSavingId(oldGroupId);
 
     try {
+      if(localRequest){
+        if(!local.canWrite)throw Error("Gravação local indisponível.");
+        const tv=grupo.tvs.find(item=>item.posicao===0);
+        let art:string|undefined;
+        if(tv?._file){
+          const reference=await localRequest("commercial-upload",{domain:"studio-images",
+            bytes:new Uint8Array(await tv._file.arrayBuffer()),mime:tv._file.type});
+          if(typeof reference!=="string")throw Error("Envio local não confirmado.");
+          art=reference;
+        }else if(tv?.imagem_url==="")art="";
+        const saved=await local.commit(grupo.id,versions.current.get(grupo.id)??0,{
+          nome:grupo.nome,rows:grupo.rows,cols:grupo.cols,programa_ids:grupo.programa_ids,...(art===undefined?{}:{art}),
+        });
+        versions.current.set(grupo.id,saved.version);
+        setGrupos(previous=>previous.map(row=>row.id===grupo.id?
+          {...row,...saved.data,tvs:(saved.data.tvs??[]) as TV[]}:row));
+        setEditingIds(previous=>new Set([...previous].filter(value=>value!==grupo.id)));
+        toast.success("Template salvo");
+        return;
+      }
       // 1) Ensure grupo.id is a valid UUID for PostgreSQL
       let currentGroupId = isValidUuid(oldGroupId) ? oldGroupId : safeUuid();
       const validProgramaIds = (grupo.programa_ids || []).filter(isValidUuid);
@@ -500,6 +572,38 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
     }
   };
 
+  const [converting,setConverting]=useState(false);
+  const convertLegacyArtwork=async()=>{
+    if(!localRequest?.mediaBlob||!local.canWrite||converting||savingId||editingIds.size)return;
+    setConverting(true);
+    let converted=0,unavailable=0;
+    const controller=new AbortController();
+    try{
+      for(const row of local.rows){
+        const tvs=Array.isArray(row.data.tvs)?row.data.tvs as TV[]:[];
+        const reference=tvs.find(tv=>tv.posicao===0)?.imagem_url;
+        if(!reference)continue;
+        const hash=/^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(reference)?.[1];
+        if(!hash){unavailable++;continue;}
+        let art:string;
+        try{
+          const blob=await localRequest.mediaBlob(hash,controller.signal);
+          if(blob.type==="image/png")continue;
+          const png=await prepareStudioPng(new File([blob],"cenario", {type:blob.type}));
+          const uploaded=await localRequest("commercial-upload",{domain:"studio-images",
+            bytes:new Uint8Array(await png.arrayBuffer()),mime:png.type});
+          if(typeof uploaded!=="string")throw Error("Envio local não confirmado.");
+          art=uploaded;
+        }catch{unavailable++;continue;}
+        await local.commit(row.id,row.version,{nome:row.data.nome,rows:row.data.rows,cols:row.data.cols,
+          programa_ids:row.data.programa_ids??[],art});
+        converted++;
+      }
+      toast.success(`${converted} arte(s) convertida(s). ${unavailable} indisponível(is).`);
+    }catch(error){toast.error(`Lote interrompido após ${converted} conversão(ões). ${String(error)}`);}
+    finally{controller.abort();setConverting(false);}
+  };
+
   const toggleProgramaInGrupo = (grupoId: string, programaId: string) => {
     setGrupos((prev) =>
       prev.map((g) => {
@@ -563,6 +667,21 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
 
   return (
     <div className="space-y-6">
+      {local.error && <p role="alert">{local.error}</p>}
+      {localRequest?.mediaBlob && <Button type="button" variant="outline"
+        disabled={converting||!local.canWrite||Boolean(savingId)||editingIds.size>0}
+        onClick={()=>void convertLegacyArtwork()}>
+        {converting?"Convertendo artes...":"Converter artes legadas em PNG"}
+      </Button>}
+      {localRequest?.studioImagesXml && <Button variant="outline" onClick={async()=>{
+        try{
+          const data=await localRequest.studioImagesXml!();
+          const url=URL.createObjectURL(data);
+          const link=document.createElement("a");
+          link.href=url;link.download="cenarios-estudio.xml";link.click();
+          setTimeout(()=>URL.revokeObjectURL(url),1000);
+        }catch(error){toast.error(String(error));}
+      }}>Baixar XML local</Button>}
       {/* Compact creative-library overview: primary action stays visible. */}
       <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-white p-5 sm:p-6" aria-label="Biblioteca de cenários">
         <div className="flex min-w-0 items-center gap-3.5">
@@ -576,7 +695,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
             </p>
           </div>
         </div>
-        <Button type="button" onClick={() => void addGrupo()} className="h-10 rounded-xl bg-[#0055ff] px-4 text-xs font-bold text-white hover:bg-[#0045d1]">
+        <Button type="button" disabled={Boolean(localRequest&&!local.canWrite)} onClick={() => void addGrupo()} className="h-10 rounded-xl bg-[#0055ff] px-4 text-xs font-bold text-white hover:bg-[#0045d1]">
           <Plus size={16} className="mr-2"/> Novo cenário
         </Button>
       </section>
@@ -620,17 +739,24 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
           <GrupoCard
             key={grupo.id}
             grupo={grupo}
+            localRequest={localRequest}
             programas={programas}
             onChange={(patch) => updateGrupo(grupo.id, patch)}
             onSave={() => saveGrupo(grupo)}
             onToggleProgram={(pid) => toggleProgramaInGrupo(grupo.id, pid)}
             onSetArte={(file) => setGrupoArte(grupo.id, file)}
             onRemoveArte={() => removeGrupoArte(grupo.id)}
-            onCancel={() => setEditingIds(prev => {
-              const n = new Set(prev);
-              n.delete(grupo.id);
-              return n;
-            })}
+            onCancel={() => {
+              setEditingIds(previous=>new Set([...previous].filter(id=>id!==grupo.id)));
+              if(localRequest){
+                const current=local.rows.find(row=>row.id===grupo.id);
+                if(current){
+                  versions.current.set(grupo.id,current.version);
+                  setGrupos(previous=>previous.map(row=>row.id===grupo.id?
+                    {...current.data,id:grupo.id,user_id:targetUserId??"",tvs:current.data.tvs??[]} as unknown as Grupo:row));
+                }
+              }
+            }}
             saving={savingId === grupo.id}
           />
         ))}
@@ -723,10 +849,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
                             gridTemplateColumns: "repeat(" + t.cols + ",minmax(0,1fr))",
                             gridTemplateRows: "repeat(" + t.rows + ",minmax(0,1fr))",
                           }}>
-                          {Array.from({ length: t.rows * t.cols }, (_, i) => (
-                            <TvSlice key={i} posicao={i} row={Math.floor(i / t.cols)} col={i % t.cols}
-                              rows={t.rows} cols={t.cols} imageUrl={art}/>
-                          ))}
+                          <StudioGallerySlices group={t} reference={art} request={localRequest}/>
                         </div>
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/50 to-transparent"/>
                         <span className="absolute bottom-3 left-3 rounded-md bg-black/60 px-2.5 py-1 text-[10px] font-bold tracking-wide text-white">
@@ -823,9 +946,32 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
   }
 );
 
+function useStudioArtwork(request?:LocalProgramsRequest,reference?:string) {
+  const [resolved,setResolved]=useState("");
+  useEffect(()=>{
+    if(!request)return;
+    let live=true;
+    setResolved("");
+    const hash=/^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(reference??"")?.[1];
+    if(hash)void request("media",hash).then(result=>{
+      if(live&&typeof result==="string"&&/^data:image\/(png|jpeg|gif|webp|avif);base64,/.test(result))setResolved(result);
+    }).catch(()=>{});
+    return ()=>{live=false;};
+  },[request,reference]);
+  return resolved;
+}
+
+function StudioGallerySlices({group,reference,request}:{group:Grupo;reference:string;request?:LocalProgramsRequest}){
+  const art=useStudioArtwork(request,reference);
+  return <>{Array.from({length:group.rows*group.cols},(_,i)=>
+    <TvSlice key={i} posicao={i} row={Math.floor(i/group.cols)} col={i%group.cols}
+      rows={group.rows} cols={group.cols} imageUrl={request?art:reference}/>)}</>;
+}
+
 /* ─── Grupo Card ─── */
 interface GrupoCardProps {
   grupo: Grupo;
+  localRequest?:LocalProgramsRequest;
   programas: Programa[];
   onChange: (patch: Partial<Grupo>) => void;
   onSave: () => void;
@@ -836,11 +982,12 @@ interface GrupoCardProps {
   saving: boolean;
 }
 
-function GrupoCard({ grupo, programas, onChange, onSave, onToggleProgram, onSetArte, onRemoveArte, onCancel, saving }: GrupoCardProps) {
+function GrupoCard({ grupo,localRequest, programas, onChange, onSave, onToggleProgram, onSetArte, onRemoveArte, onCancel, saving }: GrupoCardProps) {
   const total = grupo.rows * grupo.cols;
   const cells = Array.from({ length: total }, (_, i) => i);
   const arte = grupo.tvs.find((t) => t.posicao === 0);
-  const arteUrl = arte?._localPreview || arte?.imagem_url || "";
+  const localArt=useStudioArtwork(localRequest,arte?.imagem_url);
+  const arteUrl = arte?._localPreview || (localRequest ? localArt : arte?.imagem_url) || "";
   const inputId = `arte-upload-${grupo.id}`;
 
   return (

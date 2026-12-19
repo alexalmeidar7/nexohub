@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, unlink, rmdir, writeFile } from "node:fs/pr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { backupProgramJournal } from "../program-backup.mjs";
+import { backupProgramJournal, replicateProgramJournal, verifyBatch } from "../program-backup.mjs";
 
 test("encrypted journal resumes in order and rejects altered or foreign archives", async () => {
   const directory = await mkdtemp(join(tmpdir(), "housemix-backup-test-"));
@@ -34,6 +34,66 @@ test("encrypted journal resumes in order and rejects altered or foreign archives
   } finally {
     key.fill(0);
     for (const name of await readdir(directory)) await unlink(join(directory, name));
+    await rmdir(directory);
+  }
+});
+
+test("the reserve receives only missing batches and rejects a valid but divergent journal", async () => {
+  const source = await mkdtemp(join(tmpdir(), "hm-source-"));
+  const destination = await mkdtemp(join(tmpdir(), "hm-reserve-"));
+  const divergent = await mkdtemp(join(tmpdir(), "hm-divergent-"));
+  const key = randomBytes(32);
+  const tenantId = randomUUID();
+  const page = (cursor, name) => ({ events: [{ sequence: cursor, data: { nome: name } }], cursor, has_more: cursor === "1" });
+  try {
+    await backupProgramJournal({ directory: source, key, tenantId,
+      loadPage: async after => after === "0" ? page("1", "First") : page("2", "Second") });
+    await backupProgramJournal({ directory: divergent, key, tenantId, maxPages: 1,
+      loadPage: async () => page("1", "Independent change") });
+    const [first] = (await readdir(source)).sort();
+    const bytes = (await readFile(join(source, first))).length;
+    const options = { source, destination, tenantId, key, maxBytes: bytes };
+    assert.deepEqual(await replicateProgramJournal(options), { cursor: "1", sourceCursor: "2", copiedBytes: bytes, caughtUp: false });
+    const complete = await replicateProgramJournal({ ...options, maxBytes: 4096 });
+    assert.equal(complete.cursor, "2");
+    assert.equal(complete.caughtUp, true);
+    assert.equal((await replicateProgramJournal({ ...options, maxBytes: 0 })).copiedBytes, 0);
+    const before = await readFile(join(divergent, first));
+    await assert.rejects(replicateProgramJournal({ ...options, destination: divergent }), /backup_replica_conflict/);
+    assert.deepEqual(await readFile(join(divergent, first)), before);
+    await assert.rejects(replicateProgramJournal({ ...options, tenantId: randomUUID() }));
+  } finally {
+    key.fill(0);
+    for (const directory of [source, destination, divergent]) {
+      for (const filename of await readdir(directory)) await unlink(join(directory, filename));
+      await rmdir(directory);
+    }
+  }
+});
+
+test("the v2 archive retains exact provenance and is isolated from legacy v1", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "hm-provenance-"));
+  const key = randomBytes(32);
+  const tenantId = randomUUID();
+  const event = {
+    sequence: "1", id: randomUUID(), program_id: randomUUID(), device_id: randomUUID(),
+    operation_id: randomUUID(), operator_subject: "operator-test", version: 1,
+    created_at: "2026-12-11T09:11:02.123456Z", data: { nome: "Program" },
+  };
+  const options = { directory, key, tenantId, format: "v2" };
+  const load = row => async () => ({ events: [row], cursor: "1", has_more: false });
+  try {
+    await assert.rejects(backupProgramJournal({
+      ...options, loadPage: load({ ...event, device_id: null }),
+    }), /invalid_backup_event_provenance/);
+    await backupProgramJournal({ ...options, loadPage: load(event) });
+    const [filename] = await readdir(directory);
+    const bytes = await readFile(join(directory, filename));
+    assert.deepEqual(verifyBatch(bytes, key, tenantId, filename, 1n, 1n, "v2"), [event]);
+    assert.throws(() => verifyBatch(bytes, key, tenantId, filename, 1n, 1n));
+  } finally {
+    key.fill(0);
+    for (const filename of await readdir(directory)) await unlink(join(directory, filename));
     await rmdir(directory);
   }
 });

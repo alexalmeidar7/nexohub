@@ -1,3 +1,5 @@
+import { useLocalCommercial, type LocalProgramsRequest } from "@/hooks/useLocalCommercial";
+import LocalCommercialImage from "./LocalCommercialImage";
 import { DateInput } from "@/components/ui/date-input";
 import { useState, useEffect, useRef } from "react";
 import { scrollToForm } from "@/lib/utils";
@@ -113,11 +115,15 @@ function getPlainText(htmlOrText?: string | null): string {
     .trim();
 }
 
-export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: string | null }) {
+export default function PromocoesPage({ effectiveUserId, localRequest }: { effectiveUserId?: string | null; localRequest?: LocalProgramsRequest }) {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [loading, setLoading] = useState(true);
-  const [items, setItems] = useState<Promocao[]>([]);
+  const [cloudLoading, setLoading] = useState(true);
+  const [cloudItems, setItems] = useState<Promocao[]>([]);
+  const local = useLocalCommercial("promotions", localRequest);
+  const loading = localRequest ? local.loading : cloudLoading;
+  const items = localRequest ? local.rows.map(row => ({...row.data, id: row.id} as unknown as Promocao)) : cloudItems;
+  const editVersion = useRef(0);
   
   const [editingId, setEditingId] = useState<string | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
@@ -210,8 +216,8 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
   };
 
   useEffect(() => {
-    loadData();
-  }, [ownerId, ownerSlug, user?.email]);
+    if (!localRequest) void loadData();
+  }, [ownerId, ownerSlug, user?.email, localRequest]);
 
   const reset = () => {
     setForm({
@@ -224,6 +230,7 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
       banner_l_url: "",
     });
     setEditingId(null);
+    editVersion.current = 0;
     setSaving(false);
   };
 
@@ -235,6 +242,13 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
     if (isField1) setUploading1(true); else setUploading2(true);
 
     try {
+      if (localRequest) {
+        if (file.size > 8 * 1024 * 1024) throw new Error("O limite da imagem local é 8 MB.");
+        const reference = await localRequest("commercial-upload", {bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type});
+        if (typeof reference !== "string" || !/^\/__housemix_program_media\/[a-f0-9]{64}$/.test(reference)) throw new Error("Imagem local não confirmada.");
+        setForm(prev => ({ ...prev, [field]: reference }));
+        toast({ title: "Imagem salva localmente" }); return;
+      }
       const fileExt = file.name.split('.').pop();
       const folder = isField1 ? 'promos' : 'promos_l';
       const fileName = `${ownerId}/${folder}/${crypto.randomUUID()}.${fileExt}`;
@@ -284,6 +298,11 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
     };
 
     try {
+      if (localRequest) {
+        const { user_id, ...localPayload } = payload;
+        await local.commit(editingId, editVersion.current, localPayload);
+        toast({ title: "Promoção salva no banco local" }); reset(); return;
+      }
       const result = editingId
         ? await supabase.from("promocoes").update(payload).eq("id", editingId).eq("user_id", ownerId).select("*").single()
         : await supabase.from("promocoes").insert([payload]).select("*").single();
@@ -305,6 +324,7 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
   const handleEdit = async (item: Promocao) => {
     if (!ownerId) return;
 
+    editVersion.current = local.rows.find(row => row.id === item.id)?.version ?? 0;
     setEditingId(item.id);
     setForm({
       nome: item.nome || "",
@@ -329,6 +349,10 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
     if (!confirmed || !ownerId) return;
 
     try {
+      if (localRequest) {
+        const row = local.rows.find(entry => entry.id === id); if (!row) throw new Error("Cadastro não encontrado.");
+        await local.commit(id, row.version, null, true); toast({ title: "Promoção inativada no banco local" }); return;
+      }
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
       if (isUuid) {
         const { data, error } = await supabase.from("promocoes").delete()
@@ -351,6 +375,8 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
   return (
     <div className="nexo-scope space-y-6 w-full max-w-none mx-0" style={{ fontFamily: FONT }}>
       <div id="module-header-title" style={{ display: "none" }}>ADS — Promoções</div>
+      {localRequest && <div className="text-sm" role="status">{local.error || (local.connected ? "Banco local • atualizações por eventos" : "Banco local • verificando conexão de eventos")} {local.conflicts > 0 && ` • ${local.conflicts} conflitos de importação preservados`} {local.error && <button type="button" className="underline" onClick={local.refresh}>Tentar novamente</button>}</div>}
+      {localRequest && local.unconfirmed && <p role="alert">Gravação sem confirmação. Repita a mesma operação antes de editar outro cadastro.</p>}
 
       <style>{`
         .nexo-quill-editor {
@@ -473,12 +499,12 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
                   <div style={{...pillInput, display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', overflow: 'hidden'}}>
                     {uploading1 ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
                     <span className="truncate text-xs">{form.imagem_url ? "Trocar Imagem 1" : "Upload Banner"}</span>
-                    <input type="file" className="hidden" accept="image/*" onChange={(e) => handleFileUpload(e, 'imagem_url')} disabled={uploading1} />
+                    <input type="file" className="hidden" accept="image/*" onChange={(e) => handleFileUpload(e, 'imagem_url')} disabled={uploading1 || (!!localRequest && (!local.canWrite || local.unconfirmed))} />
                   </div>
                 </label>
                 {form.imagem_url && (
                   <div className="w-11 h-11 rounded-lg border-2 border-[#0055ff] overflow-hidden bg-white">
-                    <img src={form.imagem_url} alt="Preview 1" className="w-full h-full object-cover" />
+                    {localRequest ? <LocalCommercialImage reference={form.imagem_url} request={localRequest} alt="Preview 1" /> : <img src={form.imagem_url} alt="Preview 1" className="w-full h-full object-cover" />}
                   </div>
                 )}
               </div>
@@ -490,12 +516,12 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
                   <div style={{...pillInput, display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', overflow: 'hidden'}}>
                     {uploading2 ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
                     <span className="truncate text-xs">{form.banner_l_url ? "Trocar Imagem 2" : "Upload Banner L"}</span>
-                    <input type="file" className="hidden" accept="image/*" onChange={(e) => handleFileUpload(e, 'banner_l_url')} disabled={uploading2} />
+                    <input type="file" className="hidden" accept="image/*" onChange={(e) => handleFileUpload(e, 'banner_l_url')} disabled={uploading2 || (!!localRequest && (!local.canWrite || local.unconfirmed))} />
                   </div>
                 </label>
                 {form.banner_l_url && (
                   <div className="w-11 h-11 rounded-lg border-2 border-[#0055ff] overflow-hidden bg-white">
-                    <img src={form.banner_l_url} alt="Preview 2" className="w-full h-full object-cover" />
+                    {localRequest ? <LocalCommercialImage reference={form.banner_l_url} request={localRequest} alt="Preview 2" /> : <img src={form.banner_l_url} alt="Preview 2" className="w-full h-full object-cover" />}
                   </div>
                 )}
               </div>
@@ -503,11 +529,11 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
           </div>
 
           <div className="flex gap-2 pt-2">
-            <button style={limeBtn} onClick={handleSave} disabled={saving || uploading1 || uploading2}>
+            <button style={limeBtn} onClick={handleSave} disabled={saving || uploading1 || uploading2 || (!!localRequest && !local.canWrite)}>
               {saving || uploading1 || uploading2 ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
               {editingId ? "Atualizar" : "Cadastrar Promoção"}
             </button>
-            {editingId && <button style={ghostBtn} onClick={reset}><X size={16} /> Cancelar</button>}
+            {editingId && <button style={ghostBtn} onClick={reset} disabled={!!localRequest && local.unconfirmed}><X size={16} /> Cancelar</button>}
           </div>
         </div>
       </div>
@@ -584,6 +610,7 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
                   >
                     <td style={{ padding: "14px 20px", fontSize: 13, fontWeight: 700, color: DARK }}>
                       {item.nome || "Sem Nome"}
+                      {ownerId && <PromotionListeners key={ownerId+item.id} radio={ownerId} promotion={item.id}/>}
                     </td>
                     <td 
                       style={{ padding: "14px 14px", width: "150px", maxWidth: "160px", fontSize: 13, color: DARK }}
@@ -614,6 +641,7 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
                       <div style={{ display: "inline-flex", gap: 8 }}>
                         <button
                           onClick={() => handleEdit(item)}
+                          disabled={!!localRequest && (!local.canWrite || local.unconfirmed)}
                           style={{
                             width: 32, height: 32, borderRadius: 12,
                             background: CARD_BG, border: "none", cursor: "pointer",
@@ -626,6 +654,7 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
                         </button>
                         <button
                           onClick={() => handleDelete(item.id)}
+                          disabled={!!localRequest && !local.canWrite}
                           style={{
                             width: 32, height: 32, borderRadius: 12,
                             background: "#FEE2E2", border: "none", cursor: "pointer",
@@ -647,4 +676,29 @@ export default function PromocoesPage({ effectiveUserId }: { effectiveUserId?: s
       </section>
     </div>
   );
+}
+
+function PromotionListeners({radio,promotion}:{radio:string;promotion:string}){
+  const [page,setPage]=useState<{count:number;listeners:{id:string;name:string;at:string}[]}|null>(null);
+  const [offset,setOffset]=useState(0);
+  const [busy,setBusy]=useState(false);
+  const [failed,setFailed]=useState(false);
+  async function load(start:number){
+    setBusy(true);
+    setFailed(false);
+    try{
+      const {data,error}=await (supabase as any).rpc("nexo_mobile_promotion_list",{p_radio:radio,p_promotion:promotion,p_offset:start});
+      if(error||!Array.isArray(data?.listeners))throw Error();
+      setPage(data);
+      setOffset(start);
+    }catch{setFailed(true)}finally{setBusy(false)}
+  }
+  return <details onToggle={e=>{if(e.currentTarget.open&&!busy)void load(0)}}>
+    <summary className="cursor-pointer">Inscritos{page&&" ("+page.count+")"}</summary>
+    {busy?"Carregando…":failed?<button type="button" onClick={()=>load(offset)}>Tentar novamente</button>:<>
+      {page?.listeners.map(row=><p key={row.id}>{row.name} · {row.id.slice(0,8)} · {new Date(row.at).toLocaleString("pt-BR")}</p>)}
+      {offset>0&&<button type="button" onClick={()=>load(offset-100)}>Anterior</button>}
+      {page&&offset+100<page.count&&<button type="button" onClick={()=>load(offset+100)}>Próxima</button>}
+    </>}
+  </details>
 }

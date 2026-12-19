@@ -70,8 +70,11 @@ internal fun nativeProfileAvatar(url:String):Any{
     val active=LocalControlsEnabled.current
     val interaction=remember{MutableInteractionSource()};val hovered by interaction.collectIsHoveredAsState()
     val ring by animateFloatAsState(if(active&&(focused||hovered))1f else 0f,tween(180),label="profileRing")
-    Box(modifier.size(u.space(164)).onFocusChanged{focused=it.isFocused}.hoverable(interaction,enabled=active).border(u.space(3),Color.White.copy(alpha=ring),CircleShape).clip(CircleShape).clickable(enabled=active,onClick=onClick).semantics{contentDescription=label}.padding(u.space(7)),contentAlignment=Alignment.Center){
-        Box(Modifier.fillMaxSize().clip(CircleShape).background(glass),contentAlignment=Alignment.Center){
+    val profileChoice=NexoTvParity.enabled&&(label.startsWith("Entrar no perfil")||label=="Criar novo perfil")
+    val profileScale by animateFloatAsState(if(profileChoice&&active&&focused)1.15f else 1f,tween(240,easing=FastOutSlowInEasing),label="profileScale12")
+    val profileOpacity by animateFloatAsState(if(profileChoice&&!focused&&!hovered).65f else 1f,tween(240),label="profileOpacity12")
+    Box(modifier.size(u.space(190)).graphicsLayer{alpha=profileOpacity}.onFocusChanged{focused=it.isFocused}.hoverable(interaction,enabled=active).clickable(interactionSource=interaction,indication=null,enabled=active,onClick=onClick).semantics{contentDescription=label},contentAlignment=Alignment.Center){
+        Box(Modifier.size(u.space(164*profileScale)).border(u.space(3),Color.White.copy(alpha=ring),CircleShape).padding(u.space(7)).clip(CircleShape).background(glass),contentAlignment=Alignment.Center){
             if(model==null)Symbol("plus",Modifier.size(u.space(64)))else NativeAvatarImage(model,Modifier.fillMaxSize())
         }
     }
@@ -84,6 +87,11 @@ internal fun nativeProfileAvatar(url:String):Any{
     var busy by remember{mutableStateOf(false)}
     var message by remember{mutableStateOf("")}
     var mobileQr by remember{mutableStateOf(false)}
+    var actionsOpen by remember{mutableStateOf(false)}
+    val actionsFocus=remember{FocusRequester()}
+    val mobileQrFocus=remember{FocusRequester()}
+    var mobileQrWasOpen by remember{mutableStateOf(false)}
+    LaunchedEffect(mobileQr){if(mobileQr){mobileQrWasOpen=true;withFrameNanos{};runCatching{mobileQrFocus.requestFocus()}}else if(mobileQrWasOpen){kotlinx.coroutines.delay(620);mobileQrWasOpen=false;runCatching{actionsFocus.requestFocus()}}}
     // NEXO_MINHA_POSITIVA_V1
     var confirmLogout by remember{mutableStateOf(false)}
     var confirmDelete by remember{mutableStateOf(false)}
@@ -98,7 +106,7 @@ internal fun nativeProfileAvatar(url:String):Any{
     val user=account.str("id");val subs=profile.rows("sub_profiles")
     val myStation=when(BuildConfig.STATION_SLUG){"positivafm"->"Minha Positiva";"interativafm"->"Minha Interativa";else->"Minha "+BuildConfig.STATION_NAME}
     val enabled=owner!=null&&user.isNotBlank()
-    fun openEditor(target:JSONObject?=null,add:Boolean=false){mobileQr=false;showLikes=false;accountTab="Início";avatarPicker=false;accountLikes=services.v27CachedRows("likes:$owner:${account.str("id")}")?:emptyList();likesStatus=if(accountLikes.isEmpty())"Carregando…" else "";editId=target.str("id");name=if(add)"" else target.str("name").ifBlank{mainName};avatar=(if(target==null&&!add)profile.str("avatar_url").ifBlank{nativeGooglePhoto(account)}else target.str("avatar_url")).ifBlank{"/avatars/usr-default.png"};mode=if(add)"add" else if(target==null)"main" else "sub";message=""}
+    fun openEditor(target:JSONObject?=null,add:Boolean=false){actionsOpen=false;mobileQr=false;showLikes=false;accountTab="Início";avatarPicker=false;accountLikes=services.v27CachedRows("likes:$owner:${account.str("id")}")?:emptyList();likesStatus=if(accountLikes.isEmpty())"Carregando…" else "";editId=target.str("id");name=if(add)"" else target.str("name").ifBlank{mainName};avatar=(if(target==null&&!add)profile.str("avatar_url").ifBlank{nativeGooglePhoto(account)}else target.str("avatar_url")).ifBlank{"/avatars/usr-default.png"};mode=if(add)"add" else if(target==null)"main" else "sub";message=""}
     LaunchedEffect(initialArea,initialAreaId){if(initialArea){val target=initialAreaId.takeIf{it.isNotBlank()}?.let{id->subs.firstOrNull{it.str("id")==id}};openEditor(target)}}
     fun mutate(remove:Boolean=false){
         if(!enabled||busy||(!remove&&name.isBlank()))return
@@ -121,24 +129,25 @@ internal fun nativeProfileAvatar(url:String):Any{
             }catch(e:CancellationException){throw e}catch(e:Exception){message=e.message?:"Não foi possível salvar o perfil.";confirmDelete=false}finally{busy=false}
         }
     }
-    BackHandler(mode!="select"||confirmLogout||confirmDelete||mobileQr){if(!busy){when{mobileQr->mobileQr=false;avatarPicker->avatarPicker=false;confirmLogout->confirmLogout=false;confirmDelete->confirmDelete=false;else->mode="select"}}}
+    BackHandler(mode!="select"||confirmLogout||confirmDelete||mobileQr||actionsOpen){if(!busy){when{mobileQr->mobileQr=false;actionsOpen->{actionsOpen=false;runCatching{actionsFocus.requestFocus()}};avatarPicker->avatarPicker=false;confirmLogout->confirmLogout=false;confirmDelete->confirmDelete=false;else->mode="select"}}}
     LaunchedEffect(mode,confirmLogout,confirmDelete){withFrameNanos{};runCatching{(if(confirmLogout||confirmDelete)cancelFocus else if(mode=="select")focus else editFocus).requestFocus()}}
     val enter=remember{Animatable(0f)};LaunchedEffect(mode){enter.snapTo(0f);enter.animateTo(1f,tween(420))}
-    Box(Modifier.fillMaxSize().background(Brush.linearGradient(if(BuildConfig.STATION_SLUG=="positivafm")listOf(Color(0xFFDF1B22),Color(0xFF8D1E23),Color(0xFF111114))else listOf(accent,androidx.compose.ui.graphics.lerp(accent,Color.Black,.43f),Color(0xFF111114))))){
+    Box(Modifier.fillMaxSize().background(if(NexoTvParity.enabled&&mode=="select")Brush.linearGradient(listOf(Color.Black,Color.Black))else Brush.linearGradient(if(NexoTvParity.enabled)nexoStationPalette(accent)else listOf(accent,androidx.compose.ui.graphics.lerp(accent,Color.Black,.43f),Color(0xFF111114))))){
+        if(mode=="select"&&NexoTvParity.enabled) R18ProfileBackdrop(accent)
         Artwork(logo?:if(BuildConfig.STATION_SLUG=="positivafm")R.drawable.splash_positiva else R.drawable.splash_interativa,u.at(100,64,100,90))
         Copy(if(mode=="select")"Escolha seu perfil ou crie um novo" else if(mode=="add")"Criar novo perfil" else myStation,u,30,300,u.at(220,94,1450,60))
         if(mode=="select"){
             CompositionLocalProvider(LocalControlsEnabled provides (!confirmLogout&&!confirmDelete)){
-                Column(u.at(180,275,1560,705).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(u.space(20))){
+                Column(u.at(180,250,1560,755).verticalScroll(rememberScrollState()).padding(vertical=u.space(25)),verticalArrangement=Arrangement.spacedBy(u.space(20))){
                     Row(profileEntrance(u,0,leaving),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(24))){
                         AccountCircle(u,mainAvatar,"Entrar no perfil $mainName",Modifier.focusRequester(focus)){onSelect("");onContinue()}
                         Column(verticalArrangement=Arrangement.spacedBy(u.space(8))){
                             Copy(mainName,u,29,600,lines=2)
                             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(12))){
                                 Box(Modifier.background(Color.White.copy(alpha=.15f),CircleShape).padding(horizontal=u.space(14),vertical=u.space(5))){Copy("Conta Google",u,18)}
-                                GlassButton(u,myStation,Modifier.height(u.space(44)),enabled=enabled){openEditor()}
-                                GlassButton(u,"Acessar no celular",Modifier.height(u.space(44)),enabled=enabled){mobileQr=!mobileQr}
-                                // Logout is inside Minha Rádio.
+                                GlassButton(u,"Sair",Modifier.height(u.space(34)),enabled=enabled){confirmLogout=true}
+                                GlassButton(u,"",Modifier.size(u.space(44)).focusRequester(actionsFocus),icon=if(actionsOpen)"minus" else "plus",enabled=enabled){actionsOpen=!actionsOpen}
+                                AnimatedVisibility(actionsOpen,enter=fadeIn(tween(220))+slideInHorizontally(tween(280)){it/4},exit=fadeOut(tween(180))){Row(horizontalArrangement=Arrangement.spacedBy(u.space(12))){GlassButton(u,myStation,Modifier.height(u.space(44)),enabled=enabled){openEditor()};GlassButton(u,"Acessar no celular",Modifier.height(u.space(44)),enabled=enabled){mobileQr=!mobileQr}}}
                             }
                         }
                     }
@@ -179,8 +188,11 @@ internal fun nativeProfileAvatar(url:String):Any{
             }
             if(enter.value<.25f)NexoMyStationSkeleton(u,mode=="main")
         }
-        AnimatedVisibility(visible=mobileQr&&mode=="select",modifier=u.at(1090,244,245,245),enter=slideInHorizontally(tween(320,easing=FastOutSlowInEasing)){-it/5}+fadeIn(tween(320)),exit=slideOutHorizontally(tween(240)){-it/5}+fadeOut(tween(240))){
-            NativeQr("https://housemix.nexobrasil.net/"+BuildConfig.STATION_SLUG+"/pair?resume=1",Modifier.fillMaxSize().clip(u.round(16)))
+        AnimatedVisibility(visible=mobileQr&&mode=="select",modifier=if(NexoTvParity.enabled)u.at(1600,695,245,245) else u.at(1090,244,245,245),enter=slideInHorizontally(tween(620,easing=FastOutSlowInEasing)){it+it/2}+fadeIn(tween(420)),exit=slideOutHorizontally(tween(620,easing=FastOutSlowInEasing)){it+it/2}+fadeOut(tween(500))){
+            var qrFocused by remember{mutableStateOf(false)}
+            Box(Modifier.fillMaxSize().focusRequester(mobileQrFocus).onFocusChanged{qrFocused=it.isFocused}.focusProperties{left=FocusRequester.Cancel;right=FocusRequester.Cancel;up=FocusRequester.Cancel;down=FocusRequester.Cancel}.border(u.space(3),Color.White.copy(alpha=if(qrFocused)1f else 0f),u.round(19)).clickable{mobileQr=false}.padding(u.space(7)).semantics{contentDescription="Fechar QR Code"}){
+                NativeQr("https://housemix.nexobrasil.net/"+BuildConfig.STATION_SLUG+"/pair?resume=1",Modifier.fillMaxSize().clip(u.round(16)))
+            }
         }
         if(confirmLogout||confirmDelete)Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.64f)),contentAlignment=Alignment.Center){
             Column(Modifier.width(u.space(580)).background(interactionGlass,u.round(28)).padding(u.space(35)),verticalArrangement=Arrangement.spacedBy(u.space(20))){
@@ -208,7 +220,7 @@ internal fun nativeProfileAvatar(url:String):Any{
     var privacyRevision by remember{mutableIntStateOf(0)}
     val warmContext=androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(actions.owner,account.str("id")){val owner=actions.owner?:return@LaunchedEffect;val user=account.str("id");if(user.isBlank())return@LaunchedEffect;try{val songs=actions.services.listAccountLikes(owner,user);for(song in songs.take(10)){val cover=safeImage(song.str("capa"))?:continue;coil.Coil.imageLoader(warmContext).enqueue(coil.request.ImageRequest.Builder(warmContext).data(cover).size(320,320).build())}}catch(e:CancellationException){throw e}catch(_:Exception){}}
-    LaunchedEffect(pendingTab){val wanted=pendingTab?:return@LaunchedEffect; kotlinx.coroutines.delay(180L);if(tab!=wanted)onTab(wanted)}
+    LaunchedEffect(pendingTab){val wanted=pendingTab?:return@LaunchedEffect; if(!NexoTvParity.enabled)kotlinx.coroutines.delay(180L);if(tab!=wanted)onTab(wanted)}
     BackHandler(enabled=!picker&&contentFocused&&tab in tabs.drop(1)){runCatching{tabFocus[currentTabIndex].requestFocus()}}
     Box(u.at(180,195,1560,800)){
         Column(Modifier.fillMaxSize().padding(u.space(10)),verticalArrangement=Arrangement.spacedBy(u.space(24))){
@@ -360,3 +372,9 @@ private data class NativeAccountActions(val services:NativeServices,val owner:St
 // NEXO_LOCAL_V29_20261203
 
 // NEXO_LOCAL_V31_20261203
+
+// NEXO_POSITIVA_RODADA_11
+
+// NEXO_POSITIVA_RODADA_12
+
+// NEXO_POSITIVA_RODADA_13

@@ -1,33 +1,40 @@
 import { useState, useEffect } from "react";
+import { desktopStationSlug } from "@/lib/desktopStationSlug";
+import { localXmlSlug } from "@/lib/desktopLocalOnAir";
 import { supabase } from "@/integrations/supabase/client";
 import { findClientAccountById, findClientAccountByEmail } from "@/lib/clientAuthAccounts";
 
 export function useUserSlug(userId?: string) {
-  const [slug, setSlug] = useState<string | null>(() => {
-    if (!userId) return null;
-    const acc = findClientAccountById(userId) || findClientAccountByEmail(userId);
-    return acc?.slug || null;
-  });
+  const [resolved, setResolved] = useState<{owner:string; slug:string} | null>(null);
+  const account = userId && (findClientAccountById(userId) || findClientAccountByEmail(userId));
 
   useEffect(() => {
     if (!userId) return;
     const acc = findClientAccountById(userId) || findClientAccountByEmail(userId);
-    if (acc?.slug) {
-      setSlug(acc.slug);
-      return;
-    }
+    if (acc?.slug) return;
+    let active = true;
     const resolvedId = acc?.parentUserId || acc?.id || userId;
     (async () => {
       // O slug no nexohub é derivado do nome da rádio na empresa_config quando não há um campo explícito,
       // mas o App.tsx usa :userSlug vindo da URL. Para fins de linkagem de endpoints,
       // vamos buscar o nome da empresa e gerar um slug compatível.
-      const { data } = await supabase
+      const cached = window.houseMixDesktop && localXmlSlug(resolvedId);
+      if (cached && /^[a-z0-9_-]{1,64}$/i.test(cached) && cached !== resolvedId.slice(0,8)) {
+        const slug = await desktopStationSlug(resolvedId, cached);
+        if (active) setResolved({owner:userId, slug});
+        return;
+      }
+      const { data, error } = await supabase
         .from("empresa_config")
         .select("nome")
         .eq("user_id", resolvedId)
         .maybeSingle();
       
-      if (data?.nome) {
+      if (window.houseMixDesktop && (error || !data?.nome)) return;
+      const setSlug = (slug:string) => { if(active) setResolved({owner:userId, slug}); };
+      if (data?.nome && window.houseMixDesktop) {
+        setSlug(await desktopStationSlug(resolvedId, data.nome));
+      } else if (data?.nome) {
         const cleanSlug = data.nome
           .toLowerCase()
           .normalize("NFD")
@@ -39,9 +46,10 @@ export function useUserSlug(userId?: string) {
         setSlug(resolvedId.slice(0, 8));
       }
     })();
+    return () => { active = false; };
   }, [userId]);
 
-  return slug;
+  return (account && account.slug) || (resolved && resolved.owner === userId ? resolved.slug : null);
 }
 
 

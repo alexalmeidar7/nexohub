@@ -84,7 +84,8 @@
     "ws": "8.23.0",
     "xlsx": "^0.18.5",
     "zod": "^3.25.76",
-    "electron-updater": "^6.6.2"
+    "electron-updater": "^6.6.2",
+    "jsqr": "1.4.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.32.0",
@@ -157,7 +158,9 @@
       {
         "from": "desktop/runtime/ndi-bridge",
         "to": "runtime/ndi-bridge",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       },
       {
         "from": "desktop/runtime/local-api-host",
@@ -176,13 +179,28 @@
       {
         "from": "desktop/runtime/api",
         "to": "runtime/api",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       },
       {
         "from": "desktop/runtime/provisioner",
         "to": "runtime/provisioner",
         "filter": [
           "**/*"
+        ]
+      },
+      {
+        "from": "desktop/runtime/postgres",
+        "to": "runtime/postgres",
+        "filter": [
+          "bin/**",
+          "lib/**",
+          "share/**",
+          "doc/**",
+          "*.sha256",
+          "COPYRIGHT*",
+          "LICENSE*"
         ]
       },
       {

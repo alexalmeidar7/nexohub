@@ -1,0 +1,23 @@
+# House Mix Desktop 1.0.103 • candidato local
+
+Esta versão não foi publicada. O pacote tem a identidade do HMD oficial. Instale primeiro em uma máquina de homologação isolada. Não use uma cópia simultânea da identidade do LIVE2 na rede da emissora. O pacote não contém banco de cliente, token de sessão ou senha de operador.
+
+## Fluxo do operador
+
+1. Confirme que há uma cópia de segurança recuperável do acervo e do perfil. Abra o HMD com o usuário Windows habitual. Entre online com a conta titular.
+2. Em **Configurações → Sincronização entre computadores → Banco local · Plano A**, confira a conta, o nome do principal, as pastas e o diagnóstico. Somente o computador eleito e a conta titular podem iniciar o assistente. O HMD também confere o titular, a emissora ativa e o dispositivo principal na origem.
+3. Antes do primeiro preparo, use **Escolher** para indicar pastas locais em unidades fixas. Use diretórios privados da emissora fora de pastas sincronizadas. O assistente cria subpastas próprias. O PostgreSQL guarda dados e mídias operacionais. A pasta de mídias recebe cópias criptografadas e um arquivo com os registros de origem. O assistente não move um banco já preparado.
+4. Marque a confirmação do backup e use **Preparar PostgreSQL**. Se o diagnóstico indicar uma instalação parcial sem as chaves de retomada, interrompa a operação e preserve as pastas. Se oferecer **Retomar preparação**, use essa opção na mesma conta. Uma instalação existente não deve ser recriada.
+5. Quando aparecer **API e banco disponíveis**, a LAN pode ser preparada no botão de pareamento. Reinicie o HMD para carregar o certificado. O indicador TLS verifica o certificado apresentado por uma interface local. Confirme o funcionamento entre dois computadores separadamente.
+6. Crie uma senha local de pelo menos dez caracteres, diferente da senha online. Repita a senha e confirme **Importar dados da emissora**. Aguarde a conferência. As contagens se referem à etapa exibida. Em uma repetição, mantenha a mesma senha local. A importação usa a sessão autenticada e respeita as permissões de leitura existentes. Não fornece privilégios de administrador da nuvem.
+7. Confira a programação, os históricos, os totais e o acervo em homologação. Programe uma janela sem alterações concorrentes. Após uma importação verificada, digite a senha local novamente e use **Revisar e ativar Plano A**. Confirme apenas na emissora correta. O HMD relê a origem, verifica o vínculo e compara o conteúdo antes de conceder a autoridade. Se a origem mudar, revalide. Divergências em registros previamente importados podem exigir reconciliação técnica.
+8. Reinicie o HMD em horário seguro. Escolha **Plano A local** e use o e-mail do titular e a senha local. A opção **Ambiente online** preserva o acesso à nuvem. Não mantenha edições independentes nas duas origens. Voltar à tela online não replica ou desfaz gravações locais.
+
+## Falhas e verificações obrigatórias
+
+- Uma falha transacional reverte o lote correspondente. Arquivos cifrados já verificados podem permanecer para uma nova conferência. Não apague perfis, certificados ou chaves de preparação. O acesso ao arquivo depende da chave protegida no perfil Windows.
+- Um perfil já vinculado a outra conta, outro equipamento, uma autoridade divergente ou dados locais preexistentes fora do fluxo bloqueiam o avanço. O assistente não converte automaticamente instalações gerenciadas por outros processos.
+- Conferir programas, apresentadores, roteiros, agenda, dados comerciais, campanhas, relatórios, históricos, músicas e imagens reais. Os importadores cobrem os domínios mapeados e os registros visíveis para a sessão. A cópia criptografada de uma configuração não garante que todo módulo legado já a utilize. O fluxo não enumera objetos órfãos do Storage nem baixa recursos externos arbitrários.
+- O candidato limita uma leitura a 256 MiB de registros e 500 referências distintas ao Storage, até 256 MiB no conjunto e 24 MiB por arquivo, além dos limites de cada importador. Se excedidos, o lote deve ser revisto. Não repartir manualmente o banco ou excluir registros para contornar a proteção.
+- Antes da liberação, conferir o Windows após reinício sem internet, permissões dos discos, recuperação com interrupção real, autenticação local, alterações no principal, sincronização de uma estação secundária, vMix e retorno controlado. O ensaio da API em laboratório não inclui um reinício do Windows.
+- A preparação do Nexo Backup cria material de pareamento protegido e a chave pública local de A. O pareamento central, o transporte de réplicas e a comutação não são ligados por esse assistente. Mantenha o Supabase ativo até homologação e autorização expressa.

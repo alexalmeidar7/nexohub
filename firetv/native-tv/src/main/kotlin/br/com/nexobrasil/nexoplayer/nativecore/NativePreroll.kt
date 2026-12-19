@@ -70,16 +70,18 @@ import coil.request.ImageRequest
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-@Composable internal fun NativePreroll(media:JSONObject,audio:Boolean,onStarted:()->Unit,onFinish:()->Unit,smart:Boolean=false,breakTiming:()->Pair<Float,Long>?={null},onPlayed:()->Unit={},onBack:()->Unit={},commercialPhone:String="",smartSerial:Int=0,smartActive:Boolean=true,onSaveProduct:suspend (JSONObject)->Boolean={false},productAvatar:Any?=null,onEnding:()->Unit={},cartOwnerKey:String="",onCheckProduct:suspend (JSONObject)->Boolean={false},liveSeekPosition:()->Long?={null},onAnalytics:(String,String,Long,Long)->Unit={_,_,_,_->}){
+@Composable internal fun NativePreroll(media:JSONObject,audio:Boolean,onStarted:()->Unit,onFinish:()->Unit,smart:Boolean=false,breakTiming:()->Pair<Float,Long>?={null},onPlayed:()->Unit={},onBack:()->Unit={},commercialPhone:String="",smartSerial:Int=0,smartActive:Boolean=true,onSaveProduct:suspend (JSONObject)->Boolean={false},productAvatar:Any?=null,onEnding:()->Unit={},cartOwnerKey:String="",onCheckProduct:suspend (JSONObject)->Boolean={false},liveSeekPosition:()->Long?={null},onAnalytics:(String,String,Long,Long)->Unit={_,_,_,_->},onSmartResult:((Boolean)->Unit)?=null,onLocalMetric:(String)->Unit={}){
     val context=LocalContext.current
     val finish by rememberUpdatedState(onFinish)
+    val smartResult by rememberUpdatedState(onSmartResult)
+    val sequential=smart&&onSmartResult!=null
     val ending by rememberUpdatedState(onEnding)
     val started by rememberUpdatedState(onStarted)
     val playedCallback by rememberUpdatedState(onPlayed)
     val liveSeek by rememberUpdatedState(liveSeekPosition)
     val skipFocus=remember{FocusRequester()}
-    var progress by remember{mutableFloatStateOf(0f)}
-    var breakRemaining by remember{mutableLongStateOf(-1L)}
+    var progress by remember{mutableFloatStateOf(if(smart)breakTiming()?.first?:0f else 0f)}
+    var breakRemaining by remember{mutableLongStateOf(if(smart)breakTiming()?.second?:-1L else -1L)}
     val currentBreakTiming by rememberUpdatedState(breakTiming)
     val player=remember(media.str("url"),smartSerial){
         val http=DefaultHttpDataSource.Factory().setUserAgent("NexoTV/"+BuildConfig.VERSION_NAME).setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
@@ -87,6 +89,7 @@ import org.json.JSONObject
     }
 
     val exposure=remember(player){NexoV20Exposure(onAnalytics)}
+    val metric=remember(player){onLocalMetric}
     var remaining by remember(media,smartSerial){mutableIntStateOf(-1)}
     var done by remember(media,smartSerial){mutableStateOf(false)}
     var played by remember(media,smartSerial){mutableStateOf(false)}
@@ -135,8 +138,9 @@ import org.json.JSONObject
     var neutral by remember(smartSerial){mutableStateOf(true)}
     val neutralFocus=remember{FocusRequester()}
     LaunchedEffect(info,buttonsEntered,smartActive,smartSerial,creativeReady){if(smart&&smartActive&&buttonsEntered&&creativeReady){withFrameNanos{};neutral=!info&&!showLink;if(neutral)runCatching{neutralFocus.requestFocus()}else runCatching{(if(info&&contactUrl.isNotBlank())announceFocus else if(info)closeFocus else qrFocus).requestFocus()}}}
-    fun complete(){if(!done){done=true
-        if(smart){player.stop();if(active)finish()}
+    fun complete(completed:Boolean=false){if(!done){done=true
+        if(played)metric(if(completed)"completed" else "interrupted")
+        if(smart){player.stop();if(active){val result=smartResult;if(result!=null)result(completed)else finish()}}
         else if(!played){player.stop();ending();finish()}
         else productScope.launch{
             ending()
@@ -145,18 +149,33 @@ import org.json.JSONObject
         }
     }}
     DisposableEffect(player){
+        var alignedAtReady14=false
         val listener=object:Player.Listener{
-            override fun onIsPlayingChanged(isPlaying:Boolean){if(isPlaying&&!played){played=true;started();playedCallback()}
+            override fun onIsPlayingChanged(isPlaying:Boolean){if(isPlaying&&!played){played=true;metric("started");started();playedCallback()}
                 if(smart&&isPlaying)exposure.start(player.currentPosition,player.duration)}
-            override fun onPlaybackStateChanged(playbackState:Int){if(playbackState==Player.STATE_ENDED)complete();if(smart&&playbackState==Player.STATE_READY){val target=liveSeek();if(target!=null&&kotlin.math.abs(player.currentPosition-target)>1000L&&player.duration>target)player.seekTo(target)}}
+            override fun onPlaybackStateChanged(playbackState:Int){
+                if(playbackState==Player.STATE_ENDED){complete(true);return}
+                if(smart&&playbackState==Player.STATE_READY&&!alignedAtReady14&&!played){
+                    alignedAtReady14=true
+                    val target=liveSeek()
+                    if(sequential){
+                        val offset=PositivaBreakTimeline.safeOffset(target?:0L,player.duration)
+                        if(offset>0L)player.seekTo(offset)
+                        android.util.Log.i("NexoSmartBreak","R02 ready duration=${player.duration} seek=$offset serial=$smartSerial")
+                        if(active&&!done)player.play()
+                    }else if(target!=null&&kotlin.math.abs(player.currentPosition-target)>1000L&&player.duration>target)player.seekTo(target)
+                }
+            }
             override fun onPlayerError(error:PlaybackException){android.util.Log.w("NexoPlayback",(if(smart)"SMART_BREAK_" else if(audio)"PREROLL_AUDIO_" else "PREROLL_VIDEO_")+error.errorCodeName,error);complete()}
         }
         player.addListener(listener);try{
             val url=media.str("url").trim();val item=MediaItem.Builder().setUri(url)
             if(url.contains(".m3u8",true))item.setMimeType(MimeTypes.APPLICATION_M3U8)
-            player.setMediaItem(item.build(),if(smart)liveSeek()?.coerceAtLeast(0L)?:0L else 0L);player.prepare();player.play()
+            player.setMediaItem(item.build(),if(smart&&!sequential)liveSeek()?.coerceAtLeast(0L)?:0L else 0L)
+            if(sequential)player.playWhenReady=false
+            player.prepare();if(!sequential)player.play()
         }catch(_:Exception){complete()}
-        onDispose{if(smart)exposure.finish();player.removeListener(listener);player.release()}
+        onDispose{if(played&&!done)metric("interrupted");if(smart)exposure.finish();player.removeListener(listener);player.release()}
     }
     LaunchedEffect(player,smartActive){if(smart&&!smartActive){player.volume=0f;player.pause()}}
     LaunchedEffect(player,played,smartActive){if(played&&(!smart||smartActive)){for(i in 1..12){player.volume=i/12f;delay(50)}}}
@@ -166,7 +185,7 @@ import org.json.JSONObject
         var stall=0;var position=-1L;var wasPlaying=false;val deadline=android.os.SystemClock.elapsedRealtime()+180000L;val startupDeadline=android.os.SystemClock.elapsedRealtime()+30000L
         while(!done){
             val d=player.duration
-            if(smart&&active){exposure.sample(player.isPlaying,player.currentPosition,d);val target=liveSeek();if(target!=null&&player.isPlaying&&kotlin.math.abs(player.currentPosition-target)>2000L&&d>target&&exposure.canCorrect())player.seekTo(target)}
+            if(smart&&active){exposure.sample(player.isPlaying,player.currentPosition,d)}
             remaining=if(played&&d>0)((d-player.currentPosition+999)/1000).toInt().coerceAtLeast(0)else -1
             if(position==player.currentPosition)stall++ else stall=0
             position=player.currentPosition
@@ -306,3 +325,9 @@ private fun nexoV7CreativeImage(media:JSONObject):String {
 // NEXO_LOCAL_V18_20261202
 
 // NEXO_LOCAL_V20_20261202
+
+// NEXO_POSITIVA_RODADA_14
+
+// NEXO_POSITIVA_SMART_BREAK_REVIEW_01
+
+// NEXO_POSITIVA_SMART_BREAK_REVIEW_02

@@ -42,6 +42,7 @@ private class NexoYoutubeHost(context: android.content.Context) : android.widget
     private var lastFault = 0
     private var lastSeekSerial = -1
     private var lastBufferLog = 0L
+    private var lastQualityLog = 0L
     private var isVod = false
     private val vodCompletion=V32VodCompletion()
     private var reportTimeline:(Double,Double,Boolean)->Unit = {_,_,_->}
@@ -103,9 +104,9 @@ private class NexoYoutubeHost(context: android.content.Context) : android.widget
               <body><div id="player"></div><script>
               var player=null,ready=false,status=-1,fault=0,wants=false,silent=true,retryAt=0,vod=$vod,bufferingSince=0,fadeToken=0,lastSilent=null;
               function audioIntent(){if(lastSilent===silent)return;lastSilent=silent;var token=++fadeToken;if(silent){player.mute();return;}player.setVolume(0);player.unMute();var start=Date.now();function step(){if(token!==fadeToken||silent||!ready)return;var v=Math.min(100,Math.round((Date.now()-start)/5));player.setVolume(v);if(v<100)setTimeout(step,50);}step();}
-              function applyIntent(){if(!ready||fault!==0)return;audioIntent();if(wants&&status!==1&&status!==3&&(!vod||status!==0))player.playVideo();else if(!wants&&(status===1||status===3))player.pauseVideo();}
+              function applyIntent(){if(!ready||fault!==0)return;audioIntent();if(wants&&status!==1&&status!==3&&(!vod||status!==0))player.playVideo();else if(!wants)player.pauseVideo();}
               function setIntent(p,m){var changed=wants!==p||silent!==m;wants=p;silent=m;if(changed)applyIntent();else if(ready&&wants&&!vod&&status===3&&bufferingSince>0&&Date.now()-bufferingSince>18000&&Date.now()-retryAt>35000&&fault===0){retryAt=Date.now();player.pauseVideo();setTimeout(function(){if(wants&&ready&&fault===0)player.playVideo();},350);}else if(ready&&wants&&((!vod&&status===0)||status===2||status===5||status===-1)&&fault===0&&Date.now()-retryAt>5000){retryAt=Date.now();applyIntent();}}
-              var captionTimer=0,captionBusy=false,captionLast=0,captionWindow=0,captionAttempts=0;
+              var captionTimer=0,captionBusy=false,captionLast=0,captionWindow=0,captionAttempts=0,captionPlayingOnce=false;
               function nexoDisableCaptions(){
                 if(!ready||!player||captionBusy)return;
                 var now=Date.now();if(now-captionWindow>15000){captionWindow=now;captionAttempts=0;}
@@ -119,11 +120,12 @@ private class NexoYoutubeHost(context: android.content.Context) : android.widget
               }
               function scheduleCaptionOff(){clearTimeout(captionTimer);captionTimer=setTimeout(function(){if(Date.now()-captionLast>250)nexoDisableCaptions();},350);}
               function captionStartup(){nexoDisableCaptions();scheduleCaptionOff();setTimeout(nexoDisableCaptions,1200);setTimeout(nexoDisableCaptions,3000);}
-              function onYouTubeIframeAPIReady(){player=new YT.Player('player',{videoId:'$videoId',width:'100%',height:'100%',playerVars:{autoplay:0,controls:0,start:$initialSeconds,playsinline:1,cc_load_policy:0,origin:'$origin',rel:0},events:{onReady:function(){ready=true;captionStartup();applyIntent();},onApiChange:scheduleCaptionOff,onStateChange:function(e){status=e.data;bufferingSince=status===3?Date.now():0;if(status===1)captionStartup();},onError:function(e){fault=e.data;},onAutoplayBlocked:function(){fault=1000;}}});}
+              function onYouTubeIframeAPIReady(){player=new YT.Player('player',{videoId:'$videoId',width:'100%',height:'100%',playerVars:{autoplay:0,controls:0,start:$initialSeconds,playsinline:1,cc_load_policy:0,origin:'$origin',rel:0},events:{onReady:function(){ready=true;captionStartup();applyIntent();},onApiChange:scheduleCaptionOff,onStateChange:function(e){status=e.data;bufferingSince=status===3?Date.now():0;if(status===1&&(!${NexoTvParity.enabled}||!captionPlayingOnce)){captionPlayingOnce=true;captionStartup();}},onError:function(e){fault=e.data;},onAutoplayBlocked:function(){fault=1000;}}});}
               function seekVod(sec){if(ready&&vod&&fault===0){player.seekTo(sec,true);return true;}return false;}
-              function snapshot(){return JSON.stringify({status:status,fault:fault,ready:ready,position:ready&&vod?player.getCurrentTime():0,duration:ready&&vod?player.getDuration():0,loaded:ready&&vod?player.getVideoLoadedFraction():0});}
+              function snapshot(){return JSON.stringify({status:status,fault:fault,ready:ready,position:ready&&vod?player.getCurrentTime():0,duration:ready&&vod?player.getDuration():0,loaded:ready&&vod?player.getVideoLoadedFraction():0,quality:ready&&vod&&typeof player.getPlaybackQuality==='function'?player.getPlaybackQuality():'unknown'});}
               </script><script src="https://www.youtube.com/iframe_api"></script></body></html>
             """.trimIndent()
+            if(NexoTvParity.enabled&&vod)android.util.Log.i("NexoVodPerf","WebView hardwareAccelerated="+w.isHardwareAccelerated)
             w.loadDataWithBaseURL(origin + "/", html, "text/html", "UTF-8", null)
         } catch (e: Exception) {
             android.util.Log.e("NexoYoutube", "Cannot create WebView", e)
@@ -151,6 +153,7 @@ private class NexoYoutubeHost(context: android.content.Context) : android.widget
                 inFlight = false
                 val obj = runCatching { org.json.JSONObject(org.json.JSONTokener(raw).nextValue() as String) }.getOrNull() ?: return@evaluateJavascript
                 ready = obj.optBoolean("ready")
+                if(NexoTvParity.enabled&&isVod&&ready&&now-lastQualityLog>15000L){lastQualityLog=now;android.util.Log.i("NexoQuality","quality="+obj.optString("quality","unknown")+" buffered="+obj.optDouble("loaded",0.0))}
                 val fault = obj.optInt("fault")
                 val playing = fault == 0 && obj.optInt("status") == 1
                 if(playing)startedPlayback=true
@@ -293,3 +296,9 @@ internal class V32VodCompletion{
     }
 }
 // NEXO_LOCAL_V32_20261203
+
+// NEXO_POSITIVA_RODADA_07_20261209
+
+// NEXO_POSITIVA_RODADA_08
+
+// NEXO_POSITIVA_RODADA_15

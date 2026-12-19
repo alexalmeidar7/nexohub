@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resolveApiHost, resolveSnapshotLan } from "../network-config.mjs";
+import { resolveApiHost, resolveLocalDatabase, resolveSnapshotLan } from "../network-config.mjs";
 
 test("defaults to IPv4 loopback", () => {
   assert.equal(resolveApiHost({}), "127.0.0.1");
@@ -8,6 +8,21 @@ test("defaults to IPv4 loopback", () => {
 
 test("accepts explicit IPv4 loopback", () => {
   assert.equal(resolveApiHost({ HOUSEMIX_API_HOST: "127.0.0.1" }), "127.0.0.1");
+});
+
+test("the station API only connects to a PostgreSQL database on its own computer", () => {
+  assert.equal(resolveLocalDatabase("postgres://test:pass@localhost/housemix_test"),
+    "postgres://test:pass@127.0.0.1:5432/housemix_test");
+  assert.equal(resolveLocalDatabase("postgresql://test@127.0.0.2:8080/housemix_test"),
+    "postgresql://test@127.0.0.2:8080/housemix_test");
+  for (const url of [
+    "postgres://test@10.0.1.5/housemix_test",
+    "postgres://test@db.example.invalid/housemix_test",
+    "postgres://test@127.0.0.300/housemix_test",
+    "postgres://test@127.0.0.1/housemix_test?host=db.example.invalid",
+    "postgres://test@127.0.0.1",
+    "https://127.0.0.1/housemix_test",
+  ]) assert.throws(() => resolveLocalDatabase(url), /requires a local PostgreSQL URL/);
 });
 
 test("does not let HOUSEMIX_ALLOW_LAN bypass the hard stop", () => {

@@ -5,9 +5,17 @@ import path from "path";
 import { dynamicXmlPlugin } from "./vite-plugins/dynamicXmlPlugin";
 import { logoTransformPlugin } from "./vite-plugins/logoTransformPlugin";
 import { roteiroImagePlugin } from "./vite-plugins/roteiroImagePlugin";
+import { privateStationData } from "./vite-plugins/privateStationData";
 
-// https://vitejs.dev/config/
+const isolatedMode=(mode:string)=>mode==="offline-r3"||mode==="offline-r4"||mode==="offline-r5";
 export default defineConfig(({ mode }) => ({
+  ...(isolatedMode(mode)?{
+    envPrefix:["VITE_HOUSEMIX_LISTENER_STATIONS","VITE_HOUSEMIX_LOCAL_HMO_ENABLED","VITE_HOUSEMIX_AUTHORITY_ADMIN_ENABLED"],
+    define:{
+      "import.meta.env.VITE_SUPABASE_URL":JSON.stringify("https://offline.invalid"),
+      "import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY":JSON.stringify("housemix-local")
+    },
+  }:{}),
   server: {
     host: "::",
     port: 8080,
@@ -16,7 +24,8 @@ export default defineConfig(({ mode }) => ({
       overlay: false,
     },
   },
-  plugins: [nexoChatLanOriginPlugin(), react(), dynamicXmlPlugin(), logoTransformPlugin(), roteiroImagePlugin()],
+  publicDir: isolatedMode(mode) ? false : "public",
+  plugins: [privateStationData(isolatedMode(mode),mode==="hmd-r5"), nexoChatLanOriginPlugin(), react(), dynamicXmlPlugin(), logoTransformPlugin(), roteiroImagePlugin()],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

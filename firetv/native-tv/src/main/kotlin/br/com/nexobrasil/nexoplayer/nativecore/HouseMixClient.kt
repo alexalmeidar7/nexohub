@@ -3,6 +3,9 @@ package br.com.nexobrasil.nexoplayer.nativecore
 import android.net.Uri
 import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -16,8 +19,45 @@ class HouseMixClient(supabaseOrigin: String, internal val publishableKey: String
         require(it.scheme == "https" && it.host != null && it.encodedUserInfo == null)
     }
 
-    suspend fun stationPayload(slug: String): JSONObject =
-        function("public-player-data", body = JSONObject().put("slug", slug))
+    suspend fun stationPayload(slug: String): JSONObject = coroutineScope {
+        val schedule = if (slug in BuildConfig.GATEWAY_SCHEDULE_STATIONS.split(",") &&
+            Regex("[a-z0-9][a-z0-9-]{1,62}").matches(slug)) async { gatewaySchedule(slug) } else null
+        val payload = function("public-player-data", body = JSONObject().put("slug", slug))
+        schedule?.await()?.let { applyGatewaySchedule(payload, slug, it) }
+        payload
+    }
+
+    private suspend fun gatewaySchedule(slug: String): JSONObject? = withContext(Dispatchers.IO) {
+        try {
+            val endpoint = BuildConfig.GATEWAY_ORIGIN + "/housemix-gateway/v1/stations/" + slug + "/schedule"
+            val connection = URL(endpoint).openConnection() as HttpURLConnection
+            try {
+                connection.connectTimeout = 2000
+                connection.readTimeout = 2500
+                connection.instanceFollowRedirects = false
+                connection.useCaches = false
+                if (connection.responseCode != 200) return@withContext null
+                val bytes = connection.inputStream.use { input ->
+                    val buffer = ByteArray(65_537)
+                    var count = 0
+                    while (count < buffer.size) {
+                        val read = input.read(buffer, count, buffer.size - count)
+                        if (read < 0) break
+                        count += read
+                    }
+                    if (count == buffer.size) return@withContext null
+                    String(buffer, 0, count, Charsets.UTF_8)
+                }
+                JSONObject(bytes)
+            } finally {
+                connection.disconnect()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     suspend fun station(slug: String): StationBootstrap = StationBootstrap.fromJson(stationPayload(slug))
 
@@ -53,8 +93,37 @@ class HouseMixClient(supabaseOrigin: String, internal val publishableKey: String
             function("tv-pair-status", body = JSONObject().put("code", code).put("tvSessionId", deviceSessionId))
         )
 
-    suspend fun campaigns(ownerId: String): JSONObject =
-        function("public-player-ads", query = mapOf("radio_id" to ownerId))
+    suspend fun campaigns(ownerId: String): JSONObject {
+        val slug=BuildConfig.STATION_SLUG
+        if(slug !in BuildConfig.GATEWAY_CAMPAIGN_STATIONS.split(","))
+            return function("public-player-ads", query = mapOf("radio_id" to ownerId))
+        return withContext(Dispatchers.IO){
+            val path="/housemix-gateway/v1/stations/"+slug+"/campaigns"
+            val connection=URL(BuildConfig.GATEWAY_ORIGIN+path).openConnection() as HttpURLConnection
+            try{
+                connection.connectTimeout=2500
+                connection.readTimeout=10000
+                connection.instanceFollowRedirects=false
+                connection.useCaches=false
+                check(connection.responseCode==200){"Campanhas locais indisponíveis."}
+                val result=JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use{it.readText()})
+                check(result.str("userId")==ownerId)
+                fun normalize(row: JSONObject,field: String){
+                    val value=row.optString(field)
+                    row.put(field,if(value.startsWith(path+"/media/"))BuildConfig.GATEWAY_ORIGIN+value else "")
+                }
+                for(campaign in result.rows("campaigns")){
+                    for(media in campaign.rows("media")){
+                        for(field in listOf("url","backgroundUrl","productImage"))normalize(media,field)
+                        media.put("localCampaignId",campaign.str("id"))
+                    }
+                    val sbs=campaign.optJSONObject("smartBreakSbs")
+                    for(group in listOf("entry","exit"))for(clip in sbs.rows(group))normalize(clip,"url")
+                }
+                result
+            }finally{connection.disconnect()}
+        }
+    }
 
     suspend fun sponsors(ownerId: String, date: String, day: String, time: String): JSONObject =
         function("public-cenario-data", query = mapOf("uid" to ownerId, "date" to date, "day" to day, "time" to time))
@@ -85,10 +154,11 @@ class HouseMixClient(supabaseOrigin: String, internal val publishableKey: String
         return station
     }
     suspend fun lyrics(title:String,artist:String,duration:Int=0):String {
-        val body=JSONObject().put("title",title).put("artist",artist)
-        if(duration>0)body.put("duration",duration)
-        val r=function("fetch-lyrics",body=body)
-        return r.str("plainLyrics").ifBlank{r.str("syncedLyrics").replace(Regex("\\[\\d{2}:\\d{2}[.:]\\d{2,3}\\]"),"")}.ifBlank{"Letra indisponível para esta música."}
+        return R20Lyrics.lookup(title,artist,duration){song,performer,seconds->
+            val body=JSONObject().put("title",song).put("artist",performer)
+            if(seconds>0)body.put("duration",seconds)
+            function("fetch-lyrics",body=body)
+        }
     }
     suspend fun geocode(city:String):JSONObject=function("fetch-weather",body=JSONObject().put("action","geocode").put("query",city).put("count",20))
 

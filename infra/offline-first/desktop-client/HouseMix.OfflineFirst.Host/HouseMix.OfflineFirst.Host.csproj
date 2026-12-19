@@ -7,6 +7,26 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Npgsql" Version="8.0.6" />
     <ProjectReference Include="../HouseMix.OfflineFirst.Transport/HouseMix.OfflineFirst.Transport.csproj" />
+    <EmbeddedResource Include="../../schema/012_local_scripts.sql" LogicalName="012_local_scripts.sql" />
+    <EmbeddedResource Include="../../schema/013_local_commercial.sql" LogicalName="013_local_commercial.sql" />
+    <EmbeddedResource Include="../../schema/014_local_interactivity.sql" LogicalName="014_local_interactivity.sql" />
+    <EmbeddedResource Include="../../schema/017_local_listener_votes.sql" LogicalName="017_local_listener_votes.sql" />
+    <EmbeddedResource Include="../../schema/018_local_ad_campaigns.sql" LogicalName="018_local_ad_campaigns.sql" />
+    <EmbeddedResource Include="../../schema/019_local_ads_reporting.sql" LogicalName="019_local_ads_reporting.sql" />
+    <EmbeddedResource Include="../../schema/020_local_presenter_catalog.sql" LogicalName="020_local_presenter_catalog.sql" />
+    <EmbeddedResource Include="../../schema/021_local_operations_catalog.sql" LogicalName="021_local_operations_catalog.sql" />
+    <EmbeddedResource Include="../../schema/022_local_blitz_history.sql" LogicalName="022_local_blitz_history.sql" />
+    <EmbeddedResource Include="../../schema/026_local_studio_images.sql" LogicalName="026_local_studio_images.sql" />
+    <EmbeddedResource Include="../../schema/027_local_teleprompters.sql" LogicalName="027_local_teleprompters.sql" />
+    <EmbeddedResource Include="../../schema/028_local_interaction_history.sql" LogicalName="028_local_interaction_history.sql" />
+    <EmbeddedResource Include="../../schema/029_local_interaction_schedule.sql" LogicalName="029_local_interaction_schedule.sql" />
+    <EmbeddedResource Include="../../schema/030_local_interaction_media.sql" LogicalName="030_local_interaction_media.sql" />
+    <EmbeddedResource Include="../../schema/031_listener_vote_changes.sql" LogicalName="031_listener_vote_changes.sql" />
+    <EmbeddedResource Include="../../schema/032_station_access.sql" LogicalName="032_station_access.sql" />
+    <EmbeddedResource Include="../../schema/025_local_studio_catalog.sql" LogicalName="025_local_studio_catalog.sql" />
+    <EmbeddedResource Include="../../schema/024_local_promo_screen.sql" LogicalName="024_local_promo_screen.sql" />
+    <EmbeddedResource Include="../../schema/023_local_google_calendar.sql" LogicalName="023_local_google_calendar.sql" />
   </ItemGroup>
 </Project>

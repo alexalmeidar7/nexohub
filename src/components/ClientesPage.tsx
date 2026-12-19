@@ -1,3 +1,4 @@
+import {useLocalCommercial,type LocalProgramsRequest} from "@/hooks/useLocalCommercial";
 import { DateInput } from "@/components/ui/date-input";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -386,9 +387,12 @@ interface Evento {
   status: string;
 }
 
-export default function ClientesPage({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
+export default function ClientesPage({ effectiveUserId,localRequest }: { effectiveUserId?: string | null;localRequest?:LocalProgramsRequest } = {}) {
   const { role, user } = useAuth();
   const targetUserId = effectiveUserId || user?.id;
+  const localClients=useLocalCommercial("clients",localRequest);
+  const localBlitz=useLocalCommercial("blitz",localRequest);
+  const localEditVersion=useRef<number>();
   const formRef = useRef<HTMLElement | null>(null);
   const [loading, setLoading] = useState(true);
   const [clientes, setClientes] = useState<Cliente[]>([]);
@@ -652,9 +656,10 @@ export default function ClientesPage({ effectiveUserId }: { effectiveUserId?: st
     user?.id === "admin_alex_nexo" || 
     (user as any)?.isAdmin === true ||
     (user as any)?.plano === "Super Admin";
-  const isScopedToStation = !isSuperAdmin || (Boolean(effectiveUserId) && effectiveUserId !== user?.id);
+  const isScopedToStation = !!localRequest || !isSuperAdmin || (Boolean(effectiveUserId) && effectiveUserId !== user?.id);
 
   const load = async () => {
+    if(localRequest){localClients.refresh();localBlitz.refresh();return;}
     setLoading(true);
     try {
       const storedMeta = getStoredMetadata(targetUserId, !isScopedToStation);
@@ -846,8 +851,25 @@ export default function ClientesPage({ effectiveUserId }: { effectiveUserId?: st
   };
 
   useEffect(() => {
-    load();
-  }, [targetUserId]);
+    if(!localRequest)void load();
+  }, [targetUserId,localRequest]);
+
+  useEffect(()=>{
+    if(!localRequest)return;
+    const saved=getStoredMetadata(targetUserId,false);
+    setClientes(localClients.rows.filter(({data})=>!data.excluido).map(({id,data})=>{
+      const name=String(data.nome??"");
+      const legacy=saved[id]??saved[name]??{};
+      return {...legacy,...data,id,user_id:targetUserId??"",nome:name,
+        cnpj:String(data.cnpj??legacy.cnpj??""),endereco:String(data.endereco??legacy.endereco??""),
+        telefone_comercial:String(data.telefone??legacy.telefone??""),
+        cliente_desde:String(data.cliente_desde??legacy.cliente_desde??data.created_at??"").slice(0,10),
+        ativo:data.ativo!==false,
+      } as Cliente;
+    }));
+    setEventos(localBlitz.rows.map(row=>({...row.data,id:row.id})) as unknown as Evento[]);
+    setLoading(localClients.loading);
+  },[localRequest,localClients.rows,localClients.loading,localBlitz.rows,targetUserId]);
 
   const handleSave = async () => {
     if (!novo.nome.trim()) {
@@ -876,7 +898,14 @@ export default function ClientesPage({ effectiveUserId }: { effectiveUserId?: st
         ativo: novo.ativo,
       };
 
-      if (editingId) {
+      if(localRequest){
+        if(!localClients.canWrite)throw Error("Gravação local de Clientes indisponível.");
+        const row=localClients.rows.find(item=>item.id===editingId);
+        if(editingId&&!row)throw Error("Cliente indisponível.");
+        const {razao_social,...fields}=metaToSave;
+        await localClients.commit(editingId??null,editingId?(localEditVersion.current??row?.version??0):0,{...fields,nome:razao_social});
+        toast.success("Cliente salvo no servidor local.");
+      }else if (editingId) {
         const oldId = editingId;
         const oldName = (editingClient?.nome || "").trim();
         const oldNomeEmpresarial = (editingClient?.nome_empresarial || "").trim();
@@ -995,7 +1024,7 @@ export default function ClientesPage({ effectiveUserId }: { effectiveUserId?: st
         ativo: true,
       });
 
-      await load();
+      if(!localRequest)await load();
     } catch (e: any) {
       toast.error(e.message || "Erro ao salvar cliente.");
     } finally {
@@ -1004,6 +1033,7 @@ export default function ClientesPage({ effectiveUserId }: { effectiveUserId?: st
   };
 
   const handleEdit = (cliente: Cliente) => {
+    if(localRequest)localEditVersion.current=localClients.rows.find(row=>row.id===cliente.id)?.version;
     setEditingId(cliente.id);
     setEditingClient(cliente);
     const storedMeta = getStoredMetadata(targetUserId, !isScopedToStation);
@@ -1045,6 +1075,12 @@ export default function ClientesPage({ effectiveUserId }: { effectiveUserId?: st
   const handleToggleAtivo = async (cliente: Cliente) => {
     const novoStatus = !cliente.ativo;
     try {
+      if(localRequest){
+        const row=localClients.rows.find(item=>item.id===cliente.id);
+        if(!localClients.canWrite||!row)throw Error("Gravação local indisponível.");
+        await localClients.commit(row.id,row.version,{ativo:novoStatus});
+        return;
+      }
       if (cliente.id && !cliente.id.startsWith("local_")) {
         // Tenta atualizar em logos_patrocinadores
         const { error: logoUpdateError } = await supabase
@@ -1079,15 +1115,23 @@ export default function ClientesPage({ effectiveUserId }: { effectiveUserId?: st
 
   const handleDelete = async (cliente: Cliente) => {
     const confirmed = await confirmDialog({
-      title: "Excluir Cliente",
-      message: `Deseja realmente excluir o cadastro de "${cliente.nome}"? Esta ação não pode ser desfeita.`,
+      title: localRequest?"Arquivar cliente":"Excluir Cliente",
+      message: localRequest?`Arquivar o cadastro de "${cliente.nome}" e preservar o histórico?`:
+        `Deseja realmente excluir o cadastro de "${cliente.nome}"? Esta ação não pode ser desfeita.`,
       destructive: true,
-      confirmLabel: "Excluir",
+      confirmLabel: localRequest?"Arquivar":"Excluir",
       cancelLabel: "Cancelar"
     });
     if (!confirmed) return;
 
     try {
+      if(localRequest){
+        const row=localClients.rows.find(item=>item.id===cliente.id);
+        if(!localClients.canWrite||!row)throw Error("Gravação local indisponível.");
+        await localClients.commit(row.id,row.version,null,true);
+        toast.success("Cliente arquivado.");
+        return;
+      }
       // 1. Mark as excluded in Supabase if exists
       if (cliente.id && !cliente.id.startsWith("local_")) {
         const { error: logoDeleteError } = await supabase
@@ -1156,6 +1200,7 @@ export default function ClientesPage({ effectiveUserId }: { effectiveUserId?: st
 
   return (
     <div className="w-full max-w-none mx-0 space-y-6 pt-2 pb-12 font-sans animate-fade-in">
+      {localRequest&&localClients.error&&<p role="alert">{localClients.error}</p>}
       {/* 1. Form Section (Centered, Clean Flat Modern Style) */}
       <section ref={formRef} className="bg-white rounded-3xl p-6 lg:p-8 shadow-[0_4px_24px_rgba(0,0,0,0.03)] border border-slate-100/90">
         <div className="flex items-center justify-between mb-6 flex-wrap gap-3">

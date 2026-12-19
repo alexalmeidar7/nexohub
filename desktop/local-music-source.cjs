@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 
 const FILE_LIMIT_BYTES = 2_000_000;
 const ALLOWED_EXTENSIONS = new Set([".xml", ".txt", ".log", ".nowplaying"]);
@@ -17,20 +18,21 @@ function createLocalMusicSourceManager(root, onChange = () => {}, options = {}) 
   const watch = options.watch || fs.watch;
   const sourceFile = path.join(root, "local-music-sources.json");
   const watchers = new Map(), lastRead = new Map();
-  let sources = {};
+  let sources = new Map();
+  let selection = Promise.resolve();
   try {
     const saved = JSON.parse(fs.readFileSync(sourceFile, "utf8"));
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
       for (const [id, p] of Object.entries(saved)) {
-        if (validStation(id) && validLocalMusicPath(p)) sources[id] = p;
+        if (validStation(id) && validLocalMusicPath(p)) sources.set(id, p);
       }
     }
   } catch { /* first launch */ }
-  async function persist() {
+  async function persist(next) {
     await io.mkdir(root, { recursive: true });
-    const tmp = sourceFile + "." + process.pid + ".tmp";
+    const tmp = sourceFile + "." + randomUUID() + ".tmp";
     try {
-      await io.writeFile(tmp, JSON.stringify(sources, null, 2), { encoding: "utf8", mode: 0o600 });
+      await io.writeFile(tmp, JSON.stringify(Object.fromEntries(next), null, 2), { encoding: "utf8", mode: 0o600, flag: "wx" });
       await io.rename(tmp, sourceFile);
     } catch (error) {
       await io.rm(tmp, { force: true }).catch(() => {});
@@ -46,7 +48,7 @@ function createLocalMusicSourceManager(root, onChange = () => {}, options = {}) 
   }
   function startWatcher(id) {
     closeWatcher(id);
-    const file = sources[id];
+    const file = sources.get(id);
     if (!file) return;
     try {
       const entry = { watcher: null, debounce: null };
@@ -64,30 +66,51 @@ function createLocalMusicSourceManager(root, onChange = () => {}, options = {}) 
   }
   function getSource(id) {
     if (!validStation(id)) throw new Error("invalid_station");
-    const file = sources[id];
+    const file = sources.get(id);
     if (file && !watchers.has(id)) startWatcher(id);
     return file ? { configured: true, name: path.basename(file) } : { configured: false, name: "" };
   }
   async function savePickedSource(id, selectedPath) {
     if (!validStation(id) || !validLocalMusicPath(selectedPath)) throw new Error("invalid_local_music_source");
-    const stat = await io.stat(selectedPath);
-    if (!stat.isFile() || stat.size > FILE_LIMIT_BYTES) throw new Error("invalid_local_music_file");
-    sources[id] = selectedPath;
-    lastRead.delete(id);
-    await persist();
-    startWatcher(id);
-    return getSource(id);
+    const commit = selection.then(async () => {
+      const stat = await io.stat(selectedPath);
+      if (!stat.isFile() || stat.size > FILE_LIMIT_BYTES) throw new Error("invalid_local_music_file");
+      const next = new Map(sources).set(id, selectedPath);
+      await persist(next);
+      sources = next;
+      lastRead.delete(id);
+      startWatcher(id);
+      return getSource(id);
+    });
+    selection = commit.catch(() => {});
+    return commit;
   }
   async function read(id) {
     const source = getSource(id);
     if (!source.configured) return null;
-    const file = sources[id];
-    const stat = await io.stat(file);
-    if (!stat.isFile() || stat.size > FILE_LIMIT_BYTES) throw new Error("invalid_local_music_file");
-    const signature = [stat.size, stat.mtimeMs, stat.ino].join(":");
+    const file = sources.get(id);
+    const handle = await io.open(file, "r");
+    let stat, buffer;
+    try {
+      stat = await handle.stat();
+      if (!stat.isFile() || stat.size > FILE_LIMIT_BYTES) throw new Error("invalid_local_music_file");
+      const raw = Buffer.allocUnsafe(stat.size + 1);
+      let offset = 0;
+      while (offset < raw.length) {
+        const { bytesRead } = await handle.read(raw, offset, raw.length - offset, offset);
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+      const after = await handle.stat();
+      if (offset !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs) {
+        return null; // The automation is still writing. Keep the last accepted track.
+      }
+      buffer = raw.subarray(0, offset);
+    } finally {
+      await handle.close();
+    }
+    if (sources.get(id) !== file) return null;
     const existing = lastRead.get(id);
-    // Read actual bytes even when automation preserves size and mtime.
-    const buffer = await io.readFile(file);
     // Allow radio encodings; the UI already has an XML/TXT parser and normalizer.
     const bytes = new Uint8Array(buffer);
     const head = buffer.subarray(0, 256).toString("latin1");
@@ -100,10 +123,9 @@ function createLocalMusicSourceManager(root, onChange = () => {}, options = {}) 
       catch { content = new TextDecoder("windows-1252").decode(bytes); }
     }
     if (existing?.content === content) {
-      lastRead.set(id, { signature, content });
       return { name: source.name, content, changed: false, lastModified: stat.mtimeMs };
     }
-    lastRead.set(id, { signature, content });
+    lastRead.set(id, { content });
     return { name: source.name, content, lastModified: stat.mtimeMs, changed: true };
   }
   function close() {

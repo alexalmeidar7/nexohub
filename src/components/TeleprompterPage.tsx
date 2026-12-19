@@ -1,3 +1,4 @@
+import {useLocalCommercial,type LocalProgramsRequest} from "@/hooks/useLocalCommercial";
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -14,8 +15,9 @@ interface TP {
   created_at: string;
 }
 
-export default function TeleprompterPage() {
+export default function TeleprompterPage({localRequest}:{localRequest?:LocalProgramsRequest}={}) {
   const { user } = useAuth();
+  const local=useLocalCommercial("teleprompters",localRequest);
   const [tps, setTps] = useState<TP[]>([]);
   const [estudios, setEstudios] = useState<string[]>([]);
   const [estudio, setEstudio] = useState("");
@@ -24,10 +26,21 @@ export default function TeleprompterPage() {
   const [initialLoading, setInitialLoading] = useState(true);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || localRequest) return;
     loadTPs();
     loadEstudios();
-  }, [user]);
+  }, [user,localRequest]);
+
+  useEffect(()=>{
+    if(!localRequest)return;
+    setInitialLoading(local.loading);
+    setTps(local.rows.map(({id,data})=>({...data,id} as unknown as TP))
+      .sort((a,b)=>String(b.created_at??"").localeCompare(String(a.created_at??""))));
+  },[localRequest,local.rows,local.loading]);
+  useEffect(()=>localRequest?.subscribePrograms?.(value=>{
+    const snapshot=value as {programs?:{data:{estudio?:string}}[]}|null;
+    if(snapshot?.programs)setEstudios([...new Set(snapshot.programs.map(row=>row.data.estudio).filter((name):name is string=>Boolean(name)))]);
+  }),[localRequest]);
 
   async function loadEstudios() {
     if (!user) return;
@@ -64,11 +77,22 @@ export default function TeleprompterPage() {
   }
 
   async function handleAdd() {
-    if (!user || !estudio.trim() || !nome.trim()) {
+    if ((!user && !localRequest) || !estudio.trim() || !nome.trim()) {
       toast({ title: "Preencha todos os campos", variant: "destructive" });
       return;
     }
     setLoading(true);
+    if(localRequest){
+      try{
+        if(!local.canWrite)throw Error("Gravação local indisponível.");
+        await local.commit(null,0,{estudio,nome,ativo:true});
+        setNome("");setEstudio("");
+        toast({title:"TP cadastrado."});
+      }catch(error){toast({title:String(error),variant:"destructive"});}
+      finally{setLoading(false);}
+      return;
+    }
+    if(!user)return;
     const { error } = await (supabase as any)
       .from("teleprompters")
       .insert({ user_id: user.id, estudio: estudio.trim(), nome: nome.trim() });
@@ -84,8 +108,15 @@ export default function TeleprompterPage() {
   }
 
   async function handleToggle(tp: TP) {
-    if (!user) return;
+    if (!user && !localRequest) return;
     try {
+      if(localRequest){
+        const row=local.rows.find(item=>item.id===tp.id);
+        if(!row||!local.canWrite)throw Error("Gravação local indisponível.");
+        await local.commit(tp.id,row.version,{nome:tp.nome,estudio:tp.estudio,ativo:!tp.ativo});
+        return;
+      }
+      if(!user)return;
       const { data, error } = await (supabase as any)
         .from("teleprompters")
         .update({ ativo: !tp.ativo })
@@ -103,8 +134,15 @@ export default function TeleprompterPage() {
   }
 
   async function handleDelete(id: string) {
-    if (!user || !(await confirmDialog("Remover este TP?"))) return;
+    if ((!user && !localRequest) || !(await confirmDialog("Remover este TP?"))) return;
     try {
+      if(localRequest){
+        const row=local.rows.find(item=>item.id===id);
+        if(!row||!local.canWrite)throw Error("Gravação local indisponível.");
+        await local.commit(id,row.version,null,true);
+        return;
+      }
+      if(!user)return;
       const { data, error } = await (supabase as any)
         .from("teleprompters")
         .delete()
@@ -127,6 +165,7 @@ export default function TeleprompterPage() {
 
   return (
     <div className="space-y-6 w-full max-w-none mx-0">
+      {local.error && <p role="alert">{local.error}</p>}
       {/* Form */}
       <div className="rounded-xl p-5 space-y-4" style={{ backgroundColor: "#f0f2f8", border: "1px solid #e2e8f0" }}>
         <h3 className="text-sm font-bold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>Cadastrar TP</h3>

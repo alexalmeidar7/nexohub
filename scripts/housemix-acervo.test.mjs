@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {createHash,randomUUID} from 'node:crypto';
+import {mkdtemp,mkdir,writeFile,readFile} from 'node:fs/promises';
+import {join,resolve} from 'node:path';
+import {reconcile} from './housemix-acervo.mjs';
+test('content migration preserves duplicates by ID, refuses corruption and resumes',async()=>{
+  const base=await mkdtemp(resolve('tmp/r3-media-'));
+  const source=join(base,'src'),destination=join(base,'dst'),tenant=randomUUID();
+  await mkdir(source);await mkdir(destination);
+  const sha256=createHash("sha256").update("abc").digest("hex");
+  const objects=['a','b','absent','different'].map(path=>({tenant,path,id:randomUUID(),sha256}));
+  for(const path of ['a','b','different'])await writeFile(join(source,path),path==='different'?'xyz':'abc');
+  const options={source,destination,tenant,objects};
+  const preview=await reconcile(options);
+  assert.deepEqual([preview.missing.length,preview.divergent.length,preview.pending.length,preview.duplicates.length],[1,1,2,1]);
+  const copy=await reconcile({...options,apply:true});
+  assert.deepEqual([copy.copied,copy.reused,copy.verified],[1,1,2]);
+  assert.equal((await reconcile({...options,apply:true})).copied,0);
+  const blob=join(destination,tenant,sha256+".blob");
+  await writeFile(blob,"xyz");
+  assert.equal((await reconcile({...options,apply:true})).divergent.length,3);
+  assert.equal(await readFile(blob,'utf8'),'xyz');
+  await assert.rejects(reconcile({...options,tenant:randomUUID()}),/invalid_object/);
+  await assert.rejects(reconcile({...options,objects:[{...objects[0],path:"../other"}]}),/invalid_object/);
+});

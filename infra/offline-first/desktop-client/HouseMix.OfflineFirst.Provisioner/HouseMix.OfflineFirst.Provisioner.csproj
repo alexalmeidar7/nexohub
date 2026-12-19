@@ -9,5 +9,7 @@
   <ItemGroup>
     <PackageReference Include="Npgsql" Version="8.0.6" />
     <ProjectReference Include="../HouseMix.OfflineFirst.Transport/HouseMix.OfflineFirst.Transport.csproj" />
+    <Content Include="../../schema/*.sql" Link="schema/%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

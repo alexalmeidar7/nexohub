@@ -1,3 +1,5 @@
+import { useLocalCommercial, type LocalProgramsRequest } from "@/hooks/useLocalCommercial";
+import LocalCommercialImage from "./LocalCommercialImage";
 import { DateInput } from "@/components/ui/date-input";
 import { useState, useEffect, useRef, useMemo, useLayoutEffect, Suspense } from "react";
 import { Button } from "@/components/ui/button";
@@ -38,6 +40,11 @@ interface Logo {
   excluido: boolean;
   excluido_at: string | null;
   user_id?: string;
+}
+
+function sponsorLogoExpired(logo: Logo, today = new Date()) {
+  const day = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  return Boolean(logo.data_final && new Date(logo.data_final + "T23:59:59").getTime() < day.getTime());
 }
 
 interface Programa {
@@ -154,11 +161,14 @@ function fileToDataUrl(file: File): Promise<string> {
 
 interface LogosPatrocinadoresPageProps {
   effectiveUserId?: string | null;
+  localRequest?: LocalProgramsRequest;
+  localPrograms?: Programa[];
 }
 
-export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatrocinadoresPageProps) {
+export default function LogosPatrocinadoresPage({ effectiveUserId, localRequest, localPrograms }: LogosPatrocinadoresPageProps) {
   const { user } = useAuth();
   const { toast } = useToast();
+  const catalogue = useLocalCommercial("clients",localRequest);
   const [logos, setLogos] = useState<Logo[]>([]);
   const [excludedLogos, setExcludedLogos] = useState<Logo[]>([]);
   const [programas, setProgramas] = useState<Programa[]>([]);
@@ -213,6 +223,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
   const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
+    if (localRequest) return;
     if (effectiveUserId) {
       setDataUserId(effectiveUserId);
       return;
@@ -537,8 +548,32 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
   };
 
   useEffect(() => {
-    loadData(dataUserId || effectiveUserId || user?.id);
-  }, [dataUserId, effectiveUserId, user]);
+    if (!localRequest) void loadData(dataUserId || effectiveUserId || user?.id);
+  }, [dataUserId, effectiveUserId, user, localRequest]);
+
+  useEffect(() => {
+    if (!localRequest) return;
+    const rows = catalogue.rows.filter(({data})=>typeof data.logo_url==="string" && data.logo_url)
+      .map(({id,data})=>({...data,id}) as unknown as Logo);
+    const today = new Date();
+    const cutoff = new Date(today);
+    cutoff.setDate(cutoff.getDate() - 180);
+    setLogos(rows.filter(row=>!row.excluido&&!sponsorLogoExpired(row,today)));
+    setExcludedLogos(rows.filter(row=>row.excluido
+      ? Boolean(row.excluido_at && new Date(row.excluido_at)>cutoff)
+      : sponsorLogoExpired(row,today)));
+    setLoading(catalogue.loading);
+  }, [localRequest,catalogue.rows,catalogue.loading]);
+  useEffect(() => {
+    if (localRequest) setProgramas(localPrograms ?? []);
+  }, [localRequest,localPrograms]);
+
+  async function saveLocalSponsor(id:string|null, patch:Partial<Logo>) {
+    if (!catalogue.canWrite) throw Error("Operação local sem permissão de gravação.");
+    const row = id ? catalogue.rows.find(item=>item.id===id) : undefined;
+    if (id && !row) throw Error("Logo local não encontrada.");
+    return catalogue.commit(id,row?.version??0,{ativo:row?.data.ativo!==false,...patch});
+  }
 
   useEffect(() => {
     if (!programaPickerOpen) return;
@@ -601,6 +636,13 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
   };
 
   const uploadLogo = async (file: File): Promise<string> => {
+    if (localRequest) {
+      const reference = await localRequest("commercial-upload",{
+        bytes:new Uint8Array(await file.arrayBuffer()),mime:file.type,domain:"clients",
+      });
+      if (typeof reference !== "string") throw Error("Envio local não confirmado.");
+      return reference;
+    }
     // Keep original PNG format — do NOT compress to webp for sponsor logos
     const activeUid =
       dataUserId ||
@@ -642,12 +684,12 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
   };
 
   const startAdjustLogo = async (logo: Logo) => {
-    const src = sponsorLogoSrc(logo.logo_url, logo.nome);
-    if (src === MISSING_LOGO_PLACEHOLDER) {
-      toast({ title: "Esta logo não tem imagem", description: "Envie o arquivo da logo pela edição antes de ajustar.", variant: "destructive" });
-      return;
-    }
     try {
+      const hash = /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(logo.logo_url)?.[1];
+      const src = localRequest ? (hash ? await localRequest("media",hash) : "") :
+        sponsorLogoSrc(logo.logo_url, logo.nome);
+      if (typeof src !== "string" || !src || src === MISSING_LOGO_PLACEHOLDER)
+        throw Error("Envie o arquivo da logo pela edição antes de ajustar.");
       const res = await fetch(src);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
@@ -673,6 +715,11 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
         throw new Error("Não foi possível identificar esta logo com segurança no banco. Recarregue a página e tente novamente.");
       }
       const logo_url = await uploadLogo(file);
+      if (localRequest) {
+        await saveLocalSponsor(target.id,{logo_url});
+        toast({title:"Logo ajustada e salva!"});
+        return;
+      }
       const { data, error } = await supabase
         .from("logos_patrocinadores")
         .update({ logo_url })
@@ -720,6 +767,14 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
     try {
       const logo_url = await uploadLogo(file);
       const toDbPid = (v: string) => (v === "__none__" ? null : v);
+      if (localRequest) {
+        for (const pid of targets) await saveLocalSponsor(null,{
+          nome,logo_url,programa_id:toDbPid(pid),data_final:expDate,excluido:false,
+        });
+        toast({title:"Logo salva."});
+        setTransformModalOpen(false);
+        return;
+      }
       const currentLocal = activeUid ? getLocalLogos(activeUid) : [];
       const newItems: Logo[] = [];
 
@@ -786,7 +841,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const targets = editingFullId ? (programaId ? [programaId] : []) : programaIds;
-    if (!user || targets.length === 0 || !dataFinal) {
+    if ((!user && !localRequest) || targets.length === 0 || !dataFinal) {
       toast({ title: "Preencha todos os campos obrigatórios.", variant: "destructive" });
       return;
     }
@@ -798,6 +853,29 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
       resolveStationUid(dataUserId, effectiveUserId, user) ||
       user?.id ||
       "";
+
+    if (localRequest) {
+      setSaving(true);
+      try {
+        if (editingFullId) {
+          const file = pendingFiles[0]?.file;
+          const image = file ? {logo_url:await uploadLogo(file)} : {};
+          await saveLocalSponsor(editingFullId,{...image,nome:nomeLogo,programa_id:toDbPid(targets[0]),data_final:dataFinal});
+        } else {
+          if (!pendingFiles.length) throw Error("Adicione pelo menos uma logo.");
+          for (const entry of pendingFiles) {
+            const logo_url=await uploadLogo(entry.file);
+            const nome=(entry.nome||entry.file.name.replace(/\.[^.]+$/,"")).trim().toUpperCase();
+            for (const pid of targets) await saveLocalSponsor(null,{nome,logo_url,programa_id:toDbPid(pid),data_final:dataFinal,excluido:false});
+          }
+        }
+        resetForm();
+        toast({title:"Logo salva."});
+      } catch (error) {
+        toast({title:"Erro ao salvar logo",description:String(error),variant:"destructive"});
+      } finally { setSaving(false); }
+      return;
+    }
 
     // Edit mode: update existing logo
     if (editingFullId) {
@@ -928,6 +1006,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
   // Atualiza o registro real no banco: tenta pelo id; se não achar (id de cache/XML/snapshot),
   // localiza pelo dono + arquivo da imagem (+ programa). Garante sessão válida antes.
   const updateLogoRecord = async (item: Logo | undefined, id: string, patch: { excluido?: boolean; excluido_at?: string | null; ativo?: boolean; programa_id?: string | null; data_final?: string | null }, ownerFallback: string) => {
+    if (localRequest) return saveLocalSponsor(id,patch);
     const { data: sess } = await supabase.auth.getSession();
     if (!sess?.session) {
       const { data: ref } = await supabase.auth.refreshSession();
@@ -976,6 +1055,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
       }
     }
 
+    if (localRequest) { toast({title:"Logo movida para Excluídas"}); return; }
     if (activeUid && target) {
       const local = getLocalLogos(activeUid);
       const updated = local.filter((l) => l.id !== id);
@@ -994,6 +1074,18 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
 
   const confirmRestore = async () => {
     if (!restoreLogo || restoring) return;
+    if (localRequest) {
+      setRestoring(true);
+      try {
+        const [first,...others]=restoreProgramaIds;
+        const data_final = !restoreLogo.data_final || sponsorLogoExpired(restoreLogo) ? defaultExpiration : restoreLogo.data_final;
+        await saveLocalSponsor(restoreLogo.id,{programa_id:first||null,ativo:true,excluido:false,excluido_at:null,data_final});
+        for (const id of others) await copyLogoToPrograma({...restoreLogo,data_final},id);
+        setRestoreLogo(null);
+      } catch (error) { toast({title:"Erro ao restaurar logo",description:String(error),variant:"destructive"}); }
+      finally { setRestoring(false); }
+      return;
+    }
     const activeUid =
       dataUserId ||
       effectiveUserId ||
@@ -1078,6 +1170,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
   };
 
   const handlePermanentDelete = async (id: string) => {
+    if (localRequest) return;
     const activeUid =
       dataUserId ||
       effectiveUserId ||
@@ -1113,6 +1206,13 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
       user?.id ||
       "";
     try {
+      if (localRequest) {
+        await saveLocalSponsor(editingLogoId,{data_final:editDate,ativo:true});
+        setEditingLogoId(null);
+        setEditDate("");
+        toast({title:"Validade atualizada!"});
+        return;
+      }
       const { data, error } = await supabase.from("logos_patrocinadores")
         .update({ data_final: editDate, ativo: true })
         .eq("id", editingLogoId).eq("user_id", activeUid).select("id");
@@ -1155,6 +1255,11 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
       resolveStationUid(dataUserId, effectiveUserId, user) ||
       user?.id ||
       "";
+    if (localRequest) {
+      await saveLocalSponsor(null,{nome:logo.nome,logo_url:logo.logo_url,data_final:logo.data_final,
+        programa_id:targetProgramaId,excluido:false,ativo:true});
+      return;
+    }
     const copyId = `logo_copy_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const copyLogo: Logo = {
       ...logo,
@@ -1201,7 +1306,8 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
     if (item.excluido) {
       await handleRestore(item);
     } else if (targetProgramaId) {
-      await copyLogoToPrograma(item, targetProgramaId);
+      try { await copyLogoToPrograma(item, targetProgramaId); }
+      catch (error) { toast({title:"Falha ao copiar logo",description:String(error),variant:"destructive"}); }
     }
     dragItem.current = null;
   };
@@ -1218,7 +1324,8 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
 
   const confirmCopyPrompt = async () => {
     if (!copyPrompt) return;
-    await copyLogoToPrograma(copyPrompt.logo, copyPrompt.programa.id);
+    try { await copyLogoToPrograma(copyPrompt.logo, copyPrompt.programa.id); }
+    catch (error) { toast({title:"Falha ao copiar logo",description:String(error),variant:"destructive"}); }
     dragItem.current = null;
     setCopyPrompt(null);
   };
@@ -1317,6 +1424,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
 
   return (
     <div className="nexo-scope space-y-4 animate-fade-in w-full max-w-none mx-0">
+      {catalogue.error && <p role="alert">{catalogue.error}</p>}
       {/* Header handled by Dashboard Portal */}
       <div id="module-header-title" style={{ display: "none" }}>
         ADS — Logos Patrocinadores
@@ -1507,7 +1615,8 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                                 );
                               })}
                             {programas.filter((p) => p.nome.toLowerCase().includes(programaSearch.toLowerCase())).length === 0 && (
-                              <div className="px-3 py-6 text-xs text-slate-400 text-center font-medium">Nenhum programa encontrado</div>
+                              <div className="px-3 py-6 text-xs text-slate-400 text-center font-medium">
+      Nenhum programa encontrado</div>
                             )}
                           </div>
                           <div className="p-3 border-t border-slate-100 bg-slate-50/50">
@@ -1540,7 +1649,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                 <div className="pt-2">
                   <button
                     type="submit"
-                    disabled={saving}
+                    disabled={saving || Boolean(localRequest && !catalogue.canWrite)}
                     className="h-11 px-8 rounded-full font-black text-xs uppercase tracking-widest text-white transition-all duration-200 hover:brightness-110 active:scale-[0.98] flex items-center justify-center gap-2 shadow-[0_4px_14px_rgba(0,85,255,0.28)]"
                     style={{ backgroundColor: "#0055ff" }}
                   >
@@ -1556,7 +1665,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                 <div className="flex flex-wrap gap-3">
                   {existingLogoUrl && pendingFiles.length === 0 && (
                     <div className="relative group">
-                      <img
+                      {localRequest ? <LocalCommercialImage reference={existingLogoUrl} request={localRequest} alt="Logo de patrocinador"/> : <img
                         src={resolveSponsorLogoUrl(existingLogoUrl, editingFullId ? logos.find(l => l.id === editingFullId)?.nome : "")}
                         alt=""
                         className="w-20 h-20 rounded-2xl object-contain p-2 bg-black border border-slate-800"
@@ -1565,7 +1674,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                           target.onerror = null;
                           target.src = "/default-sponsor-logo.png";
                         }}
-                      />
+                      />}
                       <span className="text-[9px] font-bold text-slate-400 text-center block mt-1 uppercase">Atual</span>
                     </div>
                   )}
@@ -1702,7 +1811,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                             className="sponsor-deleted-logo-box relative group rounded-2xl border border-slate-700 shadow-sm overflow-hidden"
                             data-nexo-skip
                           >
-                            <img
+                            {localRequest ? <LocalCommercialImage reference={logo.logo_url} request={localRequest} alt="Logo de patrocinador"/> : <img
                               src={resolveSponsorLogoUrl(logo.logo_url, logo.nome)}
                               alt={logo.nome}
                               className="w-full aspect-square object-contain p-2.5 bg-transparent"
@@ -1711,12 +1820,12 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                                 target.onerror = null;
                                 target.src = "/default-sponsor-logo.png";
                               }}
-                            />
+                            />}
                             <div className="absolute inset-0 rounded-2xl flex items-center justify-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity bg-black/50 backdrop-blur-[2px]">
                               <button onClick={() => handleRestore(logo)} className="bg-emerald-500 hover:bg-emerald-600 text-white rounded-full w-7 h-7 flex items-center justify-center shadow-md transition-transform hover:scale-110" title="Restaurar">
                                 <RotateCcw size={13} />
                               </button>
-                              <button onClick={() => handlePermanentDelete(logo.id)} className="bg-rose-500 hover:bg-rose-600 text-white rounded-full w-7 h-7 flex items-center justify-center shadow-md transition-transform hover:scale-110" title="Excluir permanentemente">
+                              <button disabled={Boolean(localRequest)} onClick={() => handlePermanentDelete(logo.id)} className="bg-rose-500 hover:bg-rose-600 text-white rounded-full w-7 h-7 flex items-center justify-center shadow-md transition-transform hover:scale-110" title="Excluir permanentemente">
                                 <Trash2 size={13} />
                               </button>
                             </div>
@@ -1843,7 +1952,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                                   title="Arraste para outro programa para copiar (ou clique e use o botão direito no programa de destino)"
                                 >
                                   <div className="relative group rounded-2xl overflow-visible border border-slate-800 bg-black hover:border-[#0055ff]/50 transition-all shadow-sm">
-                                    <img
+                                    {localRequest ? <LocalCommercialImage reference={logo.logo_url} request={localRequest} alt="Logo de patrocinador"/> : <img
                                       src={sponsorLogoSrc(logo.logo_url, logo.nome)}
                                       alt={logo.nome}
                                       className="w-full aspect-square object-contain p-2.5 bg-black transition-transform group-hover:scale-105"
@@ -1852,7 +1961,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                                         target.onerror = null;
                                         target.src = MISSING_LOGO_PLACEHOLDER;
                                       }}
-                                    />
+                                    />}
                                     <div className="absolute left-[calc(100%+8px)] top-0 z-[100] flex w-28 flex-col rounded-xl border border-slate-200 bg-white p-1 shadow-[0_8px_24px_rgba(15,23,42,0.18)] opacity-0 invisible translate-x-1 group-hover:opacity-100 group-hover:visible group-hover:translate-x-0 group-focus-within:opacity-100 group-focus-within:visible transition-all duration-150">
                                       <button type="button" onClick={(e) => { e.stopPropagation(); dragItem.current = logo; toast({ title: "Logo selecionada", description: "Clique com o botão direito no programa de destino para copiar." }); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[10px] font-semibold text-slate-700 hover:bg-blue-50 hover:text-[#0055ff] transition-colors" title="Copiar para outro programa"><Copy size={13} /><span>Copiar</span></button>
                                       <button type="button" onClick={(e) => { e.stopPropagation(); handleSoftDelete(logo.id); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[10px] font-semibold text-slate-700 hover:bg-rose-50 hover:text-rose-600 transition-colors" title="Deletar logo"><Trash2 size={13} /><span>Deletar</span></button>
@@ -1903,7 +2012,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
             <div style={{ padding: 24, background: "#f8fafc" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 14, marginBottom: 16 }}>
                 <div style={{ width: 84, height: 84, borderRadius: 18, background: "#0f172a", border: "1px solid #1e293b", boxShadow: "0 8px 20px rgba(0, 0, 0, 0.12)", padding: 10, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                  <img
+                  {localRequest ? <LocalCommercialImage reference={restoreLogo.logo_url} request={localRequest} alt="Logo de patrocinador"/> : <img
                     src={resolveSponsorLogoUrl(restoreLogo.logo_url, restoreLogo.nome)}
                     alt={restoreLogo.nome || "Logo"}
                     style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
@@ -1912,7 +2021,7 @@ export default function LogosPatrocinadoresPage({ effectiveUserId }: LogosPatroc
                       target.onerror = null;
                       target.src = "/default-sponsor-logo.png";
                     }}
-                  />
+                  />}
                 </div>
                 <div style={{ minWidth: 0 }}>
                   <p style={{ color: "#64748b", fontSize: 10, fontWeight: 900, margin: "0 0 4px", textTransform: "uppercase", letterSpacing: "0.08em" }}>Logo selecionada</p>

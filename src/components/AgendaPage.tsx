@@ -1,5 +1,8 @@
+import {useLocalCommercial,type LocalProgramsRequest} from "@/hooks/useLocalCommercial";
+import LocalCommercialImage from "./LocalCommercialImage";
+import type { LocalScriptOpening } from "./LocalScripts";
 import { DateInput } from "@/components/ui/date-input";
-import { useState, useEffect, useCallback, useMemo, lazy, Suspense } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { CalendarIcon, CalendarDays, Plus, Trash2, MapPin, Users, User, Instagram, Pencil, X, AlertTriangle, History, Star, Video, Bell, AlignLeft, Briefcase, Link as LinkIcon, List, Clock, Eye, Radio, Repeat, ScrollText, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -824,18 +827,30 @@ export const normalizeProgs = (list: any[]): Programa[] => {
   });
 };
 
-export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
+const AgendaLocalScripts=lazy(()=>import("./LocalScripts"));
+
+export default function AgendaPage({ effectiveUserId,localRequest }: {
+  effectiveUserId?:string|null;localRequest?:LocalProgramsRequest;
+} = {}) {
   const { user } = useAuth();
   const targetUserId = effectiveUserId || user?.id;
+  const localAgenda=useLocalCommercial("agenda",localRequest);
+  const localClients=useLocalCommercial("clients",localRequest);
+  const [scriptOpening,setScriptOpening]=useState<LocalScriptOpening>();
+  const [localPrograms,setLocalPrograms]=useState<Programa[]>([]);
+  const editVersion=useRef<number>();
+  const localVersions=useRef(new Map<string,number>());
+  localVersions.current=new Map(localAgenda.rows.map(row=>[row.id,row.version]));
   const { toast } = useToast();
   const [programas, setProgramas] = useState<Programa[]>(() => {
+    if(localRequest)return [];
     const syncDb = getStationDatabaseSync(effectiveUserId || "positivafm@positivafm.com.br");
     if (syncDb?.programas && syncDb.programas.length > 0) {
       return normalizeProgs(syncDb.programas);
     }
     return [];
   });
-  const [eventos, setEventos] = useState<Evento[]>(() => getStoredAgendaEvents(effectiveUserId || user?.id || "452ebd1e-61a0-42dd-bf80-231a3f426c83"));
+  const [eventos, setEventos] = useState<Evento[]>(() => localRequest?[]:getStoredAgendaEvents(effectiveUserId || user?.id || "452ebd1e-61a0-42dd-bf80-231a3f426c83"));
   const [now, setNow] = useState(new Date());
 
   const currentYear = now.getFullYear();
@@ -876,7 +891,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
 
 
   // Form
-  const [clientesList, setClientesList] = useState<AgendaCliente[]>(() => getInitialClientesList());
+  const [clientesList, setClientesList] = useState<AgendaCliente[]>(() => localRequest?[]:getInitialClientesList());
   const [formClienteId, setFormClienteId] = useState<string>("");
   const [formEstudio, setFormEstudio] = useState<string>("");
   const [formProgramaId, setFormProgramaId] = useState("");
@@ -1118,6 +1133,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
   }, [selectedClienteObj, clientProgramas, formEstudio]);
 
   const displayProgramas = useMemo(() => {
+    if(localRequest)return localPrograms;
     if (availableProgramas && availableProgramas.length > 0) return availableProgramas;
     if (programas && programas.length > 0) return programas;
     const syncDb = getStationDatabaseSync(targetUserId || user?.email || "positivafm@positivafm.com.br");
@@ -1125,7 +1141,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
       return normalizeProgs(syncDb.programas);
     }
     return [];
-  }, [availableProgramas, programas, targetUserId, user]);
+  }, [availableProgramas, programas, targetUserId, user,localRequest,localPrograms]);
 
   const studioOptions = useMemo(() => Array.from(new Set(displayProgramas.map(p => (p.estudio || "").trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, "pt-BR")), [displayProgramas]);
   const filteredDisplayProgramas = useMemo(() => {
@@ -1360,6 +1376,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
   }, [user, programas, targetUserId]);
 
   useEffect(() => {
+    if(localRequest)return;
     let active = true;
     const loadAll = async () => {
       setLoadingData(true);
@@ -1535,7 +1552,32 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
     return () => {
       active = false;
     };
-  }, [user, targetUserId, fetchApresentadores, fetchClientes]);
+  }, [user, targetUserId, fetchApresentadores, fetchClientes,localRequest]);
+
+  useEffect(()=>{
+    if(!localRequest)return;
+    return localRequest.subscribePrograms?.(snapshot=>{
+      if(!snapshot)return;
+      const value=snapshot as {programs:{id:string;data:Record<string,unknown>}[];presenters:unknown[]};
+      const rows=normalizeProgs(value.programs.filter(row=>!row.data.deleted_at).map(row=>({...row.data,id:row.id})) as any[]);
+      setLocalPrograms(rows);
+      setProgramas(rows);
+      setApresentadores((value.presenters??[]) as Parameters<typeof setApresentadores>[0]);
+    });
+  },[localRequest]);
+  useEffect(()=>{
+    if(!localRequest)return;
+    setEventos(localAgenda.rows.map(row=>{
+      const event={...row.data,id:row.id,user_id:targetUserId} as unknown as Evento;
+      return {...event,programa:localPrograms.find(prog=>prog.id===event.programa_id),
+        cor:(Array.isArray(event.excecoes)?event.excecoes.find(ex=>ex?.data==="__meta__")?.cor:undefined)??event.cor};
+    }));
+    setLoadingData(localAgenda.loading);
+  },[localRequest,localAgenda.rows,localAgenda.loading,localPrograms,targetUserId]);
+  useEffect(()=>{
+    if(!localRequest)return;
+    setClientesList(localClients.rows.map(row=>({...row.data,id:row.id,user_id:targetUserId})) as unknown as AgendaCliente[]);
+  },[localRequest,localClients.rows,targetUserId]);
 
   // Focus event coming from dashboard agenda widget click
   useEffect(() => {
@@ -1578,6 +1620,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
     setFormParticipantes(prev => {
       const manual = prev.filter(p => !p.obrigatorio && p.nome.trim());
       const required = uniquePresenters.map(a => ({
+        id:prev.find(person=>person.nome.toLowerCase()===a.nome.toLowerCase())?.id,
         nome: a.nome,
         instagram: a.instagram || "",
         obrigatorio: true,
@@ -1603,13 +1646,18 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
   useEffect(() => {
     let cancelled = false;
     const check = async () => {
-      if (!user || !formProgramaId || !formData) {
+      if ((!user&&!localRequest) || !formProgramaId || !formData) {
         setRoteiroJaExiste(false);
         return;
       }
       const prog = programas.find(p => p.id === formProgramaId);
       if (!prog) { setRoteiroJaExiste(false); return; }
       const dataPrograma = format(formData, "yyyy-MM-dd");
+      if(localRequest){
+        try{const id=await localRequest.findAgendaScript?.(prog.nome,dataPrograma);if(!cancelled)setRoteiroJaExiste(Boolean(id));}
+        catch{if(!cancelled)setRoteiroJaExiste(false);}
+        return;
+      }
       const { data } = await supabase
         .from("roteiros")
         .select("id")
@@ -1621,7 +1669,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
     };
     check();
     return () => { cancelled = true; };
-  }, [user, formProgramaId, formData, programas, dialogOpen]);
+  }, [user,localRequest,formProgramaId, formData, programas, dialogOpen]);
 
   const addParticipante = () => {
     setFormParticipantes([...formParticipantes, { nome: "", instagram: "" }]);
@@ -1643,18 +1691,23 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
   };
 
   const handleUploadArte = async (file: File, slotIdx?: number) => {
-    if (!user) return;
+    if(!user&&!localRequest)return;
     setUploadingArte(true);
     try {
-      const reader = new FileReader();
-      const dataUrl: string = await new Promise((res, rej) => {
-        reader.onload = () => res(reader.result as string);
-        reader.onerror = rej;
-        reader.readAsDataURL(file);
-      });
-      const path = `agenda/${user.id}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.webp`;
-      const account = findClientAccountById(user.id) || findClientAccountByEmail(user.email);
-      const url = await uploadImageToStorage(dataUrl, "empresa-assets", path, 1920, 0.82, { slug: account?.slug || "", hint: "banners agenda" });
+      let url:string;
+      if(localRequest){
+        url=String(await localRequest("commercial-upload",{domain:"agenda",mime:file.type,bytes:new Uint8Array(await file.arrayBuffer())}));
+      }else{
+        const reader=new FileReader();
+        const dataUrl=await new Promise<string>((resolve,reject)=>{
+          reader.onload=()=>resolve(String(reader.result));
+          reader.onerror=reject;
+          reader.readAsDataURL(file);
+        });
+        const path=`agenda/${user!.id}/${Date.now()}_${Math.random().toString(36).slice(2,8)}.webp`;
+        const account=findClientAccountById(user!.id)||findClientAccountByEmail(user!.email);
+        url=await uploadImageToStorage(dataUrl,"empresa-assets",path,1920,0.82,{slug:account?.slug||"",hint:"banners agenda"});
+      }
       setFormArtesUrls(prev => {
         if (typeof slotIdx === "number") {
           const next = [...prev];
@@ -1745,6 +1798,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
 
   const startEdit = useCallback((evt: Evento, occurrenceDateStr?: string) => {
     setEditingId(evt.id);
+    editVersion.current=localVersions.current.get(evt.id);
     const targetDateStr = occurrenceDateStr || evt.data;
     setFormData(targetDateStr ? new Date(targetDateStr + "T12:00:00") : new Date());
     setFormTitulo(evt.youtube_titulo || evt.programa?.nome || evt.descricao || "");
@@ -1906,6 +1960,14 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
           periodo_fim: formRecorrencia !== "unico" ? (formPeriodoFim || null) : null,
         } as any;
 
+        if(localRequest){
+          if(!localAgenda.canWrite)throw Error("Gravação local da Agenda indisponível.");
+          const {user_id,...data}=payload;
+          const participantes=validParts.map(p=>({...(p.id&&isUuid(p.id)?{id:p.id}:{}),nome:p.nome,instagram:p.instagram||""}));
+          await localAgenda.commit(editingId,editingId?editVersion.current??0:0,{...data,participantes});
+          toast({title:"Evento e participantes salvos no servidor local"});
+          resetForm();setDialogOpen(false);return;
+        }
         if (editingId) {
           saveStoredEventColor(editingId, selectedEventColor);
           const { data: updRows, error: updErr } = await supabase.from("agenda_eventos").update(payload).eq("id", editingId).select("id");
@@ -2002,6 +2064,12 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
   };
 
   const handleDelete = async (id: string): Promise<boolean> => {
+    if(localRequest){
+      const version=localVersions.current.get(id);
+      if(version===undefined||!localAgenda.canWrite)return false;
+      try{await localAgenda.commit(id,version,null,true);return true;}
+      catch(error){toast({title:String(error),variant:"destructive"});return false;}
+    }
     const ownerId = targetUserId || user?.id;
     const isLocalOnly = !isUuidId(id);
     if (!isLocalOnly && !ownerId) {
@@ -2054,6 +2122,12 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
     if (idx >= 0) current[idx] = exc; else current.push(exc);
     const updatedEvt: Evento = { ...evt, excecoes: current };
     try {
+      if(localRequest){
+        const version=localVersions.current.get(evt.id);
+        if(version===undefined||!localAgenda.canWrite)return false;
+        await localAgenda.commit(evt.id,version,{excecoes:current});
+        return true;
+      }
       const { data, error } = await supabase
         .from("agenda_eventos")
         .update({ excecoes: current as any })
@@ -2101,7 +2175,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
 
 
   const handleCreateRoteiroFromEvento = async () => {
-    if (!user || !formProgramaId || !formData) {
+    if ((!user&&!localRequest) || !formProgramaId || !formData) {
       toast({ title: "Selecione programa e data", variant: "destructive" });
       return;
     }
@@ -2111,6 +2185,16 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
     try {
       const tituloRoteiro = (formDescricao || prog.nome).trim().slice(0, 200);
       const dataPrograma = format(formData, "yyyy-MM-dd");
+      if(localRequest){
+        if(!localRequest.findAgendaScript)throw Error("Roteiros locais indisponíveis.");
+        const existing=await localRequest.findAgendaScript(prog.nome,dataPrograma);
+        setScriptOpening(existing?{id:existing}:{data:{
+          title:tituloRoteiro.slice(0,160),program:prog.nome,studio:prog.estudio||"",
+          airDate:dataPrograma,airTime:(formHorarioGravacao||prog.horario_inicio||"00:00").slice(0,5),
+          text:formDescricao.trim(),inactive:false,
+        }});
+        return;
+      }
 
       // Try to find existing roteiro for same program+date
       const { data: existing } = await supabase
@@ -2236,6 +2320,9 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
 
 
   const handleClearAllPast = async () => {
+    if(localRequest){
+      toast({title:"Arquive eventos locais individualmente.",variant:"destructive"});return;
+    }
     const ownerId = targetUserId || user?.id;
     if (!ownerId) return;
     const pastIds = pastEventos.map(e => e.id);
@@ -2265,6 +2352,9 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
   };
 
   const handleClearCurrentMonth = async () => {
+    if(localRequest){
+      toast({title:"Arquive eventos locais individualmente.",variant:"destructive"});return;
+    }
     if (!targetUserId) {
       toast({ title: "Não foi possível identificar a emissora", variant: "destructive" });
       return;
@@ -2580,7 +2670,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
     return days;
   }, [eventos, filterLocal, weekOffset, now]);
 
-  const googleWeek = useGoogleWeekEvents(weekEvents.map(day => day.dateStr), targetUserId);
+  const googleWeek = useGoogleWeekEvents(weekEvents.map(day => day.dateStr), targetUserId,localRequest?.googleCalendar);
 
   // Map an Evento to a positioned block in the Google-style week grid
   const toGridEvent = useCallback((evt: Evento, dateStr: string): GridEvent | null => {
@@ -3295,7 +3385,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
                     <div className="grid grid-cols-3 gap-2">
                       {viewingEvent.artes_urls.map((url, i) => (
                         <div key={i} className="relative group aspect-square rounded-lg overflow-hidden border border-black/10">
-                          <img src={url} alt={`Arte ${i + 1}`} className="w-full h-full object-cover" />
+                          {localRequest?<LocalCommercialImage request={localRequest} reference={url} alt={`Arte ${i + 1}`}/>:<img src={url} alt={`Arte ${i + 1}`} className="w-full h-full object-cover" />}
                           <a 
                             href={url} 
                             download 
@@ -3971,7 +4061,7 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
                           <div key={slotIdx} className="space-y-1.5 text-center">
                             {url ? (
                               <div className="relative aspect-video rounded-xl overflow-hidden border border-slate-200 group bg-slate-100">
-                                <img src={url} alt={label} className="w-full h-full object-cover" />
+                                {localRequest?<LocalCommercialImage request={localRequest} reference={url} alt={label}/>:<img src={url} alt={label} className="w-full h-full object-cover" />}
                                 <button
                                   type="button"
                                   onClick={() => removeArte(slotIdx)}
@@ -4012,6 +4102,14 @@ export default function AgendaPage({ effectiveUserId }: { effectiveUserId?: stri
           </DialogContent>
         </Dialog>
 
+        {localRequest&&<Dialog open={Boolean(scriptOpening)} onOpenChange={open=>{if(!open)setScriptOpening(undefined);}}>
+          <DialogContent className="max-h-[90vh] max-w-4xl overflow-auto">
+            <DialogHeader><DialogTitle>Roteiro do programa</DialogTitle></DialogHeader>
+            {scriptOpening&&<Suspense fallback={<p role="status">Carregando roteiro…</p>}>
+              <AgendaLocalScripts request={localRequest} subscribe={localRequest.subscribeScripts} opening={scriptOpening}/>
+            </Suspense>}
+          </DialogContent>
+        </Dialog>}
         <Dialog open={expressOpen} onOpenChange={(o) => { setExpressOpen(o); if (!o) setExpressEditData(null); }}>
           <DialogContent className="max-w-5xl max-h-[92vh] overflow-y-auto p-0">
             <DialogHeader className="px-6 pt-5 pb-3 border-b" style={{ borderColor: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 8%, transparent)" }}>

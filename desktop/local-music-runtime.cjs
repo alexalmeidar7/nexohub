@@ -7,12 +7,14 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
   const outbox=openLocalMusicOutbox(path.join(directory,api.scope+".outbox"),encryption,{scope:api.scope});
   const replica=openLocalJournalReplica(path.join(directory,api.scope+".replica"),encryption,{scope:api.scope,applyEvent:applyMusicEvent});
   let token=null,role=null,writer=false,closed=false,stopWatch,timer,expiryTimer,activeFlush,dirty=false,failures=0,blocked=false;
-  let snapshot=null,connected=false,renewTimer;
+  let snapshot=null,connected=false,renewTimer,lastSyncAt=null,statusSequence=0,deviceLabel=null;
   const publishStatus=async(error=null)=>{
     if(closed)return;
+    const sequence=++statusSequence;
     let pending;
     try{pending=(await outbox.status()).pending;}catch{error="music_outbox_unavailable";}
-    if(!closed)onStatus({connected,pending:pending??null,blocked,error,role});
+    if(!closed&&sequence===statusSequence)onStatus({connected,pending:pending??null,blocked,error,role,
+      deviceLabel,serverHostname:api.serverHostname,transport:api.localWriterAllowed?"loopback":"lan",lastSyncAt});
   };
   function publishSnapshot(value){
     if(closed||!token)return;
@@ -96,6 +98,7 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
     if(previous)await api.logout(previous).catch(()=>{});
   }
   return {
+    canCapture: () => !closed && Boolean(token) && writer,
     async login(credentials){
       if(closed||token)throw Error("invalid_local_music_login");
       const result=await api.session(credentials);
@@ -109,10 +112,11 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
         if(closed){await api.logout(result.token).catch(()=>{});throw Error("local_music_login_superseded");}
       }
       token=result.token;role=result.deviceRole;
+      deviceLabel=typeof result.deviceLabel==="string"?result.deviceLabel:null;
       writer=api.localWriterAllowed!==false&&role==="primary_server"&&["owner","admin","operator"].includes(result.user?.role);
       stopWatch=api.watch(token,replica,value=>{
         if(closed||!token)return;
-        connected=true;publishSnapshot(value);void publishStatus();
+        connected=true;lastSyncAt=Date.now();publishSnapshot(value);void publishStatus();
       },reason=>{
         if(closed)return;
         connected=false;
@@ -140,6 +144,12 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
     async catalog(query){
       if(closed||!token)throw Error("invalid_local_session");
       const auth=token,result=await api.catalog(auth,query);
+      if(closed||token!==auth)throw Error("invalid_local_session");
+      return result;
+    },
+    async distributionStatus(){
+      if(closed||!token)throw Error("invalid_local_session");
+      const auth=token,result=await api.distributionStatus(auth);
       if(closed||token!==auth)throw Error("invalid_local_session");
       return result;
     },

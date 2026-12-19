@@ -194,7 +194,8 @@ export default function DesktopLocalMediaSync() {
       }).catch(() => {});
       return job;
     };
-    const onAir = startLocalOnAir(desktop, ownerId, slug, file => refreshLocalOnAirFile(desktop, slug, file));
+    const onAir = startLocalOnAir(desktop, ownerId, slug, file => refreshLocalOnAirFile(desktop, slug, file),
+      () => refresh.request(["roteiro.xml", "geral.xml", "broadcast.xml"]));
 
     const sync = async (selected?: readonly string[], allowReplica = false): Promise<boolean> => {
       if (stopped || !navigator.onLine) return false;

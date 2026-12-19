@@ -36,7 +36,7 @@ ipcMain.on("preview:key", (event, key) => {
   win.webContents.sendInputEvent({ type: "keyUp", keyCode });
 });
 
-require("./lab/main.cjs").register();
+if (require("fs").existsSync(require("path").join(__dirname, "lab", "main.cjs"))) require("./lab/main.cjs").register();
 
 app.whenReady().then(() => {
   createWindow();

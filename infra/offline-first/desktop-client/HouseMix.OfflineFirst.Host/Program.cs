@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Net.NetworkInformation;
 using HouseMix.OfflineFirst.Transport;
 
 namespace HouseMix.OfflineFirst.Host;
@@ -29,6 +30,7 @@ internal static class Program
                     return;
                 }
             }
+            shutdown.Cancel();
         });
 
         try
@@ -46,8 +48,41 @@ internal static class Program
             var databaseUrl = await credentialStore.LoadAsync(shutdown.Token).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(databaseUrl))
                 throw new InvalidOperationException("Local database has not been provisioned.");
+            var managed = new ManagedPostgres(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "postgres")));
+            if (new Uri(databaseUrl).Port == ManagedPostgres.DefaultPort && managed.IsInitialized)
+            {
+                using var setupLock = managed.AcquireSetupLock();
+                await managed.StartAsync(shutdown.Token).ConfigureAwait(false);
+                await ManagedSchemaUpgrade.ApplyAsync(databaseUrl, shutdown.Token).ConfigureAwait(false);
+                if (Environment.GetEnvironmentVariable("HOUSEMIX_ENABLE_LOCAL_INTERACTIVITY") is null)
+                    Environment.SetEnvironmentVariable("HOUSEMIX_ENABLE_LOCAL_INTERACTIVITY", "true");
+            }
 
-            var options = new LocalApiHostOptions(nodePath, serverPath, workingDirectory, databaseUrl, port);
+            LocalBackupConfiguration? backup = null;
+            try
+            {
+                backup = await new LocalBackupCredentialStore().LoadAsync(shutdown.Token).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+                                              CryptographicException or System.Text.Json.JsonException or ArgumentException)
+            {
+                Console.Error.WriteLine("HOUSEMIX_LOCAL_BACKUP_CONFIG_UNAVAILABLE");
+            }
+            var stationLan = StationLanIdentity.ForCurrentUser();
+            async Task<StationLanBinding?> CheckLanAsync()
+            {
+                try
+                {
+                    return await stationLan.BindAsync(nodePath, port).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or CryptographicException or NetworkInformationException)
+                {
+                    Console.Error.WriteLine("HOUSEMIX_LOCAL_LAN_CONFIG_UNAVAILABLE");
+                    return null;
+                }
+            }
+            var lan = await CheckLanAsync().ConfigureAwait(false);
+            var options = new LocalApiHostOptions(nodePath, serverPath, workingDirectory, databaseUrl, port, Backup: backup, Lan: lan);
             await using var manager = new LocalApiHostManager(options);
             await manager.StartAsync(shutdown.Token).ConfigureAwait(false);
 
@@ -56,7 +91,22 @@ internal static class Program
 
             try
             {
-                await Task.Delay(Timeout.InfiniteTimeSpan, shutdown.Token).ConfigureAwait(false);
+                var exited = manager.WaitForExitAsync(shutdown.Token);
+                while (!exited.IsCompleted)
+                {
+                    var nextCheck = Task.Delay(TimeSpan.FromSeconds(30), shutdown.Token);
+                    if (await Task.WhenAny(exited, nextCheck).ConfigureAwait(false) == exited) break;
+                    shutdown.Token.ThrowIfCancellationRequested();
+                    var current = await CheckLanAsync().ConfigureAwait(false);
+                    if (current != lan)
+                    {
+                        Console.Error.WriteLine("HOUSEMIX_LOCAL_LAN_INTERFACE_CHANGED");
+                        return 1;
+                    }
+                }
+                await exited.ConfigureAwait(false);
+                Console.Error.WriteLine("HOUSEMIX_LOCAL_API_EXITED");
+                return 1;
             }
             catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
             {

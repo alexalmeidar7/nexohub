@@ -1,5 +1,6 @@
 import NexoHistoryCover from "./NexoHistoryCover";
 // NEXO_V7_15_AUDIO_HISTORICO_FLUIDEZ
+import {isPlayerTvApp} from "@/lib/playerTvApp";
 import OttCommercialSlot, {useCommercialMedia} from "./OttCommercialSlot";
 import { OttSkeletonContent } from "./OttSkeleton";
 import { useEffect, useRef, useState } from "react";
@@ -91,7 +92,8 @@ export default function NexoTvHistoryCarousel({ owner, loadCover }: Props) {
   const [covers, setCovers] = useState<Record<string, string>>({});
   const downRef = useRef<HTMLButtonElement>(null);
   const current = tracks[index];
-  const ad=useCommercialMedia(owner,"history_ads");
+  const historyAd=useCommercialMedia(owner,"history_ads");
+  const ad=isPlayerTvApp()?historyAd:null;
   const [adStep,setAdStep]=useState(false);
   useNexoHistoryReward(owner,current&&!adStep?[current.dia||"",current.horario,current.musica,current.artista].join("|"):null);
   useEffect(()=>{setAdStep(false)},[owner,ad?.url]);

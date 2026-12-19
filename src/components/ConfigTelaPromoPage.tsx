@@ -1,3 +1,4 @@
+import { useLocalCommercial, type LocalProgramsRequest } from "@/hooks/useLocalCommercial";
 import LocutorPreview from "./promo/LocutorPreview";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
@@ -102,10 +103,12 @@ function SectionCard({ icon: Icon, title, children }: { icon: any; title: string
 }
 
 interface Props {
+  localRequest?: LocalProgramsRequest;
+  renderLocalPreview?: (config:TelaPromoConfig)=>React.ReactNode;
   effectiveUserId?: string | null;
 }
 
-export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
+export default function ConfigTelaPromoPage({ effectiveUserId, localRequest, renderLocalPreview }: Props) {
   const { user } = useAuth();
   const targetUserId = effectiveUserId || user?.id;
   const [config, setConfig] = useState<TelaPromoConfig>(defaultTelaPromoConfig);
@@ -115,10 +118,34 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadError, setUploadError] = useState<string>("");
 
+  const catalogue = useLocalCommercial("promo-screen", localRequest);
+  const current = catalogue.rows[0];
+  const [imagePreview, setImagePreview] = useState("");
+  useEffect(() => {
+    if (localRequest && current) {
+      const { data } = current;
+      setConfig(Object.fromEntries(Object.entries(defaultTelaPromoConfig).map(([key,value]) =>
+        [key, data[key] ?? value])) as unknown as TelaPromoConfig);
+    }
+  }, [localRequest, current?.version]);
+  useEffect(() => {
+    if (!localRequest) return;
+    let active = true;
+    setImagePreview("");
+    const hash = /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(config.bg_image_url)?.[1];
+    if (hash) void localRequest("media", hash).then(value => {
+      if (active && typeof value === "string") setImagePreview(value);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [localRequest, config.bg_image_url]);
+  const displayConfig = localRequest ? { ...config, bg_image_url: imagePreview } : config;
+  const persistLocal = (data: TelaPromoConfig) => catalogue.commit(
+    "10a90eb3-dcb9-4477-a7cd-82a7749f6f63", current?.version ?? 0, data);
+
   const getLocalStorageKey = (uId: string) => `nexohub_telapromo_${uId}`;
 
   useEffect(() => {
-    if (!targetUserId) return;
+    if (localRequest || !targetUserId) return;
     (async () => {
       let cfg: any = null;
       try {
@@ -146,12 +173,17 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
         setConfig({ ...defaultTelaPromoConfig, ...cfg });
       }
     })();
-  }, [targetUserId]);
+  }, [targetUserId, localRequest]);
 
   async function handleSave() {
     if (!targetUserId) return;
     setSaving(true);
     try {
+      if (localRequest) {
+        await persistLocal(config);
+        toast.success("Configura??o salva.");
+        return;
+      }
       try {
         const { data: existing, error: readError } = await supabase
           .from("user_settings")
@@ -192,7 +224,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
   }
 
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    if (!user || !e.target.files?.[0]) return;
+    if ((!localRequest && !user) || !e.target.files?.[0]) return;
     const file = e.target.files[0];
     setUploading(true);
     setUploadStatus("sending");
@@ -203,6 +235,18 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
       setUploadProgress(p => (p < 90 ? p + Math.max(1, Math.round((90 - p) / 8)) : p));
     }, 200);
     try {
+      if (localRequest) {
+        const reference = await localRequest("commercial-upload", {domain:"promo-screen",
+          bytes:new Uint8Array(await file.arrayBuffer()),mime:file.type});
+        if (typeof reference !== "string") throw Error("Imagem sem confirma??o do servidor.");
+        const next = {...config,bg_type:"imagem" as const,bg_image_url:reference};
+        await persistLocal(next);
+        setConfig(next);
+        setUploadProgress(100);
+        setUploadStatus("done");
+        return;
+      }
+      if (!user) return;
       const ext = (file.name.split(".").pop() || "png").toLowerCase();
       const path = `${user.id}/tela-promo/bg-${Date.now()}.${ext}`;
       const { error } = await supabase.storage.from("empresa-assets").upload(path, file, { upsert: true, contentType: file.type || undefined });
@@ -257,6 +301,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
 
   return (
     <div className="space-y-6 animate-fade-in w-full max-w-none mx-0" style={{ fontFamily: "'Montserrat', sans-serif" }}>
+      {catalogue.error && <p role="alert">{catalogue.error}</p>}
       {/* Header */}
       <div className="flex items-center gap-3">
         <div style={{ width: 48, height: 48, borderRadius: 16, background: "#0055ff", display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -272,7 +317,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
       <div className="flex flex-col gap-2 sm:flex-row sm:gap-3">
         <button
           onClick={handleSave}
-          disabled={saving}
+          disabled={saving || uploading || Boolean(localRequest && (!catalogue.canWrite || catalogue.loading))}
           className="h-11 px-8 rounded-full bg-[#0055ff] hover:bg-[#0047d4] text-white font-extrabold text-xs uppercase tracking-wider inline-flex items-center gap-2 shadow-md hover:shadow-lg hover:shadow-blue-500/20 cursor-pointer disabled:opacity-50"
         >
           <Save size={15} />
@@ -334,11 +379,11 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
               {config.bg_type === "imagem" && (
                 <div className="space-y-2">
                   <Label className="text-[11px] font-medium uppercase tracking-wider opacity-70" style={{ color: "#64748b" }}>Imagem de fundo</Label>
-                  <Input type="file" accept="image/*" onChange={handleImageUpload} disabled={uploading} className="cursor-pointer h-9 text-sm" style={inputStyle} />
+                  <Input type="file" accept="image/*" onChange={handleImageUpload} disabled={uploading || saving || Boolean(localRequest && (!catalogue.canWrite || catalogue.loading))} className="cursor-pointer h-9 text-sm" style={inputStyle} />
                   {config.bg_image_url && (
                     <div className="overflow-hidden rounded-xl" style={{ border: "1px solid rgba(255,255,255,0.14)", background: "rgba(0,0,0,0.16)" }}>
                       <img
-                        src={config.bg_image_url}
+                        src={displayConfig.bg_image_url || undefined}
                         alt="Preview da imagem de fundo selecionada"
                         className="h-28 w-full object-cover"
                       />
@@ -373,7 +418,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
                       </div>
                     </div>
                   )}
-                  <Input value={config.bg_image_url} onChange={e => update({ bg_image_url: e.target.value })} placeholder="https://..." className="h-9 text-sm" style={inputStyle} />
+                  <Input readOnly={Boolean(localRequest)} value={config.bg_image_url} onChange={e => update({ bg_image_url: e.target.value })} placeholder="https://..." className="h-9 text-sm" style={inputStyle} />
                 </div>
               )}
 
@@ -387,7 +432,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
                   onChangeAngle={v => update({ gradient_angle: v })}
                 />
               )}
-              
+
               <div className="space-y-3 pt-2 border-t border-white/5">
                 <div className="flex items-center justify-between">
                   <Label className="text-[11px] font-medium uppercase tracking-wider opacity-70" style={{ color: "#64748b" }}>Opacidade da sobreposição (Overlay)</Label>
@@ -441,7 +486,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId }: Props) {
 
         <div className="flex-1 min-w-0 space-y-2 lg:sticky lg:top-4 lg:self-start">
           <label className="text-xs font-bold text-slate-600 uppercase">Pré-visualização</label>
-          <LocutorPreview owner={targetUserId || undefined} config={config}/>
+          {localRequest ? renderLocalPreview?.(displayConfig) : <LocutorPreview owner={targetUserId || undefined} config={displayConfig}/>}
         </div>
       </div>
     </div>

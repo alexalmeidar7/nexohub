@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {randomBytes,randomUUID} from "node:crypto";
+import {mkdtemp,mkdir,writeFile,readFile,readdir} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {capturePoint,pullPoints} from "../nexo-stream.mjs";
+
+test("retry preserves the last verified point across damaged, foreign and out-of-order input",async()=>{
+  const dir=await mkdtemp(join(tmpdir(),"hm-stream-"));
+  const tenant=randomUUID(),key=randomBytes(32),slug="radio-lab",media=join(dir,"media");
+  const source=join(dir,"out"),root=join(dir,"in");
+  const db={begin:async(_,fn)=>fn(parts=>parts[0].includes("FROM tenants")?[{id:tenant,slug}]:
+    parts[0].includes("FROM housemix_local_authority")?[{plan:"A",epoch:"1",frozen:false}]:[])};
+  await mkdir(join(media,slug),{recursive:true});
+  const capture=()=>capturePoint({db,tenant,key,root:source,media,slug});
+  const pull=(opts={})=>pullPoints({source,root,tenant,key,budget:1e7,...opts});
+  const from=join(source,tenant),target=join(root,tenant);
+  const doc=join(media,slug,"media.bin");
+  await writeFile(doc,randomBytes(4096));
+  await capture();
+  await assert.rejects(pull({key:randomBytes(32)}),/invalid_receipt/);
+  await assert.rejects(pull({root:source}),/invalid_replica/);
+  const part=await pull({budget:1000});
+  assert.equal(part.cursor,0);
+  assert.equal(part.sourceCursor,1);
+  assert.equal((await pull()).cursor,1);
+  const last=await readFile(join(target,"latest.json"));
+  const before=new Set(await readdir(from));
+  await writeFile(doc,randomBytes(4096));await capture();
+  const add=(await readdir(from)).filter(name=>!before.has(name)&&name.endsWith(".gcm"));
+  const path=join(from,add[0]),original=await readFile(path),damaged=Buffer.from(original);
+  damaged[damaged.length-1]^=1;
+  await writeFile(path,damaged);
+  await assert.rejects(pull());
+  assert.deepEqual(await readFile(join(target,"latest.json")),last);
+  await writeFile(path,original);
+  assert.equal((await pull()).cursor,2);
+  await writeFile(join(from,"latest.json"),last);
+  await assert.rejects(pull(),/source_rollback/);
+  assert.equal(JSON.parse(await readFile(join(target,"latest.json"))).record.cursor,2);
+});

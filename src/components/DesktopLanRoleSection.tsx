@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Check, Clock3, Loader2, Monitor, RefreshCw, Server, ShieldAlert } from "lucide-react";
+import { Check, Clock3, Loader2, Monitor, RefreshCw, Server } from "lucide-react";
+import StationActivation from "./StationActivation";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
@@ -214,13 +215,8 @@ export default function DesktopLanRoleSection({ stationId }: { stationId: string
         <Check size={15} className="text-[#0055ff]"/> Apenas o computador indicado é o principal da emissora.
       </p>}
     </div>}
-    <div className="flex items-start gap-2 rounded-xl bg-amber-50 p-4 text-amber-900">
-      <ShieldAlert size={18} className="mt-0.5 shrink-0"/>
-      <p className="text-xs leading-relaxed"><strong>Conexão LAN ainda não ativada.</strong>
-        A seleção organiza os computadores, mas a sincronização atual permanece online até a comunicação
-        entre PCs ser validada com autenticação, TLS e segurança dos dados.
-        O status “Lendo/gravando do principal” só aparecerá quando a transferência local estiver ativa.
-      </p>
-    </div>
+    <StationActivation key={ownerId} owner={ownerId} email={user?.email}
+      allowed={!!identity&&canChangePrincipal&&identity.deviceId===registry.principalId&&!loading&&!error}
+      principal={registry.devices.find(d=>d.device_id===registry.principalId)?.display_name}/>
   </div>;
 }

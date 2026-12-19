@@ -1,0 +1,27 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mkdir,mkdtemp,readdir,writeFile} from "node:fs/promises";
+import {randomBytes,randomUUID} from "node:crypto";
+import {join,resolve} from "node:path";
+import {sealDatabaseBackup,verifyDatabaseBackup} from "../database-backup.mjs";
+import {mirrorStationPoint,runBackupCycle} from "../backup-cycle.mjs";
+test("mirror authenticates both components and resumes without overwriting",async()=>{
+ const root=await mkdtemp(resolve("tmp/r3-pair-"));
+ const opt={directory:join(root,"A"),tenantId:randomUUID(),key:randomBytes(32),maxBytes:4096,transferBudget:8192};
+ const backup=backupId=>sealDatabaseBackup({...opt,backupId,stream:[Buffer.alloc(100,1)]});
+ const verify=(path,backupId)=>verifyDatabaseBackup({...opt,path,backupId});
+ const result=await runBackupCycle({...opt,backup,verify});
+ const standbyDirectory=join(root,"B");
+ await mkdir(standbyDirectory);
+ const mirror=(options={})=>mirrorStationPoint({...opt,standbyDirectory,...options});
+ await assert.rejects(mirror(),{code:"ENOENT"});
+ await sealDatabaseBackup({...opt,backupId:result.backupId,kind:"files",stream:[Buffer.alloc(100,2)]});
+ await assert.rejects(mirror({transferBudget:140}),/database_transfer_budget/);
+ const target=join(standbyDirectory,opt.tenantId);
+ assert.equal((await readdir(target)).length,2);
+ assert.equal((await mirror()).copiedBytes,133);
+ assert.equal((await mirror()).copiedBytes,0);
+ await writeFile(join(target,result.backupId+".files.gcm"),"damaged");
+ await assert.rejects(mirror(),/database_backup_size/);
+ await assert.rejects(mirror({standbyDirectory:opt.directory}),/same_directory/);
+});

@@ -1,3 +1,7 @@
+import LocalCommercialImage from "./LocalCommercialImage";
+import {Button} from "@/components/ui/button";
+import {useLocalCommercial,type LocalProgramsRequest} from "@/hooks/useLocalCommercial";
+import {useLocalStudioLive} from "@/hooks/useLocalStudioLive";
 import { DateInput } from "@/components/ui/date-input";
 import { resolveBroadcastAseguir, type AseguirManual, type AseguirMode } from "../../supabase/functions/_shared/broadcastAseguirSchedule";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
@@ -193,7 +197,7 @@ interface SocialItem {
   iconPng?: string;
 }
 
-export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
+export default function BroadcastPage({ effectiveUserId,localRequest }: { effectiveUserId?: string | null;localRequest?:LocalProgramsRequest } = {}) {
   const { user } = useAuth();
   const targetUserId = effectiveUserId || user?.id;
   const acc = (targetUserId && findClientAccountById(targetUserId)) || 
@@ -202,10 +206,15 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
               (effectiveUserId && findClientAccountByEmail(effectiveUserId)) ||
               (user?.id && findClientAccountById(user.id)) || 
               (user?.email && findClientAccountByEmail(user?.email));
-  const stationUid = acc?.parentUserId || acc?.id || targetUserId || user?.id || "";
+  const stationUid = localRequest ? "" : acc?.parentUserId || acc?.id || targetUserId || user?.id || "";
   const userSlug = useUserSlug(stationUid);
 
 
+  const catalogue = useLocalCommercial("broadcast",localRequest);
+  const localAgenda=useLocalCommercial("agenda",localRequest);
+  const localBroadcast = catalogue.rows[0];
+  const studioLive = useLocalStudioLive(localRequest);
+  const [localBackground,setLocalBackground] = useState("");
   const [data, setData] = useState<BroadcastData>(defaultBroadcast);
   const [tickerNewsSettingsOpen, setTickerNewsSettingsOpen] = useState(false);
   const [tickerSocialSettingsOpen, setTickerSocialSettingsOpen] = useState(false);
@@ -340,6 +349,49 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
   }, [activeTab, tituloDefault, data.assunto]);
 
 
+
+  useEffect(() => {
+    if (!localRequest?.subscribePrograms) return;
+    return localRequest.subscribePrograms(value => {
+      const snapshot=value as {programs?:{id:string;data:Record<string,unknown>}[];presenters?:{id:string;nome:string}[]}|null;
+      if (!Array.isArray(snapshot?.programs)) return;
+      const programs=snapshot.programs.filter(({data})=>data.ativo&&!data.deleted_at)
+        .map(({id,data})=>({...data,id,nome:String(data.nome??"")}));
+      setAllProgramas(programs);
+      setAllProgramasFull(programs);
+      setLocutoresCadastrados(snapshot.presenters??[]);
+    });
+  },[localRequest]);
+  useEffect(() => {
+    if (!localRequest || !localBroadcast) return;
+    const persisted=localBroadcast.data;
+    const config=Object.fromEntries(Object.entries(defaultBroadcast).map(([key,value])=>[key,persisted[key]??value]));
+    setData(config as unknown as BroadcastData);
+    setManualInserts(Array.isArray(persisted.manualInserts)?persisted.manualInserts as ManualInsert[]:[]);
+    const pulse=persisted.aSeguirPulse as AseguirManual|undefined;
+    setAseguirManualPulse(pulse??null);
+  },[localRequest,localBroadcast?.version]);
+  useEffect(() => {
+    if (!localRequest) return;
+    setProgramaNome(studioLive.currentProgram?.nome??"");
+    setActiveProgramaId(studioLive.currentProgram?.id??null);
+    setLocutorFoto(studioLive.currentProgram?.apresentadoresFotos?.[0]??null);
+    setLocutorNome(studioLive.presenter?.nome??"");
+    setLocutorInstagram(studioLive.presenter?.instagram??"");
+    setLocutorCargo(studioLive.presenter?.cargo??"");
+    setProgramaLogo(studioLive.programLogo||null);
+    setSponsorLogos((studioLive.sponsorLogos??[]).map(item=>({nome:item.nome??"",logo_url:item.logo_url})));
+  },[localRequest,studioLive]);
+  useEffect(() => {
+    if (!localRequest) return;
+    let active=true;
+    setLocalBackground("");
+    const hash=/^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(data.assuntoBgUrl)?.[1];
+    if (hash) void localRequest("media",hash).then(result=>{
+      if(active&&typeof result==="string"&&result.startsWith("data:image/")) setLocalBackground(result);
+    }).catch(()=>{});
+    return ()=>{active=false;};
+  },[localRequest,data.assuntoBgUrl]);
 
   // Auto-sync foto/instagram/cargo whenever locutor_override matches a registered apresentador
   useEffect(() => {
@@ -845,6 +897,7 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
 
   // Fetch news titles from a custom RSS/XML URL when enabled
   useEffect(() => {
+    if (localRequest) return;
     if (!data.tickerRssEnabled || !data.tickerRssUrl) {
       setRssStatus({ state: "idle" });
       return;
@@ -881,12 +934,13 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
     load();
     const id = setInterval(load, 5 * 60 * 1000);
     return () => { cancelled = true; clearInterval(id); };
-  }, [data.tickerRssEnabled, data.tickerRssUrl]);
+  }, [data.tickerRssEnabled, data.tickerRssUrl,localRequest]);
 
   // Redes sociais selecionadas para o ticker (vazio = todas)
   // Lista de roteiros disponíveis para escolher a fonte das notícias do ticker
   useEffect(() => {
     (async () => {
+      if (localRequest) return;
       const targetId = stationUid || user?.id;
       if (!targetId) return;
       const { data: rows } = await supabase
@@ -908,6 +962,31 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
       );
     })();
   }, []);
+
+  useEffect(() => {
+    if (!localRequest || !data.tickerNews) return;
+    let disposed=false;
+    let busy=false;
+    let refreshQueued=false;
+    const refresh=async()=>{
+      if (busy) {refreshQueued=true;return;}
+      busy=true;
+      try {
+        const result=await (localRequest.scriptTicker?.(data.tickerNewsRoteiroId)??localRequest("script-list")) as {rows:{id:string;data:{title?:string;program?:string;airDate?:string;tickerTitles?:string;inactive?:boolean}}[]};
+        if (disposed) return;
+        const rows=result.rows.filter(row=>!row.data.inactive).sort((a,b)=>(b.data.airDate??"").localeCompare(a.data.airDate??""));
+        const titles=(value?:string)=>(value??"").split(/\s*[\u2022|]\s*/).map(t=>t.trim()).filter(Boolean);
+        setRoteirosOptions(rows.map(({id,data})=>({id,titulo:data.program||data.title||"Roteiro",
+          tipo_programa:null,created_at:data.airDate??"",count:titles(data.tickerTitles).length})));
+        const picked=data.tickerNewsRoteiroId?rows.find(row=>row.id===data.tickerNewsRoteiroId):rows.find(row=>titles(row.data.tickerTitles).length);
+        setNewsTitles(titles(picked?.data.tickerTitles));
+      } catch { /* Keep the last confirmed ticker. */ }
+      finally {busy=false;if(refreshQueued&&!disposed){refreshQueued=false;void refresh();}}
+    };
+    const off=localRequest.subscribeScripts?.(()=>{void refresh();});
+    void refresh();
+    return ()=>{disposed=true;off?.();};
+  },[localRequest,data.tickerNews,data.tickerNewsRoteiroId]);
 
   const selectedSocialTypes = useMemo(() => {
     const sel = data.tickerSocialTypes;
@@ -977,61 +1056,30 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
     return () => window.clearInterval(timer);
   }, []);
 
-  // Generate XML content
-  const escXml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
   const effectiveAssuntoBgUrl = useMemo(() => {
     if (!data.useCustomAssuntoBg || !data.assuntoBgUrl) return "";
     const linked = data.assuntoBgProgramaIds || [];
     // If no programs linked, apply globally; otherwise only when current program is in the linked list
-    if (linked.length === 0) return data.assuntoBgUrl;
-    if (activeProgramaId && linked.includes(activeProgramaId)) return data.assuntoBgUrl;
+    const url = localRequest ? localBackground : data.assuntoBgUrl;
+    if (linked.length === 0) return url;
+    if (activeProgramaId && linked.includes(activeProgramaId)) return url;
     return "";
-  }, [data.useCustomAssuntoBg, data.assuntoBgUrl, data.assuntoBgProgramaIds, activeProgramaId]);
-
-  const broadcastXml = useMemo(() => {
-    const lines: string[] = [];
-    lines.push('<?xml version="1.0" encoding="UTF-8"?>');
-    lines.push("<broadcast>");
-    lines.push(`  <titulo>${escXml(data.assunto || "")}</titulo>`);
-    lines.push(`  <fundo_assunto>${escXml(effectiveAssuntoBgUrl)}</fundo_assunto>`);
-    lines.push("  <programa>");
-    lines.push(`    <nome>${escXml(programaNome || "")}</nome>`);
-    lines.push(`    <logo_url>${escXml(programaLogo || "")}</logo_url>`);
-    lines.push("  </programa>");
-    lines.push("  <locutor>");
-    lines.push(`    <nome>${escXml(displayLocutor)}</nome>`);
-    lines.push(`    <rede_social>${escXml(locutorInstagram || "")}</rede_social>`);
-    lines.push("  </locutor>");
-    lines.push("  <redes_sociais>");
-    empresaSocials.forEach(s => {
-      lines.push(`    <item>`);
-      lines.push(`      <icone>${escXml(s.iconPng || s.tipo + ".png")}</icone>`);
-      lines.push(`      <texto>${escXml(s.valor)}</texto>`);
-      lines.push(`    </item>`);
-    });
-    lines.push("  </redes_sociais>");
-    lines.push("  <logos_patrocinadores>");
-    sponsorLogos.forEach(l => {
-      lines.push("    <logo>");
-      lines.push(`      <nome>${escXml(l.nome)}</nome>`);
-      lines.push(`      <url>${escXml(resolveSponsorLogoUrl(l.logo_url, l.nome))}</url>`);
-      lines.push("    </logo>");
-    });
-    lines.push("  </logos_patrocinadores>");
-    const qrLink = whatsappNumber ? `https://wa.me/${whatsappNumber.replace(/\D/g, "")}` : "";
-    lines.push(`  <qrcode_link>${escXml(qrLink)}</qrcode_link>`);
-    lines.push(`  <ticker>${escXml(composedTicker)}</ticker>`);
-    lines.push("</broadcast>");
-    return lines.join("\n");
-  }, [data.assunto, displayLocutor, locutorInstagram, empresaSocials, data.showQrCode, whatsappNumber, composedTicker, programaNome, programaLogo, sponsorLogos]);
+  }, [data.useCustomAssuntoBg, data.assuntoBgUrl, data.assuntoBgProgramaIds, activeProgramaId,localRequest,localBackground]);
 
   const handleSave = useCallback(async (payload?: BroadcastData): Promise<boolean> => {
-    if (!stationUid) return false;
+    if (!stationUid && !localRequest) return false;
     setSaving(true);
     const toastId = toast("Salvando configurações do Broadcast...", { icon: <RefreshCw size={14} className="animate-spin" /> });
     try {
       const nextData = payload || latestDataRef.current;
+      if (localRequest) {
+        if (!catalogue.canWrite) throw Error("Gravação local indisponível.");
+        const patch=Object.fromEntries(Object.entries(nextData).filter(([key,value])=>
+          Object.prototype.hasOwnProperty.call(defaultBroadcast,key)&&value!==undefined));
+        await catalogue.commit("6b52c014-151a-42da-ae04-180a8498a917",localBroadcast?.version??0,patch);
+        toast.success("Broadcast salvo no servidor local.",{id:toastId});
+        return true;
+      }
       const { data: current, error: readError } = await supabase.from("user_settings")
         .select("cenario_config").eq("user_id", stationUid).maybeSingle();
       if (readError) throw readError;
@@ -1067,7 +1115,7 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
     } finally {
       setSaving(false);
     }
-  }, [stationUid, userSlug]);
+  }, [stationUid,userSlug,localRequest,catalogue.canWrite,catalogue.commit,localBroadcast?.version]);
 
   const onFieldBlur = useCallback(() => {
     handleSave();
@@ -1135,9 +1183,18 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
   }, [stationUid]);
 
   const sendManualAseguir = useCallback(async (mode: AseguirMode) => {
-    if (!stationUid || !data.aSeguirEnabled || aseguirSending) return;
+    if ((!stationUid && !localRequest) || !data.aSeguirEnabled || aseguirSending) return;
     setAseguirSending(mode);
     try {
+      if (localRequest) {
+        if (!catalogue.canWrite || !localBroadcast) throw Error("Salve a configuração local antes de enviar.");
+        const now=Date.now();
+        const pulse={mode,triggered_at:new Date(now).toISOString(),expires_at:new Date(now+45000).toISOString()};
+        await catalogue.commit(localBroadcast.id,localBroadcast.version,{aSeguirPulse:pulse});
+        setAseguirManualPulse(pulse);
+        toast.success("Pulso registrado por 45 segundos.");
+        return;
+      }
       const { data: response, error } = await supabase.functions.invoke("trigger-broadcast-aseguir", {
         body: { owner_id: stationUid, mode },
       });
@@ -1152,9 +1209,15 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
     } finally {
       setAseguirSending(null);
     }
-  }, [stationUid, data.aSeguirEnabled, aseguirSending]);
+  }, [stationUid,data.aSeguirEnabled,aseguirSending,localRequest,catalogue.canWrite,catalogue.commit,localBroadcast]);
 
   const saveManualInserts = useCallback(async (nextInserts: ManualInsert[]) => {
+    if (localRequest) {
+      if (!catalogue.canWrite) throw Error("Gravação local indisponível.");
+      await catalogue.commit("6b52c014-151a-42da-ae04-180a8498a917",localBroadcast?.version??0,{manualInserts:nextInserts});
+      setManualInserts(nextInserts);
+      return;
+    }
     if (!stationUid) throw new Error("Usuário não identificado");
     const { data: cur, error: readError } = await supabase.from("user_settings").select("cenario_config").eq("user_id", stationUid).maybeSingle();
     if (readError) throw readError;
@@ -1163,7 +1226,7 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
     const { error } = await supabase.from("user_settings").update({ cenario_config: { ...existing, broadcast } as any }).eq("user_id", stationUid);
     if (error) throw error;
     setManualInserts(nextInserts);
-  }, [stationUid]);
+  }, [stationUid,localRequest,catalogue.canWrite,catalogue.commit,localBroadcast?.version]);
 
   const resetManualInsertForm = () => {
     setManualInsertDraft(newManualInsert());
@@ -1171,7 +1234,7 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
   };
 
   const handleSaveManualInsert = async () => {
-    if (!stationUid) return toast.error("Não foi possível identificar a conta.");
+    if (!stationUid && !localRequest) return toast.error("Não foi possível identificar a conta.");
     if (!manualInsertDraft.name.trim()) return toast.error("Informe um nome para o insert.");
     if (!manualInsertDraft.imageUrl && !manualInsertImageFile) return toast.error("Envie a imagem do insert.");
     if (!manualInsertDraft.startDate || !manualInsertDraft.endDate || manualInsertDraft.endDate < manualInsertDraft.startDate) return toast.error("Confira o período de início e fim.");
@@ -1181,15 +1244,22 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
       let imageUrl = manualInsertDraft.imageUrl;
       if (manualInsertImageFile) {
         setManualInsertUploading(true);
-        const extension = manualInsertImageFile.name.split(".").pop()?.replace(/[^a-z0-9]/gi, "") || "png";
-        const path = `broadcast/${stationUid}/manual-inserts/${manualInsertDraft.id || crypto.randomUUID()}-${Date.now()}.${extension}`;
-        const { error: uploadError } = await supabase.storage.from("empresa-assets").upload(path, manualInsertImageFile, {
-          upsert: true,
-          contentType: manualInsertImageFile.type || "image/png",
-          cacheControl: "3600",
-        });
-        if (uploadError) throw uploadError;
-        imageUrl = supabase.storage.from("empresa-assets").getPublicUrl(path).data.publicUrl;
+        if (localRequest) {
+          const reference=await localRequest("commercial-upload",{domain:"broadcast",
+            bytes:new Uint8Array(await manualInsertImageFile.arrayBuffer()),mime:manualInsertImageFile.type});
+          if (typeof reference!=="string") throw Error("Envio local não confirmado.");
+          imageUrl=reference;
+        } else {
+          const extension = manualInsertImageFile.name.split(".").pop()?.replace(/[^a-z0-9]/gi, "") || "png";
+          const path = `broadcast/${stationUid}/manual-inserts/${manualInsertDraft.id || crypto.randomUUID()}-${Date.now()}.${extension}`;
+          const { error: uploadError } = await supabase.storage.from("empresa-assets").upload(path, manualInsertImageFile, {
+            upsert: true,
+            contentType: manualInsertImageFile.type || "image/png",
+            cacheControl: "3600",
+          });
+          if (uploadError) throw uploadError;
+          imageUrl = supabase.storage.from("empresa-assets").getPublicUrl(path).data.publicUrl;
+        }
         setManualInsertUploading(false);
       }
       const item: ManualInsert = {
@@ -1233,6 +1303,16 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
   };
 
   const handleManualInsertNow = async (item: ManualInsert) => {
+    if (localRequest) {
+      try {
+        if (!localBroadcast || !catalogue.canWrite) throw Error("Gravação local indisponível.");
+        await catalogue.commit(localBroadcast.id,localBroadcast.version,{
+          manualInsertNowId:item.id,manualInsertNowUntil:new Date(Date.now()+item.durationSeconds*1000).toISOString(),
+        });
+        toast.success("Insert enviado ao XML local.");
+      } catch (error) {toast.error(String(error));}
+      return;
+    }
     if (!stationUid) return;
     try {
       const { data: cur, error: readError } = await supabase.from("user_settings").select("cenario_config").eq("user_id", stationUid).maybeSingle();
@@ -1254,9 +1334,17 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
   };
 
   const handleInsertNow = useCallback(async () => {
-    if (!stationUid || !insertLiveArt) return;
+    if ((!stationUid && !localRequest) || !insertLiveArt) return;
     setInsertingNow(true);
     try {
+      if(localRequest){
+        if(!catalogue.canWrite)throw Error("Gravação local indisponível.");
+        await catalogue.commit("6b52c014-151a-42da-ae04-180a8498a917",localBroadcast?.version??0,
+          {insertLiveManualUntil:new Date(Date.now()+30000).toISOString()});
+        toast.success("Insert da Agenda ativo por 30 segundos.");
+        setTimeout(()=>setInsertingNow(false),30000);
+        return;
+      }
       const { data: cur, error: readError } = await supabase.from("user_settings")
         .select("cenario_config").eq("user_id", stationUid).maybeSingle();
       if (readError) throw readError;
@@ -1272,11 +1360,22 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
       toast.error("Insert Live não foi ativado: " + (err?.message || "falha ao gravar no banco."));
       setInsertingNow(false);
     }
-  }, [stationUid, insertLiveArt]);
+  }, [stationUid,insertLiveArt,localRequest,catalogue.canWrite,catalogue.commit,localBroadcast?.version]);
 
   const [uploadingBg, setUploadingBg] = useState(false);
   const handleBgUpload = useCallback(async (file: File) => {
-    if (!stationUid || !file) return;
+    if (!file || (!stationUid && !localRequest)) return;
+    if (localRequest) {
+      setUploadingBg(true);
+      try {
+        const url=await localRequest("commercial-upload",{bytes:new Uint8Array(await file.arrayBuffer()),mime:file.type,domain:"broadcast"});
+        if (typeof url!=="string") throw Error("Envio local não confirmado.");
+        const next={...latestDataRef.current,assuntoBgUrl:url,useCustomAssuntoBg:true};
+        if (await handleSave(next)) setData(next);
+      } catch (error) { toast.error(String(error)); }
+      finally { setUploadingBg(false); }
+      return;
+    }
     if (file.type !== "image/png") {
       toast.error("A imagem deve ser .png");
       return;
@@ -1307,7 +1406,7 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
     } finally {
       setUploadingBg(false);
     }
-  }, [user, handleSave]);
+  }, [user,handleSave,stationUid,localRequest]);
 
   const removeBgImage = useCallback(async () => {
     const previous = latestDataRef.current;
@@ -1334,6 +1433,19 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
     fontFamily: "'Montserrat', sans-serif",
     borderRadius: 999,
   };
+
+  async function downloadLocalXml() {
+    try {
+      const blob=await localRequest?.broadcastXml?.();
+      if (!blob) throw Error("XML local indisponível.");
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement("a");
+      link.href=url;
+      link.download="broadcast.xml";
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    } catch (error) {toast.error(String(error));}
+  }
 
   const cardStyle: React.CSSProperties = {
     backgroundColor: "#ffffff",
@@ -1366,6 +1478,21 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
     const timer = window.setInterval(() => setScheduleClock(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  const stationDay=getZonedInfo(new Date(scheduleClock),timezone||"America/Sao_Paulo").dateStr;
+  useEffect(()=>{
+    if(!localRequest)return;
+    const row=localAgenda.rows.find(({data})=>data.tipo_evento==="live"&&data.data===stationDay&&
+      Array.isArray(data.artes_urls)&&typeof data.artes_urls[4]==="string"&&
+      /^\/__housemix_program_media\/[a-f0-9]{64}$/.test(data.artes_urls[4]));
+    const art=Array.isArray(row?.data.artes_urls)?String(row.data.artes_urls[4]):"";
+    setInsertLiveArt(art);
+    const start=timeToSeconds(allProgramasFull.find(program=>program.id===row?.data.programa_id)?.horario_inicio);
+    setInsertLiveSchedule(start>25200 ? Array.from({length:4},(_,i)=>{
+      const slot=Math.floor(25200+(start-25200)*(i+1)/5);
+      return [Math.floor(slot/3600),Math.floor(slot/60)%60].map(value=>String(value).padStart(2,"0")).join(":");
+    }):[]);
+  },[localRequest,localAgenda.rows,allProgramasFull,stationDay]);
 
   const aSeguirPulsePreview = resolveBroadcastAseguir(
     allProgramasFull, new Date(scheduleClock), timezone || "America/Sao_Paulo",
@@ -1401,6 +1528,7 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
 
   // When the schedule changes, refresh the program and presenter details used by the live preview.
   useEffect(() => {
+    if (localRequest) return;
     let cancelled = false;
     const syncOnAirProgram = async () => {
       if (!onAirProgram) return;
@@ -1439,13 +1567,18 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
 
     void syncOnAirProgram();
     return () => { cancelled = true; };
-  }, [onAirProgram?.id, stationUid]);
+  }, [onAirProgram?.id,stationUid,localRequest]);
 
   return (
     <div
       className="px-3 pt-3 pb-4 h-full min-h-0"
       style={{ fontFamily: "'Manrope', sans-serif", backgroundColor: "transparent" }}
     >
+      {localRequest && <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" onClick={downloadLocalXml}>Baixar XML local</Button>
+        {catalogue.loading && <span role="status">Carregando Broadcast local...</span>}
+        {catalogue.error && <span role="alert">{catalogue.error}</span>}
+      </div>}
       <div className="w-full max-w-none mx-0 h-full min-h-0 flex flex-col gap-4">
         {/* Header handled by Dashboard Portal */}
         <div id="module-header-title" style={{ display: "none" }}>
@@ -1578,7 +1711,7 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
               {insertLiveArt ? (
                 <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-4 items-center">
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-2">
-                    <img src={insertLiveArt} alt="Insert da agenda" className="w-full h-32 object-contain rounded-lg" />
+                    {localRequest ? <LocalCommercialImage request={localRequest} reference={insertLiveArt} alt="Insert da agenda"/> : <img src={insertLiveArt} alt="Insert da agenda" className="w-full h-32 object-contain rounded-lg" />}
                   </div>
                   <div className="flex flex-col gap-3">
                     <div>
@@ -1619,7 +1752,7 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
                     {manualInsertImageFile ? (
                       <img src={manualInsertImagePreview} alt="Prévia do insert" className="max-h-36 max-w-full rounded-lg object-contain" />
                     ) : manualInsertDraft.imageUrl ? (
-                      <img src={manualInsertDraft.imageUrl} alt="Insert selecionado" className="max-h-36 max-w-full rounded-lg object-contain" />
+                      localRequest ? <LocalCommercialImage request={localRequest} reference={manualInsertDraft.imageUrl} alt="Insert selecionado"/> : <img src={manualInsertDraft.imageUrl} alt="Insert selecionado" className="max-h-36 max-w-full rounded-lg object-contain" />
                     ) : <ImagePlus size={28} className="text-slate-400" />}
                     <span className="text-xs font-bold text-slate-700">{manualInsertImageFile ? manualInsertImageFile.name : manualInsertDraft.imageUrl ? "Trocar imagem" : "Enviar imagem"}</span>
                     <span className="text-[10px] text-slate-400">PNG, JPG ou WEBP</span>
@@ -1674,7 +1807,7 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
                 <div className="flex flex-col gap-3">
                   {manualInserts.map(item => (
                     <div key={item.id} className="grid grid-cols-1 md:grid-cols-[100px_1fr_auto] gap-4 items-center rounded-xl border border-slate-200 p-3">
-                      <div className="h-20 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center overflow-hidden"><img src={item.imageUrl} alt={item.name} className="max-h-full max-w-full object-contain" /></div>
+                      <div className="h-20 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center overflow-hidden">{localRequest ? <LocalCommercialImage request={localRequest} reference={item.imageUrl} alt={item.name}/> : <img src={item.imageUrl} alt={item.name} className="max-h-full max-w-full object-contain" />}</div>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2"><h4 className="text-sm font-bold text-slate-800">{item.name}</h4><span className={`rounded-full px-2 py-0.5 text-[9px] font-black uppercase ${item.enabled ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{item.enabled ? "Ativo" : "Pausado"}</span></div>
                         <p className="mt-1 text-[11px] text-slate-500">{item.startDate} até {item.endDate} · {item.startTime}–{item.endTime}</p>
@@ -1736,7 +1869,7 @@ export default function BroadcastPage({ effectiveUserId }: { effectiveUserId?: s
                 </button>
                 <button
                   onClick={() => handleSave({ ...data })}
-                  disabled={saving}
+                  disabled={saving || Boolean(localRequest && !catalogue.canWrite)}
                   className="flex items-center gap-2 px-5 h-10 rounded-full text-[11px] font-black uppercase tracking-[0.15em] cursor-pointer"
                   style={{ backgroundColor: CYAN, color: "#fff" }}
                 >

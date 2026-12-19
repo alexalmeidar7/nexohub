@@ -42,6 +42,18 @@ export async function completeSecurePairing(args: { code: string; secret: string
     throw new Error("A conta Google não pôde ser validada na televisão. Gere outro código.");
   }
   markPlayerSession(verified.user.id);
+  if (typeof data.listener_assertion === "string" && /^[a-z0-9][a-z0-9-]{1,62}$/.test(args.slug)) {
+    const path = `/housemix-gateway/v1/stations/${args.slug}/listeners/pair`;
+    void fetch(path, { method:"POST", redirect:"error", cache:"no-store",
+      headers:{"content-type":"application/json"}, body:JSON.stringify({assertion:data.listener_assertion}),
+      signal:AbortSignal.timeout(5000) }).then(async response => {
+        if (!response.ok) return;
+        const {token,expiresAt} = await response.json();
+        if (typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token) && Date.parse(expiresAt)>Date.now()) {
+          sessionStorage.setItem(`housemix-listener:${args.slug}:${verified.user.id}`,JSON.stringify({token,expiresAt}));
+        }
+      }).catch(() => {});
+  }
   try {
     localStorage.removeItem(`nexohub_tv_guest_${args.slug}`);
     localStorage.removeItem(`player-step-home:${args.slug}`);

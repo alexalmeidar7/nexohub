@@ -66,7 +66,7 @@ internal fun mosaicDirectStream(url:String):Boolean = url.startsWith("https://",
     var nexoV8Input by remember(ids){mutableIntStateOf(0)}
     val errors=remember(ids){mutableStateMapOf<String,String>()}
     val colors=payload?.optJSONObject("playerColors")
-    val accent=runCatching{Color(android.graphics.Color.parseColor(colors.str("dominantColor").ifBlank{colors.str("homeAccent")}))}.getOrElse{if(BuildConfig.STATION_SLUG=="positivafm")Color(0xFFF20D0F)else Color(0xFF343434)}
+    val accent=runCatching{Color(android.graphics.Color.parseColor(colors.str("dominantColor").ifBlank{colors.str("homeAccent")}))}.getOrElse{nexoStationAccent()}
     val memory=remember{context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager}
     val limit=2 // bound concurrent native decoders on TV and emulator
     val activeIndices=channels.indices.filter{mosaicDirectStream(channels[it].url)}.take(limit).toSet()
@@ -149,7 +149,7 @@ internal fun mosaicDirectStream(url:String):Boolean = url.startsWith("https://",
     LaunchedEffect(nexoV8Input,blocked,controlsVisible,trayOpen){if(controlsVisible&&!blocked&&!trayOpen){delay(8000);controlsVisible=false}}
     var compactKey by remember(ids){mutableIntStateOf(0)}
     LaunchedEffect(full,controlsVisible,blocked){if(!blocked){withFrameNanos{};
-        val target=if(full<0&&(!controlsVisible||initialTileFocus))tileFocus.getOrNull(audioIndex) else if(controlsVisible)playFocus else neutralFocus
+        val target=if(controlsVisible&&NexoTvParity.enabled)playFocus else if(full<0&&(!controlsVisible||initialTileFocus))tileFocus.getOrNull(audioIndex) else if(controlsVisible)playFocus else neutralFocus
         if(controlsVisible&&initialTileFocus&&full<0)initialTileFocus=false
         target?.let{runCatching{it.requestFocus()}}
     }}
@@ -189,7 +189,7 @@ internal fun mosaicDirectStream(url:String):Boolean = url.startsWith("https://",
                 }else if(!controlsVisible&&!blocked){controlsVisible=true;true}else false
             }else false
         }.clipToBounds().background(Brush.linearGradient(listOf(accent,androidx.compose.ui.graphics.lerp(accent,Color.Black,.55f),Color(0xFF111114))))){
-            val verticalPair=channels.size==2&&(BuildConfig.STATION_SLUG=="positivafm"||BuildConfig.STATION_SLUG=="interativafm")
+            val verticalPair=channels.size==2&&NexoTvParity.enabled
             val columns=if(verticalPair)1 else if(channels.size<=2)channels.size.coerceAtLeast(1) else kotlin.math.ceil(kotlin.math.sqrt(channels.size.toDouble())).toInt()
             val rows=((channels.size+columns-1)/columns).coerceAtLeast(1)
             val width=if(verticalPair)540f-100f*tileAreaShift else minOf(820f,(1720f-(columns-1)*24f)/columns,(690f/rows-42f)*16f/9f).coerceAtLeast(110f)
@@ -273,13 +273,13 @@ internal fun mosaicDirectStream(url:String):Boolean = url.startsWith("https://",
                             val image:Any?=if(BuildConfig.STATION_SLUG=="positivafm"&&i==0)R.drawable.positiva_channel_one else if(BuildConfig.STATION_SLUG=="positivafm"&&i==1)R.drawable.positiva_channel_two else safeImage(ch.coverUrl)
                             Box(Modifier.size(u.space(310),u.space(175)).focusRequester(cardFocus[i]).onFocusChanged{cardFocused=it.isFocused}.focusProperties{canFocus=controlsVisible&&!blocked;up=playFocus;left=cardFocus.getOrElse(i-1){FocusRequester.Cancel};right=cardFocus.getOrElse(i+1){FocusRequester.Cancel}}.drawBehind{if(cardFocused){val g=u.space(5).toPx();drawRoundRect(Color.White,Offset(-g,-g),Size(size.width+g*2,size.height+g*2),CornerRadius(u.space(22).toPx()),style=Stroke(u.space(3).toPx()))}}.clip(shape).background(glass).clickable(enabled=controlsVisible&&!blocked){openTile(i)},contentAlignment=Alignment.Center){
                                 if(image!=null)Artwork(image,Modifier.fillMaxSize(),scale=androidx.compose.ui.layout.ContentScale.Fit)else Copy(ch.name,u,24,600,align=TextAlign.Center)
-                                if(full==i)Box(Modifier.align(Alignment.TopEnd).padding(u.space(24)).background(Color(0xFFF20D0F),u.round(9)).padding(horizontal=u.space(10),vertical=u.space(4))){Copy("no ar",u,18,700)}
+                                if(full==i)Box(Modifier.align(Alignment.TopEnd).padding(u.space(24)).background(nexoStationAccent(),u.round(9)).padding(horizontal=u.space(10),vertical=u.space(4))){Copy("no ar",u,18,700)}
                             }
                         }
                         var mosaicCardFocused by remember{mutableStateOf(false)}
                         Box(Modifier.size(u.space(310),u.space(175)).focusRequester(cardFocus.last()).onFocusChanged{mosaicCardFocused=it.isFocused}.focusProperties{canFocus=controlsVisible&&!blocked;up=playFocus;left=cardFocus.getOrElse(channels.size-1){playFocus};right=FocusRequester.Cancel}.drawBehind{if(mosaicCardFocused){val g=u.space(5).toPx();drawRoundRect(Color.White,Offset(-g,-g),Size(size.width+g*2,size.height+g*2),CornerRadius(u.space(22).toPx()),style=Stroke(u.space(3).toPx()))}}.clip(u.round(18)).background(glass).clickable(enabled=controlsVisible&&!blocked){showMosaic()},contentAlignment=Alignment.Center){
                             NativeMosaicCardFace(u,mosaicCardFocused)
-                            if(full<0)Box(Modifier.align(Alignment.TopEnd).padding(u.space(24)).background(Color(0xFFF20D0F),u.round(9)).padding(horizontal=u.space(10),vertical=u.space(4))){Copy("no ar",u,18,700)}
+                            if(full<0)Box(Modifier.align(Alignment.TopEnd).padding(u.space(24)).background(nexoStationAccent(),u.round(9)).padding(horizontal=u.space(10),vertical=u.space(4))){Copy("no ar",u,18,700)}
                         }
 
                     }
@@ -326,3 +326,5 @@ internal fun mosaicDirectStream(url:String):Boolean = url.startsWith("https://",
 // NEXO_LOCAL_V28_20261203
 
 // NEXO_LOCAL_V31_20261203
+
+// NEXO_POSITIVA_RODADA_10A

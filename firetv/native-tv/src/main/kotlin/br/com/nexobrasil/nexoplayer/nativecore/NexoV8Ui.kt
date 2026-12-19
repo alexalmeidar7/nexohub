@@ -87,7 +87,7 @@ internal val NexoMessageBackground=Color(0xFF242529)
     }
 }
 @Composable internal fun NexoV8MosaicIcon(u:TvUnits){
-    Canvas(Modifier.size(u.space(48))){val gap=size.width*.12f;val side=(size.width-gap)/2;for(y in 0..1)for(x in 0..1)drawRoundRect(Color(0xFFF20D0F),Offset(x*(side+gap),y*(side+gap)),Size(side,side),CornerRadius(side*.18f))}
+    Canvas(Modifier.size(u.space(48))){val gap=size.width*.12f;val side=(size.width-gap)/2;for(y in 0..1)for(x in 0..1)drawRoundRect(nexoStationAccent(),Offset(x*(side+gap),y*(side+gap)),Size(side,side),CornerRadius(side*.18f))}
 }
 
 @Composable internal fun NexoV8TrackLoading(u:TvUnits){

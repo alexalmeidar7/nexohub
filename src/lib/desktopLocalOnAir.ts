@@ -73,7 +73,7 @@ export const LOCAL_ON_AIR_EVENT = "housemix:local-on-air-change";
 export function notifyLocalOnAir(ownerId: string, table: "programas" | "cenario_estudio_grupos" | "cenario_estudio_tvs", row: Record<string, unknown>, removed = false) {
   if (window.houseMixDesktop) window.dispatchEvent(new CustomEvent(LOCAL_ON_AIR_EVENT,{detail:{ownerId,table,row,removed}}));
 }
-export function startLocalOnAir(desktop: Desktop, ownerId: string, slug: string, write: (file: string) => Promise<unknown>) {
+export function startLocalOnAir(desktop: Desktop, ownerId: string, slug: string, write: (file: string) => Promise<unknown>, onProgramChange?: () => void) {
   const key = "housemix:local-on-air:v1:" + ownerId;
   try { localStorage.setItem("housemix:local-xml-slug:" + ownerId, slug); } catch {}
   let snapshot: Snapshot | null = null;
@@ -84,6 +84,8 @@ export function startLocalOnAir(desktop: Desktop, ownerId: string, slug: string,
   } catch {}
   let stopped = false, revision = 0, generation = 0, running = false, pending = false;
   let lastSignature = "";
+  let previousProgram: string | undefined;
+  let retryAt = 0, delay = 1000;
   const downloads = new Map<string, Promise<unknown>>();
   const persist = () => { try { localStorage.setItem(key, JSON.stringify(snapshot)); } catch {} };
   const cache = async (source: string, hint: string) => {
@@ -109,6 +111,10 @@ export function startLocalOnAir(desktop: Desktop, ownerId: string, slug: string,
     if (stopped || !snapshot) return;
     const current = snapshot;
     const p = selectLocalProgram(current.programs);
+    if (p && previousProgram !== p.id) {
+      if (previousProgram !== undefined) onProgramChange?.();
+      previousProgram = p.id;
+    } else if (!p) previousProgram = "";
     const source = (size: number) => {
       const groups = current.groups.filter(g => g.rows*g.cols === size && !!p && g.programa_ids.includes(p.id));
       for (const g of groups) {
@@ -120,7 +126,8 @@ export function startLocalOnAir(desktop: Desktop, ownerId: string, slug: string,
     const logo = p?.selo || p?.thumb || p?.capa || "", thumb = p?.thumb || p?.capa || p?.selo || "";
     const guest = source(4), anchor = source(2);
     const signature = JSON.stringify([p,guest,anchor]);
-    if (signature === lastSignature) return;
+    if (signature === lastSignature && (!retryAt || Date.now() < retryAt)) return;
+    retryAt = 0;
     lastSignature = signature;
     const id = ++generation;
     const [logoPath, thumbPath, guestPath, anchorPath] = await Promise.all([cache(logo,"selos"),cache(thumb,"capas"),cache(guest,"fundos"),cache(anchor,"fundos")]);
@@ -131,7 +138,16 @@ export function startLocalOnAir(desktop: Desktop, ownerId: string, slug: string,
     const same = old?.program?.id === p?.id;
     overlays.set(slug,{ program: p, logo: logoPath || (same && old?.logo || ""), thumb: thumbPath || (same && old?.thumb || ""), guest: guestPath, anchor: anchorPath, scenesReady: (!guest || !!guestPath) && (!anchor || !!anchorPath) });
     if (!p && !old && !current.programs.length && !current.groups.length) return;
-    await Promise.all(["geral.xml","broadcast.xml","cenarios-estudio.xml"].map(write));
+    try {
+      await Promise.all(["geral.xml","broadcast.xml","cenarios-estudio.xml"].map(file => write(file)));
+      if (id === generation) delay = 1000;
+    } catch (error) {
+      if (id === generation) {
+        retryAt = Date.now() + delay;
+        delay = Math.min(60000, delay * 2);
+      }
+      throw error;
+    }
   };
   const refresh = async (): Promise<boolean> => {
     if (stopped || !navigator.onLine) return false;
@@ -144,12 +160,16 @@ export function startLocalOnAir(desktop: Desktop, ownerId: string, slug: string,
         supabase.from("cenario_estudio_grupos" as any).select("id,user_id,rows,cols,programa_ids").eq("user_id",ownerId),
         supabase.from("cenario_estudio_tvs" as any).select("grupo_id,user_id,posicao,imagem_url").eq("user_id",ownerId),
       ]);
-      if (stopped || p.error || g.error || t.error || at !== revision) return false;
+      if (stopped || p.error || at !== revision) return false;
       const programs = ((p.data || []) as unknown as Program[]).filter(row => row.user_id === ownerId);
       const groups = ((g.data || []) as unknown as Group[]).filter(row => row.user_id === ownerId);
       const ids = new Set(groups.map(row => row.id));
       const tvs = ((t.data || []) as unknown as Tv[]).filter(row => row.user_id === ownerId && ids.has(row.grupo_id));
-      snapshot = { programs, groups, tvs }; persist();
+      const scenesFailed = g.error || t.error;
+      snapshot = scenesFailed
+        ? { programs, groups: snapshot?.groups ?? [], tvs: snapshot?.tvs ?? [] }
+        : { programs, groups, tvs };
+      persist();
       downloads.clear(); lastSignature = ""; await render();
       // Warm the next programs and scenarios at snapshot refresh, not at the on-air switch.
       const sources = new Map<string,string>();
@@ -169,7 +189,7 @@ export function startLocalOnAir(desktop: Desktop, ownerId: string, slug: string,
           if (result && !stopped) { lastSignature = ""; void render().catch(console.warn); }
         }
       })).catch(console.warn);
-      return !stopped && at === revision;
+      return !scenesFailed && !stopped && at === revision;
     } catch (error) { console.warn("Snapshot local de programação:", error); return false; }
     finally { running = false; if (pending && !stopped) { pending = false; void refresh(); } }
   };

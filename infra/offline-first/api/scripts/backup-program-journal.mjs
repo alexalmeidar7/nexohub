@@ -4,6 +4,7 @@ import { backupProgramsThroughCheckpoint } from "../program-backup-checkpoint.mj
 async function main(env) {
   const origin = new URL(env.HOUSEMIX_BACKUP_API_URL);
   const tenant = env.HOUSEMIX_BACKUP_TENANT_ID;
+  const format = env.HOUSEMIX_JOURNAL_PRESERVE_PROVENANCE === "true" ? "v2" : "v1";
   if (!["http:", "https:"].includes(origin.protocol) || !/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin.hostname) ||
       origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash ||
       !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(tenant ?? "") ||
@@ -27,13 +28,16 @@ async function main(env) {
   const secret = Buffer.from(env.HOUSEMIX_BACKUP_KEY, "hex");
   try {
     const result = await backupProgramsThroughCheckpoint({
-      directory: join(env.LOCALAPPDATA, "NexoHub", "ProgramJournalBackup", tenant),
+      directory: join(env.LOCALAPPDATA, "NexoHub", format === "v2" ? "ProgramJournalBackupV2" : "ProgramJournalBackup", tenant),
       key: secret,
       tenantId: tenant,
       loadCheckpoint: () => request("/v1/programs/backup-checkpoint"),
-      loadPage: after => request(`/v1/programs/changes?after=${after}`),
+      format,
+      loadPage: (after, through) => request(format === "v2"
+        ? `/v1/programs/backup-events?after=${after}&through=${through}`
+        : `/v1/programs/changes?after=${after}`),
     });
-    console.log(JSON.stringify(result));
+    console.log(JSON.stringify({ tenantId: tenant, format, ...result }));
   } finally {
     secret.fill(0);
   }

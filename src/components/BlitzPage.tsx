@@ -1,3 +1,4 @@
+import {useLocalCommercial,type LocalProgramsRequest} from "@/hooks/useLocalCommercial";
 import { DateInput } from "@/components/ui/date-input";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { scrollToForm } from "@/lib/utils";
@@ -121,9 +122,12 @@ async function buildAgendaPayload(userId: string, b: { dia: string; horario: str
   } as any;
 }
 
-export default function BlitzPage({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
+export default function BlitzPage({ effectiveUserId,localRequest }: { effectiveUserId?: string | null;localRequest?:LocalProgramsRequest } = {}) {
   const { user } = useAuth();
   const targetUserId = effectiveUserId || user?.id;
+  const catalogue=useLocalCommercial("blitz",localRequest);
+  const clients=useLocalCommercial("clients",localRequest);
+  const editVersion=useRef<number>();
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -179,6 +183,11 @@ export default function BlitzPage({ effectiveUserId }: { effectiveUserId?: strin
   }, []);
 
   const loadHistorico = async () => {
+    if(localRequest){
+      try{setHistorico((await localRequest.blitzHistory?.())?.rows as BlitzHistRow[]??[]);}
+      catch{toast({title:"Histórico local indisponível",variant:"destructive"});}
+      return;
+    }
     if (!targetUserId) return;
     try {
       const { data } = await supabase
@@ -190,6 +199,10 @@ export default function BlitzPage({ effectiveUserId }: { effectiveUserId?: strin
       setHistorico((data as BlitzHistRow[]) || []);
     } catch {}
   };
+  const historyCursor=localRequest&&showHistorico?catalogue.rows.map(row=>`${row.id}:${row.version}`).join(","):null;
+  useEffect(()=>{
+    if(historyCursor!==null)void loadHistorico();
+  },[historyCursor,localRequest]);
 
   const autoExpire = async (rows: Blitz[]) => {
     if (!targetUserId) return rows;
@@ -274,11 +287,15 @@ export default function BlitzPage({ effectiveUserId }: { effectiveUserId?: strin
     setClientesDisponiveis(Array.from(unique.values()));
   };
 
-  useEffect(() => { 
-    load(); 
-    loadClientes();
-  }, [targetUserId]);
-
+  useEffect(() => {
+    if(!localRequest){void load();void loadClientes();}
+  }, [targetUserId,localRequest]);
+  useEffect(()=>{
+    if(!localRequest)return;
+    setItems(catalogue.rows.map(row=>({...row.data,id:row.id}) as unknown as Blitz));
+    setClientesDisponiveis(clients.rows.map(row=>({id:row.id,nome:String(row.data.nome??"")})).filter(row=>row.nome));
+    setLoading(catalogue.loading);
+  },[localRequest,catalogue.rows,clients.rows,catalogue.loading]);
   const handleClienteChange = (val: string) => {
     setForm(prev => ({ ...prev, cliente: val }));
     if (val.length > 0) {
@@ -367,6 +384,14 @@ export default function BlitzPage({ effectiveUserId }: { effectiveUserId?: strin
     setCadastroErrors({});
     
     try {
+      if(localRequest){
+        if(!clients.canWrite)throw Error("Cadastro local de Clientes indisponível.");
+        if(clients.rows.some(row=>row.data.cnpj===cleanCnpj))throw Error("Já existe um cliente cadastrado com este CNPJ.");
+        await clients.commit(null,0,{nome:cleanNome,cnpj:cleanCnpj,telefone:novoClienteData.telefone||"",
+          endereco:novoClienteData.endereco||"",nome_contato:novoClienteData.executiva_venda||"",ativo:true});
+        setForm(prev=>({...prev,cliente:cleanNome}));setCadastroOpen(false);setConfirmCadastroOpen(false);
+        toast({title:"Cliente cadastrado no servidor local"});return;
+      }
       const query: any = supabase.from("logos_patrocinadores");
       const { data: cnpjExists } = await query
         .select("id")
@@ -435,6 +460,13 @@ export default function BlitzPage({ effectiveUserId }: { effectiveUserId?: strin
     };
 
     try {
+      if(localRequest){
+        if(!catalogue.canWrite)throw Error("Gravação local de Blitz indisponível.");
+        const {user_id,...data}=payload;
+        await catalogue.commit(editingId,editingId?editVersion.current??0:0,data);
+        reset();toast({title:"Blitz e Agenda salvas no servidor local"});
+        return;
+      }
       const agendaPayload = await buildAgendaPayload(targetUserId, payload);
       let newId = editingId || "";
       let evtId: string | null = null;
@@ -537,6 +569,7 @@ export default function BlitzPage({ effectiveUserId }: { effectiveUserId?: strin
 
 
   const edit = (b: Blitz) => {
+    if(localRequest)editVersion.current=catalogue.rows.find(row=>row.id===b.id)?.version;
     setEditingId(b.id);
     setForm({
       dia: b.dia,
@@ -561,6 +594,13 @@ export default function BlitzPage({ effectiveUserId }: { effectiveUserId?: strin
     if (!isConfirmed || !targetUserId) return;
 
     const b = items.find(i => i.id === id);
+    if(localRequest){
+      const row=catalogue.rows.find(item=>item.id===id);
+      if(!row||!catalogue.canWrite)return;
+      try{await catalogue.commit(id,row.version,null,true);}
+      catch(error){toast({title:String(error),variant:"destructive"});}
+      return;
+    }
     try {
       if (b?.agenda_evento_id) {
         await supabase.from("agenda_participantes").delete().eq("evento_id", b.agenda_evento_id);
@@ -585,6 +625,13 @@ export default function BlitzPage({ effectiveUserId }: { effectiveUserId?: strin
   const toggleRealizada = async (b: Blitz) => {
     if (!targetUserId) return;
     const next = !b.realizada;
+    if(localRequest){
+      const row=catalogue.rows.find(item=>item.id===b.id);
+      if(!row||!catalogue.canWrite)return;
+      try{await catalogue.commit(b.id,row.version,{realizada:next});}
+      catch(error){toast({title:String(error),variant:"destructive"});}
+      return;
+    }
     try {
       await supabase.from("blitz_promocionais").update({
         realizada: next,
@@ -775,7 +822,23 @@ export default function BlitzPage({ effectiveUserId }: { effectiveUserId?: strin
           <h1 style={{ fontSize: 22, fontWeight: 900, color: DARK, letterSpacing: -0.5 }}>Blitz Promocionais</h1>
           <p style={{ fontSize: 12, color: "#64748B" }}>Cadastro e relatório de ações promocionais de rua</p>
         </div>
+        {localRequest&&<button type="button" style={{...ghostBtn,marginLeft:"auto"}} aria-expanded={showHistorico}
+          onClick={()=>setShowHistorico(!showHistorico)}>
+          <History size={16}/> Histórico
+        </button>}
       </div>
+      {localRequest&&showHistorico&&<section className="space-y-2" style={cardStyle}>
+        <h2 className="font-semibold">Histórico de Blitz</h2>
+        {!historico.length?<p className="text-sm text-muted-foreground">Nenhuma ação registrada.</p>:<ul className="divide-y">
+          {historico.map(row=><li className="space-y-1 py-2" key={row.id}>
+            <strong>{row.cliente||"Blitz"} · {row.acao}</strong>
+            <p className="text-sm text-muted-foreground">
+              {new Date(row.created_at).toLocaleString("pt-BR")}{row.changed_by_email?(" · "+row.changed_by_email):""}
+            </p>
+            {row.motivo&&<p className="text-sm">{row.motivo}</p>}
+          </li>)}
+        </ul>}
+      </section>}
 
       {/* Formulário */}
       <div ref={formRef} style={cardStyle}>

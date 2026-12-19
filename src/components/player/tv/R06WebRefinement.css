@@ -1,0 +1,100 @@
+/* R06 — web only. Loaded last; focus ring stays inside card to avoid overflow clipping. */
+.nexo-tv.nexo-tv.nexo-tv.ott-web .r03-top10 article{padding:calc(12 * var(--ott-u))!important;gap:calc(5 * var(--ott-u))!important;cursor:grab;}
+.nexo-tv.nexo-tv.nexo-tv.ott-web .r03-top10 article strong{font-size:clamp(8px,.61vw,12px)!important;line-height:1.22;padding:0 calc(3 * var(--ott-u));}
+.nexo-tv.nexo-tv.nexo-tv.ott-web .r03-top10 article small{font-size:clamp(7px,.49vw,10px)!important;line-height:1.25;padding:0 calc(3 * var(--ott-u));}
+.ott-web .r03-top10 article img{-webkit-user-drag:none;user-select:none;}
+.ott-web .r03-top10 article[data-dragging=true]{opacity:.45;cursor:grabbing;}
+.ott-web .r03-top10 article[data-drop=true]{box-shadow:inset 0 0 0 2px white!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-video .ott-positiva-channel-track .ott-positiva-channel-card{overflow:hidden!important;border-radius:calc(20 * var(--ott-u))!important;outline:none!important;box-shadow:none!important;background-clip:padding-box!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-video .ott-positiva-channel-track .ott-positiva-channel-card img,.nexo-tv.ott-web .ott-positiva-channel-card .nexo-loading-image{border-radius:inherit!important;clip-path:inset(0 round calc(20 * var(--ott-u)));}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-video .ott-positiva-channel-track .ott-positiva-channel-card::before{content:""!important;position:absolute;inset:0;border-radius:inherit!important;border:0!important;box-shadow:inset 0 0 0 1px #ffffff28!important;z-index:10;pointer-events:none;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-video .ott-positiva-channel-track .ott-positiva-channel-card::after{content:none!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-video .ott-positiva-channel-track .ott-positiva-channel-card:is(:hover,:focus-visible)::before{box-shadow:inset 0 0 0 calc(3 * var(--ott-u)) white!important;}
+/* One solid weather icon system, motion only on separate layers. */
+.r06-weather-icon{width:100%;height:100%;display:block;overflow:visible;flex:none;}
+.r06-weather-large{width:42%;height:auto;max-height:100%;}
+.r06-weather-sun{transform-origin:32px 32px;animation:r06-wx-sun 24s linear infinite;}
+.r06-weather-cloud{animation:r06-wx-drift 4s ease-in-out infinite;}
+.r06-weather-stars{animation:r06-wx-pulse 2.7s ease-in-out infinite;}
+.r06-weather-drops{animation:r06-wx-drops 1.6s ease-in-out infinite;}
+.ott-web .nexo-lote5-weather .r06-weather-icon{width:100%!important;height:100%!important;}
+.ott-web .r06-weather-icon:not(.r06-weather-large){max-width:100%;max-height:100%;}
+.ott-web .r06-weather-large{width:calc(108 * var(--ott-u));height:calc(108 * var(--ott-u));}
+@keyframes r06-wx-sun{to{transform:rotate(360deg)}}
+@keyframes r06-wx-drift{50%{transform:translateX(1.3px)}}
+@keyframes r06-wx-pulse{50%{opacity:.45}}
+@keyframes r06-wx-drops{50%{transform:translateY(2px);opacity:.5}}
+/* Catalog categories: retain hover scaling with space reserved, use inside ring. */
+.nexo-tv.nexo-tv.nexo-tv.ott-web .r30-categories{padding:calc(44 * var(--u)) calc(48 * var(--u))!important;height:calc(610 * var(--u))!important;align-items:center!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .r30-categories>button:is(:hover,:focus,:focus-visible){scale:1.12!important;outline:none!important;box-shadow:none!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .r30-categories>button:is(:hover,:focus,:focus-visible)::before{content:""!important;display:block!important;position:absolute;inset:0;z-index:9;pointer-events:none;border-radius:inherit!important;box-shadow:inset 0 0 0 calc(3 * var(--u)) white!important;}
+.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-content-view:has(.r30-catalog) .ott-subpage-bottom-back svg{width:52%!important;height:52%!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;}
+/* Top10: background has its own layer; carousel and headings are above it. */
+.nexo-tv.nexo-tv.ott-web .r30-catalog .r05-catalog-top>.r05-catalog-backdrop{position:absolute!important;inset:0!important;top:0!important;left:0!important;width:100%!important;height:100%!important;display:block!important;z-index:0!important;overflow:hidden!important;}
+.nexo-tv.nexo-tv.ott-web .r30-catalog .r05-catalog-top>.r05-catalog-backdrop img{display:block!important;object-fit:cover!important;position:absolute!important;inset:0!important;width:100%!important;height:100%!important;}
+.nexo-tv.nexo-tv.ott-web .r30-catalog .r05-catalog-heading{z-index:1;top:calc(440 * var(--u))!important;}
+.nexo-tv.nexo-tv.nexo-tv.ott-web .r30-catalog .r05-catalog-top>h2{position:absolute!important;left:calc(115 * var(--u))!important;top:calc(655 * var(--u))!important;font-size:calc(13 * var(--u))!important;font-weight:400!important;line-height:1.3!important;z-index:2;}
+.nexo-tv.nexo-tv.ott-web .r30-catalog .r05-catalog-top>small{z-index:2;}
+.nexo-tv.nexo-tv.ott-web .r30-catalog .r05-catalog-top>.r06-catalog-carousel{position:absolute!important;top:calc(685 * var(--u))!important;left:calc(56 * var(--u))!important;width:calc(1760 * var(--u))!important;height:calc(360 * var(--u))!important;display:flex!important;align-items:center;gap:calc(8 * var(--u))!important;padding:0!important;overflow:visible!important;mask-image:none!important;z-index:2;}
+.nexo-tv.nexo-tv.ott-web .r06-catalog-carousel>.r05-catalog-rail{display:flex!important;align-items:center;flex:1;min-width:0;height:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;gap:calc(20 * var(--u));padding:calc(13 * var(--u));scroll-snap-type:x proximity;}
+.nexo-tv.nexo-tv.nexo-tv.ott-web .r30-catalog .r06-catalog-carousel>.r06-catalog-arrow{width:calc(42 * var(--u))!important;height:calc(42 * var(--u))!important;flex:none;display:grid!important;place-items:center;align-self:center;background:#ffffff18!important;border:1px solid #ffffff30!important;border-radius:50%!important;padding:0!important;}
+.r06-catalog-arrow svg{width:55%;height:55%;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .r30-catalog .r05-catalog-rail>button:is(:hover,:focus,:focus-visible){scale:1.025!important;box-shadow:none!important;outline:none!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .r30-catalog .r05-catalog-rail>button:is(:hover,:focus,:focus-visible)::before{content:""!important;display:block!important;position:absolute;inset:0;z-index:9;pointer-events:none;border-radius:inherit;box-shadow:inset 0 0 0 calc(2.5 * var(--u)) white!important;}
+.nexo-tv.nexo-tv.ott-web .r05-catalog-rail>button>img{height:calc(180 * var(--u))!important;}
+.nexo-tv.nexo-tv.ott-web .r05-catalog-meta{display:flex!important;flex-direction:column;align-items:flex-start!important;gap:calc(5 * var(--u))!important;}
+.nexo-tv.nexo-tv.nexo-tv.ott-web .r05-catalog-meta strong{background:var(--r30-brand,var(--ott-accent))!important;color:var(--r30-ink,white)!important;padding:.25em .5em!important;font-size:calc(14 * var(--u))!important;border-radius:.4em;line-height:1;}
+/* VOD playlist — compact rows, square art, non-intrusive selected state. */
+.nexo-tv.ott-web.r30-vod .r30-controls .r06-vod-playlist{background:#202124f5!important;padding:calc(18 * var(--u))!important;gap:calc(8 * var(--u))!important;border-radius:calc(20 * var(--u))!important;scrollbar-width:thin;scrollbar-color:#ffffff35 transparent;z-index:12;}
+.r06-vod-playlist h2{display:flex;align-items:center;justify-content:space-between;font-size:calc(22 * var(--u));font-weight:600;margin:0 0 calc(8 * var(--u));padding:calc(3 * var(--u));}
+.r06-vod-playlist h2 span{font-size:.65em;font-weight:400;opacity:.65;}
+.nexo-tv.nexo-tv.ott-web .r30-controls .r06-vod-playlist>button{height:calc(86 * var(--u))!important;padding:calc(9 * var(--u))!important;gap:calc(12 * var(--u))!important;align-items:center;justify-content:flex-start;border:0!important;border-radius:calc(12 * var(--u))!important;outline:none!important;box-shadow:none!important;background:#ffffff0d!important;}
+.nexo-tv.nexo-tv.ott-web .r30-controls .r06-vod-playlist>button[aria-current=true]{background:color-mix(in srgb,var(--r30-brand) 27%,#303034)!important;box-shadow:inset 3px 0 0 var(--r30-brand)!important;}
+.nexo-tv.nexo-tv.ott-web .r30-controls .r06-vod-playlist>button:is(:hover,:focus-visible){outline:none!important;box-shadow:inset 0 0 0 1px #ffffffa0!important;}
+.r06-vod-playlist>button img{width:calc(66 * var(--u))!important;height:calc(66 * var(--u))!important;aspect-ratio:1;object-fit:cover;border-radius:calc(7 * var(--u));flex:none;}
+.r06-vod-list-copy{display:grid;gap:.22em;flex:1;min-width:0;text-align:left;}
+.r06-vod-list-copy b,.r06-vod-list-copy small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.r06-vod-list-copy b{font-size:calc(19 * var(--u));font-weight:600;}.r06-vod-list-copy small{font-size:calc(14 * var(--u));opacity:.65;}
+.r06-vod-list-rank{font-size:calc(14 * var(--u));opacity:.75;flex:none;}
+.r06-error-code{display:block;font-size:.75em;opacity:.65;font-weight:400;margin:.3em;}
+@media(prefers-reduced-motion:reduce){.r06-weather-icon *{animation:none!important}.r06-catalog-carousel *{transition:none!important}}
+
+/* R07: one exterior focus ring, with reserved carousel spacing. */
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web :is(.r30-categories,.r05-catalog-rail,.ott-positiva-channel-track)>button:is(:hover,:focus,:focus-visible){border-color:transparent!important;outline:2px solid white!important;outline-offset:4px!important;box-shadow:none!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web :is(.r30-categories,.r05-catalog-rail,.ott-positiva-channel-track)>button:is(:hover,:focus,:focus-visible)::before,.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web :is(.r30-categories,.r05-catalog-rail,.ott-positiva-channel-track)>button:is(:hover,:focus,:focus-visible)::after{content:none!important;display:none!important;box-shadow:none!important;border:0!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-positiva-channel-track{padding-block:8px!important;overflow-y:visible!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web :is(.r06-catalog-arrow,.ott-subpage-bottom-back){display:grid!important;place-items:center!important;padding:0!important;line-height:1!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web :is(.r06-catalog-arrow,.ott-subpage-bottom-back) svg{display:block!important;width:56%!important;height:56%!important;max-width:none!important;max-height:none!important;margin:0!important;transform:none!important;position:static!important;}
+.nexo-tv.nexo-tv.nexo-tv.ott-web .nexo-presenter-v18>img{animation:r07-presenter-enter .6s ease-out both,r07-presenter-pan 12s ease-in-out .6s infinite alternate!important;}
+@keyframes r07-presenter-enter{from{opacity:0}to{opacity:1}}
+@keyframes r07-presenter-pan{from{transform:translateX(0)}to{transform:translateX(-3.5%)}}
+.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-interactivity-panel-weather .nexo-tv-weather-days{max-height:none!important;flex:1 1 auto!important;}
+.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-interactivity-panel-weather .nexo-tv-weather:not(.nexo-tv-weather-loading){flex:1 1 auto!important;min-height:0!important;}
+.nexo-tv-commercial-playback.r04-smart-web .r05-smart-native-popup{background:transparent!important;isolation:isolate;}
+.nexo-tv-commercial-playback.r04-smart-web .r05-smart-native-popup>.r07-smart-art{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;object-fit:fill!important;display:block!important;z-index:-1!important;pointer-events:none;}
+@media(prefers-reduced-motion:reduce){.nexo-tv.nexo-tv.nexo-tv.ott-web .nexo-presenter-v18>img{animation:none!important}}
+
+/* R08 — TV battle parity, fixed catalog controls and scroll-safe focus. */
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web.ott-content-view:has(.r30-catalog) .ott-footer-subpage .ott-subpage-bottom-back,
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .r30-catalog .r06-catalog-carousel>.r06-catalog-arrow {
+ display:flex!important; flex-direction:row!important; align-items:center!important; justify-content:center!important; gap:0!important; padding:0!important; line-height:1!important; border-radius:50%!important; box-sizing:border-box!important; background:var(--nexo-glass-neutral,#ffffff18)!important; border:1px solid transparent!important; box-shadow:var(--nexo-glass-edge,inset 0 0 0 1px #ffffff30)!important; scale:1!important;
+}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .r30-catalog .r06-catalog-carousel>.r06-catalog-arrow {width:calc(56 * var(--u))!important;height:calc(56 * var(--u))!important;flex:0 0 calc(56 * var(--u))!important;align-self:center!important;scroll-snap-align:none!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web :is(.r06-catalog-arrow,.ott-subpage-bottom-back)>svg {display:block!important;flex:none!important;width:calc(26 * var(--ott-u))!important;height:calc(26 * var(--ott-u))!important;min-width:0!important;min-height:0!important;max-width:none!important;max-height:none!important;position:static!important;margin:0!important;padding:0!important;transform:none!important;translate:none!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web :is(.r06-catalog-arrow,.ott-subpage-bottom-back):is(:hover,:focus-visible,[data-ott-focused="true"]) {outline:2px solid white!important;outline-offset:3px!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .r06-catalog-carousel>.r05-catalog-rail {box-sizing:border-box!important; padding:calc(20 * var(--u)) max(14px,calc(22 * var(--u)))!important;scroll-padding-inline:max(14px,calc(22 * var(--u)))!important;scroll-snap-type:none!important;mask-image:none!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .r05-catalog-rail>button {scroll-margin-inline:12px;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .r05-catalog-rail>button:is(:hover,:focus,:focus-visible) {scale:1!important;outline:2px solid white!important;outline-offset:4px!important;box-shadow:none!important;}
+.nexo-tv.nexo-tv.nexo-tv.ott-web .r08-mosaic-offline>span {font-size:60%!important; font-size:clamp(6.6px,.63vw,12.6px)!important;gap:.22em!important;padding:.9em 1.2em!important;border-radius:.8em!important;}
+/* Native R20BattleChoice: neutral horizontal cards, 132 square artwork, 155 high. */
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-battle-v28 h3{font-size:calc(20 * var(--ott-u))!important;font-weight:500!important;text-align:center;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-battle-v28 .ott-battle-cards-v24{display:flex!important;flex-direction:column!important;flex:0 0 auto!important;gap:calc(18 * var(--ott-u))!important; padding:calc(6 * var(--ott-u));}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-battle-v28 .ott-battle-choice-v24{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:flex-start!important;gap:calc(14 * var(--ott-u))!important;box-sizing:border-box!important;height:calc(155 * var(--ott-u))!important;min-height:calc(155 * var(--ott-u))!important;padding:calc(10 * var(--ott-u))!important;border-radius:calc(24 * var(--ott-u))!important;background:#242529!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-battle-v28 .ott-battle-choice-v24:before{content:none!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-battle-v28 .ott-battle-choice-v24>img{position:static!important;inset:auto!important;z-index:auto!important;flex:0 0 calc(132 * var(--ott-u))!important;width:calc(132 * var(--ott-u))!important;height:calc(132 * var(--ott-u))!important;object-fit:cover!important;border-radius:calc(15 * var(--ott-u))!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-battle-v28 .ott-battle-copy-v24{flex:1!important;width:auto!important;min-width:0!important;padding:0!important;gap:calc(6 * var(--ott-u))!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-battle-v28 .ott-battle-copy-v24>strong{font-size:calc(22 * var(--ott-u))!important;font-weight:700!important;line-height:1.15!important;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-battle-v28 .ott-battle-copy-v24>span:not(.ott-battle-result-v28):not(.r08-battle-voted){font-size:calc(19 * var(--ott-u))!important;font-weight:500!important;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-battle-v28 .ott-battle-result-v28{margin:0!important;gap:calc(8 * var(--ott-u))!important;font-size:calc(18 * var(--ott-u))!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-battle-v28 .ott-battle-meter-v28{height:calc(6 * var(--ott-u))!important;background:#ffffff29!important;}
+.nexo-tv.nexo-tv.nexo-tv.nexo-tv.ott-web .ott-battle-v28 .r08-battle-voted{font-size:calc(15 * var(--ott-u))!important;font-weight:500!important;color:var(--ott-accent,#f20d0f);}

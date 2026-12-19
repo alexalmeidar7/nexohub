@@ -29,3 +29,13 @@ it("counts Player frames and reconnects without retaining channel names or URLs"
   expect(snapshot.realtime.player).toEqual({ sent: 1, received: 1, connections: 2, reconnects: 1 });
   expect(JSON.stringify(snapshot)).not.toContain("private");
 });
+
+it("identifies RPC procedures without collecting input or credentials", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}")));
+  await measuredSupabaseFetch("https://station.invalid/rest/v1/rpc/get_player_poll_results", {
+    method: "POST", body: '{"poll_id":"private"}',
+  });
+  const snapshot = consumptionSnapshot();
+  expect(snapshot.routes["rest/v1/rpc/get_player_poll_results"].requests).toBe(1);
+  expect(JSON.stringify(snapshot)).not.toContain("private");
+});

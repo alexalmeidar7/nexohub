@@ -5,7 +5,12 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
@@ -109,10 +114,13 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
     history.forEach{add(SearchHit("Música tocada",it.str("musica"),it.str("artista"),it.str("capa_url"),Screen.HISTORY))}
 }.filter{it.title.isNotBlank()}.distinctBy{it.kind+"|"+it.title+"|"+it.sub}
 
-@Composable internal fun InteractionCards(u:TvUnits,onPanel:(String)->Unit,onClose:()->Unit,sparkFocus:FocusRequester,home:Boolean,audio:Boolean=false) {
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable internal fun InteractionCards(u:TvUnits,onPanel:(String)->Unit,onClose:()->Unit,sparkFocus:FocusRequester,home:Boolean,audio:Boolean=false,localQuiz:Boolean=false) {
     val focus=remember{FocusRequester()}
-    val cardFocus=remember{listOf(focus)+List(5){FocusRequester()}}
-    val labels=listOf(Triple("lyrics","letra da\nmúsica","mic"),Triple("chat","chat","chat"),Triple("poll","enquete","poll"),Triple("weather","previsão do tempo","sun"),Triple("history","músicas tocadas","history"),Triple("battle","batalha musical","battle"))
+    val labels=listOf(Triple("lyrics","letra da\nmúsica","mic"),Triple("chat","chat","chat"),Triple("poll","enquete","poll"),Triple("weather","previsão do tempo","sun"),Triple("history","músicas tocadas","history"),Triple("battle","batalha musical","battle"))+
+        if(localQuiz)listOf(Triple("quiz","quiz","poll")) else emptyList()
+    val cardFocus=remember(labels.size){listOf(focus)+List(labels.size-1){FocusRequester()}}
+    val cardWidth=(1243-23*(labels.size-1))/labels.size
     var entered by remember{mutableStateOf(false)}
     LaunchedEffect(Unit){entered=true}
     // Six cards (6*188 + 5*23) end at x=1717, just 20 units before the spark.
@@ -121,7 +129,7 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
         labels.forEachIndexed{i,item->
             var focused by remember{mutableStateOf(false)}
             val shape=u.round(28)
-            Column(Modifier.focusRequester(cardFocus[i]).focusProperties{left=cardFocus[(i+labels.size-1)%labels.size];right=cardFocus[(i+1)%labels.size]}.size(u.space(188),u.space(152)).clip(shape).onFocusChanged{focused=it.isFocused}.background(interactionGlass,shape).border(u.space(if(focused)3 else 1),Color.White.copy(alpha=if(focused)1f else .16f),shape).clickable{onPanel(item.first)}.padding(u.space(20)),verticalArrangement=Arrangement.SpaceBetween){
+            Column(Modifier.focusRequester(cardFocus[i]).focusProperties{left=cardFocus[(i+labels.size-1)%labels.size];right=cardFocus[(i+1)%labels.size];up=FocusRequester.Cancel;down=FocusRequester.Cancel}.onPreviewKeyEvent{e->if(e.type==KeyEventType.KeyDown&&e.key==Key.DirectionDown){onClose();true}else false}.size(u.space(cardWidth),u.space(152)).clip(shape).onFocusChanged{focused=it.isFocused}.background(interactionGlass,shape).border(u.space(if(focused)3 else 1),Color.White.copy(alpha=if(focused)1f else .16f),shape).clickable{onPanel(item.first)}.padding(u.space(20)),verticalArrangement=Arrangement.SpaceBetween){
                 Copy(item.second,u,18,400,lines=2)
                 InteractionThinIcon(item.third,focused,Modifier.size(u.space(46)).align(Alignment.End))
             }
@@ -162,12 +170,12 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
 @Composable internal fun NativePanel(u:TvUnits,panel:String,payload:JSONObject?,track:JSONObject?,history:List<JSONObject>,loading:Boolean,error:Boolean,forecast:JSONObject?,lyrics:String?,cep:String,api:HouseMixClient,owner:String?,accent:Color,onClose:()->Unit,onCepSaved:(String,JSONObject)->Unit,onOpen:(Screen)->Unit,services:NativeServices,account:JSONObject?,onAccount:(JSONObject)->Unit,historyAd:JSONObject?=null,panelAd:JSONObject?=null,chatAds:List<JSONObject> = emptyList(),pinned:Boolean=false,onPin:()->Unit={},preview:Boolean=false,panelBottom:Int=850) {
     val focus=remember(panel){FocusRequester()}
     when(panel){
-        "pair" -> NativePairPanel(u,services,onClose,onAccount)
+        "pair" -> NativePairPanel(u,services,onClose,onAccount,accent)
         "search","cep" -> NativeSearchCepPanel(u,panel,payload,history,loading,cep,api,onClose,onCepSaved,onOpen,focus)
         else -> NativeInteractionPanel(u,panel,track,history,loading,error,forecast,lyrics,owner,accent,onClose,services,account,historyAd,panelAd,chatAds,pinned,onPin,preview,focus,panelBottom)
     }
     LaunchedEffect(panel,loading,history.isNotEmpty(),forecast!=null){
-        if(panel!="pair"&&!preview&&!pinned&&panel!="chat"&&panel!="poll"&&panel!="battle")runCatching{focus.requestFocus()}
+        if(panel!="pair"&&!preview&&!pinned&&panel!="chat"&&panel!="poll"&&panel!="battle"&&panel!="quiz")runCatching{focus.requestFocus()}
     }
 }
 
@@ -251,7 +259,7 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
 
 @Composable private fun NativeInteractionPanel(u:TvUnits,panel:String,track:JSONObject?,history:List<JSONObject>,loading:Boolean,error:Boolean,forecast:JSONObject?,lyrics:String?,owner:String?,accent:Color,onClose:()->Unit,services:NativeServices,account:JSONObject?,historyAd:JSONObject?,panelAd:JSONObject?,chatAds:List<JSONObject>,pinned:Boolean,onPin:()->Unit,preview:Boolean,focus:FocusRequester,panelBottom:Int){
     Box(u.at(1350,155,470,(panelBottom-155+35).coerceAtLeast(300))){
-        Column(Modifier.fillMaxSize().clip(u.round(28)).background(interactionGlass).padding(u.space(20)),horizontalAlignment=Alignment.CenterHorizontally){
+        Column(Modifier.fillMaxSize().clip(u.round(24)).background(Color(0xFF27272A)).border(u.space(1),Color(0xFF49494D),u.round(24)).padding(u.space(14)),horizontalAlignment=Alignment.CenterHorizontally){
             val pinFocus=remember{FocusRequester()}
             var chatHelp by remember(panel){mutableIntStateOf(0)}
             NativeInteractionHeader(u,panel,track,history.isEmpty(),forecast?.optJSONObject("daily")?.optJSONArray("time")==null,pinned,onPin,preview,focus,onClose,pinFocus,{chatHelp++})
@@ -259,7 +267,7 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
                 when(panel){
                     "history" -> NativeHistoryContent(u,history,track,loading,error,historyAd,services,account,owner,focus)
                     "weather" -> NativeWeatherContent(u,forecast,preview,focus)
-                    "lyrics" -> NativeLyricsContent(u,lyrics,focus,pinFocus)
+                    "lyrics" -> NativeLyricsContent(u,lyrics,focus,pinFocus,track)
                     else -> if(owner!=null)NativeCommunity(u,panel,owner,services,account,chatAds,accent,focus,chatHelp) else Copy("Emissora indisponível.",u,23)
                 }
             }
@@ -268,16 +276,15 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable private fun NativeInteractionHeader(u:TvUnits,panel:String,track:JSONObject?,historyEmpty:Boolean,forecastEmpty:Boolean,pinned:Boolean,onPin:()->Unit,preview:Boolean,focus:FocusRequester,onClose:()->Unit,pinFocus:FocusRequester,onChatHelp:()->Unit){
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(8))){
+    Row(Modifier.fillMaxWidth().height(u.space(64)).clip(u.round(30)).background(Color(0xFF38383B)).border(u.space(1),Color(0xFF505055),u.round(30)).padding(horizontal=u.space(10)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(6))){
+        Box(Modifier.size(u.space(36)),contentAlignment=Alignment.Center){R19FixHeaderIcon(panel,Modifier.fillMaxSize())}
         Column(Modifier.weight(1f)){
-            Copy(when(panel){"lyrics"->track.str("titulo").ifBlank{"Letra da música"};"chat"->"Chat";"poll"->"Enquete";"battle"->"Batalha musical";"weather"->"Previsão do tempo";"history"->"Músicas tocadas";else->panel},u,23,500,lines=2)
-            if(panel=="lyrics")Copy(track.str("artista"),u,18,300,lines=2)
+            Copy(when(panel){"lyrics"->"Letra da música";"chat"->"Chat";"poll"->"Enquete";"battle"->"Batalha musical";"quiz"->"Quiz";"weather"->"Previsão do tempo";"history"->"Músicas tocadas";else->panel},u,23,700,lines=2)
         }
         if(!preview||panel=="weather"){
-            if(panel=="chat")GlassButton(u,"",Modifier.size(u.space(42)),icon="help",onClick=onChatHelp)
-            GlassButton(u,if(pinned)"Desafixar" else "Fixar",Modifier.height(u.space(42)).focusRequester(pinFocus).focusProperties{down=focus},onClick=onPin)
-            GlassButton(u,"",Modifier.size(u.space(42)).then(if(panel=="poll"||panel=="battle"||(panel=="history"&&historyEmpty)||(panel=="weather"&&forecastEmpty))Modifier.focusRequester(focus)else Modifier),icon="left",onClick=onClose)
+            GlassButton(u,"",Modifier.size(u.space(42)).focusRequester(pinFocus).then(if(panel=="poll"||panel=="battle"||panel=="quiz"||(panel=="history"&&historyEmpty)||(panel=="weather"&&forecastEmpty))Modifier.focusRequester(focus)else Modifier).focusProperties{down=if(panel=="history"&&historyEmpty||panel=="weather"&&forecastEmpty)FocusRequester.Cancel else focus},icon="left",onClick=onClose)
         }
     }
     Spacer(Modifier.height(u.space(14)))
@@ -291,23 +298,27 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
     val reward=LocalNexoRewards.current
     LaunchedEffect(index,adStep,reward){if(!adStep&&song!=null)reward?.visitHistory(song)}
     val context=LocalContext.current
-    var image by remember(song){mutableStateOf(cachedHistoryCover(song))}
-    LaunchedEffect(song){if(song!=null&&image.isBlank())image=resolveHistoryCover(context,song,track)}
+    LaunchedEffect(index/5,history){val start=(index/5+1)*5;for(next in history.drop(start).take(5)){if(cachedHistoryCover(next).isBlank())resolveHistoryCover(context,next,track)}}
     if(song==null){Copy(if(loading)"Carregando músicas tocadas..." else if(error)"Histórico indisponível" else "Nenhuma música registrada.",u,23,400,lines=3)}
     else{
         Box(Modifier.fillMaxWidth().height(u.space(112)),contentAlignment=Alignment.Center){AnimatedContent(index to adStep,label="historyInfo"){state->val item=history.getOrNull(state.first);Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally){Copy(if(state.second)"publicidade" else item.str("horario").take(5),u,20,400,Modifier.fillMaxWidth(),align=TextAlign.Center);if(!state.second){Copy(item.str("musica").uppercase(),u,25,700,Modifier.fillMaxWidth(),lines=2,align=TextAlign.Center);Copy(item.str("artista").uppercase(),u,20,400,Modifier.fillMaxWidth(),lines=2,align=TextAlign.Center)}}}}
+        val upFocus=remember{FocusRequester()};val downFocus=focus
+        GlassButton(u,"",Modifier.size(u.space(42)).focusRequester(upFocus).focusProperties{down=downFocus},icon="up"){move(-1)}
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(),contentAlignment=Alignment.Center){
-            val artSize=(maxHeight-u.space(140)).coerceAtMost(maxWidth-u.space(24)).coerceAtLeast(u.space(48))
-            Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(24))){
-                GlassButton(u,"",Modifier.size(u.space(40)),icon="up"){move(-1)}
+            val artSize=maxHeight.coerceAtMost(maxWidth-u.space(85)).coerceAtLeast(u.space(48))
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(12))){
+                Column(verticalArrangement=Arrangement.spacedBy(u.space(8)),horizontalAlignment=Alignment.CenterHorizontally){repeat(minOf(5,history.size)){dot->Box(Modifier.size(u.space(12)).border(u.space(1),Color.White.copy(alpha=.65f),CircleShape).background(if(dot==index%5)Color.White else Color.Transparent,CircleShape))}}
                 Box(Modifier.size(artSize).clip(u.round(52)),contentAlignment=Alignment.Center){
-                    if(adStep)Artwork(safeImage(historyAd.str("url")),Modifier.fillMaxSize(),scale=ContentScale.Fit)
-                    else NativeLike(u,services,account,owner.orEmpty(),song.str("musica"),song.str("artista"),image,Modifier.fillMaxSize())
+                    AnimatedContent(index to adStep,modifier=Modifier.fillMaxSize(),transitionSpec={val forward=targetState.first>initialState.first||targetState.first==initialState.first&&targetState.second;val dir=if(forward)1 else -1;(slideInVertically(tween(460,easing=FastOutSlowInEasing)){it*dir}+fadeIn(tween(250))) togetherWith (slideOutVertically(tween(460,easing=FastOutSlowInEasing)){-it*dir}+fadeOut(tween(300)))},label="r20HistoryVertical"){state->
+                        val item=history.getOrNull(state.first)
+                        if(state.second)Artwork(safeImage(historyAd.str("url")),Modifier.fillMaxSize(),scale=ContentScale.Fit)
+                        else if(item!=null){var art by remember(item){mutableStateOf(cachedHistoryCover(item))};LaunchedEffect(item){if(art.isBlank())art=resolveHistoryCover(context,item,track)};NativeLike(u,services,account,owner.orEmpty(),item.str("musica"),item.str("artista"),art,Modifier.fillMaxSize())}
+                    }
                 }
-                GlassButton(u,"",Modifier.size(u.space(40)).focusRequester(focus),icon="down"){move(1)}
             }
         }
-        Box(Modifier.fillMaxWidth().height(u.space(24))){Copy((index+1).toString()+"/"+history.size,u,19,500,Modifier.align(Alignment.BottomEnd))}
+        GlassButton(u,"",Modifier.size(u.space(42)).focusRequester(downFocus).focusProperties{up=upFocus},icon="down"){move(1)}
+        Box(Modifier.fillMaxWidth().height(u.space(34))){Copy((index+1).toString()+"/"+history.size,u,19,500,Modifier.align(Alignment.CenterEnd))}
     }
 }
 
@@ -324,9 +335,9 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
         val overflow=item?.let{it.offset+it.size-weatherList.layoutInfo.viewportEndOffset}?:0
         if(item==null||overflow>0||item.offset<weatherList.layoutInfo.viewportStartOffset)weatherList.animateScrollToItem(expanded)
     }}
-    Row(Modifier.fillMaxWidth().padding(top=u.space(12),bottom=u.space(18)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(9))){
-        Column(Modifier.weight(1.35f),horizontalAlignment=Alignment.CenterHorizontally){Copy("Tempo agora",u,19,500);Row(verticalAlignment=Alignment.CenterVertically){NativeWeatherIcon(current?.optInt("weather_code",-1)?:-1,Modifier.size(u.space(53)),isDay=current?.optInt("is_day",1)!=0);Copy(metric(current?.optDouble("temperature_2m")?.takeIf{it.isFinite()},"°"),u,42,600)}}
-        Column(Modifier.weight(1f).background(Color.White.copy(alpha=.07f),u.round(12)).padding(vertical=u.space(14)),horizontalAlignment=Alignment.CenterHorizontally){Copy("Chuva",u,18);Copy(metric(daily("precipitation_probability_max",0),"%"),u,30,600)}
+    Row(Modifier.fillMaxWidth().padding(bottom=u.space(12)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(8))){
+        Row(Modifier.weight(1f).height(u.space(88)).clip(u.round(15)).background(Color(0xFF333336)).border(u.space(1),Color(0xFF454549),u.round(15)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){NativeWeatherIcon(current?.optInt("weather_code",-1)?:-1,Modifier.size(u.space(49)),isDay=current?.optInt("is_day",1)!=0);Spacer(Modifier.width(u.space(6)));Copy(metric(current?.optDouble("temperature_2m")?.takeIf{it.isFinite()},"°"),u,42,700)}
+        Row(Modifier.weight(1f).height(u.space(88)).clip(u.round(15)).background(Color(0xFF333336)).border(u.space(1),Color(0xFF454549),u.round(15)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){R19FixHeaderIcon("rain",Modifier.size(u.space(38)));Spacer(Modifier.width(u.space(6)));Copy(metric(daily("precipitation_probability_max",0),"%"),u,37,700)}
     }
     if(dates==null)Copy("Previsão indisponível.",u,22) else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()){
       // NEXO_POS_WEATHER_SPACE_FIXED
@@ -335,8 +346,8 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
         items(n){i->
           val code=d?.optJSONArray("weather_code")?.optInt(i,-1)?:-1;val date=forecastDayLabel(dates.optString(i));var focused by remember{mutableStateOf(false)};val shape=u.round(14)
           Column(Modifier.fillMaxWidth()){
-            Row((if(i==0&&!preview)Modifier.focusRequester(focus)else Modifier).fillMaxWidth().height(dayHeight).onFocusChanged{focused=it.isFocused}.then(Modifier.border(u.space(if(focused)2 else 0),if(focused)Color.White else Color.Transparent,shape)).clip(shape).background(Color.White.copy(alpha=.06f)).clickable(enabled=!preview){expanded=if(expanded==i)-1 else i}.padding(horizontal=u.space(10)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(9))){
-              NativeWeatherIcon(code,Modifier.size(u.space(36)));Column(Modifier.weight(1f)){Copy(date.second,u,19,500);Copy(date.first,u,15,300)};Copy(metric(daily("temperature_2m_min",i),"°")+" / "+metric(daily("temperature_2m_max",i),"°"),u,21,500);Symbol(if(expanded==i)"up" else "down",Modifier.size(u.space(18)))
+            Row((if(i==0&&!preview)Modifier.focusRequester(focus)else Modifier).fillMaxWidth().height(dayHeight).onFocusChanged{focused=it.isFocused}.then(Modifier.border(u.space(if(focused)2 else 0),if(focused)Color.White else Color.Transparent,shape)).clip(shape).background(if(focused)Color(0xFF404044)else Color(0xFF303033)).clickable(enabled=!preview){expanded=if(expanded==i)-1 else i}.padding(horizontal=u.space(10)),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(u.space(9))){
+              NativeWeatherIcon(code,Modifier.size(u.space(36)));Column(Modifier.weight(1f)){Copy(date.second.take(3).replaceFirstChar{it.uppercase()},u,21,600);Copy(date.first,u,15,400)};Copy(metric(daily("temperature_2m_min",i),"°")+" / "+metric(daily("temperature_2m_max",i),"°"),u,21,500);Symbol(if(expanded==i)"up" else "down",Modifier.size(u.space(18)))
             }
             androidx.compose.animation.AnimatedVisibility(expanded==i,enter=androidx.compose.animation.expandVertically(tween(300)),exit=androidx.compose.animation.shrinkVertically(tween(300))){Column(Modifier.fillMaxWidth().padding(horizontal=u.space(10),vertical=u.space(10)),verticalArrangement=Arrangement.spacedBy(u.space(5))){Copy(description(code),u,20,600);Copy("Chuva: "+metric(daily("precipitation_probability_max",i),"%")+"  ·  "+metric(daily("precipitation_sum",i)," mm"),u,18)}}
           }
@@ -345,14 +356,14 @@ private fun searchHits(payload:JSONObject?,history:List<JSONObject>):List<Search
     }
 }
 
-@Composable private fun ColumnScope.NativeLyricsContent(u:TvUnits,lyrics:String?,focus:FocusRequester,pinFocus:FocusRequester){
-    // Track title and artist are displayed in the common header.
-    Spacer(Modifier.height(u.space(13)))
+@Composable private fun ColumnScope.NativeLyricsContent(u:TvUnits,lyrics:String?,focus:FocusRequester,pinFocus:FocusRequester,track:JSONObject?){
+    if(!lyrics.isNullOrBlank()&&!r20LyricsStatus(lyrics)){Copy(track.str("titulo"),u,23,600,lines=2);Copy(track.str("artista"),u,19,400,lines=2)}
+    Spacer(Modifier.height(u.space(8)))
     Box(Modifier.fillMaxWidth().height(u.space(1)).background(Color.White.copy(alpha=.28f)))
     Spacer(Modifier.height(u.space(14)))
     val scroll=rememberScrollState();val scope=rememberCoroutineScope();val distance=with(androidx.compose.ui.platform.LocalDensity.current){u.space(140).roundToPx()}
     LaunchedEffect(lyrics){scroll.scrollTo(0)}
-    Column(Modifier.weight(1f).fillMaxWidth().focusRequester(focus).onPreviewKeyEvent{event->if(event.type==KeyEventType.KeyDown){when(event.key){Key.DirectionUp->{if(scroll.value==0){runCatching{pinFocus.requestFocus()}}else scope.launch{scroll.animateScrollTo((scroll.value-distance).coerceAtLeast(0),tween(300))};true};Key.DirectionDown->{if(scroll.value>=scroll.maxValue)false else{scope.launch{scroll.animateScrollTo((scroll.value+distance).coerceAtMost(scroll.maxValue),tween(300))};true}};Key.DirectionRight->{runCatching{pinFocus.requestFocus()};true};else->false}}else false}.focusable().verticalScroll(scroll)){Text(lyrics?:"Carregando letra...",style=u.referenceText(22),color=Color.White)}
+    Column(Modifier.weight(1f).fillMaxWidth().focusRequester(focus).onPreviewKeyEvent{event->if(event.type==KeyEventType.KeyDown){when(event.key){Key.DirectionUp->{if(scroll.value==0){runCatching{pinFocus.requestFocus()}}else scope.launch{scroll.animateScrollTo((scroll.value-distance).coerceAtLeast(0),tween(300))};true};Key.DirectionDown->{if(scroll.value>=scroll.maxValue)false else{scope.launch{scroll.animateScrollTo((scroll.value+distance).coerceAtMost(scroll.maxValue),tween(300))};true}};Key.DirectionRight->{runCatching{pinFocus.requestFocus()};true};else->false}}else false}.focusable().verticalScroll(scroll)){if(lyrics.isNullOrBlank()||r20LyricsStatus(lyrics))Box(Modifier.fillMaxWidth().height(u.space(420)),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(u.space(18))){R19WaveIcon(Modifier.size(u.space(100),u.space(48)));Copy(lyrics?:"Carregando letra...",u,23,400,lines=3,align=TextAlign.Center)}}else Text(lyrics,style=u.referenceText(22),color=Color.White)}
 }
 
 @Composable internal fun NativeSyncPanel(u:TvUnits,status:SyncStatus,manual:Long?,onSave:(Long?)->Unit,onCalibrate:()->Unit,canCalibrate:Boolean,onClose:()->Unit){
@@ -395,16 +406,19 @@ internal suspend fun resolveHistoryCover(context:android.content.Context,song:JS
 internal fun forecastDayLabel(raw:String):Pair<String,String> = runCatching{val day=java.time.LocalDate.parse(raw);val locale=Locale("pt","BR");day.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM",locale)) to day.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL,locale)}.getOrDefault(raw to "")
 
 @Composable internal fun NativeInteractionBanner(u:TvUnits,media:JSONObject?,interactive:Boolean=true,alignBottom:Boolean=false,fitBanner:Boolean=false){
+    val reportStaticAd=LocalNativeAdMetric.current
+    val placement=media.str("placement")
+    val campaign=media.str("localCampaignId")
     val url=safeImage(media.str("url"))?:return
     val link=safeImage(media.str("link")).takeIf{interactive&&media?.optBoolean("clickable")==true}
     var focused by remember(url){mutableStateOf(false)}
     var qr by remember(url,link){mutableStateOf(false)}
     val shape=u.round(10)
-    val controls=if(link!=null)Modifier.onFocusChanged{focused=it.isFocused;if(!focused)qr=false}.border(u.space(if(focused)3 else 0),Color.White,shape).clickable{qr=!qr}else Modifier
+    val controls=if(link!=null)Modifier.onFocusChanged{focused=it.isFocused;if(!focused)qr=false}.border(u.space(if(focused)3 else 0),Color.White,shape).clickable{qr=!qr;if(qr&&campaign.isNotBlank())reportStaticAd(placement,campaign,"qr_open")}else Modifier
     BackHandler(qr){qr=false}
     val bannerRatio=3.5f
     Box(Modifier.fillMaxWidth().aspectRatio(bannerRatio).then(controls).clip(shape),contentAlignment=Alignment.Center){
-        coil.compose.AsyncImage(url,"Banner publicitário",Modifier.fillMaxSize().clip(shape),contentScale=ContentScale.Fit,alignment=Alignment.Center)
+        coil.compose.AsyncImage(url,"Banner publicitário",Modifier.fillMaxSize().clip(shape),contentScale=ContentScale.Fit,alignment=Alignment.Center,onSuccess={if(campaign.isNotBlank())reportStaticAd(placement,campaign,"impression")})
         if(qr&&link!=null)Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.82f)),contentAlignment=Alignment.Center){NativeQr(link,Modifier.size(u.space(142)).clip(u.round(4)),compact=true)}
     }
 }
@@ -449,3 +463,24 @@ internal suspend fun nexoV23ResolveCep(api:HouseMixClient,digits:String):JSONObj
 // NEXO_LOCAL_V23_20261203
 
 // NEXO_LOCAL_V26_20261203
+
+// NEXO_POSITIVA_RODADA_15
+
+@Composable internal fun R19WaveIcon(modifier:Modifier){Canvas(modifier){val heights=listOf(.2f,.4f,.65f,1f,.7f,.4f,.2f);heights.forEachIndexed{i,h->val x=size.width*(i+1)/8;drawLine(Color.White.copy(alpha=.38f),Offset(x,size.height*(1-h)/2),Offset(x,size.height*(1+h)/2),size.width*.035f,StrokeCap.Round)}}}
+
+@Composable private fun R19FixHeaderIcon(panel:String,modifier:Modifier){
+    Canvas(modifier){
+        val w=size.width;val h=size.height;val c=Color.White;val stroke=w*.065f
+        fun p(x:Float,y:Float)=Offset(w*x,h*y)
+        fun l(x:Float,y:Float,a:Float,b:Float)=drawLine(c,p(x,y),p(a,b),stroke,StrokeCap.Round)
+        when(panel){
+            "lyrics","history"->{l(.40f,.75f,.40f,.19f);l(.40f,.19f,.82f,.09f);l(.82f,.09f,.82f,.65f);l(.40f,.33f,.82f,.23f);drawOval(c,p(.12f,.68f),Size(w*.28f,h*.20f),style=Stroke(stroke));drawOval(c,p(.54f,.58f),Size(w*.28f,h*.20f),style=Stroke(stroke))}
+            "poll"->{for(i in 0..2){val x=.17f+i*.30f;val y=listOf(.44f,.12f,.31f)[i];drawRect(c,p(x,y),Size(w*.16f,h*(.86f-y)),style=Stroke(stroke))}}
+            "weather"->{val path=Path().apply{moveTo(w*.22f,h*.76f);cubicTo(-w*.02f,h*.74f,w*.01f,h*.43f,w*.25f,h*.43f);cubicTo(w*.26f,h*.08f,w*.72f,h*.08f,w*.73f,h*.40f);cubicTo(w*1.02f,h*.36f,w*1.05f,h*.76f,w*.78f,h*.76f);close()};drawPath(path,c,style=Stroke(stroke,join=StrokeJoin.Round))}
+            "rain"->{val path=Path().apply{moveTo(w*.5f,h*.10f);cubicTo(w*.42f,h*.28f,w*.17f,h*.51f,w*.17f,h*.65f);cubicTo(w*.17f,h*.99f,w*.83f,h*.99f,w*.83f,h*.65f);cubicTo(w*.83f,h*.51f,w*.58f,h*.28f,w*.5f,h*.10f);close()};drawPath(path,c,style=Stroke(stroke))}
+            else->{l(.15f,.10f,.84f,.80f);l(.85f,.10f,.16f,.80f);l(.10f,.68f,.31f,.89f);l(.69f,.89f,.90f,.68f)}
+        }
+    }
+}
+
+private fun r20LyricsStatus(text:String)=text.startsWith("Letra indisponível")||text.startsWith("Não foi possível consultar")||text.startsWith("Letra não encontrada")

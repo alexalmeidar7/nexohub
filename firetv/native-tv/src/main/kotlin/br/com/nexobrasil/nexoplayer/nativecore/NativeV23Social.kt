@@ -55,9 +55,9 @@ internal object NexoV23Top10 {
         if(owner.isBlank()||user.isBlank()||title.isBlank()||artist.isBlank())return "Música indisponível."
         val previous=read(context,owner,user)
         if(previous.any{songKey(it)==songKey(song)})return "Já está no seu Top 10."
-        if(previous.size>=10)return "Seu Top 10 está completo."
+        val evicted=if(previous.size>=10)previous.first() else null
         val item=JSONObject(song.toString()).put("title",title).put("videoId","")
-        save(context,owner,user,previous+item,pending(context,owner,user)+op("add",item))
+        save(context,owner,user,(previous+item).takeLast(10),pending(context,owner,user)+listOfNotNull(evicted?.let{op("remove",it)})+op("add",item))
         mutationRevision++
         return "Adicionada ao seu Top 10!"
     }

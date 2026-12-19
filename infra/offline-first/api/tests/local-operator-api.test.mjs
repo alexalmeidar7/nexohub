@@ -114,6 +114,23 @@ try {
   const adminLogin = await post("/v1/operators/login", admin, auth(primaryA));
   assert.equal(adminLogin.status, 200);
   const adminHeaders = auth(primaryA, (await adminLogin.json()).token);
+  const invitePath = "/v1/devices/workstation-invites";
+  assert.equal((await post(invitePath, {}, auth(primaryA))).status, 403);
+  assert.equal((await post(invitePath, {}, auth(workstationA, body.token))).status, 403);
+  const inviteResponse = await post(invitePath, {}, adminHeaders);
+  assert.equal(inviteResponse.status, 201);
+  assert.equal(inviteResponse.headers.get("cache-control"), "no-store");
+  const invite = await inviteResponse.json();
+  assert.match(invite.enrollment_token, /^[A-Za-z0-9_-]{43}$/);
+  const enrolled = await post("/v1/devices/enroll", {
+    enrollment_token: invite.enrollment_token,
+    device_key: crypto.randomBytes(32).toString("base64url"),
+    label: "Synthetic paired workstation",
+  });
+  assert.equal(enrolled.status, 201);
+  const paired = (await enrolled.json()).device;
+  assert.equal(paired.tenant_id, idA);
+  assert.equal(paired.device_role, "workstation");
   const native = createLocalProgramApi({
     HOUSEMIX_ENABLE_LOCAL_PROGRAMS: "true",
     HOUSEMIX_PROGRAMS_API_URL: url,
@@ -138,8 +155,63 @@ try {
   assert.equal((await post("/v1/operators/provision", { subject: "other-owner", ...admin, role: "owner" }, auth(otherRole))).status, 201);
   const otherLogin = await post("/v1/operators/login", admin, auth(workstationB));
   assert.equal(otherLogin.status, 200);
-  assert.equal((await fetch(url + mediaPath, { headers: auth(workstationB, (await otherLogin.json()).token) })).status, 404);
+  const foreignHeaders = auth(workstationB, (await otherLogin.json()).token);
+  assert.equal((await fetch(url + mediaPath, { headers: foreignHeaders })).status, 404);
   const readerHeaders = auth(workstationA, body.token);
+  await db`INSERT INTO housemix_commercial_imports (tenant_id,domain,source_count,source_digest) VALUES (${idA},'citations',0,${mediaSha}),(${idA},'promotions',0,${mediaSha})`;
+  const commercialOperation = {domain:'citations',id:crypto.randomUUID(),operationId:crypto.randomUUID(),expectedVersion:0,inactive:false,data:{texto:'Synthetic citation',data_inicio:'2026-12-09',data_fim:'2026-12-31',programa_ids:[]}};
+  const commercialPath = '/v1/programs/commercial/citations/' + commercialOperation.id;
+  const commercialWrite = (headers,body) => fetch(url+commercialPath,{method:'PUT',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(body)});
+  assert.equal((await commercialWrite(readerHeaders,commercialOperation)).status,403);
+  assert.equal((await native.commercialSave(nativeSession.token,commercialOperation)).version,1);
+  assert.equal((await native.commercialSave(nativeSession.token,commercialOperation)).duplicate,true);
+  assert.equal((await native.commercialList(nativeSession.token,'citations')).rows[0].id,commercialOperation.id);
+  assert.equal((await fetch(url+'/v1/programs/commercial/citations',{headers:foreignHeaders})).status,409);
+  assert.equal((await commercialWrite(adminHeaders,{...commercialOperation,operationId:crypto.randomUUID()})).status,409);
+  assert.equal((await native.commercialSave(nativeSession.token,{...commercialOperation,operationId:crypto.randomUUID(),expectedVersion:1,inactive:true,data:null})).inactive,true);
+  assert.equal((await native.commercialList(nativeSession.token,'citations')).rows.length,0);
+  const imageFixture=Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]);
+  const reference=await native.commercialUpload(nativeSession.token,{bytes:imageFixture,mime:'image/png'});
+  assert.equal(reference,'/__housemix_program_media/'+crypto.createHash('sha256').update(imageFixture).digest('hex'));
+  const scriptId = crypto.randomUUID();
+  const scriptPath = "/v1/programs/scripts/" + scriptId;
+  const scriptWrite = {
+    id: scriptId, operationId: crypto.randomUUID(), expectedVersion: 0,
+    data: { title: "Synthetic script", program: "News", studio: "FM",
+      airDate: "2020-12-09", airTime: "12:30", text: "Synthetic > text", inactive: false },
+  };
+  assert.equal((await native.saveScript(nativeSession.token, scriptWrite)).version, 1);
+  const xml = await native.scriptFmXml(nativeSession.token, { id: scriptId, version: 1 });
+  assert.equal(xml.slug, slugs[0]);
+  assert.match(xml.xml, /<roteiro_texto>Synthetic &gt; text<\/roteiro_texto>/);
+  assert.equal((await post(scriptPath + "/fm-xml", { version: 1 }, readerHeaders)).status, 403);
+  assert.equal((await native.saveScript(nativeSession.token, scriptWrite)).duplicate, true);
+  assert.equal((await fetch(url + scriptPath, { headers: foreignHeaders })).status, 404);
+  await db`INSERT INTO housemix_local_script_sources
+    (tenant_id, script_id, digest, applied_version, source_record, media_references)
+    VALUES (${idA}, ${scriptId}, ${mediaSha}, 1, '{}'::jsonb,
+      ${db.json([{ source: "https://synthetic.invalid/example", sha256: mediaSha }])})`;
+  const scriptReader = await (await fetch(url + scriptPath, { headers: readerHeaders })).json();
+  assert.deepEqual(scriptReader.data, scriptWrite.data);
+  assert.deepEqual(scriptReader.images, [mediaSha]);
+  assert.equal(JSON.stringify(scriptReader).includes("synthetic.invalid"), false);
+  const scriptIndex = await native.scripts(nativeSession.token);
+  assert.equal(scriptIndex.canWrite, true);
+  assert.equal(Object.hasOwn(scriptIndex.rows[0].data, "text"), false);
+  const write = (headers, operation) => fetch(url + scriptPath, {
+    method: "PUT", headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ operationId: operation.operationId, expectedVersion: operation.expectedVersion, data: operation.data }),
+  });
+  const deactivate = { ...scriptWrite, operationId: crypto.randomUUID(), expectedVersion: 1,
+    data: { ...scriptWrite.data, inactive: true } };
+  assert.equal((await write(readerHeaders, deactivate)).status, 403);
+  assert.equal((await write(adminHeaders, { ...deactivate, expectedVersion: 0 })).status, 409);
+  assert.equal((await native.saveScript(nativeSession.token, deactivate)).data.inactive, true);
+  assert.equal((await post(scriptPath + "/fm-xml", { version: 1 }, adminHeaders)).status, 409);
+  assert.equal((await post(scriptPath + "/fm-xml", { version: 2 }, adminHeaders)).status, 422);
+  const revisions = await db`SELECT data FROM housemix_local_script_revisions
+    WHERE tenant_id = ${idA} AND script_id = ${scriptId} ORDER BY version`;
+  assert.deepEqual(revisions.map(row => row.data.inactive), [false, true]);
   const programId = crypto.randomUUID();
   const operation = {
     operation_id: crypto.randomUUID(), expected_version: 0,
@@ -180,8 +252,8 @@ try {
   assert.deepEqual(await (await acknowledge("2")).json(), { cursor: "2" });
   assert.deepEqual(await (await acknowledge("1")).json(), { cursor: "2" });
   assert.equal((await acknowledge("3")).status, 409);
-  const connect = (after, headers) => {
-    const ws = new WebSocket(url.replace("http", "ws") + "/v1/programs/realtime?after=" + after, { headers });
+  const connect = (after, headers, stream = "programs") => {
+    const ws = new WebSocket(url.replace("http", "ws") + `/v1/${stream}/realtime?after=` + after, { headers });
     let receive;
     const messages = [];
     ws.on("message", raw => {
@@ -197,6 +269,29 @@ try {
     });
     return { ws, next };
   };
+  const scriptWatcher = connect("0", readerHeaders, "scripts");
+  try {
+    const frame = await scriptWatcher.next();
+    assert.equal(frame.type, "scripts");
+    assert.deepEqual(frame.events, [1, 2].map(version => ({ script_id: scriptId, version, sequence: String(version) })));
+    scriptWatcher.ws.send(JSON.stringify({ type: "ack", cursor: frame.cursor }));
+    assert.deepEqual(await scriptWatcher.next(), { type: "confirmed", cursor: "2" });
+    assert.equal((await native.saveScript(nativeSession.token, {
+      ...scriptWrite, expectedVersion: 2, operationId: crypto.randomUUID(),
+    })).version, 3);
+    const next = await scriptWatcher.next();
+    assert.equal(next.cursor, "3");
+    scriptWatcher.ws.send(JSON.stringify({ type: "ack", cursor: next.cursor }));
+    assert.deepEqual(await scriptWatcher.next(), { type: "confirmed", cursor: "3" });
+  } finally {
+    scriptWatcher.ws.terminate();
+  }
+  const scriptReplay = connect("2", readerHeaders, "scripts");
+  try {
+    assert.equal((await scriptReplay.next()).cursor, "3");
+  } finally {
+    scriptReplay.ws.terminate();
+  }
   const denied = connect("0", auth(workstationB, body.token));
   assert.equal(await new Promise(resolve => denied.ws.once("error", error => resolve(error.message))), "Unexpected server response: 401");
   const encryption = {
@@ -326,14 +421,48 @@ try {
   const relogin = await post("/v1/operators/login", creds, auth(workstationA));
   assert.equal(relogin.status, 200);
   const newer = await relogin.json();
-  await db`
-    UPDATE local_operator_accounts SET status = 'disabled'
-    WHERE tenant_id = ${idA} AND user_subject = 'operator-one'
-  `;
+  const revokePath = "/v1/operators/revoke";
+  const managePath = "/v1/operators/manage";
+  const inventory = await read(managePath,adminHeaders);
+  assert.equal(inventory.status,200);
+  const {devices}=await inventory.json();
+  assert.ok(devices.some(d=>d.role==="primary_server"&&d.sessions>=1));
+  assert.ok(devices.every(d=>Object.keys(d).sort().join(",")==="label,role,sessions"));
+  const revokeRequest = { subject: "operator-one" };
+  assert.equal((await post(revokePath, revokeRequest, auth(primaryA))).status, 401);
+  assert.equal((await read(managePath, auth(primaryA))).status, 401);
+  assert.equal((await post(revokePath, revokeRequest, auth(workstationA, newer.token))).status, 403);
+  assert.equal((await read(managePath, auth(workstationA, newer.token))).status, 403);
+  const operatorOnPrimary = await post("/v1/operators/login", creds, auth(primaryA));
+  assert.equal(operatorOnPrimary.status, 200);
+  assert.equal((await post(revokePath, { subject: "admin-one" },
+    auth(primaryA, (await operatorOnPrimary.json()).token))).status, 403);
+  assert.equal((await post(revokePath, { subject: "admin-one" }, adminHeaders)).status, 403);
+  assert.equal((await post(revokePath, { subject: "other-owner" }, adminHeaders)).status, 404);
+  const activeOperators = await native.listOperators(nativeSession.token);
+  assert.deepEqual(activeOperators, {
+    devices: (await (await read(managePath,adminHeaders)).json()).devices,
+    users: [{ subject: "operator-one", email: "operator@test.example", role: "operator", status: "active" }],
+    next: null,
+  });
+  assert.deepEqual(await native.listOperators(nativeSession.token, "operator-one"), { users: [], next: null });
+  const disabled = await post(revokePath, revokeRequest, adminHeaders);
+  assert.equal(disabled.status, 200);
+  assert.equal(disabled.headers.get("cache-control"), "no-store");
+  assert.equal((await disabled.json()).user.status, "disabled");
+  assert.equal((await post(revokePath, revokeRequest, adminHeaders)).status, 200);
+  assert.equal((await native.revokeOperator(nativeSession.token, revokeRequest.subject)).user.status, "disabled");
+  const afterRevocation=await native.listOperators(nativeSession.token);
+  assert.deepEqual(afterRevocation, { users: [], next: null, devices:(await (await read(managePath,adminHeaders)).json()).devices });
+  assert.ok(afterRevocation.devices.reduce((n,d)=>n+d.sessions,0)<activeOperators.devices.reduce((n,d)=>n+d.sessions,0));
   const revoked = await fetch(url + "/v1/operators/session", {
     headers: auth(workstationA, newer.token),
   });
   assert.equal(revoked.status, 401, "local revocation takes effect without cloud access");
+  assert.equal((await post("/v1/operators/login", creds, auth(workstationA))).status, 401);
+  const [revokedSessions] = await db`SELECT count(*)::int AS active FROM local_operator_sessions
+    WHERE tenant_id = ${idA} AND user_subject = 'operator-one' AND revoked_at IS NULL`;
+  assert.equal(revokedSessions.active, 0);
   console.log("PASS: offline login, session binding, isolation and revocation");
 } finally {
   if (server.exitCode === null && server.signalCode === null) {

@@ -1,0 +1,33 @@
+const test=require("node:test"),assert=require("node:assert/strict");
+const {createHash}=require("node:crypto"),fs=require("node:fs/promises"),path=require("node:path"),os=require("node:os");
+const {stationFolders,studioPaths,publishPaths}=require("./station-xml-paths.cjs");
+const {generalXml}=require("./local-general-xml.cjs");
+test("validated folders, session expiry, monotonic script publication",async()=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),"station-paths-"));
+  const hashes=[createHash("sha256").update("owner/radiofm").digest("hex")];
+  const profile={slug:"radio-uuid",xmlFolders:stationFolders("owner","Rádio FM 98.5",hashes)};
+  assert.deepEqual(profile.xmlFolders,["radiofm985","radiofm"]);
+  assert.deepEqual(stationFolders("unrelated","Rádio FM 98.5",hashes),["radiofm985"]);
+  const files=studioPaths(profile,profile.slug,"roteiro.xml",(slug,file)=>path.join(dir,slug,"xmls",file));
+  assert.equal(files.length,3);
+  const xml="<programaExpress><atualizado_em>2026-12-18T10:02:00Z</atualizado_em></programaExpress>";
+  await publishPaths(files,xml,()=>true);
+  await publishPaths(files,xml.replace("10:02","10:01"),()=>true);
+  await assert.rejects(publishPaths(files,xml.replace("10:02","10:03"),()=>false),/session/);
+  for(const file of files)assert.equal(await fs.readFile(file,"utf8"),xml);
+});
+test("program and seal change at the actual second with retained custom fields",async()=>{
+  const {renderBroadcastXml}=await import("../infra/offline-first/api/broadcast-routes.mjs");
+  const program={ativo:true,estudio:"FM",dias_semana:["Sexta"],horario_inicio:"07:00:02",horario_fim:"08:00:00",nome:"A & B",id:"a",selo:"/__housemix_program_media/"+"a".repeat(64)};
+  const state={config:{},programs:[program,{...program,estudio:"Podcast",nome:"Other",id:"0"}],presenters:[],logos:[]};
+  const before=renderBroadcastXml(state,new Date("2026-12-18T10:00:01Z"));
+  const after=renderBroadcastXml(state,new Date("2026-12-18T10:00:02Z"));
+  assert.doesNotMatch(before,/A &amp; B/);
+  const original="<geral><no_ar><programa_atual><nome>Old</nome></programa_atual></no_ar><custom>keep</custom></geral>";
+  const current=generalXml(original,after,"radio");
+  assert.match(current,/<nome>A &amp; B<\/nome>/);
+  assert.match(current,/<logo_url>\/v1\/programs\/media\/[a-f0-9]{64}/);
+  assert.match(current,/<custom>keep/);
+  assert.equal(generalXml(current,after,"radio"),current);
+  assert.throws(()=>generalXml("<invalid/>",after,"radio"));
+});

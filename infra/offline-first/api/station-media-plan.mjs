@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-const fields = ["selo", "capa", "thumb", "foto", "background_url"];
+export const stationMediaFields = ["selo", "capa", "thumb", "foto", "background_url", "imagem_url", "banner_l_url"];
 const imageDataUrl = /^data:(image\/(?:png|jpeg|webp|gif|avif));base64,([A-Za-z0-9+/]+={0,2})$/i;
 
 // The inventory remains in memory. No artwork is written or transferred here.
@@ -10,7 +10,7 @@ export function prepareInlineStationMedia(records) {
   const objects = new Map();
   const projected = records.map(record => {
     const result = { ...record };
-    for (const field of fields) {
+    for (const field of stationMediaFields) {
       const value = record[field];
       if (typeof value !== "string" || !/^data:/i.test(value)) continue;
       references++;

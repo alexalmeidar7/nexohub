@@ -11,17 +11,96 @@ const TONES: Record<StatusTone, { bg: string; border: string; color: string }> =
   info: { bg: "#0055ff", border: "rgba(255,255,255,0.28)", color: "#ffffff" },
 };
 
+const SERVER_STATUS: Record<HouseMixLocalServerStatus, string> = {
+  inactive: "inativo",
+  starting: "iniciando",
+  ready: "pronto",
+  retrying: "reconectando",
+};
+
+type LocalMusicStatus = {
+  connected: boolean;
+  role?: string;
+  deviceLabel?: string | null;
+  pending?: number | null;
+  error?: string | null;
+  serverHostname?: string;
+  transport?: "loopback" | "lan";
+  lastSyncAt?: number | null;
+};
+
+type DistributionPresence = {
+  devices: number;
+  connections: number;
+  queuedReads?: number;
+  activeReads?: number;
+  serverName?: string | null;
+  postgresReady?: boolean;
+  imports?: { programsImported: boolean; musicImported: boolean; programs: number; presenters: number; musicRows: number; files: number };
+  modules?: Record<string, { devices: number; connections: number }>;
+  lastVerifiedBackup?: number | null;
+  lastAdsReplay?: {completedAt:number;copiedEvents:number}|null;
+};
+
+const DISTRIBUTION_MODULES = [
+  ["music", "Música no Ar"],
+  ["programs", "Programas"],
+  ["scripts", "Roteiros"],
+] as const;
+
+const LOCAL_STATUS_ERRORS: Record<string, string> = {
+  invalid_device_credentials: "O servidor recusou a credencial do dispositivo.",
+  invalid_local_session: "A sessão local expirou ou foi revogada.",
+  local_session_renewal_pending: "A renovação da sessão local aguarda o servidor.",
+  music_outbox_unavailable: "A fila local de Música está indisponível.",
+};
+
 export default function SystemStatusChip() {
   const { notice, active, lastByOrigin } = useActivityStatus();
   const reducedMotion = useReducedMotion();
   const mode = useDesktopMusicMode();
   const desktop = window.houseMixDesktop;
-  const [localStatus, setLocalStatus] = useState<{connected:boolean;role?:string;pending?:number|null;error?:string|null}|null>(null);
+  const [localStatus, setLocalStatus] = useState<LocalMusicStatus | null>(null);
   const [details, setDetails] = useState(false);
+  const [serverStatus, setServerStatus] = useState<HouseMixLocalServerStatus | null>(null);
+  const [presence, setPresence] = useState<DistributionPresence | null>(null);
+  const [responseTimeMs, setResponseTimeMs] = useState<number | null>(null);
+  const [presenceUnavailable, setPresenceUnavailable] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let receivedEvent = false;
+    const off = desktop?.onLocalServerStatus?.(status => {
+      receivedEvent = true;
+      setServerStatus(status);
+    });
+    void desktop?.getLocalServerStatus?.().then(status => {
+      if (active && !receivedEvent) setServerStatus(status);
+    }).catch(() => {});
+    return () => { active = false; off?.(); };
+  }, [desktop]);
+  useEffect(() => {
+    setPresence(null);
+    setResponseTimeMs(null);
+    setPresenceUnavailable(false);
+    if (!details || !localStatus?.connected || !desktop?.localMusic) return;
+    let active = true;
+    const startedAt = performance.now();
+    void desktop.localMusic("distribution-status").then(value => {
+      if (!active) return;
+      const status = value as DistributionPresence | null;
+      if (!status || !Number.isSafeInteger(status.devices) || !Number.isSafeInteger(status.connections)) {
+        setPresenceUnavailable(true);
+        return;
+      }
+      setPresence(status);
+      if (localStatus.transport === "lan") setResponseTimeMs(Math.round(performance.now() - startedAt));
+    }).catch(() => { if (active) setPresenceUnavailable(true); });
+    return () => { active = false; };
+  }, [details, desktop, localStatus?.connected, localStatus?.transport, localStatus?.serverHostname]);
   useEffect(() => {
     const off = desktop?.onLocalMusicStatus?.(value => {
-      const status = value as {connected:boolean;role?:string;pending?:number|null;error?:string|null};
-      if (status && typeof status.connected === "boolean") setLocalStatus(status);
+      const status = value as LocalMusicStatus | null;
+      if (status === null || typeof status?.connected === "boolean") setLocalStatus(status);
     });
     const offSnapshot = desktop?.onLocalMusic?.(value => {
       if (value === null) setLocalStatus(null);
@@ -63,9 +142,14 @@ export default function SystemStatusChip() {
     pulse = false;
     if (active.online.read || active.online.write) {
       text = "Modo misto · Operação online";
-    } else if (localStatus?.connected && !localStatus.error) {
-      text = localStatus.role === "primary_server" ? "Música · Banco local ativo" :
-        localStatus.role === "workstation" ? "Música · LAN conectada" : "Música · Conexão local";
+    } else if (localStatus?.connected) {
+      text = "Distribuindo dados";
+    } else if (localStatus?.transport === "lan") {
+      text = localStatus.error ? "Reconectando ao principal" : "Localizando computador principal";
+    } else if (serverStatus === "starting") {
+      text = "Preparando servidor local";
+    } else if (serverStatus === "retrying") {
+      text = "Reconectando ao servidor local";
     } else {
       text = localStatus?.error ? "Música · Reconectando" : "Música · Aguardando conexão";
     }
@@ -74,7 +158,9 @@ export default function SystemStatusChip() {
   } else if (desktop && mode.kind === "pending") {
     tone = "info"; text = "Verificando banco local";
   } else if (desktop && !operations.length && !notice) {
-    text = "Online · Banco local não ativo";
+    text = serverStatus === "ready" ? "Banco local pronto · uso online" :
+      serverStatus === "starting" ? "Iniciando banco local" :
+      serverStatus === "retrying" ? "Reconectando ao banco local" : "Banco local inativo";
   }
 
   const palette = tone === "idle" ? null : TONES[tone];
@@ -139,9 +225,36 @@ export default function SystemStatusChip() {
       <TooltipTrigger asChild>{chip}</TooltipTrigger>
       <TooltipContent side="bottom">
         {syncLabel.map(label => <p key={label} className="text-xs">{label}</p>)}
-        {desktop && <p className="text-xs">Banco de Música: {mode.kind === "local" ? (localStatus?.connected ? "conectado" : "aguardando conexão") : mode.kind === "cloud" ? "online" : mode.kind === "blocked" ? mode.reason : "verificando"}</p>}
+        {desktop && <p className="text-xs">Banco de Música: {mode.kind === "local" ? (localStatus?.connected ? "conectado" : "aguardando conexão") : mode.kind === "cloud" ? "fonte online configurada" : mode.kind === "blocked" ? mode.reason : "verificando"}</p>}
         {localStatus && <p className="text-xs">Fila de Música: {localStatus.pending ?? "não informada"}</p>}
-        {localStatus?.error && <p className="text-xs">Falha na conexão ou sincronização local.</p>}
+        {localStatus?.role && <p className="text-xs">Dispositivo: {localStatus.deviceLabel ? localStatus.deviceLabel + " · " : ""}{localStatus.role === "primary_server" ? "principal" : "secundário"}</p>}
+        {localStatus?.serverHostname && <p className="text-xs">Endereço do servidor de Música: {localStatus.serverHostname}</p>}
+        {presence?.serverName && <p className="text-xs">Computador principal: {presence.serverName}</p>}
+        {localStatus?.connected && <p className="text-xs">Fonte de Música: {localStatus.transport === "lan" ? "servidor principal pela LAN" : "servidor neste computador"}</p>}
+        {presence && <p className="text-xs">Dispositivos conectados: {presence.devices} · Conexões ativas: {presence.connections}</p>}
+        {typeof presence?.queuedReads === "number" && typeof presence.activeReads === "number" &&
+          <p className="text-xs">Leituras aguardando: {presence.queuedReads} · Em andamento: {presence.activeReads}</p>}
+        {presence?.postgresReady && <p className="text-xs">PostgreSQL disponível na última consulta</p>}
+        {presence?.imports?.programsImported && <p className="text-xs">
+          Importação de Programas · {presence.imports.programs} programas e {presence.imports.presenters} apresentadores
+        </p>}
+        {presence?.imports?.musicImported && <p className="text-xs">
+          Importação de Música · {presence.imports.musicRows} registros de origem
+        </p>}
+        {presence?.imports?.programsImported && <p className="text-xs">
+          Arquivos no cache da emissora · {presence.imports.files}
+        </p>}
+        {DISTRIBUTION_MODULES.map(([module, label]) => {
+          const counts = presence?.modules?.[module];
+          return counts && <p key={module} className="text-xs">{label} · Assinaturas ativas: {counts.connections}</p>;
+        })}
+        {responseTimeMs !== null && <p className="text-xs">Tempo de resposta da API pela LAN: {responseTimeMs} ms</p>}
+        {presenceUnavailable && <p className="text-xs">Dados de distribuição indisponíveis.</p>}
+        {serverStatus && <p className="text-xs">Servidor neste computador: {SERVER_STATUS[serverStatus]}</p>}
+        {presence?.lastVerifiedBackup && <p className="text-xs">Último backup verificado: {new Date(presence.lastVerifiedBackup).toLocaleString("pt-BR")}</p>}
+        {presence?.lastAdsReplay && <p className="text-xs">Último replay ADS na Reserva: {new Date(presence.lastAdsReplay.completedAt).toLocaleString("pt-BR")} · {presence.lastAdsReplay.copiedEvents} eventos copiados</p>}
+        {localStatus?.lastSyncAt && <p className="text-xs">Último contato de Música: {new Date(localStatus.lastSyncAt).toLocaleString("pt-BR")}</p>}
+        {localStatus?.error && <p className="text-xs">{LOCAL_STATUS_ERRORS[localStatus.error] ?? "Falha na conexão ou sincronização local."}</p>}
         {desktop && <p className="text-xs">O estado de Música não comprova migração dos demais módulos.</p>}
       </TooltipContent>
     </Tooltip>

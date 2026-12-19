@@ -1,0 +1,18 @@
+import {build} from "esbuild";
+import {loadEnv} from "vite";
+import {mkdirSync,writeFileSync} from "node:fs";
+import assert from "node:assert/strict";
+const root=process.argv.includes("--central-lab")?"tmp/central105":"tmp/hmd103";
+const tools=root+"/tools";
+const env=loadEnv("hmd-r5",process.cwd());
+const origin=new URL(env.VITE_SUPABASE_URL).origin;
+const apiKey=env.VITE_SUPABASE_PUBLISHABLE_KEY;
+assert(/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(origin));
+assert(apiKey.startsWith("sb_publishable_")||JSON.parse(Buffer.from(apiKey.split(".")[1],"base64url")).role==="anon");
+mkdirSync(tools,{recursive:true});
+writeFileSync(tools+"/cloud.json",JSON.stringify({origin,apiKey}));
+const base={platform:"node",bundle:true,target:"node22"};
+const esm={...base,format:"esm",banner:{js:"import {createRequire} from 'node:module'; const require=createRequire(import.meta.url);"}};
+await build({...base,entryPoints:["infra/offline-first/api/activation-cloud.mjs"],format:"cjs",outfile:tools+"/activation-cloud.cjs"});
+await build({...esm,entryPoints:["infra/offline-first/api/scripts/activate-worker.mjs"],define:{"import.meta.url":'""'},outfile:tools+"/activate-station.mjs"});
+await build({...esm,entryPoints:["infra/offline-first/api/server.mjs"],outfile:root+"/runtime/api/server.mjs"});

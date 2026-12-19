@@ -1,3 +1,4 @@
+import {cleanTpText,type TpLocal} from "./tp-local";
 import { useState, useEffect, useRef } from "react";
 import { Settings, Minus, Plus, Play, Pause, RotateCcw, Type, FileText, FlipHorizontal2, FlipVertical2, SlidersHorizontal, LogOut, MessageSquare } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -8,10 +9,11 @@ import TpMessage from "./TpMessage";
 
 interface TpControllerProps {
   user: User | null;
+  local?:TpLocal;
   onBack: () => void;
 }
 
-export default function TpController({ user, onBack }: TpControllerProps) {
+export default function TpController({ user, onBack, local }: TpControllerProps) {
   const [showMessagePopup, setShowMessagePopup] = useState(false);
   const [tpState, setTpState] = useState<any>(null);
   const [connected, setConnected] = useState(false);
@@ -181,7 +183,28 @@ export default function TpController({ user, onBack }: TpControllerProps) {
     };
   }, [user]);
 
+  useEffect(()=>{
+    if(!local)return;
+    let live=true;
+    void local.scripts().then(rows=>{if(live)setRoteiros(rows);}).catch(console.error);
+    const off=local.subscribe(({event,payload})=>{
+      if(event!=="tp-state")return;
+      const html=payload.isHtmlContent===true;
+      setTpState({...payload,displayText:cleanTpText(String(payload.displayText??""),html)});
+      lastStateAtRef.current=Date.now();
+      setTpPresenceOnline(true);
+      setCmdReady(true);
+    });
+    const timer=setInterval(()=>setTpPresenceOnline(Date.now()-lastStateAtRef.current<8000),1000);
+    return ()=>{live=false;off();clearInterval(timer);};
+  },[local]);
+
   async function sendCommand(action: string, value?: any) {
+    if(local){
+      try{await local.send({event:"tp-command",payload:{action,value}});setCmdReady(true);}
+      catch(error){setCmdReady(false);console.error(error);}
+      return;
+    }
     const message = {
       type: "broadcast" as const,
       event: "tp-command" as const,
@@ -358,7 +381,13 @@ export default function TpController({ user, onBack }: TpControllerProps) {
 
   async function loadTextIntoTp(text: string, html: boolean) {
     const normalized = text.trim();
-    if (!normalized || !user) return;
+    if(!normalized)return;
+    if(local){
+      try{await local.save(normalized,html);await sendCommand("loadTextFromDb");setShowSetup(false);setInputText("");}
+      catch(error){console.error(error);}
+      return;
+    }
+    if(!user)return;
 
     let activeTpId: string | null = null;
     try {
@@ -396,6 +425,7 @@ export default function TpController({ user, onBack }: TpControllerProps) {
   }
 
   function handleLoadRoteiro() {
+    if(local&&selectedRoteiroId){void local.script(selectedRoteiroId).then(text=>loadTextIntoTp(text,false)).catch(console.error);return;}
     const r = roteiros.find((x) => x.id === selectedRoteiroId);
     if (r) {
       const parsed = extractRoteiroHtml(r.conteudo_html);
@@ -697,9 +727,9 @@ export default function TpController({ user, onBack }: TpControllerProps) {
       )}
 
       {/* Message Popup Overlay */}
-      {showMessagePopup && user && (
+      {showMessagePopup && (user||local) && (
         <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center">
-          <TpMessage user={user} onBack={() => setShowMessagePopup(false)} />
+          <TpMessage user={user??undefined} sendLocal={local?message=>local.send({event:"tp-message",payload:message}):undefined} onBack={() => setShowMessagePopup(false)} />
         </div>
       )}
     </div>

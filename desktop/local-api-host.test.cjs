@@ -1,4 +1,6 @@
 const { EventEmitter } = require("node:events");
+const { mkdir, mkdtemp, writeFile, unlink, rmdir } = require("node:fs/promises");
+const { tmpdir } = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -27,7 +29,7 @@ function fakeChild() {
   return child;
 }
 
-test("does not start unless explicitly enabled", async (t) => {
+test("does not start an unprovisioned host without explicit activation", async (t) => {
   onWindows(t);
   let spawned = false;
   const host = startLocalApiHost({
@@ -37,6 +39,39 @@ test("does not start unless explicitly enabled", async (t) => {
   assert.equal(host.configured, false);
   assert.equal(await host.ready, false);
   assert.equal(spawned, false);
+});
+
+test("starts the provisioned Windows host without a manual flag and honors explicit disablement", async (t) => {
+  onWindows(t);
+  const root = await mkdtemp(path.join(tmpdir(), "housemix-host-"));
+  const app = path.join(root, "HouseMix");
+  const directory = path.join(app, "OfflineFirst");
+  const credential = path.join(directory, "database-credential.bin");
+  await mkdir(directory, { recursive: true });
+  await writeFile(credential, "synthetic encrypted credential placeholder");
+  t.after(async () => {
+    await unlink(credential);
+    await rmdir(directory);
+    await rmdir(app);
+    await rmdir(root);
+  });
+  const child = fakeChild();
+  const executablePath = path.resolve("host.exe");
+  const env = { LOCALAPPDATA: root };
+  let spawned = 0;
+  const spawnProcess = (_file, _args, options) => {
+    spawned++;
+    assert.equal(options.env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS, "true");
+    assert.equal(options.env.HOUSEMIX_ENABLE_LOCAL_MUSIC, "true");
+    return child;
+  };
+  const host = startLocalApiHost({ executablePath, env, spawnProcess });
+  child.stdout.emit("data", Buffer.from("HOUSEMIX_LOCAL_API_READY\n"));
+  assert.equal(await host.ready, true);
+  assert.equal(startLocalApiHost({
+    executablePath, env: { ...env, HOUSEMIX_LOCAL_API_ENABLED: "false" }, spawnProcess,
+  }).configured, false);
+  assert.equal(spawned, 1);
 });
 
 test("requires an absolute host path", (t) => {

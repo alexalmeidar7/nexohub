@@ -4,22 +4,25 @@ import { supabase } from "@/integrations/supabase/client";
 import type { User } from "@supabase/supabase-js";
 
 interface TpMessageProps {
-  user: User;
+  user?: User;
+  sendLocal?: (message:{text:string;subject:string;ts:number})=>Promise<unknown>;
   onBack: () => void;
 }
 
-export default function TpMessage({ user, onBack }: TpMessageProps) {
+export default function TpMessage({ user, onBack, sendLocal }: TpMessageProps) {
   const [msgText, setMsgText] = useState("");
   const [msgSending, setMsgSending] = useState(false);
   const [sendStatus, setSendStatus] = useState<"idle" | "sent" | "error">("idle");
+  const historyKey=sendLocal?"tp-local-msg-history":"tp-msg-history";
   const [msgHistory, setMsgHistory] = useState<{ text: string; ts: number }[]>(() => {
-    try { return JSON.parse(localStorage.getItem("tp-msg-history") || "[]"); } catch { return []; }
+    try { if(sendLocal)return [];return JSON.parse(localStorage.getItem(historyKey) || "[]"); } catch { return []; }
   });
 
   const channelRef = useRef<any>(null);
   const channelReadyRef = useRef(false);
 
   useEffect(() => {
+    if(sendLocal||!user)return;
     const ch = supabase.channel(`tp-msg-${user.id}`, { config: { broadcast: { self: true } } });
     ch.subscribe((status) => { channelReadyRef.current = status === "SUBSCRIBED"; });
     channelRef.current = ch;
@@ -28,7 +31,7 @@ export default function TpMessage({ user, onBack }: TpMessageProps) {
       supabase.removeChannel(ch);
       channelRef.current = null;
     };
-  }, [user.id]);
+  }, [user?.id,sendLocal]);
 
   async function sendMsg(text: string) {
     if (!text.trim()) return;
@@ -38,9 +41,11 @@ export default function TpMessage({ user, onBack }: TpMessageProps) {
 
     const newHistory = [{ text: text.trim(), ts: Date.now() }, ...msgHistory].slice(0, 50);
     setMsgHistory(newHistory);
-    localStorage.setItem("tp-msg-history", JSON.stringify(newHistory));
+    if(!sendLocal)localStorage.setItem(historyKey, JSON.stringify(newHistory));
 
     try {
+      if(sendLocal)await sendLocal(msg);
+      else {
       if (!channelReadyRef.current) {
         await new Promise<void>((resolve) => {
           const started = Date.now();
@@ -56,6 +61,7 @@ export default function TpMessage({ user, onBack }: TpMessageProps) {
       if (!channelReadyRef.current) throw new Error("Canal não conectado");
 
       await channelRef.current.send({ type: "broadcast", event: "tp-message", payload: msg });
+      }
       setSendStatus("sent");
       setMsgText("");
       setTimeout(() => setSendStatus("idle"), 3000);
@@ -69,7 +75,7 @@ export default function TpMessage({ user, onBack }: TpMessageProps) {
 
   function clearHistory() {
     setMsgHistory([]);
-    localStorage.removeItem("tp-msg-history");
+    localStorage.removeItem(historyKey);
   }
 
   return (

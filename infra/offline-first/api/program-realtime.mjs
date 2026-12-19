@@ -1,7 +1,8 @@
 import { WebSocket, WebSocketServer } from "ws";
 import { acknowledgePrograms, loadProgramEvents, programCursorExists, validCursor } from "./program-routes.mjs";
+import { createSmartDistribution } from "./smart-distribution.mjs";
 
-export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 10_000, allowUpgrade = () => true, stream = 'programs', skipPath = () => false, loadEvents = loadProgramEvents, cursorExists = programCursorExists, acknowledge = acknowledgePrograms } = {}) {
+export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 10_000, allowUpgrade = () => true, stream = 'programs', skipPath = () => false, loadEvents = loadProgramEvents, cursorExists = programCursorExists, acknowledge = acknowledgePrograms, distribution = createSmartDistribution() } = {}) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
   const connections = new Map();
   const pending = new Set();
@@ -13,13 +14,13 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
     socket.on("error", () => socket.destroy());
     if (!allowUpgrade(request)) return reject(socket, "403 Forbidden");
     if (closing || connections.size + pending.size >= 32) return reject(socket, "503 Service Unavailable");
-    const match = /^\/v1\/(programs|music)\/realtime\?after=(\d{1,19})$/.exec(request.url);
+    const match = /^\/v1\/(programs|music|scripts|commercial)\/realtime\?after=(\d{1,19})$/.exec(request.url);
     if (!match || match[1] !== stream || !validCursor(match[2]) || request.headers.origin) return reject(socket, "400 Bad Request");
     const state = { cursor: match[2], confirmed: null, page: null, busy: false, dirty: false, pong: true };
     pending.add(socket);
     const timeout = setTimeout(() => socket.destroy(), 5000);
     try {
-      const device = await authenticate(request.headers);
+      const device = await authenticate(request.headers,stream);
       if (socket.destroyed || closing) return;
       if (!device) return reject(socket, "401 Unauthorized");
       state.device = device;
@@ -38,7 +39,7 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
   function subscribe(ws, state, headers) {
     const { tenant_id: tenant, id: device } = state.device;
     async function authorized() {
-      const current = await authenticate(headers);
+      const current = await authenticate(headers,stream);
       if (current?.id === device && current?.tenant_id === tenant) return true;
       ws.close(1008, "session revoked");
       return false;
@@ -54,7 +55,9 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
       state.dirty = false;
       try {
         if (!await authorized()) return;
-        const events = (await loadEvents(db, tenant, state.cursor)).slice(0, 50);
+        const cursor = state.cursor;
+        const events = (await distribution.read(tenant, stream, cursor, () => loadEvents(db, tenant, cursor))).slice(0, 50);
+        if (ws.readyState !== WebSocket.OPEN) return;
         if (!events.length) return;
         if (events.some((event, index) => BigInt(event.sequence) !== BigInt(state.cursor) + BigInt(index + 1))) {
           return ws.close(1008, "snapshot required");
@@ -102,7 +105,11 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
     });
     ws.on("pong", () => { state.pong = true; });
     ws.on("error", () => ws.terminate());
-    ws.once("close", () => connections.delete(ws));
+    const unsubscribe = distribution.subscribe(tenant, stream, device, wake);
+    ws.once("close", () => {
+      unsubscribe();
+      connections.delete(ws);
+    });
     async function checkPendingSession() {
       if (state.checking || state.busy || !state.page) return;
       state.checking = true;
@@ -110,7 +117,7 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
       catch { ws.close(1011, "session unavailable"); }
       finally { state.checking = false; }
     }
-    connections.set(ws, { tenant, state, wake, pump, checkPendingSession });
+    connections.set(ws, { state, pump, checkPendingSession });
     wake();
   }
 
@@ -130,13 +137,12 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
   heartbeat.unref();
   return {
     wake(tenant) {
-      for (const connection of connections.values()) {
-        if (connection.tenant === tenant) connection.wake();
-      }
+      distribution.publish(tenant, stream);
     },
     close() {
       closing = true;
       clearInterval(heartbeat);
+      server.removeListener("upgrade", upgrade);
       for (const socket of pending) socket.destroy();
       for (const ws of connections.keys()) ws.terminate();
       sockets.close();

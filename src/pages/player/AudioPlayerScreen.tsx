@@ -1,3 +1,4 @@
+import {uniqueVideoChannels} from "@/components/player/tv/r30Channels";
 import PlayerVideoMosaic from "@/components/player/PlayerVideoMosaic";
 import PlayerProductAd from "@/components/player/PlayerProductAd";
 import { prepareVideoStatuses, readVideoStatus, rememberVideoStatus, useVideoStatusUpdates } from "@/components/player/tv/tvVideoStatus";
@@ -28,10 +29,17 @@ import DjModeLayer from "@/components/player/DjModeLayer";
 import { toast } from "sonner";
 import { playerSignOut } from "@/lib/playerSignOut";
 import { getStationLogoFallback } from "@/lib/playerBranding";
-import { isPlayerOtt } from "@/lib/playerTvApp";
+import { webMosaicRect } from "@/components/player/tv/r30Mosaic";
+import positivaChannelOne from "@/components/player/tv/positiva_channel_one.png";
+import positivaChannelTwo from "@/components/player/tv/positiva_channel_two.png";
+import { isPlayerTvApp, isPlayerOtt } from "@/lib/playerTvApp";
 import { todayInBrasilia } from "@/lib/brasiliaDate";
 import { useTwitchCast, TwitchCastSurface } from "@/components/player/tv/TwitchCast";
+import { mosaicYoutubeId } from "@/components/player/tv/OttNativeMosaic";
 import OttWatch from "@/components/player/tv/OttWatch";
+import OttCommercialSlot from "@/components/player/tv/OttCommercialSlot";
+import OttInteractivity from "@/components/player/tv/OttInteractivity";
+import { localListenerBase } from "@/lib/localListenerPoll";
 import { MosaicSecondary,MosaicOffline,MosaicCaption,type MosaicStatus } from "@/components/player/tv/OttNativeMosaic";
 import OttAudioHost from "@/components/player/tv/OttAudioHost";
 import type Hls from "hls.js";
@@ -279,33 +287,52 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
     isCatalog = false,
   } = props;
   const isOttWatch = isPlayerOtt() && !isCatalog;
-  const videoChannels = useMemo(() => (liveChannels || [])
+  const videoChannels = useMemo(() => { const rows = (liveChannels || [])
     .filter(c => ["video_live", "video"].includes(c.type) && c.active !== false && c.url)
     .map(c => ({
       id: String(c.id),
       label: c.name,
-      cover: c.cover_url || c.logo_url || "",
+      cover: isOttWatch&&!isPlayerTvApp()&&/^(positiva|positivafm)$/i.test(userSlug||"")?(/positiva\s*cast|podcast|pod\s*cast/i.test(c.name)?positivaChannelTwo:/positiva.*(?:vídeo|video)/i.test(c.name)?positivaChannelOne:c.cover_url||c.logo_url||""):c.cover_url || c.logo_url || "",
       available: true,
       url: c.url,
-    })), [liveChannels]);
+    }));
+    return isOttWatch&&!isPlayerTvApp()?uniqueVideoChannels(rows,String(canal?.id||"")):rows;
+  }, [liveChannels,isOttWatch,canal?.id,userSlug]);
   const [mosaicMode,setMosaicMode]=useState<"single"|"grid"|"secondary">("single");
   const [mosaicAudio,setMosaicAudio]=useState<"primary"|"secondary">("primary");
   const [secondaryStatus,setSecondaryStatus]=useState<MosaicStatus>("loading");
   const secondaryToggle=useRef<()=>void>(()=>{});
   const primaryChannel=videoChannels.find(c=>c.id===String(canal?.id));
-  const secondaryChannel=videoChannels.find(c=>c.id!==String(canal?.id));
+  const webGrid=isOttWatch&&!isPlayerTvApp();
+  const [previewId,setPreviewId]=useState("");
+  const [trayRaised,setTrayRaised]=useState(false);
+  const [previewReady,setPreviewReady]=useState(false);
+  const secondaryChannel=(webGrid&&videoChannels.find(c=>c.id===previewId&&c.id!==primaryChannel?.id))||videoChannels.find(c=>c.id!==String(canal?.id));
   const mosaicAllowed=!!user&&isOttWatch&&isVideoChannel&&!!primaryChannel&&!!secondaryChannel;
   const mosaicGrid=mosaicAllowed&&mosaicMode==="grid";
   const secondaryFull=mosaicAllowed&&mosaicMode==="secondary";
   const secondaryMounted=mosaicGrid||secondaryFull;
-  const secondaryAudible=secondaryFull||(mosaicGrid&&mosaicAudio==="secondary");
+  const secondaryAudible=secondaryFull||(mosaicGrid&&mosaicAudio==="secondary"&&(!webGrid||secondaryStatus==="playing"));
   const primaryMuted=muted||secondaryAudible;
-  useEffect(()=>{setMosaicMode("single");setMosaicAudio("primary");setSecondaryStatus("loading");},[canal?.id,isVideoChannel,user?.id]);
+  useEffect(()=>{
+    if(!webGrid||!secondaryMounted){setPreviewReady(false);return;}
+    const timer=setTimeout(()=>setPreviewReady(true),2000);
+    return ()=>clearTimeout(timer);
+  },[webGrid,secondaryMounted]);
+  const tileStyle=(id?:string)=>webGrid&&mosaicGrid?webMosaicRect(videoChannels.length,videoChannels.findIndex(c=>c.id===id),trayRaised):undefined;
+  const chooseTile=(id:string,expand:boolean)=>{
+    const main=id===primaryChannel?.id;
+    if(!main){setPreviewId(id);setPreviewReady(true);}
+    setMosaicAudio(main?"primary":"secondary");
+    if(expand)setMosaicMode(main?"single":"secondary");
+  };
+  useEffect(()=>{setPreviewId("");setMosaicMode("single");setMosaicAudio("primary");setSecondaryStatus("loading");},[canal?.id,isVideoChannel,user?.id]);
   useEffect(()=>{if(!mosaicAllowed){setMosaicMode("single");setMosaicAudio("primary");}},[mosaicAllowed]);
   useEffect(()=>{const el=videoRef.current;if(!el||!isOttWatch||!isVideoChannel)return;el.muted=primaryMuted;const protect=()=>{if(secondaryAudible&&!el.muted)el.muted=true;};el.addEventListener("volumechange",protect);return()=>el.removeEventListener("volumechange",protect);},[primaryMuted,secondaryAudible,videoRef,isOttWatch,isVideoChannel]);
   const selectMosaicChannel=(id:string)=>{if(id===primaryChannel?.id){setMosaicAudio("primary");setMosaicMode("single");return;}if(secondaryMounted&&id===secondaryChannel?.id){setMosaicAudio("secondary");setMosaicMode("secondary");return;}setMosaicMode("single");props.navigateChannel(1,id);};
-  const twitchSelected = isOttWatch && isVideoChannel && canal?.id === "nexo-positiva-twitch";
-  const twitch = useTwitchCast(twitchSelected, primaryMuted, volume / 100, isOttWatch && videoChannels.some(c => c.id === "nexo-positiva-twitch"));
+  const primaryYoutubeId=mosaicYoutubeId(canal?.url||"");
+  const twitchSelected = isOttWatch && isVideoChannel && (canal?.id === "nexo-positiva-twitch" || !!primaryYoutubeId);
+  const twitch = useTwitchCast(twitchSelected, primaryMuted, volume / 100, isOttWatch && videoChannels.some(c => c.id === "nexo-positiva-twitch"||!!mosaicYoutubeId(c.url)),primaryYoutubeId||undefined);
   const getAudioMedia = useCallback(() => audioRef.current, [audioRef]);
   // Estado real do audio que foi transferido da Home (nao reinicia o streaming).
   const [tvMediaPlaying, setTvMediaPlaying] = useState(false);
@@ -323,8 +350,8 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
     }
   },[isOttWatch,isVideoChannel,twitchSelected,videoProgress,canal?.id,videoChannels]);
   useEffect(()=>{
-    if(twitchSelected && twitch.liveStatus!=="unknown")rememberVideoStatus("nexo-positiva-twitch","https://youtu.be/uPeZ68nIPUY",twitch.liveStatus);
-  },[twitchSelected,twitch.liveStatus]);
+    if(twitchSelected && twitch.liveStatus!=="unknown")rememberVideoStatus(String(canal?.id||""),canal?.url||"",twitch.liveStatus);
+  },[twitchSelected,twitch.liveStatus,canal?.id,canal?.url]);
   useEffect(() => {
     if (!isOttWatch || !isVideoChannel || twitchSelected) return;
     const media = videoRef.current;
@@ -349,7 +376,9 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
     return () => {window.clearInterval(timer); media.removeEventListener("timeupdate",tick); events.forEach(event => media.removeEventListener(event,stop));};
   }, [isOttWatch,isVideoChannel,canal?.id,videoRef,twitchSelected]);
   const [tvUnavailable, setTvUnavailable] = useState(false);
-  const channelCards = videoChannels.map(c=>({...c,liveStatus: readVideoStatus(c.id,c.url)}));
+  const channelCards = videoChannels.map(c=>({...c,liveStatus: c.id===secondaryChannel?.id&&secondaryMounted?(secondaryStatus==="offline"?"offline" as const:secondaryStatus==="playing"?"live" as const:readVideoStatus(c.id,c.url)):c.id===primaryChannel?.id&&twitchSelected?(twitch.status==="error"||twitch.status==="offline"?"offline" as const:twitch.status==="playing"?"live" as const:readVideoStatus(c.id,c.url)):readVideoStatus(c.id,c.url)}));
+  const secondaryPausedByUser=useRef(false);
+  useEffect(()=>{secondaryPausedByUser.current=false;},[secondaryChannel?.id,secondaryFull]);
   useEffect(() => {
     setTvUnavailable(false);
     if (!isOttWatch || twitchSelected || !props.tvStreamRequested || props.tvUserPaused || props.tvPlaybackBlocked) return;
@@ -1529,7 +1558,7 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
     seekTrackTo(val);
   };
 
-  const productAd = <PlayerProductAd
+  const productAd = <PlayerProductAd listenerId={user?.id}
     stationId={radioUserId || effectiveUserId}
     programId={currentProg?.id}
     song={musicData?.titulo}
@@ -1538,16 +1567,21 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
   />;
 
   if (isOttWatch) return <div className={`ott-media-host${mosaicGrid?" nexo-mosaic-grid":secondaryFull?" nexo-mosaic-secondary-full":""}`}>
+    {mosaicGrid&&!props.commercialPlayback&&<OttCommercialSlot radioId={radioUserId || effectiveUserId} placement="mosaic_ads" programId={currentProg?.id}/>}
     {!props.commercialPlayback && productAd}
     {isVideoChannel ? <audio ref={audioRef} crossOrigin="anonymous" preload="none" className="hidden" /> : <OttAudioHost mediaRef={audioRef} url={canal?.url} onAdopt={onTvAudioAdopt} />}
-    <div className={isVideoChannel?"nexo-mosaic-primary":"hidden"}>
+    <div style={tileStyle(primaryChannel?.id)} className={isVideoChannel?"nexo-mosaic-primary":"hidden"}>
       <video ref={videoRef} className={isVideoChannel && !twitchSelected ? "ott-video-element":"hidden"} muted={primaryMuted} playsInline preload="auto" />
       {twitchSelected && <TwitchCastSurface host={twitch.host} status={twitch.status} hideError/>}
       {mosaicGrid&&(twitchSelected?(twitch.status==="offline"||twitch.status==="error"):tvUnavailable)&&<MosaicOffline cover={primaryChannel?.cover}/>}
-      {mosaicGrid&&<><button type="button" className="nexo-mosaic-tile-action" onFocus={()=>setMosaicAudio("primary")} onPointerEnter={()=>setMosaicAudio("primary")} onClick={()=>{setMosaicAudio("primary");setMosaicMode("single");}} aria-label={"Assistir "+(primaryChannel?.label||"Canal 1")}/><MosaicCaption label={primaryChannel?.label||"Canal 1"} audible={!muted&&!secondaryAudible}/></>}
+      {mosaicGrid&&!webGrid&&<><button type="button" className="nexo-mosaic-tile-action" onFocus={()=>setMosaicAudio("primary")} onPointerEnter={()=>setMosaicAudio("primary")} onClick={()=>{setMosaicAudio("primary");setMosaicMode("single");}} aria-label={"Assistir "+(primaryChannel?.label||"Canal 1")}/><MosaicCaption label={primaryChannel?.label||"Canal 1"} audible={!muted&&!secondaryAudible}/></>}
     </div>
-    {secondaryMounted&&secondaryChannel&&<div className="nexo-mosaic-secondary" key={secondaryChannel.id}><MosaicSecondary channel={secondaryChannel} active={!props.commercialPlayback} muted={muted||!secondaryAudible} volume={volume/100} onStatus={setSecondaryStatus} toggleRef={secondaryToggle}/>{mosaicGrid&&<><button type="button" className="nexo-mosaic-tile-action" onFocus={()=>setMosaicAudio("secondary")} onPointerEnter={()=>setMosaicAudio("secondary")} onClick={()=>{setMosaicAudio("secondary");setMosaicMode("secondary");}} aria-label={"Assistir "+secondaryChannel.label}/><MosaicCaption label={secondaryChannel.label} audible={!muted&&secondaryAudible&&secondaryStatus==="playing"}/></>}</div>}
-    <OttWatch commercialPlayback={props.commercialPlayback} musicTitle={musicData?.titulo} musicArtist={musicData?.artista} avatar={watchAvatar} channelKey={secondaryFull?secondaryChannel?.id:canal?.id} mosaic={mosaicGrid} onMosaic={()=>{if(mosaicAllowed){setMosaicMode("grid");}}} programKey={currentProg?.id} currentProgram={currentProg} presenterName={ottPresenter?.nome} presenterSocial={ottPresenter?.instagram} guest={!user} presenterPhotos={ottPresenterPhotos} audioMedia={getAudioMedia} radioUserId={radioUserId || effectiveUserId} presenterPhoto={locutorFoto} video={isVideoChannel} playing={secondaryAudible?secondaryStatus==="playing":twitchSelected ? twitch.status === "playing" : tvMediaPlaying} videoProgressing={secondaryAudible?secondaryStatus==="playing":twitchSelected ? twitch.status === "playing" : videoProgress?.channel === String(canal?.id || "") && videoProgress.active} unavailable={!mosaicGrid&&(secondaryFull?secondaryStatus==="offline":twitchSelected ? twitch.status === "offline"||twitch.status==="error" : tvUnavailable)} playbackBlocked={secondaryAudible?secondaryStatus==="blocked":twitchSelected ? twitch.status === "blocked" : props.tvPlaybackBlocked} buffering={secondaryAudible?secondaryStatus==="loading":twitchSelected ? twitch.status === "loading" : buffering} muted={muted} title={isVideoChannel ? currentProg?.nome || canal?.name || "Ao vivo":musicData?.titulo || currentProg?.nome || canal?.name || "Rádio ao vivo"} subtitle={isVideoChannel ? empresaNome || canal?.name:musicData?.artista || currentProg?.nome || empresaNome} radioName={empresaNome} logo={watchLogo} cover={musicData?.capa} programSeal={currentProg?.selo} liked={liked} programs={programas} presenters={apresentadores} studio={canal?.estudio} loadHistoryCover={fetchCover} onPlay={secondaryAudible?()=>secondaryToggle.current():twitchSelected ? twitch.toggle : onTogglePlay} onMute={()=>onSetMuted(!muted)} onLike={onToggleLike} onBack={onBackHome} onChannel={dir=>{const next=dir===1?videoChannels[0]:liveChannels.find(c=>["audio_live","audio"].includes(c.type)&&c.url);if(next)props.navigateChannel(dir,String(next.id));}} videoChannels={channelCards} onSelectVideoChannel={selectMosaicChannel} onOfflineConfirm={() => { if (!isVideoChannel) return; const audio=liveChannels.find((c:any)=>(c.type === "audio_live" || c.type === "audio") && c.url); if(audio) props.navigateChannel(1,String(audio.id)); else onBackHome(); }} onProfile={onSwitchProfile} onMyRadio={props.onMyRadio}
+    {secondaryMounted&&secondaryChannel&&<div style={tileStyle(secondaryChannel.id)} className="nexo-mosaic-secondary" key={secondaryChannel.id}><MosaicSecondary channel={secondaryChannel} active={!props.commercialPlayback&&(!webGrid||previewReady||secondaryFull)} muted={muted||!secondaryAudible} volume={volume/100} onStatus={setSecondaryStatus} toggleRef={secondaryToggle}/>{mosaicGrid&&!webGrid&&<><button type="button" className="nexo-mosaic-tile-action" onFocus={()=>setMosaicAudio("secondary")} onPointerEnter={()=>setMosaicAudio("secondary")} onClick={()=>{setMosaicAudio("secondary");setMosaicMode("secondary");}} aria-label={"Assistir "+secondaryChannel.label}/><MosaicCaption label={secondaryChannel.label} audible={!muted&&secondaryAudible&&secondaryStatus==="playing"}/></>}</div>}
+    {webGrid&&mosaicGrid&&videoChannels.filter(c=>c!==primaryChannel&&c!==secondaryChannel).map(c=>
+      <div key={c.id} className="r30-preview" style={tileStyle(c.id)}>{c.cover&&<img src={c.cover} alt=""/>}<span>Pressione OK para assistir</span></div>)}
+    <OttWatch onTrayChange={webGrid?setTrayRaised:undefined} onTile={webGrid?chooseTile:undefined}
+      audibleTile={secondaryAudible?secondaryChannel?.id:primaryChannel?.id}
+      listenerId={user?.id} userPaused={secondaryFull?secondaryPausedByUser.current&&secondaryStatus==="paused":twitchSelected?false:!!props.tvUserPaused} commercialPlayback={props.commercialPlayback} musicTitle={musicData?.titulo} musicArtist={musicData?.artista} avatar={watchAvatar} channelKey={secondaryFull?secondaryChannel?.id:canal?.id} mosaic={mosaicGrid} onMosaic={()=>{if(mosaicAllowed){setMosaicMode("grid");}}} programKey={currentProg?.id} currentProgram={currentProg} presenterName={ottPresenter?.nome} presenterSocial={ottPresenter?.instagram} guest={!user} presenterPhotos={ottPresenterPhotos} audioMedia={getAudioMedia} radioUserId={radioUserId || effectiveUserId} presenterPhoto={locutorFoto} video={isVideoChannel} playing={secondaryAudible?secondaryStatus==="playing":twitchSelected ? twitch.status === "playing" : tvMediaPlaying} videoProgressing={secondaryAudible?secondaryStatus==="playing":twitchSelected ? twitch.status === "playing" : videoProgress?.channel === String(canal?.id || "") && videoProgress.active} unavailable={!mosaicGrid&&(secondaryFull?secondaryStatus==="offline":twitchSelected ? twitch.status === "offline"||twitch.status==="error" : tvUnavailable)} playbackBlocked={secondaryAudible?secondaryStatus==="blocked":twitchSelected ? twitch.status === "blocked" : props.tvPlaybackBlocked} buffering={secondaryAudible?secondaryStatus==="loading":twitchSelected ? twitch.status === "loading" : buffering} muted={muted} title={isVideoChannel ? currentProg?.nome || canal?.name || "Ao vivo":musicData?.titulo || currentProg?.nome || canal?.name || "Rádio ao vivo"} subtitle={isVideoChannel ? empresaNome || canal?.name:musicData?.artista || currentProg?.nome || empresaNome} radioName={empresaNome} logo={watchLogo} cover={musicData?.capa} programSeal={currentProg?.selo} liked={liked} programs={programas} presenters={apresentadores} studio={canal?.estudio} loadHistoryCover={fetchCover} onPlay={secondaryAudible?()=>{secondaryPausedByUser.current=secondaryStatus==="playing";secondaryToggle.current();}:twitchSelected ? twitch.toggle : onTogglePlay} volume={volume} onVolume={onSetVolume} onMute={()=>{if(volume===0)onSetVolume(80);else onSetMuted(!muted)}} onLike={onToggleLike} onBack={webGrid&&secondaryFull?()=>setMosaicMode("grid"):onBackHome} onChannel={dir=>{const next=dir===1?videoChannels[0]:liveChannels.find(c=>["audio_live","audio"].includes(c.type)&&c.url);if(next)props.navigateChannel(dir,String(next.id));}} videoChannels={channelCards} onSelectVideoChannel={selectMosaicChannel} onOfflineConfirm={() => { if (!isVideoChannel) return; const audio=liveChannels.find((c:any)=>(c.type === "audio_live" || c.type === "audio") && c.url); if(audio) props.navigateChannel(1,String(audio.id)); else onBackHome(); }} onProfile={onSwitchProfile} onMyRadio={props.onMyRadio}
       renderProfile={user ? close => (
        <Suspense fallback={<p role="status">Carregando perfil...</p>}>
         <WatchProfilePopup embedded userId={user.id} userName={userDisplayName}
@@ -2383,6 +2417,9 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
             </div>
             <InteractivityMenu
               userId={effectiveUserId}
+              localOwner={radioUserId || effectiveUserId}
+              stationSlug={userSlug ?? undefined}
+              canVote={!!user}
               chatOpen={chatOpen}
               onToggleChat={() => setChatOpen(!chatOpen)}
               karaokeEnabled={karaokeEnabled}
@@ -2837,6 +2874,9 @@ export default function AudioPlayerScreen(props: AudioPlayerScreenProps) {
             {!isCatalog && (
               <InteractivityMenu
                 userId={effectiveUserId}
+                localOwner={radioUserId || effectiveUserId}
+                stationSlug={userSlug ?? undefined}
+                canVote={!!user}
                 chatOpen={chatOpen}
                 onToggleChat={() => setChatOpen(!chatOpen)}
                 karaokeEnabled={karaokeEnabled}
@@ -3448,6 +3488,9 @@ type ActivePoll = {
 };
 
 function InteractivityMenu({
+  localOwner,
+  stationSlug,
+  canVote,
   userId,
   chatOpen,
   onToggleChat,
@@ -3459,6 +3502,9 @@ function InteractivityMenu({
   controlsVisible = true,
   isCatalog = false,
 }: {
+  localOwner?: string | null;
+  stationSlug?: string;
+  canVote: boolean;
   userId: string | null;
   chatOpen: boolean;
   onToggleChat: () => void;
@@ -3472,7 +3518,9 @@ function InteractivityMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
+  const [localActivity, setLocalActivity] = useState<"poll" | "battle" | "quiz">("poll");
   const [activePoll, setActivePoll] = useState<ActivePoll | null>(null);
+  const localBase = localListenerBase(stationSlug);
   const [alreadyVoted, setAlreadyVoted] = useState(false);
   const [menuLayout, setMenuLayout] = useState<"centered" | "aligned">("aligned");
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -3501,6 +3549,7 @@ function InteractivityMenu({
   // Ouvintes não têm permissão de leitura direta na tabela, então usamos a
   // edge function pública como fonte principal e a query direta como fallback.
   useEffect(() => {
+    if (localBase) return;
     if (!userId) return;
     let cancelled = false;
 
@@ -3564,7 +3613,7 @@ function InteractivityMenu({
     fetchActive();
     const id = window.setInterval(fetchActive, 30_000);
     return () => { cancelled = true; window.clearInterval(id); };
-  }, [userId]);
+  }, [userId, localBase]);
 
   // Fecha submenu ao clicar fora (incluindo o menu renderizado via portal)
   useEffect(() => {
@@ -3709,12 +3758,13 @@ function InteractivityMenu({
         >
           <button
             onClick={() => {
+              setLocalActivity("poll");
               setPollOpen(true);
               onPollVisibilityChange?.(true);
               setOpen(false);
             }}
-            disabled={!activePoll}
-            className={`w-16 h-16 rounded-full flex items-center justify-center bg-black/80 backdrop-blur-xl border border-white/20 text-white hover:bg-white/20 transition-all hover:scale-110 active:scale-95 ${!activePoll ? "opacity-40 grayscale" : ""}`}
+            disabled={!localBase && !activePoll}
+            className={`w-16 h-16 rounded-full flex items-center justify-center bg-black/80 backdrop-blur-xl border border-white/20 text-white hover:bg-white/20 transition-all hover:scale-110 active:scale-95 ${!localBase && !activePoll ? "opacity-40 grayscale" : ""}`}
             title="Enquete"
           >
             <BarChart3 size={24} />
@@ -3748,7 +3798,25 @@ function InteractivityMenu({
       </div>
 
       {/* Popup da enquete */}
-      {pollOpen && activePoll && (
+      {pollOpen && localBase && createPortal(
+        <div role="dialog" aria-modal="true" aria-label="Interatividade" className="fixed inset-0 z-[9999] flex items-center justify-end p-6 pointer-events-none">
+          <div className="pointer-events-auto relative max-h-[72vh] w-[min(380px,calc(100vw-48px))] overflow-auto rounded-3xl bg-zinc-900 p-6 text-white">
+            <PlayerBackButton onClick={() => {
+              setPollOpen(false);
+              onPollVisibilityChange?.(false);
+            }} className="mb-4" iconSize={14} aria-label="Voltar"/>
+            <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Atividades">
+              {([["poll","Enquete"],["battle","Batalha musical"],["quiz","Quiz"]] as const).map(([kind,label])=>(
+                <button key={kind} type="button" aria-pressed={localActivity===kind}
+                  className="rounded-full border border-white/25 px-3 py-1 aria-pressed:bg-white/20"
+                  onClick={()=>setLocalActivity(kind)}>{label}</button>
+              ))}
+            </div>
+            <OttInteractivity key={localActivity} page={localActivity} owner={localOwner} stationSlug={stationSlug} title="" canVote={canVote}/>
+          </div>
+        </div>, document.body
+      )}
+      {pollOpen && !localBase && activePoll && (
         <PollDialog
           poll={activePoll}
           alreadyVoted={alreadyVoted}

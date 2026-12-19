@@ -21,6 +21,13 @@ test("requires both certificate and private-key paths", () => {
   );
 });
 
+test("inline protected-host credentials cannot be mixed with file paths", () => {
+  const configuration = { HOUSEMIX_API_TLS: "true", HOUSEMIX_TLS_CERT_PEM: "certificate" };
+  assert.throws(() => resolveTlsOptions(configuration), /requires both inline/);
+  assert.throws(() => resolveTlsOptions({ ...configuration, HOUSEMIX_TLS_KEY_PEM: "key",
+    HOUSEMIX_TLS_CERT_FILE: "legacy.pem" }), /no file paths/);
+});
+
 test("rejects malformed or mismatched PEM material before listening", () => {
   assert.throws(
     () => resolveTlsOptions(

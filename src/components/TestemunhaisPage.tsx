@@ -1,3 +1,4 @@
+import { useLocalCommercial, type LocalProgramsRequest } from "@/hooks/useLocalCommercial";
 import { DateInput } from "@/components/ui/date-input";
 import { useState, useEffect, useRef } from "react";
 import { scrollToForm } from "@/lib/utils";
@@ -101,12 +102,17 @@ const ghostBtn: React.CSSProperties = {
   boxShadow: "none",
 };
 
-export default function TestemunhaisPage({ effectiveUserId }: { effectiveUserId?: string | null }) {
+export default function TestemunhaisPage({ effectiveUserId, localRequest, localProgramOptions }: { effectiveUserId?: string | null; localRequest?: LocalProgramsRequest; localProgramOptions?: {id: string; nome: string}[] }) {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [loading, setLoading] = useState(true);
-  const [items, setItems] = useState<Testemunhal[]>([]);
-  const [programas, setProgramas] = useState<{ id: string; nome: string }[]>([]);
+  const [cloudLoading, setLoading] = useState(true);
+  const [cloudItems, setItems] = useState<Testemunhal[]>([]);
+  const [cloudProgramas, setProgramas] = useState<{ id: string; nome: string }[]>([]);
+  const local = useLocalCommercial("citations", localRequest);
+  const loading = localRequest ? local.loading : cloudLoading;
+  const items = localRequest ? local.rows.map(row => ({...row.data, id: row.id} as unknown as Testemunhal)) : cloudItems;
+  const programas = localRequest ? localProgramOptions ?? [] : cloudProgramas;
+  const editVersion = useRef(0);
   const [editingId, setEditingId] = useState<string | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
@@ -256,8 +262,8 @@ export default function TestemunhaisPage({ effectiveUserId }: { effectiveUserId?
   };
 
   useEffect(() => {
-    loadData();
-  }, [ownerId, ownerSlug, user?.email]);
+    if (!localRequest) void loadData();
+  }, [ownerId, ownerSlug, user?.email, localRequest]);
 
   const reset = () => {
     setForm({
@@ -267,6 +273,7 @@ export default function TestemunhaisPage({ effectiveUserId }: { effectiveUserId?
       programa_ids: [],
     });
     setEditingId(null);
+    editVersion.current = 0;
   };
 
   const handleSave = async () => {
@@ -277,6 +284,15 @@ export default function TestemunhaisPage({ effectiveUserId }: { effectiveUserId?
       return;
     }
 
+    if (localRequest) {
+      setSaving(true);
+      try {
+        await local.commit(editingId, editVersion.current, { ...form, texto: form.texto.trim() });
+        toast({ title: "Citação salva no banco local" }); reset();
+      } catch (problem) { toast({ title: "Gravação local não confirmada", description: String(problem), variant: "destructive" }); }
+      finally { setSaving(false); }
+      return;
+    }
     setSaving(true);
     const id = editingId || `test_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -355,6 +371,7 @@ export default function TestemunhaisPage({ effectiveUserId }: { effectiveUserId?
   const handleEdit = (item: Testemunhal) => {
     const itemProgIds = getLinkedProgramIds(item);
 
+    editVersion.current = local.rows.find(row => row.id === item.id)?.version ?? 0;
     setEditingId(item.id);
     setForm({
       texto: item.texto || "",
@@ -375,6 +392,11 @@ export default function TestemunhaisPage({ effectiveUserId }: { effectiveUserId?
     });
     if (!confirmed || !ownerId) return;
 
+    if (localRequest) {
+      try { const row = local.rows.find(entry => entry.id === id); if (!row) throw new Error("Cadastro não encontrado."); await local.commit(id, row.version, null, true); toast({ title: "Citação inativada no banco local" }); }
+      catch (problem) { toast({ title: "Inativação local não confirmada", description: String(problem), variant: "destructive" }); }
+      return;
+    }
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
     try {
       if (isUuid) {
@@ -398,6 +420,8 @@ export default function TestemunhaisPage({ effectiveUserId }: { effectiveUserId?
   return (
     <div className="nexo-scope space-y-6 w-full max-w-none mx-0" style={{ fontFamily: FONT }}>
       <div id="module-header-title" style={{ display: "none" }}>ADS — Citações</div>
+      {localRequest && <div className="text-sm" role="status">{local.error || (local.connected ? "Banco local • atualizações por eventos" : "Banco local • verificando conexão de eventos")} {local.conflicts > 0 && ` • ${local.conflicts} conflitos de importação preservados`} {local.error && <button type="button" className="underline" onClick={local.refresh}>Tentar novamente</button>}</div>}
+      {localRequest && local.unconfirmed && <p role="alert">Gravação sem confirmação. Repita a mesma operação antes de editar outro cadastro.</p>}
 
       <style>{`
         .nexo-quill-editor .ql-container {
@@ -553,11 +577,11 @@ export default function TestemunhaisPage({ effectiveUserId }: { effectiveUserId?
           </div>
 
           <div className="flex gap-2 pt-2">
-            <button style={limeBtn} onClick={handleSave} disabled={saving}>
+            <button style={limeBtn} onClick={handleSave} disabled={saving || (!!localRequest && !local.canWrite)}>
               {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
               {editingId ? "Atualizar" : "Cadastrar Citação"}
             </button>
-            {editingId && <button style={ghostBtn} onClick={reset}><X size={16} /> Cancelar</button>}
+            {editingId && <button style={ghostBtn} onClick={reset} disabled={!!localRequest && local.unconfirmed}><X size={16} /> Cancelar</button>}
           </div>
         </div>
       </div>
@@ -619,6 +643,7 @@ export default function TestemunhaisPage({ effectiveUserId }: { effectiveUserId?
                           type="button"
                           className="w-8 h-8 rounded-full bg-slate-100 hover:bg-[#0055ff]/10 text-slate-500 hover:text-[#0055ff] flex items-center justify-center transition-all cursor-pointer"
                           onClick={() => handleEdit(item)}
+                          disabled={!!localRequest && (!local.canWrite || local.unconfirmed)}
                           title="Editar"
                         >
                           <Pencil size={14}/>
@@ -627,6 +652,7 @@ export default function TestemunhaisPage({ effectiveUserId }: { effectiveUserId?
                           type="button"
                           className="w-8 h-8 rounded-full bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 flex items-center justify-center transition-all cursor-pointer"
                           onClick={() => handleDelete(item.id)}
+                          disabled={!!localRequest && !local.canWrite}
                           title="Excluir"
                         >
                           <Trash2 size={14}/>

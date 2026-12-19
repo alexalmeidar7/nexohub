@@ -1,5 +1,10 @@
 import { appendProgramEvent } from "./program-journal.mjs";
 import { programSnapshotDigest } from "./program-backup-recovery.mjs";
+import {registerTeleprompterRoutes} from "./teleprompter-routes.mjs";
+import {registerStudioImagesRoutes} from "./studio-images-routes.mjs";
+import { registerBroadcastRoutes } from "./broadcast-routes.mjs";
+import { registerScriptRoutes } from "./script-routes.mjs";
+import { registerCommercialRoutes } from "./commercial-routes.mjs";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const time = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
@@ -72,7 +77,7 @@ export function programData(body) {
   return data;
 }
 
-export function registerProgramRoutes(app, db, authenticateDevice, resolveSession, waitForChange, wakeTenant) {
+export function registerProgramRoutes(app, db, authenticateDevice, resolveSession, waitForChange, wakeTenant, distribution, commercialChanges) {
   const active = async (req, sql = db) => {
     const rows = await sql`
       SELECT 1 FROM tenants t JOIN local_devices d ON d.tenant_id = t.id
@@ -86,11 +91,29 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
     try {
       const account = await active(req);
       if (!account) return res.status(401).json({ error: "invalid_local_session" });
-      await handler(req, res, req.device.tenant_id);
+      await handler(req, res, req.device.tenant_id, account);
     } catch {
       if (!res.destroyed) res.status(503).json({ error: "local_programs_unavailable" });
     }
   });
+
+  const wakeCommercial=tenant=>{
+    distribution?.publish(tenant, "commercial");
+    commercialChanges?.wake(tenant);
+  };
+  registerTeleprompterRoutes(route,db,active,wakeCommercial);
+  const studioPublicationAllowed=async(tx,req,tenant)=>{
+    if(req.get("x-housemix-studio-publication")!=="1")return true;
+    if(req.device.device_role!=="primary_server")return false;
+    const [authority]=await tx`SELECT plan,frozen FROM housemix_local_authority WHERE tenant_id=${tenant}`;
+    if(authority?.frozen)return false;
+    return process.env.HOUSEMIX_AUTHORITY_APPROVED!=="true" ||
+      Boolean(authority&&authority.plan===process.env.HOUSEMIX_AUTHORITY_PLAN);
+  };
+  registerBroadcastRoutes(route,db,studioPublicationAllowed);
+  registerStudioImagesRoutes(route,db,studioPublicationAllowed);
+  registerScriptRoutes(route, db, active, tenant => distribution?.publish(tenant, "scripts"));
+  registerCommercialRoutes(route,db,active,wakeCommercial,commercialChanges?.wait);
 
   route("get", "/v1/programs/binding", async (_req, res, tenant) => {
     const [binding] = await db`SELECT p.source_owner_id AS "sourceOwner",p.source_station_id AS "sourceStation",t.slug
@@ -109,6 +132,10 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
       const programs = await tx`
         SELECT id, version, data FROM housemix_local_programs WHERE tenant_id = ${tenant} ORDER BY id LIMIT 501
       `;
+      const [catalogue] = await tx`SELECT to_regclass('public.housemix_presenter_catalog') IS NOT NULL AS enabled`;
+      const presenterRows = catalogue.enabled
+        ? tx`SELECT data || jsonb_build_object('id',id) AS source_record FROM housemix_presenter_catalog WHERE tenant_id=${tenant}`
+        : tx`SELECT coalesce(display_record, source_record) AS source_record FROM housemix_imported_presenters WHERE tenant_id=${tenant}`;
       const presenters = await tx`
         SELECT source_record ->> 'id' AS id,
                source_record ->> 'nome' AS nome,
@@ -120,8 +147,7 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
                source_record ->> 'background_url' AS background_url,
                coalesce((source_record ->> 'ativo')::boolean, true) AS ativo
         FROM (
-          SELECT coalesce(display_record, source_record) AS source_record
-          FROM housemix_imported_presenters WHERE tenant_id = ${tenant}
+          ${presenterRows}
         ) AS presenters
         ORDER BY source_record ->> 'nome', id
       `;
@@ -150,13 +176,43 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
     return res.json(result);
   });
 
+  // Provenance export is exclusive to the local standby backup tool. The
+  // ordinary change feed deliberately omits operator and device identities.
+  route("get", "/v1/programs/backup-events", async (req, res, tenant) => {
+    if (req.device.device_role !== "standby_server") return res.status(403).json({ error: "backup_device_not_authorized" });
+    const { after = "0", through } = req.query;
+    if (!validCursor(after) || !validCursor(through) || BigInt(after) > BigInt(through)) {
+      return res.status(400).json({ error: "invalid_program_cursor" });
+    }
+    const result = await db.begin("isolation level repeatable read read only", async tx => {
+      const account = await active(req, tx);
+      if (!account || !writers.has(account.role)) return { error: "backup_operator_not_authorized", status: 403 };
+      if (!await programCursorExists(tx, tenant, after) || !await programCursorExists(tx, tenant, through)) {
+        return { error: "program_snapshot_required", status: 409 };
+      }
+      const events = await tx`
+        SELECT id, sequence::text, program_id, device_id, operator_subject, operation_id, version, data,
+          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
+        FROM housemix_program_events
+        WHERE tenant_id = ${tenant} AND sequence > ${after}::bigint AND sequence <= ${through}::bigint
+        ORDER BY sequence LIMIT 51
+      `;
+      const page = events.slice(0, 50);
+      return { format: "v2", tenantId: tenant, events: page, cursor: page.at(-1)?.sequence ?? after, has_more: events.length > 50 };
+    });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    return res.json(result);
+  });
+
   route("get", "/v1/programs/media/:sha", async (req, res, tenant) => {
-    if (!/^[a-f0-9]{64}$/.test(req.params.sha)) return res.status(400).json({ error: "invalid_media_reference" });
-    const [media] = await db`
+    const png=req.params.sha.endsWith(".png");
+    const sha=png?req.params.sha.slice(0,-4):req.params.sha;
+    if (!/^[a-f0-9]{64}$/.test(sha)) return res.status(400).json({ error: "invalid_media_reference" });
+    const [media] = await distribution.readSnapshot(tenant, `media:${sha}`, () => db`
       SELECT content, mime FROM housemix_station_media
-      WHERE tenant_id = ${tenant} AND sha256 = ${req.params.sha}
-    `;
-    if (!media) return res.status(404).json({ error: "program_media_missing" });
+      WHERE tenant_id = ${tenant} AND sha256 = ${sha}
+    `);
+    if (!media || (png && media.mime!=="image/png")) return res.status(404).json({ error: "program_media_missing" });
     res.set("X-Content-Type-Options", "nosniff");
     return res.type(media.mime).send(media.content);
   });

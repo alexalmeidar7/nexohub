@@ -1,8 +1,18 @@
 const { spawn } = require("node:child_process");
+const { statSync } = require("node:fs");
 const path = require("node:path");
 
-function startLocalApiHost({ executablePath, env = process.env, spawnProcess = spawn, startupTimeoutMs = 30000 }) {
-  if (process.platform !== "win32" || env.HOUSEMIX_LOCAL_API_ENABLED !== "true") {
+function hasProvisionedDatabase(env) {
+  if (!env.LOCALAPPDATA || !path.isAbsolute(env.LOCALAPPDATA)) return false;
+  const credential = path.join(env.LOCALAPPDATA, "HouseMix", "OfflineFirst", "database-credential.bin");
+  const file = statSync(credential, { throwIfNoEntry: false });
+  return Boolean(file?.isFile() && file.size > 0);
+}
+
+function startLocalApiHost({ executablePath, env = process.env, spawnProcess = spawn, startupTimeoutMs = 55000 }) {
+  const setting = env.HOUSEMIX_LOCAL_API_ENABLED;
+  const provisioned = process.platform === "win32" && setting === undefined && hasProvisionedDatabase(env);
+  if (process.platform !== "win32" || (setting !== "true" && !provisioned)) {
     return { configured: false, ready: Promise.resolve(false), stop: async () => {} };
   }
   if (!executablePath || !path.isAbsolute(executablePath)) {
@@ -16,6 +26,10 @@ function startLocalApiHost({ executablePath, env = process.env, spawnProcess = s
     HOUSEMIX_LOCAL_API_SCRIPT_PATH: path.join(runtimeRoot, "api", "server.mjs"),
     HOUSEMIX_LOCAL_API_WORKING_DIRECTORY: path.join(runtimeRoot, "api")
   };
+  if (provisioned) {
+    childEnv.HOUSEMIX_ENABLE_LOCAL_PROGRAMS ??= "true";
+    childEnv.HOUSEMIX_ENABLE_LOCAL_MUSIC ??= "true";
+  }
   delete childEnv.HOUSEMIX_WEATHER_DEVICE_KEY;
   const child = spawnProcess(executablePath, [], {
     windowsHide: true, shell: false, stdio: ["pipe", "pipe", "pipe"], env: childEnv
@@ -69,4 +83,4 @@ function startLocalApiHost({ executablePath, env = process.env, spawnProcess = s
     }
   };
 }
-module.exports = { startLocalApiHost };
+module.exports = { startLocalApiHost, hasProvisionedDatabase };

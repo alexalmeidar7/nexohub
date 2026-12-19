@@ -1,19 +1,37 @@
 import crypto from "node:crypto";
-import { networkInterfaces } from "node:os";
+import { hostname, networkInterfaces } from "node:os";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import express from "express";
 import postgres from "postgres";
 import { registerLocalOperatorRoutes } from "./local-operator-routes.mjs";
 import { publicMusicProjection } from "./gateway-music.mjs";
+import { publicSchedule } from "./gateway-schedule.mjs";
+import { registerInteractivityRoutes } from "./interactivity-routes.mjs";
+import { registerListenerVotes } from "./listener-votes.mjs";
 import { registerMusicCatalog } from "./music-catalog.mjs";
 import { registerMusicRoutes, loadMusicEvents, musicCursorExists, acknowledgeMusic } from "./music-routes.mjs";
+import { startBlitzExpiry } from "./commercial-routes.mjs";
+import { startVmixSchedule } from "./vmix-scheduler.mjs";
 import { registerProgramRoutes } from "./program-routes.mjs";
+import { localHmoBrowser } from "./hmo-browser.mjs";
+import { registerLocalGoogleCalendar } from "./local-google-calendar.mjs";
+import { registerPublicLocalAds } from "./public-local-ads.mjs";
+import { acknowledgeScripts, loadScriptEvents, scriptCursorExists } from "./script-routes.mjs";
+import { acknowledgeCommercial, loadCommercialEvents, commercialCursorExists } from "./commercial-routes.mjs";
 import { attachProgramRealtime } from "./program-realtime.mjs";
-import { resolveApiHost, resolveSnapshotLan } from "./network-config.mjs";
+import { createSmartDistribution } from "./smart-distribution.mjs";
+import { startStationBackup,startScheduledAdsReplay,startScheduledInteractivityReplay } from "./scheduled-backup.mjs";
+import { registerLocalBackupRoutes } from "./local-backup-routes.mjs";
+import { startNexoStream } from "./nexo-stream.mjs";
+import { evidencePublisher } from "./nexo-evidence.mjs";
+import { consumeBackupKeys } from "./nexo-host-keys.mjs";
+import { startAccessSync } from "./central-access.mjs";
+import { resolveApiHost, resolveLocalDatabase, resolveSnapshotLan } from "./network-config.mjs";
 import { resolveTlsOptions } from "./tls-config.mjs";
-import { createSnapshotLanServer } from "./snapshot-lan.mjs";
+import { createSnapshotLanServer, lanWorkstationEnrollment } from "./snapshot-lan.mjs";
 import replicaPolicy from "../../../desktop/xml-replica-policy.cjs";
+import lanDiscovery from "../../../desktop/lan-discovery.cjs";
 
 const required = ["DATABASE_URL"];
 for (const key of required) {
@@ -21,15 +39,29 @@ for (const key of required) {
 }
 
 const host = resolveApiHost(process.env);
+const computerName = hostname();
+const serverName = /^[a-z0-9][a-z0-9._-]{0,252}$/i.test(computerName) ? computerName : null;
 const port = Number(process.env.HOUSEMIX_API_PORT || 8787);
 const lan = resolveSnapshotLan(process.env, networkInterfaces());
 const lanTls = lan ? resolveTlsOptions({
   HOUSEMIX_API_TLS: "true",
   HOUSEMIX_TLS_CERT_FILE: process.env.HOUSEMIX_SNAPSHOT_LAN_CERT_FILE,
   HOUSEMIX_TLS_KEY_FILE: process.env.HOUSEMIX_SNAPSHOT_LAN_KEY_FILE,
+  HOUSEMIX_TLS_CERT_PEM: process.env.HOUSEMIX_SNAPSHOT_LAN_CERT_PEM,
+  HOUSEMIX_TLS_KEY_PEM: process.env.HOUSEMIX_SNAPSHOT_LAN_KEY_PEM,
 }) : null;
-const db = postgres(process.env.DATABASE_URL, { max: 10, idle_timeout: 20, connect_timeout: 5 });
+delete process.env.HOUSEMIX_SNAPSHOT_LAN_KEY_PEM;
+const databaseUrl = resolveLocalDatabase(process.env.DATABASE_URL);
+const db = postgres(databaseUrl, { max: 10, idle_timeout: 20, connect_timeout: 5 });
+const backupKeys=await consumeBackupKeys(process.env).catch(()=>{
+  console.warn("NEXO_BACKUP_CHANNEL_UNAVAILABLE");
+  return null;
+});
+const evidence=evidencePublisher(db,process.env,backupKeys);
 const app = express();
+if (process.env.HOUSEMIX_HMO_BROWSER_ORIGIN) {
+  app.use(localHmoBrowser({origin:process.env.HOUSEMIX_HMO_BROWSER_ORIGIN,deviceKey:process.env.HOUSEMIX_HMO_BROWSER_DEVICE_KEY}));
+}
 const changeWaiters = new Map();
 let waitersCount = 0;
 app.disable("x-powered-by");
@@ -45,6 +77,7 @@ const constantTimeEqual = (a, b) => {
 app.get("/health", async (_req, res) => {
   try {
     await db`SELECT 1`;
+    res.set("X-HouseMix-Local-Process", String(process.pid));
     res.json({ ok: true, service: "housemix-local-api" });
   } catch {
     res.status(503).json({ ok: false, error: "database_unavailable" });
@@ -62,7 +95,7 @@ app.post("/v1/devices/enroll", async (req, res) => {
     const result = await db.begin(async (tx) => {
       const grants = await tx`
         SELECT e.id, e.tenant_id, e.device_role, e.expires_at, e.consumed_at,
-               e.consumed_device_id, e.revoked_at, t.slug AS tenant_slug, t.status AS tenant_status
+               e.consumed_device_id, e.revoked_at, e.created_by, t.slug AS tenant_slug, t.status AS tenant_status
         FROM device_enrollment_tokens e
         JOIN tenants t ON t.id = e.tenant_id
         WHERE e.token_hash = ${hash(enrollment_token)}
@@ -70,10 +103,23 @@ app.post("/v1/devices/enroll", async (req, res) => {
       `;
       if (grants.length !== 1) return { kind: "invalid" };
       const grant = grants[0];
-      if (grant.tenant_status !== "active" || grant.revoked_at ||
-          new Date(grant.expires_at).getTime() <= Date.now()) return { kind: "invalid" };
+      if (req[lanWorkstationEnrollment] && grant.device_role !== "workstation") return { kind: "invalid" };
+      if (grant.tenant_status !== "active" || grant.revoked_at) return { kind: "invalid" };
+      if (grant.created_by?.startsWith("primary-device:")) {
+        const [issuer] = await snapshotPrimary(tx, grant.tenant_id);
+        if (issuer?.id !== grant.created_by.split(":", 3)[1]) return { kind: "invalid" };
+      }
+      let sourceOwner;
+      if (req[lanWorkstationEnrollment]) {
+        const [binding] = await tx`SELECT p.source_owner_id FROM housemix_station_imports p
+          JOIN housemix_music_imports m ON m.tenant_id = p.tenant_id AND m.source_owner_id = p.source_owner_id
+            AND m.source_station_id = p.source_station_id WHERE p.tenant_id = ${grant.tenant_id}`;
+        if (!binding) return { kind: "not_ready" };
+        sourceOwner = binding.source_owner_id;
+      }
       const keyHash = hash(device_key);
       if (grant.consumed_at) {
+        if (Date.now() - new Date(grant.consumed_at).getTime() > 86_400_000) return { kind: "invalid" };
         const existing = await tx`
           SELECT id, tenant_id, label, device_role, status
           FROM local_devices
@@ -81,8 +127,23 @@ app.post("/v1/devices/enroll", async (req, res) => {
             AND device_key_hash = ${keyHash} AND status = 'active'
         `;
         return existing.length === 1
-          ? { kind: "retry", device: existing[0], tenant_slug: grant.tenant_slug }
+          ? { kind: "retry", device: existing[0], tenant_slug: grant.tenant_slug, sourceOwner }
           : { kind: "consumed" };
+      }
+      if (new Date(grant.expires_at).getTime() <= Date.now()) return { kind: "invalid" };
+      if (grant.device_role === "primary_server") {
+        // Distinct enrollment tokens can be used concurrently. Serialize on
+        // the station so a second token cannot create a second active primary.
+        const [station] = await tx`
+          SELECT status FROM tenants WHERE id = ${grant.tenant_id} FOR UPDATE
+        `;
+        if (station?.status !== "active") return { kind: "invalid" };
+        const [primary] = await tx`
+          SELECT id FROM local_devices
+          WHERE tenant_id = ${grant.tenant_id} AND device_role = 'primary_server' AND status = 'active'
+          LIMIT 1
+        `;
+        if (primary) return { kind: "primary_exists" };
       }
       const inserted = await tx`
         INSERT INTO local_devices (tenant_id, device_key_hash, label, device_role, status)
@@ -99,12 +160,14 @@ app.post("/v1/devices/enroll", async (req, res) => {
         VALUES (${grant.tenant_id}, ${inserted[0].id}, 'device.enrolled', 'device', ${inserted[0].id},
                 ${tx.json({ device_role: grant.device_role, label: label.trim() })})
       `;
-      return { kind: "created", device: inserted[0], tenant_slug: grant.tenant_slug };
+      return { kind: "created", device: inserted[0], tenant_slug: grant.tenant_slug, sourceOwner };
     });
     if (result.kind === "invalid") return res.status(401).json({ error: "invalid_or_expired_enrollment_token" });
     if (result.kind === "consumed") return res.status(409).json({ error: "enrollment_token_already_used" });
+    if (result.kind === "not_ready") return res.status(409).json({ error: "workstation_station_not_ready" });
+    if (result.kind === "primary_exists") return res.status(409).json({ error: "station_primary_already_enrolled" });
     return res.status(result.kind === "retry" ? 200 : 201).json({
-      device: { ...result.device, tenant_slug: result.tenant_slug },
+      device: { ...result.device, tenant_slug: result.tenant_slug, ...(result.sourceOwner ? { source_owner_id: result.sourceOwner } : {}) },
       duplicate: result.kind === "retry"
     });
   } catch {
@@ -133,6 +196,7 @@ async function authenticateDevice(req, res, next) {
   try {
     req.device = await findDevice(req.get("authorization"));
     if (!req.device) return res.status(401).json({ error: "invalid_device_credentials" });
+    evidence?.observe(req,res);
     next();
   } catch {
     return res.status(503).json({ error: "database_unavailable" });
@@ -140,14 +204,67 @@ async function authenticateDevice(req, res, next) {
 }
 
 const resolveOperatorSession = registerLocalOperatorRoutes(app, db, authenticateDevice);
+if(process.env.HOUSEMIX_HMO_GOOGLE_CLIENT_ID)registerLocalGoogleCalendar(app,db,authenticateDevice,resolveOperatorSession,{
+  origin:process.env.HOUSEMIX_HMO_BROWSER_ORIGIN,clientId:process.env.HOUSEMIX_HMO_GOOGLE_CLIENT_ID,
+  clientSecret:process.env.HOUSEMIX_HMO_GOOGLE_CLIENT_SECRET,storageKey:process.env.HOUSEMIX_HMO_GOOGLE_STORAGE_KEY,
+});
+const interactivityEnabled = process.env.HOUSEMIX_ENABLE_LOCAL_INTERACTIVITY === "true";
+const listenerVotes = interactivityEnabled && process.env.HOUSEMIX_ENABLE_LISTENER_VOTES === "true";
+const notifyInteractivity = tenant => {
+  for (const wake of changeWaiters.get("interactivity:" + tenant) || []) wake();
+};
+if (listenerVotes) registerListenerVotes(app, db, authenticateDevice, resolveOperatorSession, {
+  onCommitted: notifyInteractivity,
+  pairingKey: /^[a-f0-9]{64}$/.test(process.env.HOUSEMIX_LISTENER_PAIRING_KEY ?? "")
+    ? Buffer.from(process.env.HOUSEMIX_LISTENER_PAIRING_KEY,"hex") : undefined,
+});
+if (interactivityEnabled) registerInteractivityRoutes(app, db, authenticateDevice, resolveOperatorSession, {
+  listenerVotes,
+  isActiveDevice: isActiveRequestDevice,
+  waitForChange: (tenant, res, ms) => waitForTenantChange("interactivity:" + tenant, res, ms),
+  onCommitted: notifyInteractivity,
+});
+registerLocalBackupRoutes(app, db, authenticateDevice, resolveOperatorSession);
+app.post("/v1/devices/workstation-invites", authenticateDevice, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (req.device.device_role !== "primary_server") return res.status(403).json({ error: "primary_server_required" });
+  const token = crypto.randomBytes(32).toString("base64url");
+  try {
+    const result = await db.begin(async tx => {
+      const tenant = req.device.tenant_id;
+      const [station] = await tx`SELECT id FROM tenants WHERE id = ${tenant} AND status = 'active' FOR UPDATE`;
+      const account = await resolveOperatorSession(req, tx);
+      const [primary] = await snapshotPrimary(tx, tenant);
+      if (!station || primary?.id !== req.device.id || !["owner", "admin"].includes(account?.role)) return null;
+      const [pending] = await tx`SELECT count(*)::int AS total FROM device_enrollment_tokens
+        WHERE tenant_id = ${tenant} AND device_role = 'workstation' AND consumed_at IS NULL
+          AND revoked_at IS NULL AND expires_at > now()`;
+      if (pending.total >= 16) return { limited: true };
+      const [grant] = await tx`INSERT INTO device_enrollment_tokens
+        (tenant_id, token_hash, device_role, expires_at, created_by)
+        VALUES (${tenant}, ${hash(token)}, 'workstation', now() + interval '15 minutes',
+          ${`primary-device:${req.device.id}:${account.user_subject}`})
+        RETURNING expires_at`;
+      return grant;
+    });
+    if (!result) return res.status(403).json({ error: "workstation_invite_not_authorized" });
+    if (result.limited) return res.status(429).json({ error: "workstation_invite_capacity" });
+    return res.status(201).json({ enrollment_token: token, expires_at: result.expires_at });
+  } catch {
+    return res.status(503).json({ error: "workstation_invite_unavailable" });
+  }
+});
+const distribution = createSmartDistribution();
+let lastVerifiedBackup = null;
+let lastAdsReplay = null;
 const programsEnabled = process.env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS === "true";
 let programRealtime, lanProgramRealtime, musicRealtime, lanMusicRealtime;
+let scriptRealtime, lanScriptRealtime, commercialRealtime, lanCommercialRealtime;
 const musicEnabled = process.env.HOUSEMIX_ENABLE_LOCAL_MUSIC === "true";
 const musicLanEnabled = process.env.HOUSEMIX_MUSIC_LAN_APPROVED === "true";
 if (musicLanEnabled && (!lan || !musicEnabled)) throw new Error("Music LAN requires an approved private TLS listener.");
 function wakeMusic(tenant) {
-  musicRealtime?.wake(tenant);
-  lanMusicRealtime?.wake(tenant);
+  distribution.publish(tenant, "music");
   for (const wake of changeWaiters.get(`gateway-music:${tenant}`) || []) wake();
 }
 if (musicEnabled) {
@@ -159,14 +276,54 @@ if (programsLanEnabled && (!lan || !programsEnabled)) {
   throw new Error("Programs LAN requires local Programs and an approved private TLS listener.");
 }
 if (programsEnabled) {
+  if(process.env.HOUSEMIX_PUBLIC_LOCAL_ADS_APPROVED==="true")registerPublicLocalAds(app,db);
   registerProgramRoutes(app, db, authenticateDevice, resolveOperatorSession,
     (tenant, res, ms) => waitForTenantChange(`programs:${tenant}`, res, ms),
     (tenant) => {
       for (const wake of changeWaiters.get(`programs:${tenant}`) || []) wake();
-      programRealtime?.wake(tenant);
-      lanProgramRealtime?.wake(tenant);
+      distribution.publish(tenant, "programs");
+    }, distribution, {
+      wait:(tenant,res,ms)=>waitForTenantChange(`commercial:${tenant}`,res,ms),
+      wake:tenant=>{for(const wake of changeWaiters.get(`commercial:${tenant}`)||[]) wake();}
     });
 }
+
+const receiptState=new Map(),captureState=new Map();
+app.get(["/v1/distribution","/v1/operators/database"], authenticateDevice, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const actor=await resolveOperatorSession(req);
+    if (!actor) return res.status(401).json({ error: "invalid_local_session" });
+    const tenant = req.device.tenant_id;
+    let detail;
+    if(req.path==="/v1/operators/database"){
+      if(!["owner","admin"].includes(actor.role))return res.status(403).json({error:"operator_management_required"});
+      const [state]=await db`SELECT plan,frozen,epoch::text FROM housemix_local_authority WHERE tenant_id=${tenant}`;
+      const [latest]=await db`SELECT revision::text,applied_at FROM housemix_access_log WHERE tenant_id=${tenant} ORDER BY housemix_access_log.revision DESC LIMIT 1`;
+      detail={authority:state??null,latest:latest??null,receipt:receiptState.get(tenant)??null,capture:captureState.get(tenant)??null};
+    }
+    const [imports] = await db`
+      SELECT EXISTS (SELECT 1 FROM housemix_station_imports WHERE tenant_id = ${tenant}) AS "programsImported",
+             EXISTS (SELECT 1 FROM housemix_music_imports WHERE tenant_id = ${tenant}) AS "musicImported",
+             (SELECT count(*)::int FROM housemix_imported_program_sources WHERE tenant_id = ${tenant}) AS programs,
+             (SELECT count(*)::int FROM housemix_imported_presenters WHERE tenant_id = ${tenant}) AS presenters,
+             (SELECT count(*)::int FROM housemix_music_source_rows WHERE tenant_id = ${tenant}) AS "musicRows",
+             (SELECT count(*)::int FROM housemix_station_media WHERE tenant_id = ${tenant}) AS files
+    `;
+    return res.json({
+      ...detail,
+      ...distribution.presence(tenant),
+      ...distribution.activity(tenant),
+      serverName,
+      postgresReady: true,
+      imports,
+      lastVerifiedBackup: tenant === process.env.HOUSEMIX_BACKUP_TENANT_ID ? lastVerifiedBackup : null,
+      lastAdsReplay: tenant === process.env.HOUSEMIX_AUTHORITY_TENANT_ID ? lastAdsReplay : null,
+    });
+  } catch {
+    return res.status(503).json({ error: "distribution_status_unavailable" });
+  }
+});
 
 // An outbound publisher reads a bounded, explicitly public projection only.
 // The route is absent from the LAN allowlist and never exposes a database API.
@@ -199,6 +356,31 @@ if (musicEnabled && process.env.HOUSEMIX_GATEWAY_MUSIC_APPROVED === "true") {
       res.json(snapshot);
     }catch{if(!res.headersSent&&!res.destroyed)res.status(503).json({error:"gateway_source_unavailable"});}
     finally{waiter?.finish();}
+  });
+}
+if (programsEnabled && process.env.HOUSEMIX_AUTHORITY_APPROVED === "true" &&
+    process.env.HOUSEMIX_GATEWAY_SCHEDULE_APPROVED === "true") {
+  app.get("/v1/gateway/schedule", authenticateDevice, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (req.device.device_role !== "primary_server") return res.status(403).json({ error: "gateway_primary_required" });
+    const tenantId = req.device.tenant_id;
+    try {
+      const snapshot = await db.begin("isolation level repeatable read read only", async tx => {
+        const [primary] = await snapshotPrimary(tx, tenantId);
+        const [authority] = await tx`SELECT plan, epoch::text, frozen FROM housemix_local_authority WHERE tenant_id = ${tenantId}`;
+        if (primary?.id !== req.device.id || !authority || authority.frozen ||
+            authority.plan !== process.env.HOUSEMIX_AUTHORITY_PLAN) return null;
+        const [journal] = await tx`SELECT coalesce(max(sequence), 0)::text AS cursor FROM housemix_program_events WHERE tenant_id = ${tenantId}`;
+        const rows = await tx`SELECT id, data FROM housemix_local_programs WHERE tenant_id = ${tenantId}
+          AND data->>'estudio' ILIKE '%fm%' AND data->>'ativo' = 'true' AND data->>'deleted_at' IS NULL
+          ORDER BY id LIMIT 501`;
+        return { tenantId, authorityEpoch: authority.epoch, cursor: journal.cursor, programs: publicSchedule(rows) };
+      });
+      if (!snapshot || !await isActiveRequestDevice(req)) return res.status(403).json({ error: "gateway_primary_required" });
+      res.json(snapshot);
+    } catch {
+      if (!res.destroyed) res.status(503).json({ error: "gateway_source_unavailable" });
+    }
   });
 }
 app.get("/v1/me", authenticateDevice, (req, res) => {
@@ -256,6 +438,7 @@ app.post(["/v1/weather-snapshot", "/v1/xml-snapshot"], authenticateDevice, async
     if (status === 403) return res.status(status).json({ error: "weather_publisher_not_authorized" });
     if (status === 409) return res.status(status).json({ error: "idempotency_conflict" });
     if (status === 202) {
+      distribution.publishSnapshot(req.device.tenant_id, filename);
       for (const wake of changeWaiters.get(`xml:${req.device.tenant_id}:${filename}`) || []) wake();
     }
     return res.status(status).json({ accepted: true, idempotency_key });
@@ -283,14 +466,14 @@ app.get(["/v1/weather-snapshot", "/v1/xml-snapshot"], authenticateDevice, async 
       waiter = waitForTenantChange(`xml:${req.device.tenant_id}:${filename}`, res, Number(wait));
       if (!waiter) return res.set("Retry-After", "2").status(429).json({ error: "too_many_change_waiters" });
     }
-    const load = () => db`
+    const load = () => distribution.readSnapshot(req.device.tenant_id, filename, () => db`
       SELECT o.payload FROM sync_outbox o
       WHERE o.tenant_id = ${req.device.tenant_id} AND o.aggregate_type = ${aggregate} AND o.aggregate_id = ${filename}
         AND o.origin_device_id = (${snapshotPrimary(db, req.device.tenant_id)})
         AND o.created_at >= now() - interval '100 seconds'
         AND o.payload->>'observed_at' >= ${new Date(Date.now() - replicaPolicy.snapshotMaxAge(filename)).toISOString()}
       ORDER BY o.payload->>'observed_at' DESC, o.created_at DESC LIMIT 1
-    `;
+    `);
     let rows = await load();
     if (!rows.length && waiter) {
       await waiter.ready;
@@ -502,16 +685,35 @@ const protocol = tlsOptions ? "https" : "http";
 const server = tlsOptions
   ? createHttpsServer(tlsOptions, app)
   : createHttpServer(app);
-async function authenticateProgramSocket(headers) {
+async function authenticateProgramSocket(headers,stream) {
   const device = await findDevice(headers.authorization);
-  return device && await resolveOperatorSession({ device, get: (name) => headers[name] }) ? device : null;
+  return device && await resolveOperatorSession({ device, path:"/v1/"+stream+"/realtime",get: (name) => headers[name] }) ? device : null;
+}
+const scriptStream = path => path?.startsWith("/v1/scripts/realtime?");
+const musicStream = path => path?.startsWith("/v1/music/realtime?");
+const commercialStream = path => path?.startsWith("/v1/commercial/realtime?");
+function attachScriptRealtime(listener, allowUpgrade) {
+  return attachProgramRealtime(listener, db, authenticateProgramSocket, {
+    distribution, allowUpgrade, stream: "scripts", skipPath: path => !scriptStream(path),
+    loadEvents: loadScriptEvents, cursorExists: scriptCursorExists, acknowledge: acknowledgeScripts,
+  });
+}
+function attachCommercialRealtime(listener, allowUpgrade) {
+  return attachProgramRealtime(listener, db, authenticateProgramSocket, {
+    distribution, allowUpgrade, stream: "commercial", skipPath: path => !commercialStream(path),
+    loadEvents: loadCommercialEvents, cursorExists: commercialCursorExists, acknowledge: acknowledgeCommercial,
+  });
 }
 if (programsEnabled) {
-  programRealtime = attachProgramRealtime(server, db, authenticateProgramSocket, { skipPath: path => musicEnabled && path?.startsWith("/v1/music/realtime?") });
+  commercialRealtime = attachCommercialRealtime(server);
+  scriptRealtime = attachScriptRealtime(server);
+  programRealtime = attachProgramRealtime(server, db, authenticateProgramSocket, {
+    distribution, skipPath: path => commercialStream(path) || scriptStream(path) || (musicEnabled && musicStream(path)),
+  });
 }
 if (musicEnabled) {
-  musicRealtime = attachProgramRealtime(server, db, authenticateProgramSocket, { stream: "music",
-    skipPath: path => programsEnabled && !path?.startsWith("/v1/music/realtime?"),
+  musicRealtime = attachProgramRealtime(server, db, authenticateProgramSocket, { distribution, stream: "music",
+    skipPath: path => programsEnabled && !musicStream(path),
     loadEvents: loadMusicEvents, cursorExists: musicCursorExists, acknowledge: acknowledgeMusic,
   });
 }
@@ -519,30 +721,96 @@ if(process.env.HOUSEMIX_AUTHORITY_APPROVED==="true"){
  const rows=await db`SELECT t.id,a.plan,a.frozen FROM tenants t LEFT JOIN housemix_local_authority a ON a.tenant_id=t.id ORDER BY t.id LIMIT 2`;
  if(rows.length!==1||rows[0].id!==process.env.HOUSEMIX_AUTHORITY_TENANT_ID||rows[0].plan!==process.env.HOUSEMIX_AUTHORITY_PLAN||rows[0].frozen!==false)throw Error("station_authority_not_active");
 }
+let stopBackup = () => {};
+let stopNexo=()=>{};
+let stopAdsReplay = () => {};
+let stopInteractivityReplay = () => {};
+let stopBlitzExpiry = () => {};
+let stopVmix = async () => {};
+let stopAccess=()=>{};
 server.listen(port, host, () => {
+  stopAccess=startAccessSync(db,process.env,(id,value)=>receiptState.set(id,value));
+  const scheduler = startVmixSchedule(db,process.env).catch(()=>{
+    console.error("House Mix vMix scheduler disabled due to invalid configuration");
+    return async()=>{};
+  });
+  stopVmix = async () => (await scheduler)();
   console.log(`House Mix local API listening on ${protocol}://${host}:${port}`);
+  if (programsEnabled) {
+    stopBlitzExpiry = startBlitzExpiry(db, tenant => {
+      distribution.publish(tenant, "commercial");
+      for (const wake of changeWaiters.get(`commercial:${tenant}`) || []) wake();
+    }, () => console.warn("House Mix Blitz expiration unavailable"),
+    process.env.HOUSEMIX_AUTHORITY_APPROVED === "true" ? process.env.HOUSEMIX_AUTHORITY_PLAN : undefined);
+  }
+  stopNexo=startNexoStream(process.env,db,backupKeys,(id,value)=>captureState.set(id,value));
+  evidence?.start();
+  stopBackup = startStationBackup(process.env, databaseUrl, {
+    db,
+    onError: () => console.warn("House Mix station backup unavailable"),
+    onVerified: completedAt => { lastVerifiedBackup = completedAt; },
+    stationSlug: async tenant => {
+      const [station] = await db`SELECT slug FROM tenants WHERE id = ${tenant} AND status = 'active'`;
+      return station?.slug;
+    },
+  });
+  stopAdsReplay=startScheduledAdsReplay(process.env,{
+    onError:()=>console.warn("House Mix reserve ADS replay unavailable"),
+    onReplay:status=>{lastAdsReplay=status;},
+  });
+  stopInteractivityReplay=startScheduledInteractivityReplay(process.env,{
+    onError:()=>console.warn("House Mix reserve interactivity replay unavailable"),
+  });
 });
 let lanServer;
+let stopDiscovery = () => {};
 if (lan) {
-  lanServer = createSnapshotLanServer({ tls: lanTls, allows: lan.allows, handle: app, programs: programsLanEnabled, music: musicLanEnabled });
+  lanServer = createSnapshotLanServer({
+    tls: lanTls, allows: lan.allows, handle: app, programs: programsLanEnabled, music: musicLanEnabled,
+    enrollment: process.env.HOUSEMIX_LAN_WORKSTATION_ENROLLMENT_APPROVED === "true",
+    interactivity: interactivityEnabled,
+  });
   if (programsLanEnabled) {
+    lanCommercialRealtime = attachCommercialRealtime(lanServer, lanServer.allowProgramsUpgrade);
+    lanScriptRealtime = attachScriptRealtime(lanServer, lanServer.allowProgramsUpgrade);
     lanProgramRealtime = attachProgramRealtime(lanServer, db, authenticateProgramSocket, {
+      distribution,
       allowUpgrade: lanServer.allowProgramsUpgrade,
-      skipPath: path => musicLanEnabled && path?.startsWith("/v1/music/realtime?"),
+      skipPath: path => commercialStream(path) || scriptStream(path) || (musicLanEnabled && musicStream(path)),
     });
   }
   if (musicLanEnabled) {
-    lanMusicRealtime = attachProgramRealtime(lanServer, db, authenticateProgramSocket, { stream: "music",
+    lanMusicRealtime = attachProgramRealtime(lanServer, db, authenticateProgramSocket, { distribution, stream: "music",
       allowUpgrade: lanServer.allowMusicUpgrade,
-      skipPath: path => programsLanEnabled && !path?.startsWith("/v1/music/realtime?"),
+      skipPath: path => programsLanEnabled && !musicStream(path),
       loadEvents: loadMusicEvents, cursorExists: musicCursorExists, acknowledge: acknowledgeMusic,
     });
   }
-  lanServer.listen(port, lan.host);
+  lanServer.listen(port, lan.host, () => {
+    if (musicLanEnabled || programsLanEnabled) {
+      stopDiscovery = lanDiscovery.advertiseLocalServer({
+        host: lan.host, port, allows: lan.allows, key: lanTls.key,
+        onError: () => console.warn("House Mix LAN discovery unavailable"),
+      });
+    }
+  });
 }
 async function shutdown() {
+  stopAccess();
+  await stopVmix();
+  stopDiscovery();
+  stopBackup();
+  stopNexo();
+  evidence?.stop();
+  stopAdsReplay();
+  stopInteractivityReplay();
+  stopBlitzExpiry();
   musicRealtime?.close();
   lanMusicRealtime?.close();
+  commercialRealtime?.close();
+  lanCommercialRealtime?.close();
+  scriptRealtime?.close();
+  lanScriptRealtime?.close();
   programRealtime?.close();
   lanProgramRealtime?.close();
   server.close();

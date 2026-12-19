@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { randomUUID,randomBytes,createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { hostname } from "node:os";
 import postgres from "postgres";
 import { WebSocket } from "ws";
 const dbUrl=new URL(process.env.DATABASE_URL);
 if(dbUrl.pathname!=="/housemix_test"||!["localhost","127.0.0.1"].includes(dbUrl.hostname))throw Error("Requires disposable DB");
 const db=postgres(dbUrl.href,{max:3});
-const port=25000+Math.floor(Math.random()*1000),base="http://127.0.0.1:"+port;
+const port=Number(process.env.HOUSEMIX_API_TEST_PORT || 25000+Math.floor(Math.random()*1000)),base="http://127.0.0.1:"+port;
 const server=spawn(process.execPath,["infra/offline-first/api/server.mjs"],{env:{...process.env,HOUSEMIX_API_PORT:String(port),HOUSEMIX_ENABLE_LOCAL_PROGRAMS:"true",HOUSEMIX_ENABLE_LOCAL_MUSIC:"true",HOUSEMIX_GATEWAY_MUSIC_APPROVED:"true",HOUSEMIX_PRIMARY_SESSION_RENEWAL_APPROVED:"true"},stdio:"inherit"});
 const key=()=>randomBytes(32).toString("base64url"),hash=s=>createHash("sha256").update(s).digest();
 const call=(path,method="GET",headers={},body)=>fetch(base+path,{method,headers:{"content-type":"application/json",...headers},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
@@ -40,6 +41,18 @@ try{
     VALUES(${a.id},${bindingStation},${bindingOwner},repeat('a',64),'{}'::jsonb)`;
   const binding=await(await call("/v1/music/binding","GET",a.reader)).json();
   assert.equal(binding.sourceOwner,bindingOwner);assert.equal(binding.sourceStation,bindingStation);
+  const status = await call("/v1/distribution", "GET", a.reader);
+  assert.equal(status.status, 200);
+  const diagnostics = await status.json();
+  assert.equal((await call("/v1/distribution", "GET", { authorization: a.reader.authorization })).status, 401);
+  assert.equal(diagnostics.serverName, /^[a-z0-9][a-z0-9._-]{0,252}$/i.test(hostname()) ? hostname() : null);
+  assert.equal(diagnostics.postgresReady, true);
+  assert.equal(diagnostics.imports.musicImported, true);
+  assert.equal(diagnostics.imports.programsImported, false);
+  const otherDiagnostics = await (await call("/v1/distribution", "GET", b.reader)).json();
+  assert.deepEqual(otherDiagnostics.imports, {
+    programsImported: false, musicImported: false, programs: 0, presenters: 0, musicRows: 0, files: 0,
+  });
   assert.equal((await call("/v1/music/binding","GET",b.reader)).status,409);
   assert.equal((await call("/v1/programs/binding","GET",a.reader)).status,409);
   await db`INSERT INTO housemix_local_music_curiosities (tenant_id,artist_key,title_key,curiosity) VALUES (${a.id},'artist','song','Local curiosity')`;

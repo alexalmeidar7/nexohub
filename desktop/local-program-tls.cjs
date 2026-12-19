@@ -3,28 +3,36 @@ const { X509Certificate } = require("node:crypto");
 const { checkServerIdentity } = require("node:tls");
 const { request } = require("node:https");
 const { isIP } = require("node:net");
+const { managedStationHostname, privateAddress } = require("./lan-discovery.cjs");
 
 function privateProgramTls(origin, env) {
-  const address = origin.hostname.split(".").map(Number);
-  const privateIp = isIP(origin.hostname) === 4 && (address[0] === 10 ||
+  const host = origin?.hostname ?? "";
+  const address = host.split(".").map(Number);
+  const privateIp = isIP(host) === 4 && (address[0] === 10 ||
     address[0] === 172 && address[1] >= 16 && address[1] <= 31 ||
     address[0] === 192 && address[1] === 168);
-  const loopback = isIP(origin.hostname) === 4 && address[0] === 127;
+  const loopback = isIP(host) === 4 && address[0] === 127;
   const approved = env.HOUSEMIX_PROGRAMS_LAN_APPROVED === "true";
-  if (!privateIp && !(loopback && approved && env.HOUSEMIX_PROGRAMS_LAN_CERT_FILE)) return null;
-  if (!approved || origin.protocol !== "https:" || !env.HOUSEMIX_PROGRAMS_LAN_CERT_FILE) {
+  const file = env.HOUSEMIX_PROGRAMS_LAN_CERT_FILE;
+  const pem = env.HOUSEMIX_PROGRAMS_LAN_CERT_PEM;
+  if (origin && !privateIp && !(loopback && approved && (file || pem))) return null;
+  if (!approved || (origin && origin.protocol !== "https:") || (!file && !pem)) {
     throw new Error("programs_lan_requires_pinned_tls");
   }
-  const file = env.HOUSEMIX_PROGRAMS_LAN_CERT_FILE;
-  const stat = statSync(file);
-  if (!stat.isFile() || stat.size > 64 * 1024) throw new Error("invalid_programs_lan_certificate");
-  const ca = readFileSync(file);
-  const fingerprint = new X509Certificate(ca).fingerprint256;
+  if (!pem) {
+    const stat = statSync(file);
+    if (!stat.isFile() || stat.size > 64 * 1024) throw new Error("invalid_programs_lan_certificate");
+  } else if (typeof pem !== "string" || pem.length > 16_384) throw new Error("invalid_programs_lan_certificate");
+  const ca = pem ? Buffer.from(pem) : readFileSync(file);
+  const certificate = new X509Certificate(ca);
+  const fingerprint = certificate.fingerprint256;
+  const stationHostname = managedStationHostname(certificate);
   return {
     ca, minVersion: "TLSv1.2", rejectUnauthorized: true,
     checkServerIdentity(host, cert) {
-      return checkServerIdentity(host, cert) ||
-        (cert.fingerprint256 !== fingerprint ? new Error("programs_lan_certificate_mismatch") : undefined);
+      if (cert.fingerprint256 !== fingerprint) return new Error("programs_lan_certificate_mismatch");
+      const identity = stationHostname && privateAddress(host) ? stationHostname : host;
+      return checkServerIdentity(identity, cert);
     },
   };
 }

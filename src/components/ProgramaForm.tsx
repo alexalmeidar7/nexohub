@@ -1,5 +1,11 @@
 import { notifyLocalOnAir } from "@/lib/desktopLocalOnAir";
-import { useState, useEffect, useMemo, useRef } from "react";
+import LocalScripts from "./LocalScripts";
+import LocalInteractivityPanel from "./LocalInteractivityPanel";
+import TestemunhaisPage from "./TestemunhaisPage";
+import PromocoesPage from "./PromocoesPage";
+import LocalOperatorManagement from "./LocalOperatorManagement";
+import { createContext, useContext, useState, useEffect, useMemo, useRef } from "react";
+import type { LocalProgramsRequest } from "@/hooks/useLocalCommercial";
 import type { ImgHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, Trash2, Clock, Calendar, Building2, Pencil, X, Power, Loader2, Info, CalendarDays, CheckCircle, ChevronsUpDown, Check, PlaySquare, Download, ChevronDown, Plus, Upload, Image as ImageIcon, Minus } from "lucide-react";
@@ -645,26 +651,39 @@ function GradeBody({ gradeSlots, diasSemana, diaAtual, currentTimeStr, getProgra
   );
 }
 
-export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
+export const BrowserProgramMedia = createContext<LocalProgramsRequest | undefined>(undefined);
+
+export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLocalCommercial, showLocalInteractivity, browserRequest, desktopRequest, renderLocalModule, onLocalProgramOptions }: {
+  effectiveUserId?: string | null;
+  showLocalScripts?: boolean;
+  showLocalCommercial?: "citations" | "promotions";
+  showLocalInteractivity?: boolean;
+  browserRequest?: LocalProgramsRequest;
+  desktopRequest?: LocalProgramsRequest;
+  renderLocalModule?: (programs:Programa[],primary:boolean)=>React.ReactNode;
+  onLocalProgramOptions?: (options:{id:string;nome:string;estudio?:string;horario_inicio?:string}[]) => void;
+} = {}) {
   const { user, session } = useAuth();
   const { toast } = useToast();
-  const localPrograms = window.houseMixDesktop?.localPrograms;
-  const [localMode, setLocalMode] = useState<{ owner: string } | null | undefined>(localPrograms ? undefined : null);
-  const [localLogin, setLocalLogin] = useState(false);
+  const localPrograms = browserRequest ?? desktopRequest ?? window.houseMixDesktop?.localPrograms;
+  const [localMode, setLocalMode] = useState<{ owner: string; primaryConnection?: boolean } | null | undefined>(
+    browserRequest ? {owner:effectiveUserId!} : localPrograms ? undefined : null);
+  const [localLogin, setLocalLogin] = useState(Boolean(browserRequest));
   const [localError, setLocalError] = useState("");
   const localRows = useRef(new Map<string, { id: string; version: number; data: Record<string, any> }>());
   const localCursor = useRef(BigInt(0));
   const editVersion = useRef<number>();
   useEffect(() => {
-    if (!localPrograms) return;
+    if (browserRequest || !localPrograms) return;
     let mounted = true;
     localPrograms("status").then(mode => {
-      if (mounted) setLocalMode(mode as { owner: string } | null);
+      if(desktopRequest&&!mode)throw Error("desktop_local_programs_unavailable");
+      if (mounted) setLocalMode(mode as { owner: string; primaryConnection?: boolean } | null);
     }).catch(() => {
       if (mounted) setLocalError("Configuração local de Programas indisponível.");
     });
     return () => { mounted = false; };
-  }, [localPrograms]);
+  }, [localPrograms,browserRequest,desktopRequest]);
   const [pendingInactivation, setPendingInactivation] = useState<{id: string; nome: string} | null>(null);
   const targetUserId = effectiveUserId || user?.id;
   const [nome, setNome] = useState("");
@@ -811,6 +830,9 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
     if (cursor < localCursor.current) return;
     localCursor.current = cursor;
     localRows.current = new Map(snapshot.programs.map(row => [row.id, row]));
+    onLocalProgramOptions?.(snapshot.programs
+      .filter(row=>row.data.ativo&&!row.data.deleted_at)
+      .map(({id,data})=>({id,nome:data.nome,estudio:data.estudio,horario_inicio:data.horario_inicio})));
     if (Array.isArray(snapshot.presenters)) {
       setApresentadores(snapshot.presenters.map(item => ({
         ...item, cargo: item.cargo ?? "", instagram: item.instagram ?? "", whatsapp: item.whatsapp ?? "",
@@ -1109,11 +1131,18 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
         setFilterCliente(currentClientAccount.nome);
       }
     }
-    load();
+    if(!browserRequest)void load();
   }, [targetUserId, user?.email, localMode, localLogin]);
 
   useEffect(() => {
     if (!localMode || !localLogin) return;
+    if(browserRequest?.subscribePrograms)return browserRequest.subscribePrograms(snapshot=>{
+      if(snapshot)applyLocalPrograms(snapshot);
+      else {
+        setLoadingData(false);
+        setLocalError("Conexão local de Programas indisponível. Tentando reconectar…");
+      }
+    });
     const off = window.houseMixDesktop?.onLocalPrograms?.(snapshot => {
       if (snapshot) applyLocalPrograms(snapshot);
       else setLocalError("Conexão local de Programas indisponível. Tentando reconectar…");
@@ -1123,7 +1152,7 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
       off?.();
       localPrograms!("unwatch").catch(() => {});
     };
-  }, [localMode, localLogin, localPrograms]);
+  }, [localMode, localLogin, localPrograms, browserRequest]);
 
   // Recarrega a lista quando um apresentador é cadastrado/editado em outra tela
   useEffect(() => {
@@ -1928,7 +1957,17 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
 
   return (
     <div className="animate-fade-in space-y-8 w-full max-w-none mx-0" style={{ fontFamily: "'Montserrat', sans-serif" }}>
-      {localMode && localError && <p role="alert">{localError} <Button onClick={() => { void localPrograms?.("logout").catch(() => {}); setLocalLogin(false); }}>Entrar novamente</Button></p>}
+      {desktopRequest && localMode && <Button variant="outline" type="button" onClick={()=>{
+        setLocalLogin(false);
+        setLocalError("");
+        void desktopRequest("logout").catch(()=>setLocalError("A sessão local foi encerrada neste Desktop. A API local não confirmou o encerramento."));
+      }}>Sair da sessão operacional</Button>}
+      {localMode && localError && <p role="alert">{localError} {!browserRequest&&<Button onClick={() => { void localPrograms?.("logout").catch(() => {}); setLocalLogin(false); }}>Entrar novamente</Button>}</p>}
+      {localMode && localPrograms && renderLocalModule ? renderLocalModule(programas,localMode.primaryConnection === true) :
+        localMode && localPrograms && showLocalInteractivity ? <LocalInteractivityPanel bridge={localPrograms} primary={localMode.primaryConnection === true} /> :
+        localMode && localPrograms && showLocalCommercial === "citations" ? <TestemunhaisPage effectiveUserId={effectiveUserId} localRequest={localPrograms} localProgramOptions={programas} /> : localMode && localPrograms && showLocalCommercial === "promotions" ? <PromocoesPage effectiveUserId={effectiveUserId} localRequest={localPrograms} /> : localMode && localPrograms && showLocalScripts ? <LocalScripts request={localPrograms} /> : <>
+      {localMode?.primaryConnection && localPrograms && <WorkstationInvite request={() => localPrograms("invite-workstation")} />}
+      {localMode?.primaryConnection && localPrograms && <LocalOperatorManagement request={localPrograms} />}
       <Dialog open={!!pendingInactivation} onOpenChange={open => { if (!open) setPendingInactivation(null); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Inativar programa</DialogTitle></DialogHeader>
@@ -2726,18 +2765,52 @@ export default function ProgramaForm({ effectiveUserId }: { effectiveUserId?: st
 
 
 
+      </>}
     </div>
   );
 }
+function WorkstationInvite({ request }: { request: () => Promise<unknown> }) {
+  const [invite, setInvite] = useState<{ enrollment_token: string; expires_at: string }>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    if (!invite) return;
+    const expiration = window.setTimeout(() => setInvite(undefined), Math.max(0, Date.parse(invite.expires_at) - Date.now()));
+    return () => window.clearTimeout(expiration);
+  }, [invite]);
+  async function generate() {
+    setBusy(true);
+    setInvite(undefined);
+    setError(false);
+    try {
+      const value = await request() as typeof invite;
+      if (!value || !/^[A-Za-z0-9_-]{43}$/.test(value.enrollment_token) || !Number.isFinite(Date.parse(value.expires_at))) {
+        throw new Error("invalid_workstation_invite");
+      }
+      setInvite(value);
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="space-y-2">
+    <Button type="button" variant="outline" disabled={busy} onClick={() => void generate()}>Convidar computador secundário</Button>
+    {invite && <p role="status" className="break-all">Código de uso único, válido até {new Date(invite.expires_at).toLocaleTimeString("pt-BR")} <code>{invite.enrollment_token}</code></p>}
+    {error && <p role="alert">Um administrador do servidor principal precisa autorizar o convite.</p>}
+  </section>;
+}
+
 function ProgramArtwork({ src, ...props }: ImgHTMLAttributes<HTMLImageElement>) {
+  const request=useContext(BrowserProgramMedia) ?? window.houseMixDesktop?.localPrograms;
   const hash = /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(src || "")?.[1];
   const ref = useRef<HTMLImageElement>(null);
   const [resolved, setResolved] = useState<{ hash: string; url: string }>();
   useEffect(() => {
-    if (!hash || !ref.current || !window.houseMixDesktop?.localPrograms) return;
+    if (!hash || !ref.current || !request) return;
     let active = true;
     const load = () => {
-      window.houseMixDesktop?.localPrograms?.("media", hash).then(url => {
+      request("media", hash).then(url => {
         if (active && typeof url === "string" && url.startsWith("data:image/")) setResolved({ hash, url });
       }).catch(() => {});
     };
@@ -2752,6 +2825,6 @@ function ProgramArtwork({ src, ...props }: ImgHTMLAttributes<HTMLImageElement>) 
     });
     observer.observe(ref.current);
     return () => { active = false; observer.disconnect(); };
-  }, [hash]);
+  }, [hash,request]);
   return <img {...props} ref={ref} src={hash ? (resolved?.hash === hash ? resolved.url : undefined) : src} />;
 }

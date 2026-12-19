@@ -35,3 +35,41 @@ test("rejects invalid station IDs and arbitrary files, preventing path traversal
     await assert.rejects(mgr.savePickedSource("radio-01", path.join(root,"secret.exe")), /invalid_local_music_source/);
   } finally { mgr.close(); await fsp.rm(root, { recursive: true, force: true }); }
 });
+
+test("concurrent selections persist independently and a file growing during read is skipped", async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), "hm-radio-"));
+  const first = path.join(root, "first.txt");
+  const second = path.join(root, "second.txt");
+  await fsp.writeFile(first, "Artist - First");
+  await fsp.writeFile(second, "Artist - Second");
+  let growOnce = true;
+  const io = {
+    ...fsp,
+    async open(filename, flags) {
+      const file = await fsp.open(filename, flags);
+      return {
+        stat: () => file.stat(),
+        async read(...args) {
+          if (filename === first && growOnce) {
+            growOnce = false;
+            await fsp.appendFile(first, " Complete");
+          }
+          return file.read(...args);
+        },
+        close: () => file.close(),
+      };
+    },
+  };
+  const options = { io, watch: () => ({ close() {}, on() {} }) };
+  const manager = createLocalMusicSourceManager(root, () => {}, options);
+  try {
+    await Promise.all([manager.savePickedSource("station-first", first), manager.savePickedSource("station-second", second)]);
+    assert.equal(await manager.read("station-first"), null);
+    assert.equal((await manager.read("station-first")).content, "Artist - First Complete");
+    const reopened = createLocalMusicSourceManager(root, () => {}, options);
+    try {
+      assert.equal(reopened.getSource("station-first").name, "first.txt");
+      assert.equal(reopened.getSource("station-second").name, "second.txt");
+    } finally { reopened.close(); }
+  } finally { manager.close(); await fsp.rm(root, { recursive: true, force: true }); }
+});

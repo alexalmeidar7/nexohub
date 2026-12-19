@@ -1,3 +1,4 @@
+import {isPlayerTvApp} from "@/lib/playerTvApp";
 import nexoLote13HotPark from "./nexo-lote13-hotpark.png";
  const nexoLote13MediaCache=new WeakMap<object,object>();
  function nexoLote13BannerMedia<T extends {placement?:string;url?:string}|null|undefined>(media:T):T {
@@ -7,10 +8,11 @@ import nexoLote13HotPark from "./nexo-lote13-hotpark.png";
    nexoLote13MediaCache.set(media,mapped);return mapped;
  }
  import { compactTvHomeImage } from "./tvHomeRaster";
-import { memo, useEffect, useRef, useState } from 'react';
+import { createContext, memo, useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import './OttCommercialHomeBanner.css';
 export interface CampaignMedia {
+  localCampaignId?: string;
   placement: string;
   url: string;
   link: string;
@@ -41,6 +43,27 @@ const campaignDay = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
 });
 const CACHE_KEY='nexo-player-ads-v3:';
+function localAdsPath(owner:string){
+ const entry=String(import.meta.env.VITE_HOUSEMIX_CAMPAIGN_STATIONS??"").split(",")
+  .map(item=>item.trim().split("=")).find(([id])=>id===owner);
+ const slug=entry?.[1];
+ return slug&&/^[a-z0-9][a-z0-9-]{1,62}$/.test(slug)?"/housemix-gateway/v1/stations/"+slug+"/campaigns":null;
+}
+const cacheKey=(owner:string)=>CACHE_KEY+(localAdsPath(owner)?"local:":"")+owner;
+export const AdsListenerContext=createContext<string|undefined>(undefined);
+export async function sendAdEvent(owner:string,listener:string,campaign:string,event:"impression"|"qr_open"|"click"|"started"|"completed"|"interrupted",bucket:number,placement="home_banner"){
+ const base=localAdsPath(owner);
+ if(!base)return;
+ const slug=base.split("/").at(-2);
+ try {
+  const saved=JSON.parse(sessionStorage.getItem(`housemix-listener:${slug}:${listener}`)??"null");
+  if(!/^[A-Za-z0-9_-]{43}$/.test(saved?.token??"")||!(Date.parse(saved.expiresAt)>Date.now()))return;
+  await fetch(base+"/events",{method:"POST",redirect:"error",signal:AbortSignal.timeout(5000),
+   headers:{authorization:"Bearer "+saved.token,"content-type":"application/json"},
+   body:JSON.stringify({campaign,placement,event,bucket})});
+ } catch { /* Reporting never interrupts playback. */ }
+}
+
 const memory=new Map<string,{at:number;rows:Campaign[]}>();
 const inflight=new Map<string,Promise<Campaign[]>>();
 // Shared, bounded decoded-image cache. No media streams or extra database reads.
@@ -67,7 +90,7 @@ export function prepareAdImage(url:string):Promise<boolean>{
 export function warmCampaignImages(id:string,rows:Campaign[]){
  const today=day(Date.now());const active=rows.filter(c=>c.start_date<=today&&today<=c.end_date).flatMap(c=>c.media||[]);
  const priority=['home_banner','background_ads','cover_ads','naming_rights','pause_ads','splash_sponsor'];
- const urls=[...new Set(active.slice().sort((a,b)=>(priority.indexOf(a.placement)<0?99:priority.indexOf(a.placement))-(priority.indexOf(b.placement)<0?99:priority.indexOf(b.placement))).flatMap(m=>[...(!/_(audio|video)$/.test(m.placement)?[m.url]:[]),...(m.backgroundUrl?[m.backgroundUrl]:[])]).filter(u=>/^https?:\/\//i.test(u)))].slice(0,12);
+ const urls=[...new Set(active.slice().sort((a,b)=>(priority.indexOf(a.placement)<0?99:priority.indexOf(a.placement))-(priority.indexOf(b.placement)<0?99:priority.indexOf(b.placement))).flatMap(m=>[...(!/_(audio|video)$/.test(m.placement)?[m.url]:[]),...(m.backgroundUrl?[m.backgroundUrl]:[])]).filter(u=>/^https?:\/\//i.test(u)&&!/\.mp4(?:[?#]|$)/i.test(u)))].slice(0,12);
  const signature=JSON.stringify(urls);if(warmed.get(id)===signature||warming.has(id)||document.hidden)return;
  const connection=(navigator as Navigator&{connection?:{saveData?:boolean;effectiveType?:string}}).connection;
  if(connection?.saveData||/2g/i.test(connection?.effectiveType||''))return;
@@ -75,11 +98,31 @@ export function warmCampaignImages(id:string,rows:Campaign[]){
 }
 export async function preloadCampaignImages(id:string){try{warmCampaignImages(id,await load(id));}catch{/* Optional work never blocks startup. */}}
 function day(now: number) { return campaignDay.format(now); }
-function cached(id:string){try{const x=memory.get(id)||JSON.parse(localStorage.getItem(CACHE_KEY+id)||'null');if(x&&Date.now()-x.at<REFRESH&&Array.isArray(x.rows))return x.rows as Campaign[]}catch{}return null}
-export async function load(id:string){const old=cached(id);if(old)return old;const existing=inflight.get(id);if(existing)return existing;const task=(async()=>{const base=String(import.meta.env.VITE_SUPABASE_URL||'').replace(/\/$/,'');if(!base)throw Error('Configuração indisponível');const r=await fetch(`${base}/functions/v1/public-player-ads?radio_id=${encodeURIComponent(id)}`,{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('Campanhas indisponíveis');const body=await r.json();if(!Array.isArray(body.campaigns))throw Error('Resposta inválida');const rows:Campaign[]=body.campaigns;const value={at:Date.now(),rows};memory.set(id,value);warmCampaignImages(id,rows);try{localStorage.setItem(CACHE_KEY+id,JSON.stringify(value))}catch{}return rows})();inflight.set(id,task);try{return await task}finally{inflight.delete(id)}}
-export default memo(function OttCommercialHomeBanner({radioId,programId,visible=true,interactive=visible}:{radioId?:string|null;programId?:string|null;visible?:boolean;interactive?:boolean}){
+function cached(id:string){try{const x=memory.get(id)||JSON.parse(localStorage.getItem(cacheKey(id))||'null');if(x&&Date.now()-x.at<REFRESH&&Array.isArray(x.rows))return x.rows as Campaign[]}catch{}return null}
+export async function load(id:string){const old=cached(id);if(old)return old;const existing=inflight.get(id);if(existing)return existing;const task=(async()=>{
+ const local=localAdsPath(id);
+ const base=String(import.meta.env.VITE_SUPABASE_URL||'').replace(/\/$/,'');
+ if(!local&&!base)throw Error('Campaign source unavailable');
+ const url=local??`${base}/functions/v1/public-player-ads?radio_id=${encodeURIComponent(id)}`;
+ const r=await fetch(url,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+ if(!r.ok)throw Error('Campaigns unavailable');
+ const body=await r.json();
+ if(!Array.isArray(body.campaigns)||(local&&body.userId!==id))throw Error('Invalid campaign response');
+ if(local){
+  const mediaUrl=(value:unknown)=>typeof value==="string"&&value.startsWith(local+"/media/")?new URL(value,window.location.origin).href:"";
+  for(const campaign of body.campaigns){
+   for(const item of campaign.media){
+    item.localCampaignId=campaign.id;
+    for(const field of ["url","backgroundUrl","productImage"])item[field]=mediaUrl(item[field]);
+   }
+   for(const group of ["entry","exit"])for(const clip of campaign.smartBreakSbs?.[group]??[])clip.url=mediaUrl(clip.url);
+  }
+ }
+ const rows:Campaign[]=body.campaigns;const value={at:Date.now(),rows};memory.set(id,value);warmCampaignImages(id,rows);try{localStorage.setItem(cacheKey(id),JSON.stringify(value))}catch{}return rows})();inflight.set(id,task);try{return await task}finally{inflight.delete(id)}}
+export default memo(function OttCommercialHomeBanner({radioId,listenerId,programId,visible=true,interactive=visible}:{radioId?:string|null;listenerId?:string;programId?:string|null;visible?:boolean;interactive?:boolean}){
  const [state,setState]=useState<{id:string;rows:Campaign[];at:number}|null>(null),[now,setNow]=useState(Date.now),[displayed,setDisplayed]=useState<{ radioId: string; campaign: Campaign; media: Campaign['media'][number]; renderUrl: string } | null>(null),[failedUrl,setFailedUrl]=useState(''),[qr,setQr]=useState<{url:string;key:string}|null>(null);
  const trigger=useRef<HTMLButtonElement>(null);
+ const [loadedAdKey,setLoadedAdKey]=useState("");
  useEffect(() => {
    if (!radioId) return;
    let active = true;
@@ -134,6 +177,8 @@ export default memo(function OttCommercialHomeBanner({radioId,programId,visible=
  const readyUrl = displayed?.radioId === radioId ? displayed?.media.url : undefined;
  useEffect(() => {
    if (!radioId || !candidateUrl || candidateUrl === readyUrl) return;
+   const latest = candidateRef.current;
+   if (/\.mp4(?:[?#]|$)/i.test(candidateUrl) && latest.campaign && latest.candidate) { setFailedUrl('');setDisplayed({radioId,campaign:latest.campaign,media:latest.candidate,renderUrl:candidateUrl});return; }
    let active = true;
    void prepareAdImage(candidateUrl).then(async ready => {
      if (!active || !ready) return;
@@ -156,16 +201,30 @@ export default memo(function OttCommercialHomeBanner({radioId,programId,visible=
  const displayedCampaign = candidateUrl === readyUrl ? campaign : previous?.campaign;
  const media = candidateUrl === readyUrl ? candidate : previous?.media;
  const key = displayedCampaign && media ? `${displayedCampaign.id}:${media.url}` : '';
+ const campaignId=displayedCampaign?.id;
+ const mediaUrl=media?.url;
+ const open=interactive&&visible&&!!qr&&qr.key===key;
+ const impressionBucket=Math.floor(now/FIVE);
+ useEffect(()=>{
+   if(!visible||!radioId||!listenerId||!campaignId||!mediaUrl||loadedAdKey!==key||failedUrl===mediaUrl)return;
+   const track=()=>{if(!document.hidden)void sendAdEvent(radioId,listenerId,campaignId,"impression",Math.floor(Date.now()/FIVE));};
+   track();
+   document.addEventListener("visibilitychange",track);
+   return()=>document.removeEventListener("visibilitychange",track);
+ },[radioId,listenerId,campaignId,mediaUrl,visible,failedUrl,impressionBucket,loadedAdKey,key]);
+ useEffect(()=>{
+   if(open&&radioId&&listenerId&&campaignId)
+     void sendAdEvent(radioId,listenerId,campaignId,"qr_open",Math.floor(Date.now()/FIVE));
+ },[open,radioId,listenerId,campaignId]);
  useEffect(()=>{setQr(null)},[key,media?.link,media?.clickable,radioId,visible,interactive]);
  const close=()=>{setQr(null);requestAnimationFrame(()=>trigger.current?.focus())};
  useEffect(()=>{if(!qr)return;const handler=(e:KeyboardEvent)=>{if(['Escape','Backspace','BrowserBack','GoBack'].includes(e.key)||e.keyCode===461||e.keyCode===10009){e.preventDefault();e.stopImmediatePropagation();close()}};window.addEventListener('keydown',handler,true);return()=>window.removeEventListener('keydown',handler,true)},[qr]);
  if(!media||!key||failedUrl===media.url)return null;
  const clickable=media.clickable&&/^https?:\/\//i.test(media.link);
- const open=interactive&&visible&&!!qr&&qr.key===key;
- const image=<img className="nexo-home-commercial-image" key={media.url} src={displayed?.renderUrl || media.url} alt="Publicidade" onError={()=>setFailedUrl(media.url)} />;
+ const image=/\.mp4(?:[?#]|$)/i.test(media.url)?(visible?<video className="nexo-home-commercial-image" key={key} src={media.url} muted loop autoPlay playsInline onLoadedData={()=>setLoadedAdKey(key)} onError={()=>setFailedUrl(media.url)}/>:null):<img className="nexo-home-commercial-image" key={key} src={displayed?.renderUrl || media.url} alt="Publicidade" onLoad={()=>setLoadedAdKey(key)} onError={()=>setFailedUrl(media.url)} />;
  const label=<span className="nexo-home-commercial-label">publicidade</span>;
  return <div className="nexo-home-commercial-banner" aria-hidden={!visible||!interactive||undefined} ref={el=>{el?.toggleAttribute("inert",!interactive||!visible);}} style={{visibility:visible?'visible':'hidden'}} data-interactive={interactive&&visible?"true":"false"}>
-   {clickable?<button className="nexo-home-commercial-trigger" ref={trigger} type="button" tabIndex={interactive&&visible?0:-1} aria-label="Publicidade — Saiba +" aria-expanded={open} aria-controls={open?'nexo-home-commercial-qr':undefined} onClick={()=>open?close():setQr({url:media.link,key})}>{image}{label}</button>:<div className="nexo-home-commercial-art nexo-home-commercial-trigger" tabIndex={interactive&&visible?0:-1} aria-label="Publicidade" style={{cursor:"default"}}>{image}{label}</div>}
-   {open&&qr&&<aside id="nexo-home-commercial-qr" className="nexo-home-commercial-qr" aria-label="Saiba mais sobre a publicidade"><span className="nexo-home-commercial-link-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10 13a5 5 0 0 0 7 .5l3-3a5 5 0 0 0-7-7l-2 2"/><path d="M14 11a5 5 0 0 0-7-.5l-3 3a5 5 0 0 0 7 7l2-2"/></svg></span><div className="nexo-home-commercial-qr-code"><QRCodeSVG value={qr.url} size={240} level="M" includeMargin/></div></aside>}
+   {clickable?<button className="nexo-home-commercial-trigger" ref={trigger} type="button" tabIndex={interactive&&visible?0:-1} aria-label="Publicidade — Saiba +" aria-expanded={open} aria-controls={open?'nexo-home-commercial-qr':undefined} onClick={()=>{if(!isPlayerTvApp()){window.open(media.link,"_blank","noopener,noreferrer");if(radioId&&listenerId&&campaignId)void sendAdEvent(radioId,listenerId,campaignId,"click",Math.floor(Date.now()/FIVE));}else if(open)close();else setQr({url:media.link,key})}}>{image}{label}{!isPlayerTvApp()&&<span className="r03-ad-cta">Saiba mais +</span>}</button>:<div className="nexo-home-commercial-art nexo-home-commercial-trigger" tabIndex={interactive&&visible?0:-1} aria-label="Publicidade" style={{cursor:"default"}}>{image}{label}</div>}
+   {isPlayerTvApp()&&open&&qr&&<aside id="nexo-home-commercial-qr" className="nexo-home-commercial-qr" aria-label="Saiba mais sobre a publicidade"><span className="nexo-home-commercial-link-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10 13a5 5 0 0 0 7 .5l3-3a5 5 0 0 0-7-7l-2 2"/><path d="M14 11a5 5 0 0 0-7-.5l-3 3a5 5 0 0 0 7 7l2-2"/></svg></span><div className="nexo-home-commercial-qr-code"><QRCodeSVG value={qr.url} size={240} level="M" includeMargin/></div></aside>}
  </div>;
 });

@@ -35,6 +35,14 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     return () => activitySubscribers.delete(callback);
   },
   isDesktop: true,
+  canPairWorkstation: recovery => ipcRenderer.invoke("housemix:can-pair-workstation", recovery === true),
+  pairWorkstation: (invite, label) => ipcRenderer.invoke("housemix:pair-workstation", invite, label),
+  getLocalServerStatus: () => ipcRenderer.invoke("housemix:local-server-status"),
+  onLocalServerStatus: callback => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on("housemix:local-server-status", listener);
+    return () => ipcRenderer.removeListener("housemix:local-server-status", listener);
+  },
   localMusic: (operation, value) => ipcRenderer.invoke("housemix:local-music", operation, value),
   onLocalMusic: callback => {
     const listener = (_event, snapshot) => callback(snapshot);
@@ -57,6 +65,16 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     ipcRenderer.on("housemix:local-programs-update", listener);
     return () => ipcRenderer.removeListener("housemix:local-programs-update", listener);
   },
+  onLocalScripts: callback => {
+    const listener = (_event, snapshot) => callback(snapshot);
+    ipcRenderer.on("housemix:local-scripts-update", listener);
+    return () => ipcRenderer.removeListener("housemix:local-scripts-update", listener);
+  },
+  onLocalCommercial: callback => {
+    const listener = (_event, snapshot) => callback(snapshot);
+    ipcRenderer.on("housemix:local-commercial-update", listener);
+    return () => ipcRenderer.removeListener("housemix:local-commercial-update", listener);
+  },
   rememberLogin: (operation, credentials) => ipcRenderer.invoke("housemix:remember-login", operation, credentials),
   generateLocalText: (system, prompt) => ipcRenderer.invoke("housemix:local-ai", { system, prompt }),
   transcribeLocalAudio: (streamUrl) => ipcRenderer.invoke("housemix:local-transcribe", streamUrl),
@@ -64,6 +82,8 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
   appendLocalTranscription: (stationId, text, start, end) =>
     ipcRenderer.invoke("housemix:local-transcripts-append", stationId, text, start, end),
   fetchVmixApi: (base, apiPath, username, password) => ipcRenderer.invoke("housemix:vmix-api", base, apiPath, username, password),
+  runVmixBatch: (base, paths, username, password) => ipcRenderer.invoke("housemix:vmix-batch", base, paths, username, password),
+  serverSchedulesVmix: process.env.HOUSEMIX_VMIX_SCHEDULER === "true",
   platform: process.platform,
   version: process.env.npm_package_version || "0.0.0",
   openExternal: (url) => ipcRenderer.invoke("housemix:open-external", url),
@@ -74,6 +94,7 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
   },
   getAppVersion: () => ipcRenderer.invoke("housemix:app-version"),
   getDeviceIdentity: () => ipcRenderer.invoke("housemix:device-identity"),
+  stationActivation: (action,args) => ipcRenderer.invoke("housemix:station-activation",action,args),
   getLanRole: (stationId) => ipcRenderer.invoke("housemix:lan-role-get", stationId),
   setLanRole: (stationId, role) => ipcRenderer.invoke("housemix:lan-role-set", stationId, role),
   onLanRoleChanged: (callback) => {
@@ -92,6 +113,9 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     return () => ipcRenderer.removeListener("housemix:update-status", listener);
   },
   installUpdate: () => ipcRenderer.invoke("housemix:install-update"),
+  getLocalRoteiroSource: (id) => ipcRenderer.invoke("housemix:roteiro-source", id),
+  pickLocalRoteiroSource: (id) => ipcRenderer.invoke("housemix:roteiro-pick", id),
+  readLocalRoteiroSource: (id) => trackedLocalInvoke("read", "housemix:roteiro-read", id),
   getLocalMusicSource: (stationId) => ipcRenderer.invoke("housemix:music-source", stationId),
   pickLocalMusicSource: (stationId) => ipcRenderer.invoke("housemix:music-pick", stationId),
   readLocalMusicSource: (stationId) => trackedLocalInvoke("read", "housemix:music-read", stationId),

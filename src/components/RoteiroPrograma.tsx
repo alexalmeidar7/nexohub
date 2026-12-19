@@ -738,6 +738,7 @@ export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId }
           if (titulo || texto) {
             noticias.push({
               titulo,
+              subtitulo: cleanXmlVal(getTag(nXml, "subtitulo")),
               imagemUrl: imagem,
               resumo,
               texto_materia: texto,
@@ -753,6 +754,7 @@ export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId }
       participantes,
       escaladaList,
       blocos,
+      ...(blocos.some(b => b.noticias.some((n: any) => !!n.subtitulo)) ? { headlineSettings: { subtitleEnabled: true } } : {}),
       ...(podcastData ? { podcastData } : {})
     };
 
@@ -1201,6 +1203,9 @@ export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId }
             if (!n?.titulo) return;
             xml += `    <noticia ordem="${ni + 1}">\n`;
             xml += `      <titulo>${escXml(n.titulo)}</titulo>\n`;
+            if (parts?.headlineSettings?.subtitleEnabled === true || (parts?.headlineSettings?.subtitleEnabled == null && typeof n.subtitulo === "string" && n.subtitulo.trim())) {
+              xml += `      <subtitulo>${escXml(n.subtitulo || "")}</subtitulo>\n`;
+            }
             xml += `      <resumo>${escXml(n.resumo || "")}</resumo>\n`;
             xml += `      <texto_materia>${escXml(n.texto_materia || "")}</texto_materia>\n`;
             xml += `      <imagem>${escXml(n.imagemUrl || "")}</imagem>\n`;

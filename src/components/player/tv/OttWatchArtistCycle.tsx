@@ -1,3 +1,5 @@
+import {artistPhoto} from "./r30Media";
+import {isPlayerTvApp} from "@/lib/playerTvApp";
 import OttArtistCrossfade from "./OttArtistCrossfade";
 import { useEffect, useState } from "react";
 import { fetchArtistImageCached, getArtistImageSync, upgradeArtistImageResolution } from "@/lib/artistImageCache";
@@ -15,6 +17,10 @@ export default function OttWatchArtistCycle({ artist }: { artist?: string | null
     let live = true;
     // Preserve the current image while the next artist loads.
     if (!name || /^(break|vinhetas|hora certa|desconhecido)$/i.test(name)) { setResolved(null); return () => { live = false; }; }
+    if(!isPlayerTvApp()){
+      void artistPhoto(name,"","",true).then(url=>{if(live){setResolved(url?{name,url}:null);setVisible(true);}});
+      return ()=>{live=false};
+    }
     const apply = (url?: string | null) => {
       if (!live || !url) return;
       const upgraded = upgradeArtistImageResolution(url);

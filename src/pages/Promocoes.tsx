@@ -1,4 +1,6 @@
 import LocutorArt from "@/components/promo/LocutorArt";
+import LocalLocutorArt from "@/components/promo/LocalLocutorArt";
+import LocalInteractivity, { type InteractivityRequest } from "@/components/LocalInteractivity";
 import LocutorInteractivity from "@/components/promo/LocutorInteractivity";
 import "@/components/promo/locutor-footer.css";
 import { BACKUP_SESSION_KEY, dashboardAuthStorage } from "@/integrations/supabase/sessionStorage";
@@ -9,6 +11,8 @@ import { usePageTitle, applyPublicHead, usePublicHead } from "@/hooks/usePageTit
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { getEmpresaConfig, type EmpresaConfig } from "@/lib/empresaConfigService";
+import { resolveHouseMixSchedule } from "@/lib/houseMixSchedule";
+import { getLocutorUpdates, type LocalLocutorRequest, type LocalLocutorSnapshot } from "@/lib/localLocutor";
 import { findCurrentProgram } from "@/components/OnAirWidget";
 import { fetchStationDatabaseData, getStationDatabaseSync } from "@/lib/stationDatabaseService";
 import { getSnapshotTable } from "@/lib/supabaseDatabaseSnapshot";
@@ -58,6 +62,8 @@ interface ProgramaGrade {
   horarioInicio: string;
   horarioFim: string;
   descricao: string;
+  variavel?: boolean;
+  dataVariavel?: string;
   schedules: { dias: string[]; horarioInicio: string; horarioFim: string }[];
 }
 
@@ -400,7 +406,12 @@ function getUniqueBanners(promocoes: Promocao[]) {
   return Array.from(uniqueBanners.values());
 }
 
-export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standaloneSettings}:{standaloneOwner?:string;standaloneAuthId?:string;standaloneSettings?:import("react").ReactNode} = {}) {
+export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standaloneSettings,localLocutor,localPreview}:{
+  localPreview?:TelaPromoConfig;
+  standaloneOwner?:string;standaloneAuthId?:string;standaloneSettings?:import("react").ReactNode;
+  localLocutor?:{request:LocalLocutorRequest;slug:string;role:"operator"|"viewer";onSessionLost:()=>Promise<void>;
+    subscribe?: (listener:(value:{connected:boolean;changed?:boolean})=>void)=>()=>void};
+} = {}) {
   const { user } = useAuth();
   const { userSlug } = useParams<{ userSlug?: string }>();
   const validSlug = userSlug && userSlug !== ":userSlug" ? userSlug : undefined;
@@ -412,6 +423,17 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
   useLayoutColors();
 
   const [loading, setLoading] = useState(true);
+  const [localError, setLocalError] = useState("");
+  const [interactivityOpen, setInteractivityOpen] = useState(false);
+  const localInteraction = useCallback<InteractivityRequest>(async (method, path, body) => {
+    if (!localLocutor) throw Error("invalid_local_session");
+    try {
+      return await localLocutor.request("interactivity", {method,path,body});
+    } catch (error) {
+      if (/invalid_local_session|invalid_device_credentials/.test(String(error))) void localLocutor.onSessionLost();
+      throw error;
+    }
+  }, [localLocutor]);
   const [promocoes, setPromocoes] = useState<Promocao[]>([]);
   const [config, setConfig] = useState<EmpresaConfig>({} as EmpresaConfig);
   const [programas, setProgramas] = useState<ProgramaGrade[]>([]);
@@ -430,7 +452,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
   const [savedTelaPromoConfig, setTelaPromoConfig] = useState<TelaPromoConfig>(defaultTelaPromoConfig);
   const locutorPreview = new URLSearchParams(window.location.search).get("locutorPreview")==="1" && window.parent!==window;
   const [previewConfig,setPreviewConfig]=useState<TelaPromoConfig|null>(null);
-  const telaPromoConfig=locutorPreview&&previewConfig?previewConfig:savedTelaPromoConfig;
+  const telaPromoConfig=localPreview??(locutorPreview&&previewConfig?previewConfig:savedTelaPromoConfig);
   useEffect(()=>{if(!locutorPreview)return;const receive=(e:MessageEvent)=>{if(e.origin===location.origin&&e.source===window.parent&&e.data?.type==='nexo-locutor-preview'&&e.data.config&&typeof e.data.config==='object')setPreviewConfig({...defaultTelaPromoConfig,...e.data.config});};window.addEventListener('message',receive);window.parent.postMessage({type:'nexo-locutor-preview-ready'},location.origin);return()=>window.removeEventListener('message',receive)},[locutorPreview]);
   const [audienceUserId, setAudienceUserId] = useState<string | null>(null);
   useEffect(()=>{
@@ -693,6 +715,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
 
 
   useEffect(() => {
+    if (localLocutor) return;
     hadOnlineProgramsRef.current = false;
     const isPositivaStation = !validSlug || validSlug === "positivafm" || validSlug === "positiva";
 
@@ -809,7 +832,11 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
           rawProgs = syncDb.programas;
         }
       }
-      const mapped = rawProgs.map((p: any) => ({
+      const schedule = data?.userId && validSlug && !locutorPreview
+        ? await resolveHouseMixSchedule(validSlug, data.userId, rawProgs)
+        : rawProgs;
+      if (!alive) return;
+      const mapped = schedule.map((p: any) => ({
         id: p.id,
         mergedIds: p.mergedIds || [p.id],
         nome: p.nome,
@@ -822,7 +849,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
         horarioInicio: p.horario_inicio || p.horarioInicio || "00:00:00",
         horarioFim: p.horario_fim || p.horarioFim || "23:59:59",
         descricao: p.descricao || "",
-        schedules: p.schedules || [{ dias: p.dias_semana || p.diasSemana || [], horarioInicio: p.horario_inicio || p.horarioInicio, horarioFim: p.horario_fim || p.horarioFim }],
+        schedules: (schedule === rawProgs ? p.schedules : null) || [{ dias: p.dias_semana || p.diasSemana || [], horarioInicio: p.horario_inicio || p.horarioInicio, horarioFim: p.horario_fim || p.horarioFim }],
       }));
        setProgramas(mapped);
 
@@ -1123,7 +1150,112 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, [isPublicMode, userSlug, audienceUserId, syncOwner]);
+  }, [isPublicMode, userSlug, audienceUserId, syncOwner, localLocutor]);
+
+  useEffect(() => {
+    if (!localLocutor) return;
+    const { request, slug, onSessionLost } = localLocutor;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    let lastProjection = "";
+    let connected = false;
+    let reading = false;
+    let pending = false;
+    const value = (v: unknown) => typeof v === "string" ? v : "";
+    const list = (v: unknown): string[] => Array.isArray(v) ? v.filter(item => typeof item === "string") : [];
+    const media = (v: unknown) => /^\/__housemix_program_media\/[a-f0-9]{64}$/.test(value(v)) ? value(v) : "";
+    setConfig({ nome: slug } as EmpresaConfig);
+    setTelaPromoConfig({ ...defaultTelaPromoConfig, show_audience: false });
+    async function load() {
+      if (!live) return;
+      if (reading) { pending = true; return; }
+      reading = true;
+      clearTimeout(timer);
+      try {
+        const snapshot = await request("snapshot") as LocalLocutorSnapshot;
+        if (!live) return;
+        const serialized = JSON.stringify(snapshot);
+        if (serialized !== lastProjection) {
+          const settings = snapshot.promoScreen?.rows[0]?.data;
+          if (settings) {
+            const background = media(settings.bg_image_url);
+            const hash = background.split("/").at(-1);
+            let image = "";
+            if (hash) {
+              try {
+                const converted = await request("media", hash);
+                if (typeof converted === "string" && converted.startsWith("data:image/")) image = converted;
+              } catch {}
+            }
+            if (!live) return;
+            setTelaPromoConfig({...defaultTelaPromoConfig,...settings,bg_image_url:image});
+          }
+          setProgramas(snapshot.programs.programs.filter(({data}) =>
+            data.ativo === true && !data.deleted_at && value(data.estudio).toLowerCase().includes("fm"),
+          ).map(({id,data}) => ({
+            id, mergedIds: [id], nome:value(data.nome), apresentadorId:value(data.apresentador_id)||list(data.apresentadores_ids)[0]||"",
+            apresentadoresIds:list(data.apresentadores_ids), selo:media(data.selo), capa:media(data.capa),
+            thumb:media(data.thumb), diasSemana:list(data.dias_semana), horarioInicio:value(data.horario_inicio),
+            horarioFim:value(data.horario_fim), descricao:value(data.descricao),
+            variavel:data.variavel === true, dataVariavel:value(data.data_variavel),
+            schedules:[{dias:list(data.dias_semana),horarioInicio:value(data.horario_inicio),horarioFim:value(data.horario_fim)}],
+          })));
+          setApresentadores(snapshot.programs.presenters.filter(row => row.ativo !== false).map(row => ({
+            id:value(row.id), nome:value(row.nome), cargo:value(row.cargo), foto:media(row.foto), ativo:true,
+          })));
+          setPromocoes((snapshot.promotions?.rows ?? []).map(({id,data}) => ({
+            id, nome:value(data.nome), texto:value(data.texto), oferecimento:value(data.oferecimento),
+            imagem_url:media(data.imagem_url), botao_url:"", data_inicio:value(data.data_inicio), data_fim:value(data.data_fim),
+          })));
+          setTestemunhais((snapshot.citations?.rows ?? []).map(({id,data}) => ({
+            id, programa_id:value(data.programa_id)||null, programa_ids:list(data.programa_ids),
+            imagem_url:null, texto:value(data.texto), data_inicio:value(data.data_inicio), data_fim:value(data.data_fim),
+            created_at:value(data.created_at)||null, updated_at:value(data.updated_at)||null,
+          })));
+          lastProjection = serialized;
+        }
+        failures = 0;
+        setLocalError(snapshot.promotions && snapshot.citations ? "" : "Há catálogos comerciais ainda não importados para esta emissora.");
+      } catch (error) {
+        if (!live) return;
+        if (/invalid_local_session|invalid_device_credentials/.test(String(error))) {
+          live = false;
+          void onSessionLost();
+          return;
+        }
+        failures++;
+        setLocalError("Conexão com o servidor local indisponível.");
+      } finally {
+        reading = false;
+        if (live) {
+          setLoading(false);
+          const delay = pending ? 250 : connected && !failures ? 300_000 : Math.min(120_000, 15000 * 2 ** Math.min(failures, 3));
+          pending = false;
+          timer = setTimeout(load, delay);
+        }
+      }
+    }
+    const subscribe=localLocutor.subscribe??getLocutorUpdates();
+    const unsubscribe = subscribe?.((value:{connected:boolean;changed?:boolean;expired?:boolean}) => {
+      if (!live) return;
+      if (value.expired) {
+        live = false;
+        clearTimeout(timer);
+        void onSessionLost();
+        return;
+      }
+      const disconnected = connected && !value.connected;
+      connected = value.connected;
+      if (value.changed) void load();
+      else if (disconnected && !reading) {
+        clearTimeout(timer);
+        timer = setTimeout(load, 15000);
+      }
+    });
+    void load();
+    return () => { live = false; clearTimeout(timer); unsubscribe?.(); };
+  }, [localLocutor]);
 
   // Banner auto-rotate with progress tracking
   const BANNER_DURATION = 5000;
@@ -1269,15 +1401,20 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
 
   useEffect(() => {
     const update = () => {
-      let current = findCurrentProgram(programas as any);
+      const now = new Date();
+      const today = [now.getFullYear(), now.getMonth()+1, now.getDate()].map(part=>String(part).padStart(2,"0")).join("-");
+      const schedule = localLocutor
+        ? programas.filter(row => !row.variavel || row.dataVariavel === today)
+          .sort((a,b)=>Number(!!b.variavel)-Number(!!a.variavel))
+        : programas;
+      let current: { programa: { nome: string }; progress: number } | null = findCurrentProgram(schedule as any);
       // Se houver pequeno intervalo entre o fim cadastrado de um programa e o início do próximo,
       // mantém o programa anterior no ar até o próximo começar
-      if (!current && programas.length > 0) {
-        const now = new Date();
+      if (!current && schedule.length > 0) {
         const dias = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
         const diaAtual = dias[now.getDay()];
         const horaAtual = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-        const dayProgs = (programas as any[])
+        const dayProgs = schedule
           .filter(p => p.diasSemana?.includes(diaAtual))
           .sort((a, b) => (a.horarioInicio || "").localeCompare(b.horarioInicio || ""));
         for (let i = 0; i < dayProgs.length; i++) {
@@ -1306,7 +1443,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
     update();
     const interval = setInterval(update, 2000);
     return () => clearInterval(interval);
-  }, [programas]);
+  }, [programas, localLocutor]);
 
   // Auto scroll - works for whichever modal is open
   const getActiveScrollRef = useCallback(() => {
@@ -1699,6 +1836,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
   } : buildTelaPromoBgStyle(telaPromoConfig);
 
   const resolvePromoOnAirPresenter = () => {
+    if (localLocutor) return apresentadores.find(item => item.id === onAirProgram?.apresentadorId) || null;
     const normalizedProgramName = (onAirProgram?.nome || "")
       .normalize("NFD")
       .replace(/[\\u0300-\\u036f]/g, "")
@@ -1756,6 +1894,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
 
   return (
     <div className="text-white min-h-screen p-8 pb-28 flex flex-col items-center" style={{ ...customBgStyle, ...promoThemeVars, color: telaPromoConfig.header_text_color }}>
+      {localError && <p role="status">{localError}</p>}
       <style>{`
         .no-scrollbar::-webkit-scrollbar{display:none}
         .no-scrollbar{-ms-overflow-style:none;scrollbar-width:none}
@@ -1794,7 +1933,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
             {(() => {
               const presenter = resolvePromoOnAirPresenter();
 
-              const photo = presenter?.foto ? resolveSafePresenterPhoto(presenter.nome, presenter.foto, validSlug || (isPositivaUser ? "POSITIVA FM" : "INTERATIVA FM")) : null;
+              const photo = presenter?.foto ? (localLocutor ? presenter.foto : resolveSafePresenterPhoto(presenter.nome, presenter.foto, validSlug || (isPositivaUser ? "POSITIVA FM" : "INTERATIVA FM"))) : null;
 
               return photo ? (
                 <div className="relative group/presenter flex-shrink-0">
@@ -1802,7 +1941,8 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
                     className="w-14 h-14 rounded-full overflow-hidden flex items-center justify-center"
                     style={{ background: telaPromoConfig.btn_color_b }}
                   >
-                    <img src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover" style={{objectPosition:"center top"}} />
+                    localLocutor ? <LocalLocutorArt request={localLocutor.request} src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover object-top"/> :
+                      <img src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover" style={{objectPosition:"center top"}} />
                   </div>
                   <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 text-[10px] px-2 py-0.5 rounded whitespace-nowrap opacity-0 group-hover/presenter:opacity-100 transition-opacity z-10 font-bold" style={{ background: promoDarkGradient, color: telaPromoConfig.btn_text_color }}>
                     {presenter?.nome}
@@ -1896,6 +2036,8 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
           {/* Logo + Fullscreen */}
           <div className="flex items-center gap-3">
             {standaloneSettings}
+            {localLocutor && <span className="text-sm">{localLocutor.slug}</span>}
+            {localLocutor && <Button onClick={()=>setInteractivityOpen(true)} variant="outline" size="sm">Interatividade</Button>}
             <button
               onClick={toggleFullscreen}
               className="w-8 h-8 rounded-full bg-black/40 hover:bg-black/70 text-white flex items-center justify-center transition-colors"
@@ -1910,13 +2052,13 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
         </div>
 
         {/* Boxes informativos acima da barra de audiência */}
-        <PromoInfoBoxes
+        {!localLocutor && <PromoInfoBoxes
           weatherCity={weatherInfo.city}
           weatherLat={weatherInfo.lat}
           weatherLon={weatherInfo.lon}
           userId={audienceUserId}
           stationSlug={validSlug}
-        />
+        />}
 
         {/* Citações disponíveis nos programas cadastrados para esta emissora. */}
         <nav aria-label="Citações e atalhos personalizados" className="w-full flex items-start justify-between gap-3 -mt-3">
@@ -1935,7 +2077,8 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
                     className={`h-14 w-14 sm:h-16 sm:w-16 rounded-lg p-1.5 border-0 shadow-none promo-flat-btn focus-visible:ring-2 ${isOnAir ? "citation-on-air" : ""}`}
                     style={{ background: telaPromoConfig.btn_color_b, color: "var(--promo-text)" }}
                   >
-                    {logo ? <LocutorArt src={logo} alt={programa.nome} className="w-full h-full object-contain" fallback={programa.nome}/> : <span className="text-[9px] text-center">{programa.nome}</span>}
+                    {logo ? localLocutor ? <LocalLocutorArt request={localLocutor.request} src={logo} alt={programa.nome} className="w-full h-full object-contain" fallback={programa.nome}/>
+                      : <LocutorArt src={logo} alt={programa.nome} className="w-full h-full object-contain" fallback={programa.nome}/> : <span className="text-[9px] text-center">{programa.nome}</span>}
                   </Button>
                 );
               })}
@@ -2047,7 +2190,8 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
               <div className="flex transition-transform duration-700 ease-in-out h-full" style={{ transform: `translateX(-${currentBannerIndex * 100}%)` }}>
                 {banners.map((banner) => (
                   <div key={banner.id} className="w-full h-full flex-shrink-0 flex items-center justify-center" style={{ backgroundColor: "var(--promo-btn-a)" }}>
-                    <LocutorArt src={versionImage(banner.imagem_url)} alt={banner.nome || "Banner da promoção"} className="w-full h-full object-contain" fallback={banner.nome || "Banner indisponível"}/>
+                    {localLocutor ? <LocalLocutorArt request={localLocutor.request} src={banner.imagem_url} alt={banner.nome || "Banner da promoção"} className="w-full h-full object-contain" fallback={banner.nome || "Banner indisponível"}/>
+                      : <LocutorArt src={versionImage(banner.imagem_url)} alt={banner.nome || "Banner da promoção"} className="w-full h-full object-contain" fallback={banner.nome || "Banner indisponível"}/>}
                   </div>
                 ))}
               </div>
@@ -2171,7 +2315,13 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
         </DialogContent>
       </Dialog>
 
-      <LocutorInteractivity owner={audienceUserId} preview={locutorPreview} shortcuts={customButtonShortcuts.length?<div className="space-y-2">{customButtonShortcuts.map(item=><div key={item.id} className="flex justify-between gap-3 text-xs"><span>{item.nome}</span><kbd>{item.shortcut}</kbd></div>)}</div>:<p>Nenhum atalho cadastrado.</p>}/>
+      {!localLocutor && <LocutorInteractivity owner={audienceUserId} preview={locutorPreview} shortcuts={customButtonShortcuts.length?<div className="space-y-2">{customButtonShortcuts.map(item=><div key={item.id} className="flex justify-between gap-3 text-xs"><span>{item.nome}</span><kbd>{item.shortcut}</kbd></div>)}</div>:<p>Nenhum atalho cadastrado.</p>}/>}
+      {localLocutor && <Dialog open={interactivityOpen} onOpenChange={setInteractivityOpen}>
+        <DialogContent className="max-h-[90vh] max-w-3xl overflow-auto">
+          <DialogHeader><DialogTitle>Interatividade local</DialogTitle></DialogHeader>
+          {interactivityOpen && <LocalInteractivity request={localInteraction} role={localLocutor.role}/>}
+        </DialogContent>
+      </Dialog>}
       <Dialog open={!!selectedPromo} onOpenChange={(open) => { 
         if (!open) closePromoModal(); 
         else {
@@ -2186,7 +2336,9 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
         <DialogContent className="max-w-3xl w-[calc(100vw-24px)] max-h-[85vh] flex flex-col gap-0 p-0 overflow-hidden border-0" style={{ ...promoThemeVars, backgroundColor: "var(--layout-page-bg)", color: "var(--layout-page-text)" }}>
           <DialogHeader className="flex-shrink-0 px-5 py-5 pr-14" style={{ background: promoAccentGradient, color: "var(--promo-text)" }}>
             <div className="flex items-center gap-4 min-w-0">
-              {selectedPromo?.imagem_url && <img src={versionImage(selectedPromo.imagem_url)} alt="" className="w-16 h-12 object-contain flex-shrink-0 rounded" />}
+              {selectedPromo?.imagem_url && (localLocutor
+                ? <LocalLocutorArt request={localLocutor.request} src={selectedPromo.imagem_url} alt="" className="w-16 h-12 object-contain flex-shrink-0 rounded"/>
+                : <img src={versionImage(selectedPromo.imagem_url)} alt="" className="w-16 h-12 object-contain flex-shrink-0 rounded" />)}
               <div className="min-w-0">
                 <span className="text-xs font-semibold uppercase opacity-80">Promoção</span>
                 <DialogTitle className="text-lg sm:text-xl font-bold leading-tight break-words" style={{ color: "var(--promo-text)" }}>{selectedPromo?.nome || "Detalhes da promoção"}</DialogTitle>
@@ -2225,7 +2377,9 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
         <DialogContent className="max-w-3xl w-[calc(100vw-24px)] max-h-[85vh] flex flex-col gap-0 p-0 overflow-hidden border-0" style={{ ...promoThemeVars, backgroundColor: "var(--layout-page-bg)", color: "var(--layout-page-text)" }}>
           <DialogHeader className="flex-shrink-0 px-5 py-5 pr-14" style={{ background: promoAccentGradient, color: "var(--promo-text)" }}>
             <div className="flex items-center gap-4 min-w-0">
-              {selectedProgram && <img src={getProgramLogo(selectedProgram)} alt="" className="w-16 h-12 object-contain flex-shrink-0" />}
+              {selectedProgram && (localLocutor
+                ? <LocalLocutorArt request={localLocutor.request} src={getProgramLogo(selectedProgram)} alt="" className="w-16 h-12 object-contain flex-shrink-0"/>
+                : <img src={getProgramLogo(selectedProgram)} alt="" className="w-16 h-12 object-contain flex-shrink-0" />)}
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="text-xs font-semibold uppercase opacity-80">Citação do programa</span>

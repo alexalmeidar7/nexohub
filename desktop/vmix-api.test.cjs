@@ -2,6 +2,24 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { validateVmixRequest, fetchVmixApi } = require('./vmix-api.cjs');
 
+test('a native preset finishes in order even if its caller disappears and an action fails', async () => {
+  const paths = ['/api/?Function=Cut', '/api/?Function=Fade', '/api/?Function=Play'];
+  const sent = [];
+  const runner = require('./vmix-api.cjs').createVmixRunner(async (_, path) => {
+    sent.push(path);
+    if (path === paths[1]) throw Error('lost response');
+  }, async ms => assert.equal(ms, 400));
+  const base = 'http://127.0.0.1:8088';
+  assert.throws(() => runner.run(base, [paths[0], '/admin']));
+  assert.deepEqual(sent, []);
+  const result = runner.run(base, paths);
+  assert.ok(runner.busy());
+  await runner.drain();
+  assert.deepEqual(sent, paths);
+  assert.deepEqual(await result, [true, false, true]);
+  assert.equal(runner.busy(), false);
+});
+
 test('HMD relay accepts only local vMix API paths', () => {
   assert.equal(validateVmixRequest('http://192.168.1.10:8088', '/api/?Function=Cut&Input=2'), 'http://192.168.1.10:8088/api/?Function=Cut&Input=2');
   for (const base of ['https://example.com', 'file:///C:/Windows', 'http://user:pass@127.0.0.1:8088', 'http://192.168.evil.com', 'http://127.0.0.1.evil.com']) {

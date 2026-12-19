@@ -1851,6 +1851,27 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     // Send directly from the browser to vMix.
     if (savedUrl && isPrivateIp(savedUrl)) {
       addLog(batchLabel, "pending", "Enviando direto (LAN)...", "local");
+      const nativeBatch = window.houseMixDesktop?.runVmixBatch;
+      if (nativeBatch && window.location.protocol === "housemix:" && normalized.length <= 128) {
+        const paths = normalized.map(({ fn, input, value }) => {
+          const query = new URLSearchParams({ Function: fn });
+          if (input) query.set("Input", input);
+          if (value) query.set("Value", value);
+          return "/api/?" + query;
+        });
+        try {
+          const results = await nativeBatch(normalizeVmixBaseUrl(savedUrl), paths, vmixUser, vmixPass);
+          const ok = results.length === paths.length && results.every(Boolean);
+          addLog(batchLabel, ok ? "ok" : "error", ok ? "Executado no estúdio" : "Uma ou mais ações falharam", "local");
+          if (!silent) toast(ok ? { title: label, description: `${paths.length} ação(ões) enviada(s) ao vMix.` }
+            : { title: "Falha parcial no vMix", variant: "destructive" });
+          void silentRefresh();
+          return ok;
+        } catch {
+          addLog(batchLabel, "error", "Lote sem confirmação do Desktop", "local");
+          return false;
+        }
+      }
       let allSucceeded = true;
       for (const cmd of normalized) {
         const succeeded = await sendCommand(cmd.fn, cmd.input, cmd.value, silent);
@@ -1924,6 +1945,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
   const schedulerRefreshInFlightRef = useRef(false);
 
   useEffect(() => {
+    if (window.houseMixDesktop?.serverSchedulesVmix) return;
     if (remoteMode || !connected || !savedUrl || !user) return;
 
     const DAY_MAP: Record<string, number> = {

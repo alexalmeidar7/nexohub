@@ -83,9 +83,9 @@ export function planMusicImport({records,sharedAvailable,bytes}){
     terms:[...terms].map(term=>({term})),known:[...known.values()],plays,legacy,invalid};
 }
 async function batches(rows,write){for(let offset=0;offset<rows.length;offset+=chunk)await write(rows.slice(offset,offset+chunk));}
-export async function importStationMusic({source,target,binding,apply=false}){
+export async function importStationMusic({source,target,binding,apply=false,incremental=false}){
   const tenant=check(binding.tenantId),station=check(binding.stationId),owner=check(binding.ownerId);
-  const input=await readMusicSource(source,binding),plan=planMusicImport(input);
+  const input=await (source.readMusicSource??readMusicSource)(source,binding),plan=planMusicImport(input);
   if(!apply)return {...plan.counts,applied:false};
   if(!input.sharedAvailable||plan.invalid.length)throw Error("music_import_requires_review");
   const result=await target.begin(async tx=>{
@@ -94,27 +94,50 @@ export async function importStationMusic({source,target,binding,apply=false}){
     const [programBinding]=await tx`SELECT source_station_id,source_owner_id FROM housemix_station_imports WHERE tenant_id=${tenant}`;
     if(programBinding&&(programBinding.source_station_id!==station||programBinding.source_owner_id!==owner))throw Error("target_station_binding_mismatch");
     const [receipt]=await tx`SELECT source_station_id,source_owner_id,source_digest FROM housemix_music_imports WHERE tenant_id=${tenant}`;
+    let sourceRows=input.records;
     if(receipt){
-      if(receipt.source_station_id!==station||receipt.source_owner_id!==owner||receipt.source_digest!==plan.digest)throw Error("music_station_already_imported");
-      return {duplicate:true};
+      if(receipt.source_station_id!==station||receipt.source_owner_id!==owner)throw Error("music_station_already_imported");
+      if(!incremental){
+        if(receipt.source_digest!==plan.digest)throw Error("music_station_already_imported");
+        return {duplicate:true};
+      }
+      const key=row=>`${row.kind}:${row.id}`;
+      const incoming=new Map(sourceRows.map(row=>[key(row),row]));
+      for await(const pages of tx`SELECT id,kind,record FROM housemix_music_source_rows WHERE tenant_id=${tenant}`.cursor(chunk)){
+        for(const archived of pages){
+          const current=incoming.get(key(archived));
+          if(!current||JSON.stringify(current.record)!==JSON.stringify(archived.record))throw Error("music_incremental_source_conflict");
+          incoming.delete(key(archived));
+        }
+      }
+      sourceRows=[...incoming.values()];
+      if(!sourceRows.length)return {duplicate:true};
+      // Incremental catalog and operator policy changes require reconciliation.
+      // This mode appends history without changing an active rule or curiosity.
+      if(sourceRows.some(row=>row.kind!=="history"))throw Error("music_incremental_requires_catalog_review");
+    }else{
+      const [existing]=await tx`SELECT EXISTS(SELECT 1 FROM housemix_local_music_state WHERE tenant_id=${tenant}) OR EXISTS(SELECT 1 FROM housemix_local_music_plays WHERE tenant_id=${tenant}) OR EXISTS(SELECT 1 FROM housemix_local_music_curiosities WHERE tenant_id=${tenant}) OR EXISTS(SELECT 1 FROM housemix_local_music_blocked WHERE tenant_id=${tenant}) OR EXISTS(SELECT 1 FROM housemix_local_music_events WHERE tenant_id=${tenant}) AS present`;
+      if(existing.present)throw Error("target_music_already_populated");
+      await tx`INSERT INTO housemix_music_imports (tenant_id,source_station_id,source_owner_id,source_digest,counts)
+        VALUES (${tenant},${station},${owner},${plan.digest},${tx.json(plan.counts)})`;
     }
-    const [existing]=await tx`SELECT EXISTS(SELECT 1 FROM housemix_local_music_state WHERE tenant_id=${tenant}) OR EXISTS(SELECT 1 FROM housemix_local_music_plays WHERE tenant_id=${tenant}) OR EXISTS(SELECT 1 FROM housemix_local_music_curiosities WHERE tenant_id=${tenant}) OR EXISTS(SELECT 1 FROM housemix_local_music_blocked WHERE tenant_id=${tenant}) OR EXISTS(SELECT 1 FROM housemix_local_music_events WHERE tenant_id=${tenant}) AS present`;
-    if(existing.present)throw Error("target_music_already_populated");
-    await tx`INSERT INTO housemix_music_imports (tenant_id,source_station_id,source_owner_id,source_digest,counts)
-      VALUES (${tenant},${station},${owner},${plan.digest},${tx.json(plan.counts)})`;
-    await batches(input.records,rows=>tx`INSERT INTO housemix_music_source_rows (tenant_id,kind,id,record)
+    await batches(sourceRows,rows=>tx`INSERT INTO housemix_music_source_rows (tenant_id,kind,id,record)
       SELECT ${tenant},kind,id,record FROM jsonb_to_recordset(${tx.json(rows)}) AS x(kind text,id uuid,record jsonb)`);
-    await batches(plan.terms,rows=>tx`INSERT INTO housemix_local_music_blocked (tenant_id,term)
+    if(!receipt)await batches(plan.terms,rows=>tx`INSERT INTO housemix_local_music_blocked (tenant_id,term)
       SELECT ${tenant},term FROM jsonb_to_recordset(${tx.json(rows)}) AS x(term text)`);
-    await batches(plan.known,rows=>tx`INSERT INTO housemix_local_music_curiosities (tenant_id,artist_key,title_key,curiosity)
+    if(!receipt)await batches(plan.known,rows=>tx`INSERT INTO housemix_local_music_curiosities (tenant_id,artist_key,title_key,curiosity)
       SELECT ${tenant},artist_key,title_key,curiosity FROM jsonb_to_recordset(${tx.json(rows)}) AS x(artist_key text,title_key text,curiosity text)`);
-    await batches(plan.plays,rows=>tx`INSERT INTO housemix_local_music_plays (tenant_id,id,start_ms,artista,musica,duration_seconds)
+    const newIds=new Set(sourceRows.filter(row=>row.kind==="history").map(row=>row.id));
+    const [blocked]=receipt?await tx`SELECT coalesce(array_agg(term) FILTER (WHERE active), ARRAY[]::text[]) AS terms
+      FROM housemix_local_music_blocked WHERE tenant_id=${tenant}`:[{terms:[]}];
+    const isNew=row=>newIds.has(row.id)&&validTrack(row.artista,row.musica,blocked.terms);
+    await batches(plan.plays.filter(isNew),rows=>tx`INSERT INTO housemix_local_music_plays (tenant_id,id,start_ms,artista,musica,duration_seconds)
       SELECT ${tenant},id,start_ms,artista,musica,duration_seconds FROM jsonb_to_recordset(${tx.json(rows)}) AS x(id uuid,start_ms bigint,artista text,musica text,duration_seconds integer)`);
-    await batches(plan.legacy,rows=>tx`INSERT INTO housemix_local_music_legacy_plays (tenant_id,id,observed_ms,artista,musica)
+    await batches(plan.legacy.filter(isNew),rows=>tx`INSERT INTO housemix_local_music_legacy_plays (tenant_id,id,observed_ms,artista,musica)
       SELECT ${tenant},id,observed_ms,artista,musica FROM jsonb_to_recordset(${tx.json(rows)}) AS x(id uuid,observed_ms bigint,artista text,musica text)`);
     const [verified]=await tx`SELECT count(*)::int AS total FROM housemix_music_source_rows WHERE tenant_id=${tenant}`;
     if(verified.total!==input.records.length)throw Error("music_import_archive_mismatch");
-    return {duplicate:false};
+    return {duplicate:false,addedSourceRows:sourceRows.length};
   });
   return {...plan.counts,...result,applied:!result.duplicate};
 }
@@ -125,12 +148,12 @@ function localUrl(value,pattern){
 }
 async function cli(){
   const mode=process.argv[2]??"--preview";
-  if(process.argv.length>3||!["--preview","--apply"].includes(mode))throw Error("invalid_import_mode");
+  if(process.argv.length>3||!["--preview","--apply","--incremental"].includes(mode))throw Error("invalid_import_mode");
   const sourceUrl=localUrl(process.env.HOUSEMIX_IMPORT_SOURCE_URL,/^\/nexohub_restaurado_\d{8}$/);
-  const targetUrl=mode==="--apply"?localUrl(process.env.HOUSEMIX_IMPORT_TARGET_URL,/^\/housemix_(?:local|test)$/):null;
+  const targetUrl=mode!=="--preview"?localUrl(process.env.HOUSEMIX_IMPORT_TARGET_URL,/^\/housemix_(?:local|test)$/):null;
   if(targetUrl&&sourceUrl.hostname===targetUrl.hostname&&sourceUrl.port===targetUrl.port)throw Error("import_requires_separate_clusters");
   const source=postgres(sourceUrl.href,{max:1,connect_timeout:5}),target=targetUrl?postgres(targetUrl.href,{max:1,connect_timeout:5}):null;
-  try{console.log(JSON.stringify(await importStationMusic({source,target,apply:mode==="--apply",binding:{
+  try{console.log(JSON.stringify(await importStationMusic({source,target,apply:mode!=="--preview",incremental:mode==="--incremental",binding:{
     tenantId:process.env.HOUSEMIX_IMPORT_TENANT_ID,stationId:process.env.HOUSEMIX_IMPORT_STATION_ID,ownerId:process.env.HOUSEMIX_IMPORT_OWNER_ID}})));}
   finally{await Promise.all([source.end({timeout:5}),target?.end({timeout:5})]);}
 }

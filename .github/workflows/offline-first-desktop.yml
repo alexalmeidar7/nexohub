@@ -24,6 +24,10 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      - name: Setup Node for the host lifecycle test
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Build transport
         run: dotnet build infra/offline-first/desktop-client/HouseMix.OfflineFirst.Transport/HouseMix.OfflineFirst.Transport.csproj --configuration Release
       - name: Build local API host

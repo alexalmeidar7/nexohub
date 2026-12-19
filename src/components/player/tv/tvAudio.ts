@@ -53,7 +53,7 @@ function watchConnection(media:HTMLMediaElement){
 }
 /** Called inside the profile/visitor gesture before asynchronous station data arrives. */
 function unlockTvRadio() {
- if(audio)return;
+ if(audio){if(!userPaused&&!standby&&audio.paused)void playWithFade(audio);return;}
  audio=createAudio();audio.volume=0;
  audio.src="data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==";
  void audio.play().catch(()=>{});
@@ -67,7 +67,7 @@ function stopTvAudio() {
 /** Start once per station; a user's pause survives Home rerenders and navigation. */
 async function ensureTvRadio(url:string, station:string) {
  url=url.trim();if(!url)return;
- if(active && sourceUrl.trim()===url){owner=station;return;}
+ if(active && sourceUrl.trim()===url){owner=station;if(audio&&!userPaused&&!standby&&audio.paused)void playWithFade(audio);return;}
  if(active)stopTvAudio();
  if(!audio)audio=createAudio();
  const media=audio,version=++generation;sourceUrl=url;owner=station;active=true;userPaused=false;targetVolume=savedVolume();media.muted=standby || savedMuted();watchConnection(media);emit();
@@ -117,9 +117,23 @@ function retainTvAudio(media:HTMLMediaElement,hls:Hls|null,pausedByUser:boolean,
   if(!active||(owner.toLowerCase()!==station.toLowerCase()&&routeStation!==station.toLowerCase())||!engine||!audio||audio.paused||audio.ended||audio.seeking||audio.readyState<2)return null;
   try{const epoch=engine.playingDate?.getTime();return typeof epoch==="number"&&Number.isFinite(epoch)&&epoch>0?{source:engine,epoch}:null;}catch{return null;}
  },
-  snapshot:()=>`${active}:${playing}:${buffering()}`,
+  snapshot:()=>`${active}:${playing}:${buffering()}:${audio?.muted}:${targetVolume===0}`,
   subscribe:(fn:()=>void)=>{listeners.add(fn);return()=>{listeners.delete(fn);};},
-  state:()=>({active,playing,buffering:buffering()}),
+  state:()=>({active,playing,silent:!!audio&&(audio.muted||targetVolume===0),buffering:buffering()}),
+  enableSound:()=>{
+   if(!active||!audio||standby)return;
+   const media=audio;
+   targetVolume=savedVolume()||tvRadioVolume(.8);
+   try{
+    localStorage.setItem("player:lastMuted","0");
+    if(savedVolume()===0)localStorage.setItem("player:lastVolume","80");
+   }catch{}
+   userPaused=false;media.muted=false;
+   cancelFade();
+   if(media.paused)void playWithFade(media);
+   else media.volume=targetVolume;
+   emit();
+  },
   toggle:()=>{
    if(!audio)return;const media=audio;
    if(media.paused||userPaused||media.muted){userPaused=false;media.muted=savedMuted();targetVolume=savedVolume();void playWithFade(media);}
@@ -140,5 +154,5 @@ export const getTvAudioMedia=()=>controller.getMedia();
 export const getTvAudioSyncClock=(station:string)=>controller.getSyncClock?.(station)??null;
 export function useTvAudio(){
  useSyncExternalStore(controller.subscribe,controller.snapshot);
- return {...controller.state(),toggle:controller.toggle};
+ return {...controller.state(),toggle:controller.toggle,enableSound:controller.enableSound};
 }
