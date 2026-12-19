@@ -62,26 +62,6 @@ public sealed class LocalApiHostManager : IAsyncDisposable
             };
             startInfo.ArgumentList.Add(_options.ServerScriptPath);
             startInfo.Environment["DATABASE_URL"] = _options.DatabaseUrl;
-            foreach (var key in new[] { "HOUSEMIX_ACCESS_CONFIG", "HOUSEMIX_ACCESS_UNLOCK", "HOUSEMIX_ACCESS_TENANT" })
-                startInfo.Environment.Remove(key);
-            if (OperatingSystem.IsWindows())
-            {
-                try
-                {
-                    var binding = StationAccessStore.Read();
-                    if (binding != null)
-                    {
-                        startInfo.Environment["HOUSEMIX_ACCESS_CONFIG"] = binding.Vault;
-                        startInfo.Environment["HOUSEMIX_ACCESS_UNLOCK"] = binding.Password;
-                        startInfo.Environment["HOUSEMIX_ACCESS_TENANT"] = binding.Tenant.ToString();
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
-                    System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
-                {
-                    Console.Error.WriteLine("access_binding_unavailable");
-                }
-            }
             startInfo.Environment["HOUSEMIX_API_HOST"] = "127.0.0.1";
             startInfo.Environment["HOUSEMIX_API_PORT"] = _options.Port.ToString(
                 System.Globalization.CultureInfo.InvariantCulture);

@@ -40,7 +40,6 @@ describe("Ativação da emissora",()=>{
  it("mostra a contagem da origem e não oferece ativação prematura",async()=>{
    setup("prepared",true,{phase:"source",done:10,total:27,table:"programas"});
    expect(await screen.findByText("10 de 27 nesta etapa")).toBeTruthy();
-   expect(screen.getByText("37% nesta etapa")).toBeTruthy();
    expect(screen.queryByText(/Revisar e ativar/)).toBeNull();
  });
  it("aceite final exige senha local confirmada",async()=>{

@@ -29,7 +29,7 @@ async function persistOne(target, content, { io = fs, emit = () => {} } = {}) {
   try { emit({ id, operation: "write", phase: "start" }); } catch {}
   try {
     await io.writeFile(temp, content, "utf8");
-    await require("./atomic-publish.cjs").publishAtomically(io,temp,target);
+    await io.rename(temp, target);
     try { emit({ id, operation: "write", phase: "end", ok: true }); } catch {}
     return { path: target, changed: true };
   } catch (error) {

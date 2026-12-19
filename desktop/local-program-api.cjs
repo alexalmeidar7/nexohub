@@ -76,7 +76,6 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     },
     renew: token => request("/v1/operators/renew", { method: "POST", token, body: {} }),
     logout: token => request("/v1/operators/logout", { method: "POST", token, body: {} }),
-    databaseStatus: token => request("/v1/operators/database",{token}),
     listOperators(token, after) {
       if (domain !== "programs" || !localWriterAllowed) throw new Error("primary_server_required");
       if (after != null && (typeof after !== "string" || after.length > 160)) throw new Error("invalid_operator_cursor");

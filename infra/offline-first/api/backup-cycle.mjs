@@ -50,13 +50,7 @@ async function writeReceipt(file,key,receipt,{exclusive=false}={}){
     const f=await open(temp,'wx',0o600);
     try{await f.writeFile(JSON.stringify({receipt,signature:mac(key,receipt)}));await f.sync();}finally{await f.close();}
     if(exclusive)await link(temp,file);
-    else for(let attempt=0;;attempt++){
-      try{await rename(temp,file);break;}
-      catch(error){
-        if(attempt>=5||!['EPERM','EBUSY','EACCES'].includes(error.code))throw error;
-        await new Promise(resolve=>setTimeout(resolve,30*2**attempt));
-      }
-    }
+    else await rename(temp,file);
   }
   finally{await unlink(temp).catch(e=>{if(e.code!=='ENOENT')throw e;});}
 }

@@ -20,18 +20,6 @@ internal static class Program
             return 1;
         }
 
-        if (args is ["--bind-access"])
-        {
-            if (!Console.IsInputRedirected) return 2;
-            try
-            {
-                var binding = await System.Text.Json.JsonSerializer.DeserializeAsync<StationAccessStore.Binding>(Console.OpenStandardInput());
-                if (binding is null) return 2;
-                StationAccessStore.Bind(binding);
-                return 0;
-            }
-            catch { Console.Error.WriteLine("access_binding_refused"); return 2; }
-        }
         if (args is ["--activation-worker"])
         {
             try
@@ -328,8 +316,7 @@ internal static class Program
             "028_local_interaction_history.sql",
             "029_local_interaction_schedule.sql",
             "030_local_interaction_media.sql",
-            "031_listener_vote_changes.sql",
-            "032_station_access.sql"
+            "031_listener_vote_changes.sql"
         })
         {
             var path = Path.Combine(schemaDirectory, fileName);

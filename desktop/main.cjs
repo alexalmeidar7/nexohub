@@ -130,7 +130,6 @@ function safeXmlName(value) {
   return typeof value === "string" && /^[a-z0-9][a-z0-9_-]{0,79}\.xml$/i.test(value);
 }
 
-const {studioPaths,publishPaths}=require("./station-xml-paths.cjs");
 function xmlFilePath(accountSlug, filename) {
   if (!safeXmlName(filename)) throw new Error("Invalid XML filename");
   return path.join(accountAssetsRoot(accountSlug), "xmls", filename);
@@ -441,11 +440,14 @@ function configureDesktopIpc() {
     execFile(provisioner, ["--prepare-station-lan"], { windowsHide: true, timeout: 20_000 },
       error => error ? reject(new Error("station_lan_setup_failed")) : resolve());
   });
+  const canProvision = () => process.platform === "win32" && app.isPackaged && !isLocutor && !isProgramsHomologation && !pairedWorkstation &&
+    !hasProvisionedDatabase(process.env) && fs.existsSync(provisioner) &&
+    fs.existsSync(path.join(path.dirname(path.dirname(provisioner)), "postgres", "bin", "initdb.exe"));
   const requireSetupRenderer = event => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
   };
   ipcMain.handle("housemix:station-activation", async(event,action,args)=>{
-    if (action === "activate" && ["1.0.104","1.0.105"].includes(app.getVersion())) throw Error("Ativação definitiva desabilitada nesta versão.");
+    if (action === "activate" && app.getVersion() === "1.0.104") throw Error("Ativação definitiva desabilitada nesta versão.");
     requireSetupRenderer(event);
     if(!activation||event.sender!==mainWindow?.webContents||localWorkspace)throw Error("activation_unavailable");
     return activation.handle(mainWindow,action,args);
@@ -487,6 +489,46 @@ function configureDesktopIpc() {
       await workstationPairing.pair({ invite, label, certificate, replacePrevious: Boolean(pairedWorkstation) });
       app.relaunch();
       app.quit();
+      return true;
+    } finally {
+      provisioning = false;
+    }
+  });
+  ipcMain.handle("housemix:can-provision-server", event => {
+    requireSetupRenderer(event);
+    return canProvision();
+  });
+  ipcMain.handle("housemix:provision-server", async (event, value) => {
+    requireSetupRenderer(event);
+    const station = typeof value === "string" ? value.trim() : "";
+    if (!station || station.length > 160 || /[\p{Cc}\p{Cf}]/u.test(station)) throw new Error("invalid_station_name");
+    if (provisioning || !canProvision()) throw new Error("server_provisioning_unavailable");
+    provisioning = true;
+    try {
+      const confirmation = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+        type: "question", title: "Servidor local do House Mix",
+        message: `Preparar este computador como servidor local de ${station}?`,
+        detail: "O House Mix criará uma instância PostgreSQL exclusiva nesta conta Windows.",
+        buttons: ["Preparar servidor", "Cancelar"], defaultId: 1, cancelId: 1,
+        checkboxLabel: "Permitir o pareamento de estações na rede privada da rádio",
+        checkboxChecked: false,
+      });
+      if (confirmation.response !== 0) return false;
+      await new Promise((resolve, reject) => {
+        execFile(provisioner, ["--managed", station], { windowsHide: true, timeout: 300_000 },
+          error => error ? reject(new Error("server_provisioning_failed")) : resolve());
+      });
+      if (confirmation.checkboxChecked) {
+        try {
+          await prepareStationLan();
+        } catch {
+          await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+            type: "warning", title: "Rede local do House Mix",
+            message: "Não foi possível preparar a identidade de rede. O servidor local continuará disponível neste computador.",
+          });
+        }
+      }
+      void startLocalRuntime();
       return true;
     } finally {
       provisioning = false;
@@ -703,9 +745,7 @@ function configureDesktopIpc() {
           onError:(filename,error)=>console.warn("Local studio feed",filename,error.message),
           fetchXml:kind=>api.studioXml(token,kind,true),
           async exists(filename){
-            const files=filename==="broadcast.xml"?[filename,"geral.xml"]:[filename];
-            try{return (await Promise.all(files.flatMap(name=>studioPaths(primarySession,slug,name,xmlFilePath))
-              .map(target=>fs.promises.lstat(target)))).every(stat=>stat.isFile());}
+            try{return (await fs.promises.lstat(xmlFilePath(slug,filename))).isFile();}
             catch(error){if(error?.code==="ENOENT")return false;throw error;}
           },
           async materialize(hash){
@@ -722,22 +762,11 @@ function configureDesktopIpc() {
             return target;
           },
           async persist(filename,xml){
-            if(active())await publishPaths(studioPaths(primarySession,slug,filename,xmlFilePath),xml,active,{
+            const target=xmlFilePath(slug,filename);
+            await fs.promises.mkdir(path.dirname(target),{recursive:true});
+            if(active())await writeXmlIfChanged(target,xml,{
               emit:activity=>{if(active())sender.send("housemix:local-activity",activity);},
             });
-            if(filename==="broadcast.xml"&&active()){
-              const {generalXml}=require("./local-general-xml.cjs");
-              const results=await Promise.allSettled(studioPaths(primarySession,slug,"geral.xml",xmlFilePath).map(async file=>{
-                const old=await fs.promises.readFile(file,"utf8").catch(error=>{
-                  if(error.code!=="ENOENT")throw error;
-                  return "";
-                });
-                const next=generalXml(old,xml,path.basename(path.dirname(path.dirname(file))));
-                if(next!==old)await publishPaths([file],next,active);
-              }));
-              const failed=results.find(r=>r.status==="rejected");
-              if(failed)throw failed.reason;
-            }
           },
         });
         const cleanup=()=>{sender.removeListener("destroyed",cleanup);publisher.stop();};
@@ -753,8 +782,8 @@ function configureDesktopIpc() {
       if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
       return result;
     }
-    if (operation === "database-status" || operation === "operator-list" || operation === "operator-revoke") {
-      const result = await (operation === "database-status" ? api.databaseStatus(token) : operation === "operator-list" ? api.listOperators(token, value) : api.revokeOperator(token, value));
+    if (operation === "operator-list" || operation === "operator-revoke") {
+      const result = await (operation === "operator-list" ? api.listOperators(token, value) : api.revokeOperator(token, value));
       if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
       return result;
     }
@@ -839,8 +868,7 @@ function configureDesktopIpc() {
       if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
       const filename = "roteiro.xml";
       const target = xmlFilePath(station, filename);
-      await publishPaths(studioPaths(primarySession,station,filename,xmlFilePath),xml,
-        ()=>programSessions.get(event.sender)===token);
+      await writeXmlIfChanged(target, xml);
       if (await fs.promises.readFile(target, "utf8") !== xml) throw new Error("script_publication_superseded");
       void weatherReplica?.publish(station, xml, filename).catch(() => {});
       return true;
@@ -920,8 +948,7 @@ function configureDesktopIpc() {
       if (previous) throw new Error("local_music_login_already_active");
       const send = (channel, payload) => { if (!sender.isDestroyed()) sender.send(channel, payload); };
       const directory = path.join(app.getPath("userData"), "local-music");
-      const sink = createLocalMusicXmlSink(directory, api.scope, operationalMusic ? xmlFilePath(slug,"musica.xml") : undefined,
-        operationalMusic ? studioPaths(primarySession,slug,"musica.xml",xmlFilePath).slice(1) : []);
+      const sink = createLocalMusicXmlSink(directory, api.scope, operationalMusic ? xmlFilePath(slug,"musica.xml") : undefined);
       const runtime = createLocalMusicRuntime({ api, directory,
         encryption: safeStorage, expectedBinding: operationalMusic ? {sourceOwner,slug} : null, onSnapshot: payload => {
           send("housemix:local-music-update", payload);
@@ -1299,14 +1326,9 @@ function resolveLocalApiHostPath() {
 
 async function startLocalRuntime() {
   if (isQuitting || localApiHost) return;
-  let host,channel;
+  let host;
   try {
-    if(primarySession&&activation){
-      try{channel=await activation.backupChannel(primarySession);}
-      catch{console.warn("NEXO_BACKUP_CHANNEL_UNAVAILABLE");}
-    }
-    if(isQuitting||localApiHost)return;
-    host = startLocalApiHost({ executablePath: resolveLocalApiHostPath(), env: {...process.env,...channel?.env}, spawnProcess: spawn });
+    host = startLocalApiHost({ executablePath: resolveLocalApiHostPath(), env: process.env, spawnProcess: spawn });
     if (!host.configured) return;
     localApiHost = host;
     publishLocalServerStatus("starting");
@@ -1319,7 +1341,6 @@ async function startLocalRuntime() {
     console.warn("House Mix local API unavailable");
     await host?.stop().catch(() => {});
   } finally {
-    channel?.close();
     if (host && localApiHost === host) localApiHost = null;
   }
   if (!isQuitting) {
@@ -1362,7 +1383,13 @@ app.whenReady().then(async () => {
           root:path.join(process.env.LOCALAPPDATA,"HouseMix","OfflineFirst"),
           ready:()=>localServerStatus==="ready",start:startLocalRuntime,paired:()=>!!pairedWorkstation});
         const saved=activation.load();
-        if(saved){primarySession=saved;localWorkspace=true}
+        if(saved){
+          const choice=await dialog.showMessageBox({type:"question",title:"House Mix Desktop",
+            message:"Abrir o Plano A neste computador?",
+            detail:"Use o ambiente online apenas para consulta durante a homologação. As alterações locais não são enviadas automaticamente à nuvem.",
+            buttons:["Plano A local","Ambiente online"],defaultId:0,cancelId:0});
+          if(choice.response===0){primarySession=saved;localWorkspace=true}
+        }
       }
     }
     if (isProgramsHomologation) {

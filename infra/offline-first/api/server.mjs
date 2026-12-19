@@ -25,8 +25,6 @@ import { startStationBackup,startScheduledAdsReplay,startScheduledInteractivityR
 import { registerLocalBackupRoutes } from "./local-backup-routes.mjs";
 import { startNexoStream } from "./nexo-stream.mjs";
 import { evidencePublisher } from "./nexo-evidence.mjs";
-import { consumeBackupKeys } from "./nexo-host-keys.mjs";
-import { startAccessSync } from "./central-access.mjs";
 import { resolveApiHost, resolveLocalDatabase, resolveSnapshotLan } from "./network-config.mjs";
 import { resolveTlsOptions } from "./tls-config.mjs";
 import { createSnapshotLanServer, lanWorkstationEnrollment } from "./snapshot-lan.mjs";
@@ -53,11 +51,7 @@ const lanTls = lan ? resolveTlsOptions({
 delete process.env.HOUSEMIX_SNAPSHOT_LAN_KEY_PEM;
 const databaseUrl = resolveLocalDatabase(process.env.DATABASE_URL);
 const db = postgres(databaseUrl, { max: 10, idle_timeout: 20, connect_timeout: 5 });
-const backupKeys=await consumeBackupKeys(process.env).catch(()=>{
-  console.warn("NEXO_BACKUP_CHANNEL_UNAVAILABLE");
-  return null;
-});
-const evidence=evidencePublisher(db,process.env,backupKeys);
+const evidence=evidencePublisher(db,process.env);
 const app = express();
 if (process.env.HOUSEMIX_HMO_BROWSER_ORIGIN) {
   app.use(localHmoBrowser({origin:process.env.HOUSEMIX_HMO_BROWSER_ORIGIN,deviceKey:process.env.HOUSEMIX_HMO_BROWSER_DEVICE_KEY}));
@@ -288,20 +282,11 @@ if (programsEnabled) {
     });
 }
 
-const receiptState=new Map(),captureState=new Map();
-app.get(["/v1/distribution","/v1/operators/database"], authenticateDevice, async (req, res) => {
+app.get("/v1/distribution", authenticateDevice, async (req, res) => {
   res.set("Cache-Control", "no-store");
   try {
-    const actor=await resolveOperatorSession(req);
-    if (!actor) return res.status(401).json({ error: "invalid_local_session" });
+    if (!await resolveOperatorSession(req)) return res.status(401).json({ error: "invalid_local_session" });
     const tenant = req.device.tenant_id;
-    let detail;
-    if(req.path==="/v1/operators/database"){
-      if(!["owner","admin"].includes(actor.role))return res.status(403).json({error:"operator_management_required"});
-      const [state]=await db`SELECT plan,frozen,epoch::text FROM housemix_local_authority WHERE tenant_id=${tenant}`;
-      const [latest]=await db`SELECT revision::text,applied_at FROM housemix_access_log WHERE tenant_id=${tenant} ORDER BY housemix_access_log.revision DESC LIMIT 1`;
-      detail={authority:state??null,latest:latest??null,receipt:receiptState.get(tenant)??null,capture:captureState.get(tenant)??null};
-    }
     const [imports] = await db`
       SELECT EXISTS (SELECT 1 FROM housemix_station_imports WHERE tenant_id = ${tenant}) AS "programsImported",
              EXISTS (SELECT 1 FROM housemix_music_imports WHERE tenant_id = ${tenant}) AS "musicImported",
@@ -311,7 +296,6 @@ app.get(["/v1/distribution","/v1/operators/database"], authenticateDevice, async
              (SELECT count(*)::int FROM housemix_station_media WHERE tenant_id = ${tenant}) AS files
     `;
     return res.json({
-      ...detail,
       ...distribution.presence(tenant),
       ...distribution.activity(tenant),
       serverName,
@@ -685,9 +669,9 @@ const protocol = tlsOptions ? "https" : "http";
 const server = tlsOptions
   ? createHttpsServer(tlsOptions, app)
   : createHttpServer(app);
-async function authenticateProgramSocket(headers,stream) {
+async function authenticateProgramSocket(headers) {
   const device = await findDevice(headers.authorization);
-  return device && await resolveOperatorSession({ device, path:"/v1/"+stream+"/realtime",get: (name) => headers[name] }) ? device : null;
+  return device && await resolveOperatorSession({ device, get: (name) => headers[name] }) ? device : null;
 }
 const scriptStream = path => path?.startsWith("/v1/scripts/realtime?");
 const musicStream = path => path?.startsWith("/v1/music/realtime?");
@@ -727,9 +711,7 @@ let stopAdsReplay = () => {};
 let stopInteractivityReplay = () => {};
 let stopBlitzExpiry = () => {};
 let stopVmix = async () => {};
-let stopAccess=()=>{};
 server.listen(port, host, () => {
-  stopAccess=startAccessSync(db,process.env,(id,value)=>receiptState.set(id,value));
   const scheduler = startVmixSchedule(db,process.env).catch(()=>{
     console.error("House Mix vMix scheduler disabled due to invalid configuration");
     return async()=>{};
@@ -743,7 +725,7 @@ server.listen(port, host, () => {
     }, () => console.warn("House Mix Blitz expiration unavailable"),
     process.env.HOUSEMIX_AUTHORITY_APPROVED === "true" ? process.env.HOUSEMIX_AUTHORITY_PLAN : undefined);
   }
-  stopNexo=startNexoStream(process.env,db,backupKeys,(id,value)=>captureState.set(id,value));
+  stopNexo=startNexoStream(process.env,db);
   evidence?.start();
   stopBackup = startStationBackup(process.env, databaseUrl, {
     db,
@@ -796,7 +778,6 @@ if (lan) {
   });
 }
 async function shutdown() {
-  stopAccess();
   await stopVmix();
   stopDiscovery();
   stopBackup();

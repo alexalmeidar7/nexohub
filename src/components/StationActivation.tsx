@@ -5,7 +5,6 @@ import {supabase} from "@/integrations/supabase/client";
 type Progress={phase:string;table?:string;total?:number;done?:number;bytes?:number;rows?:number;files?:number;mediaBytes?:number;reason?:string;recovered?:boolean};
 type Status={state:"new"|"resume"|"prepared"|"partial"|"other";certificate:boolean;api:boolean;lan:boolean;busy:boolean;active:boolean;database:string;media:string;locked:boolean;progress?:Progress};
 const messages:Record<string,string>={
-  integrity:"A grade ativa está vazia ou há dados divergentes. O Plano A permanece bloqueado até a conferência da origem e da cópia local.",
   identity:"Entre novamente com a conta titular da emissora.",station:"Não foi possível confirmar uma única emissora ativa para a conta.",
   principal:"O computador principal mudou. Confira a seleção antes de continuar.",existing:"Há outra instalação ou vínculo. Preserve as pastas e confira a conta e o computador.",
   changed:"A origem mudou desde a validação. Repita a importação antes de ativar.",path:"Escolha uma pasta local sem redirecionamentos.",
@@ -51,8 +50,6 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
   }
   if(!call)return <p className="text-sm">Abra o HMD 1.0.103 ou superior no principal para preparar o Plano A.</p>;
   const p=status?.progress,busy=working||status?.busy,verified=p?.phase==="verified";
-  const measured=p&&["source","media"].includes(p.phase)&&Number.isSafeInteger(p.done)&&Number.isSafeInteger(p.total)&&p.total!>0&&p.done!>=0&&p.done!<=p.total!;
-  const percent=measured?Math.floor(100*p.done!/p.total!):undefined;
   const blocked=!allowed||!status||status.state==="other"||status.state==="partial";
   const button="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50";
   return <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-800">
@@ -65,7 +62,7 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
       <div className="rounded-lg bg-slate-50 p-3">LAN · <b>{status?.lan?"Servidor TLS confirmado":status?.certificate?"Certificado presente, sem conexão confirmada":"Não configurada"}</b></div>
     </div>
     {!allowed?<p>Use a conta titular no computador principal para continuar.</p>:blocked?<p>{status?"Há uma instalação parcial ou de outra conta. Não recrie o banco. Confira o perfil Windows e as unidades.":"Consultando o perfil do Windows…"}</p>:
-    status.active?<div className="flex gap-2"><ShieldCheck size={20}/>Plano A autorizado. Reinicie o HMD em horário seguro e escolha Plano A local. Confira o pareamento e a última confirmação de recebimento nas reservas.</div>:
+    status.active?<div className="flex gap-2"><ShieldCheck size={20}/>Plano A autorizado. Reinicie o HMD em horário seguro e escolha Plano A local. O Nexo Backup aguarda pareamento.</div>:
     <>
       <p>O HMD continua online até a confirmação e o reinício. O assistente não desliga o Supabase.</p>
       <fieldset disabled={busy} className="space-y-3">
@@ -91,8 +88,8 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
     </>}
     {p&&<div className="rounded-xl bg-slate-50 p-3" role="status"><b>{phases[p.phase]}</b>
       {p.phase==="source"&&p.table&&<p>{p.table}</p>}
-      {percent!==undefined&&<><p className="font-semibold">{percent}% nesta etapa</p><progress aria-label="Progresso da etapa" className="w-full" value={p.done} max={p.total}/><p>{p.done} de {p.total} nesta etapa</p></>}
-      {p.rows!=null&&<p>{p.rows} registros lidos · {size(p.bytes)} · {p.files??(p.phase==="media"?p.done:0)??0} arquivos conferidos · {size(p.mediaBytes)}</p>}
+      {["source","media"].includes(p.phase)&&!!p.total&&<><progress className="w-full" value={p.done} max={p.total}/><p>{p.done} de {p.total} nesta etapa</p></>}
+      {p.rows!=null&&<p>{p.rows} registros lidos · {size(p.bytes)} · {p.files??0} arquivos conferidos · {size(p.mediaBytes)}</p>}
       {p.reason&&<p className="text-red-800">{messages[p.reason]||"Divergência na importação. Mantenha a operação online e revise os registros antes de prosseguir."}</p>}
     </div>}
     {error&&<p role="alert">{error}</p>}

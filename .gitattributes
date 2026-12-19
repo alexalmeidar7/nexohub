@@ -1,0 +1,5 @@
+# HMD official build: packaged sources keep LF on every checkout (system git uses core.autocrlf=true).
+desktop/*.cjs text eol=lf
+infra/offline-first/** text=auto eol=lf
+scripts/*.mjs text eol=lf
+public/** text=auto eol=lf

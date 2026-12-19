@@ -3,18 +3,6 @@ import { hashOperatorPassword, verifyOperatorPassword, normalizeOperatorEmail } 
 
 const digest = (s) => crypto.createHash("sha256").update(s, "utf8").digest();
 const SESSION_HOURS = 12;
-export function accessModule(path=""){
-  if(/^\/v1\/operators\/(session|renew|logout)$/.test(path))return "";
-  if(path.includes("/backup"))return "backup";
-  if(path.includes("/scripts"))return "scripts";
-  if(path.includes("/music"))return "music";
-  if(/\/(interactivity|listeners|activities|interaction-history)/.test(path))return "interactivity";
-  if(/\/(broadcast|studio-|teleprompter)/.test(path))return "studio";
-  if(path.includes("/calendar"))return "calendar";
-  if(/\/(commercial|ads-report|blitz-history)/.test(path))return "commercial";
-  if(path.includes("/operators/"))return "administration";
-  return "programs";
-}
 
 function validSubject(subject) {
   return typeof subject === "string" && subject.length >= 1 && subject.length <= 160;
@@ -45,17 +33,13 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
       return res.status(400).json({ error: "invalid_operator" });
     }
     try {
-      const result = await db.begin(async tx=>{
-        await tx`SELECT id FROM tenants WHERE id=${req.device.tenant_id} FOR SHARE`;
-        return tx`
+      const result = await db`
         INSERT INTO local_operator_accounts
           (tenant_id, user_subject, email, password_verifier, role, status, updated_at)
-        SELECT ${req.device.tenant_id}, ${subject}, ${email}, ${verifier}, ${role}, 'active', now()
-        WHERE NOT EXISTS(SELECT 1 FROM housemix_access_log WHERE tenant_id=${req.device.tenant_id})
+        VALUES (${req.device.tenant_id}, ${subject}, ${email}, ${verifier}, ${role}, 'active', now())
         ON CONFLICT (tenant_id, user_subject) DO NOTHING
         RETURNING user_subject, email, role, status
       `;
-      });
       if (!result.length) return res.status(409).json({ error: "operator_already_exists" });
       return res.status(201).json({ user: publicUser(result[0]) });
     } catch {
@@ -73,7 +57,6 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
     }
     try {
       const result = await db.begin(async (tx) => {
-        await tx`SELECT id FROM tenants WHERE id=${req.device.tenant_id} FOR SHARE`;
         const rows = await tx`
           SELECT user_subject, email, role, status, password_verifier,
                  failed_attempts, locked_until
@@ -83,9 +66,6 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
         `;
         if (!rows.length) return null;
         const row = rows[0];
-        const [license]=await tx`SELECT enabled AND (valid_until IS NULL OR valid_until>now()) AS valid
-          FROM housemix_access_policy WHERE tenant_id=${req.device.tenant_id} AND user_subject=''`;
-        if(license&&!license.valid)return null;
         if (row.status !== "active" || (row.locked_until && new Date(row.locked_until) > new Date())) {
           return null;
         }
@@ -123,24 +103,18 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
   });
 
   const resolveSession = async (req, sql = db) => {
-    const required=accessModule(req.path);
     const token = req.get("x-housemix-operator-session");
     if (typeof token !== "string" || !/^[A-Za-z0-9_-]{40,64}$/.test(token)) return null;
     const rows = await sql`
       SELECT a.user_subject, a.email, a.role, a.status
       FROM local_operator_sessions s
       JOIN local_operator_accounts a ON a.tenant_id = s.tenant_id AND a.user_subject = s.user_subject
-      LEFT JOIN housemix_access_policy l ON l.tenant_id=s.tenant_id AND l.user_subject=''
-      LEFT JOIN housemix_access_policy p ON p.tenant_id=s.tenant_id AND p.user_subject=s.user_subject
       WHERE s.tenant_id = ${req.device.tenant_id}
         AND s.device_id = ${req.device.id}
         AND s.session_hash = ${digest(token)}
         AND s.revoked_at IS NULL
         AND s.expires_at > now()
         AND a.status = 'active'
-        AND (l.tenant_id IS NULL OR (l.enabled AND (l.valid_until IS NULL OR l.valid_until>now())
-          AND (${required}::text='' OR ${required}=ANY(l.modules))))
-        AND (p.tenant_id IS NULL OR (p.enabled AND (${required}::text='' OR ${required}=ANY(p.modules))))
       LIMIT 1
     `;
     if(rows[0]&&req.path)req.operatorVerified=true;
@@ -216,8 +190,6 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
         if (!["owner", "admin"].includes(actor.role) || actor.user_subject === subject) {
           return { status: 403, error: "operator_management_required" };
         }
-        const [managed] = await tx`SELECT 1 FROM housemix_access_log WHERE tenant_id=${tenantId} LIMIT 1`;
-        if (managed) return { status: 403, error: "central_management_required" };
         const [target] = await tx`SELECT user_subject, email, role, status FROM local_operator_accounts
           WHERE tenant_id = ${tenantId} AND user_subject = ${subject} FOR UPDATE`;
         if (!target) return { status: 404, error: "operator_not_found" };

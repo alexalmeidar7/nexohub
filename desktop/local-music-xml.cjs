@@ -1,4 +1,6 @@
+const fs=require("node:fs/promises");
 const path=require("node:path");
+const {writeXmlIfChanged}=require("./local-xml-write.cjs");
 const {validReplicaXml}=require("./xml-replica-policy.cjs");
 const esc=value=>String(value??"").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");
 function renderLocalMusicXml(snapshot,now=Date.now()){
@@ -15,7 +17,7 @@ function renderLocalMusicXml(snapshot,now=Date.now()){
   if(!validReplicaXml("musica.xml",xml))throw Error("invalid_music_xml_contract");
   return xml;
 }
-function createLocalMusicXmlSink(directory,scope,approvedTarget,mirrors=[]){
+function createLocalMusicXmlSink(directory,scope,approvedTarget){
   if(typeof scope!=="string"||!/^[a-f0-9]{64}$/.test(scope))throw Error("invalid_music_xml_scope");
   const filename=approvedTarget??path.join(directory,scope,"vmix","musica.xml");
   if(!path.isAbsolute(filename)||path.basename(filename)!=="musica.xml")throw Error("invalid_music_xml_target");
@@ -27,7 +29,8 @@ function createLocalMusicXmlSink(directory,scope,approvedTarget,mirrors=[]){
       const work=queue.catch(()=>{}).then(async()=>{
         if(cursor<latest)return {path:filename,changed:false};
         const xml=renderLocalMusicXml(snapshot);
-        const result=await require("./station-xml-paths.cjs").publishPaths([filename,...mirrors],xml,()=>true);
+        await fs.mkdir(path.dirname(filename),{recursive:true});
+        const result=await writeXmlIfChanged(filename,xml);
         latest=cursor;
         return result;
       });

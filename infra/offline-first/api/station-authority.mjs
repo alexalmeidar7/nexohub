@@ -3,8 +3,6 @@ import {signAuthority,verifyAuthority,nodeFingerprint} from './authority-control
 import {replayInteractionRows} from './reserve-interactivity.mjs';
 const tables=['housemix_local_programs','housemix_program_events','housemix_station_imports','housemix_imported_presenters','housemix_imported_program_sources','housemix_station_media','housemix_local_music_state','housemix_local_music_plays','housemix_local_music_events','housemix_local_music_blocked','housemix_local_music_curiosities','housemix_music_imports','housemix_music_source_rows','housemix_local_music_legacy_plays','housemix_local_music_catalog_edits','housemix_local_music_blocked_edits','sync_outbox','housemix_local_scripts','housemix_local_script_revisions','housemix_local_script_sources','housemix_commercial_records','housemix_commercial_revisions','housemix_commercial_sources','housemix_commercial_imports'];
 const interactivityTables=['housemix_interaction_activities','housemix_interaction_changes','housemix_interaction_votes','housemix_interaction_chat'];
-const accessTables=['housemix_access_log','housemix_access_policy'];
-const identityTables=['local_operator_accounts','tenant_memberships'];
 const listenerTables=['housemix_listener_credentials','housemix_listener_votes'];
 const adsReportTables=['housemix_ads_report_sources','housemix_ads_report_events'];
 // Digest every business row (including binary media) in a consistent frozen
@@ -19,7 +17,7 @@ export async function frozenDigest(tx,tenant){
    for(const row of page)hash.update(row.hash+'\n');
   }
  }
- for(const group of [interactivityTables,listenerTables,adsReportTables,accessTables,identityTables]){
+ for(const group of [interactivityTables,listenerTables,adsReportTables]){
   const installed=await tx`SELECT name FROM unnest(${group}::text[]) AS t(name)
     WHERE to_regclass('public.' || name) IS NOT NULL`;
   if(installed.length && installed.length!==group.length)throw Error('authority_schema_incomplete');

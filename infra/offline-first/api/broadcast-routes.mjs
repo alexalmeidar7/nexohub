@@ -14,23 +14,18 @@ export function onAir(programs, now, timezone) {
     timeZone:timezone,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23",
   }).formatToParts(now).map(({type,value})=>[type,value]));
   const date=`${parts.year}-${parts.month}-${parts.day}`;
-  const time=`${parts.hour}:${parts.minute}:${parts.second}`;
-  const wall=value=>/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(value)?
-    (value.length===5?value+":00":value):"";
+  const time=`${parts.hour}:${parts.minute}`;
   const today=new Date(date+"T00:00:00Z");
   const days=["Domingo","Segunda","Ter\u00e7a","Quarta","Quinta","Sexta","S\u00e1bado"];
   const yesterday=new Date(today.getTime()-86400000).toISOString().slice(0,10);
   const current=programs.filter(row=>{
-    const start=wall(text(row.horario_inicio)),end=wall(text(row.horario_fim));
-    if(/podcast/i.test(text(row.estudio)))return false;
+    const start=text(row.horario_inicio).slice(0,5),end=text(row.horario_fim).slice(0,5);
     if(!start||!end||start===end||row.ativo===false||row.deleted_at) return false;
     const previous=end<start&&time<end;
     if(row.variavel ? row.data_variavel!==(previous?yesterday:date) :
       !row.dias_semana?.includes(days[(today.getUTCDay()+(previous?6:0))%7])) return false;
     return previous || (time>=start&&(end<start||time<end));
-  }).sort((a,b)=>Number(Boolean(b.variavel))-Number(Boolean(a.variavel))||
-    Number(wall(a.horario_inicio)>time)-Number(wall(b.horario_inicio)>time)||
-    wall(b.horario_inicio).localeCompare(wall(a.horario_inicio))||String(a.id).localeCompare(String(b.id)))[0];
+  }).sort((a,b)=>Number(Boolean(b.variavel))-Number(Boolean(a.variavel))||String(a.id).localeCompare(String(b.id)))[0];
   return {current,date,weekday:days[today.getUTCDay()],seconds:+parts.hour*3600 + +parts.minute*60 + +parts.second};
 }
 
@@ -87,11 +82,7 @@ export function renderBroadcastXml({config,programs,presenters,logos,music,ticke
   const background=config.useCustomAssuntoBg&&(!config.assuntoBgProgramaIds?.length||config.assuntoBgProgramaIds.includes(current?.id));
   const values={
     xml_atualizado_em:now.toISOString(),intervalo_atualizacao:"5",
-    programa_nome:current?.nome,programa_logo:mediaPath(current?.selo)||mediaPath(current?.thumb)||mediaPath(current?.capa),
-    programa_thumb:mediaPath(current?.thumb)||mediaPath(current?.capa)||mediaPath(current?.selo),
-    programa_inicio:text(current?.horario_inicio).slice(0,5),programa_fim:text(current?.horario_fim).slice(0,5),
-    programa_estudio:current?.estudio,programa_classificacao:current?.classificacao_etaria,
-    musica_titulo:music?.musica,musica_artista:music?.artista,
+    programa_nome:current?.nome,programa_logo:mediaPath(current?.selo),programa_thumb:mediaPath(current?.thumb??current?.capa),
     locutor_nome:text(config.locutor_override)||presenter?.nome,locutor_foto:mediaPath(presenter?.foto),locutor_social:presenter?.instagram,
     logo_patrocinador:mediaPath(sponsor?.logo_url),titulo:config.assunto,fundo_assunto:background?mediaPath(config.assuntoBgUrl):"",
     insert_live:insertOnAir(config,clock,now,agenda,programs),ticker,musica_atual:[music?.artista,music?.musica].filter(Boolean).join(" - "),
@@ -114,9 +105,8 @@ export function registerBroadcastRoutes(route,db,canPublish) {
   route("get","/v1/programs/broadcast.xml",async(req,res,tenant)=>{
     const state=await db.begin("isolation level repeatable read read only",async tx=>{
       if(canPublish&&!await canPublish(tx,req,tenant))return false;
-      const [stored]=await tx`SELECT data FROM housemix_commercial_records
+      const [row]=await tx`SELECT data FROM housemix_commercial_records
         WHERE tenant_id=${tenant} AND domain='broadcast' AND NOT inactive LIMIT 1`;
-      const row=stored??(req.get?.("x-housemix-studio-publication")==="1"?{data:{}}:null);
       if(!row)return null;
       const [programs,presenters,logos,music,titles,agenda]=await Promise.all([
         tx`SELECT id,data FROM housemix_local_programs WHERE tenant_id=${tenant} AND NOT (data ? 'deleted_at' AND data->>'deleted_at' IS NOT NULL) ORDER BY id`,

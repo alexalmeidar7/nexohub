@@ -15,25 +15,24 @@ export function verifyEvidence(packet,key,plan){
     !verify(null,bytes(p),key,Buffer.from(packet.signature,"base64url")))throw Error("invalid_evidence");
   return p;
 }
-export function evidencePublisher(db,env,keys){
+export function evidencePublisher(db,env){
   const directory=env.NEXO_BACKUP_EVIDENCE_DIR,plan=env.HOUSEMIX_AUTHORITY_PLAN;
   if(!directory)return null;
   let served=null,timer,closed=false,identity;
   async function publish(){
-    if(!["A","B","C"].includes(plan)||!isAbsolute(directory)||(!keys&&![env.NEXO_BACKUP_STREAM_KEY_FILE,env.NEXO_BACKUP_SIGNING_KEY_FILE].every(p=>p&&isAbsolute(p))))
+    if(!["A","B","C"].includes(plan)||![directory,env.NEXO_BACKUP_STREAM_KEY_FILE,env.NEXO_BACKUP_SIGNING_KEY_FILE].every(p=>p&&isAbsolute(p)))
       throw Error("invalid_evidence_settings");
-    const privateKey=createPrivateKey(keys?.privateKey??await readFile(env.NEXO_BACKUP_SIGNING_KEY_FILE));
+    const privateKey=createPrivateKey(await readFile(env.NEXO_BACKUP_SIGNING_KEY_FILE));
     if(privateKey.asymmetricKeyType!=="ed25519")throw Error("invalid_signing_key");
     const rows=await db`SELECT t.id,t.slug,i.source_owner_id,a.plan,a.epoch::text,a.frozen,
       ARRAY(SELECT email FROM local_operator_accounts WHERE tenant_id=t.id AND status='active' AND role='owner') AS owners
       FROM tenants t JOIN housemix_station_imports i ON i.tenant_id=t.id
       JOIN housemix_local_authority a ON a.tenant_id=t.id WHERE t.status='active' LIMIT 2`;
     const row=rows[0];
-    if(rows.length!==1||row.slug!==env.NEXO_BACKUP_SLUG||
-      keys&&(keys.tenant!==row.id||keys.owner!==row.source_owner_id||plan!=="A"))throw Error("invalid_station");
+    if(rows.length!==1||row.slug!==env.NEXO_BACKUP_SLUG)throw Error("invalid_station");
     const active=row.plan===plan&&!row.frozen;
     identity=active?{tenant:row.id,epoch:row.epoch}:null;
-    const key=keyOf(keys?.streamKey??await readFile(env.NEXO_BACKUP_STREAM_KEY_FILE,"utf8"));
+    const key=keyOf(await readFile(env.NEXO_BACKUP_STREAM_KEY_FILE,"utf8"));
     const owners=plan==="A"?row.owners.map(email=>tag(key,email)):[];
     key.fill(0);
     const data={tenantId:row.id,slug:row.slug,ownerId:row.source_owner_id,plan,epoch:row.epoch,

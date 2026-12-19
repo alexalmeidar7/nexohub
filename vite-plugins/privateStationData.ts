@@ -102,8 +102,6 @@ export function privateStationData(isolated=false,official=false):Plugin{
       if(masked!==code)return {code:masked,map:null};
     }},
     generateBundle(_,bundle){
-      if(official)this.emitFile({type:"asset",fileName:"xml-paths.json",source:JSON.stringify(
-        xmlPathHashes(readFileSync("src/lib/clientAuthAccounts.ts","utf8")))});
       if(!isolated)return;
       for(const fileName of ["images/player-bg.png","images/ott-program-seal-gradient.png",
         "fonts/Roboto.ttf","fonts/Roboto-OFL.txt","favicon.png","placeholder.svg"]){

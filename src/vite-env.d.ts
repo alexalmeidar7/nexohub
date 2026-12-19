@@ -19,6 +19,8 @@ interface Window {
   showOpenFilePicker?: (options?: any) => Promise<FileSystemFileHandle[]>;
   houseMixDesktop?: {
     isDesktop: true;
+    canProvisionLocalServer?: () => Promise<boolean>;
+    provisionLocalServer?: (station: string) => Promise<boolean>;
     canPairWorkstation?: (recovery?: boolean) => Promise<boolean>;
     pairWorkstation?: (invite: string, label: string) => Promise<boolean>;
     getLocalServerStatus?: () => Promise<HouseMixLocalServerStatus>;

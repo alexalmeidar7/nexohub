@@ -107,6 +107,24 @@ const inputStyle: React.CSSProperties = {
 
 export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (authId: string) => Promise<void> } = {}) {
   const desktop = onLocutorLogin ? undefined : window.houseMixDesktop;
+  const [localServer, setLocalServer] = useState<"hidden" | "available" | "running" | "prepared" | "failed">("hidden");
+  const [stationName, setStationName] = useState("");
+  useEffect(() => {
+    let active = true;
+    desktop?.canProvisionLocalServer?.().then((allowed) => {
+      if (active && allowed) setLocalServer("available");
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [desktop]);
+  async function prepareLocalServer() {
+    if (!desktop?.provisionLocalServer || !stationName.trim() || localServer === "running") return;
+    setLocalServer("running");
+    try {
+      setLocalServer(await desktop.provisionLocalServer(stationName) ? "prepared" : "available");
+    } catch {
+      setLocalServer("failed");
+    }
+  }
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState(() => {
     try {
@@ -439,6 +457,16 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
             </div>
           </div>
         </div>
+
+        {localServer !== "hidden" && <section className="mt-3 rounded-xl bg-white p-3 text-sm text-slate-800">
+          {localServer === "prepared" ? <p role="status">PostgreSQL local preparado. O House Mix está iniciando o servidor.</p> :
+            <details open={localServer === "running" || localServer === "failed" ? true : undefined}>
+              <summary className="cursor-pointer font-semibold">Configurar este computador como servidor local</summary>
+              <label className="mt-2 block">Nome da emissora<input className="mt-1 block w-full rounded border border-slate-300 px-2 py-1" value={stationName} disabled={localServer === "running"} maxLength={160} onChange={(event) => setStationName(event.target.value)} /></label>
+              <button type="button" className="mt-2 rounded bg-blue-700 px-3 py-2 text-white disabled:opacity-50" disabled={!stationName.trim() || localServer === "running"} onClick={() => void prepareLocalServer()}>{localServer === "running" ? "Preparando banco local…" : "Preparar servidor"}</button>
+              {localServer === "failed" && <p role="alert" className="mt-2">Não foi possível preparar o servidor local. Tente novamente com o mesmo nome.</p>}
+            </details>}
+        </section>}
 
         {desktop?.canPairWorkstation && <PairWorkstation desktop={desktop} />}
 

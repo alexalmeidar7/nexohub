@@ -51,7 +51,7 @@ try {
   stage=postgres(staging.href,{max:1});
   db = postgres(source.href, { max: 1 });
   restored = postgres(restore.href, { max: 1 });
-  for (const migration of ["001_local_control_plane", "002_one_time_device_enrollment", "003_local_operator_auth", "004_local_programs", "005_local_station_import", "006_local_station_media", "007_local_music", "008_local_music_import", "009_local_music_catalog", "010_local_music_blocked", "011_local_authority_fence", "012_local_scripts", "013_local_commercial", "014_local_interactivity", "017_local_listener_votes", "018_local_ad_campaigns", "019_local_ads_reporting", "029_local_interaction_schedule", "030_local_interaction_media", "031_listener_vote_changes", "032_station_access"]) {
+  for (const migration of ["001_local_control_plane", "002_one_time_device_enrollment", "003_local_operator_auth", "004_local_programs", "005_local_station_import", "006_local_station_media", "007_local_music", "008_local_music_import", "009_local_music_catalog", "010_local_music_blocked", "011_local_authority_fence", "012_local_scripts", "013_local_commercial", "014_local_interactivity", "017_local_listener_votes", "018_local_ad_campaigns", "019_local_ads_reporting", "029_local_interaction_schedule", "030_local_interaction_media", "031_listener_vote_changes"]) {
     await stage.unsafe(await readFile(`infra/offline-first/schema/${migration}.sql`, "utf8"));
     await db.unsafe(await readFile(`infra/offline-first/schema/${migration}.sql`, "utf8"));
   }

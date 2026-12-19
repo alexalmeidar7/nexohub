@@ -14,23 +14,21 @@ const hex=/^[a-f0-9]{64}$/;
 const sha=data=>createHash("sha256").update(data).digest("hex");
 const mac=(key,data)=>createHmac("sha256",key).update("nexo-stream-v1\n").update(data).digest("hex");
 const cap=64*1024*1024;
-export function startNexoStream(env,db,keys,observe=()=>{}){
+export function startNexoStream(env,db){
   if(env.NEXO_BACKUP_STREAM_APPROVED!=="true")return ()=>{};
   let timer,closed=false,delay=15000;
   async function tick(){
-    let key,tenant=env.NEXO_BACKUP_TENANT_ID;
+    let key;
     try{
-      if(!keys&&!isAbsolute(env.NEXO_BACKUP_STREAM_KEY_FILE??""))throw Error("key_required");
-      const raw=keys?.streamKey??(await readFile(env.NEXO_BACKUP_STREAM_KEY_FILE,"utf8")).trim();
+      if(!isAbsolute(env.NEXO_BACKUP_STREAM_KEY_FILE??""))throw Error("key_required");
+      const raw=(await readFile(env.NEXO_BACKUP_STREAM_KEY_FILE,"utf8")).trim();
       if(!/^[a-f0-9]{64}$/i.test(raw))throw Error("invalid_key");
       key=Buffer.from(raw,"hex");
-      tenant=tenant||(await db`SELECT id FROM tenants WHERE slug=${env.NEXO_BACKUP_SLUG} AND status='active'`)[0]?.id;
-      const captured=await capturePoint({db,root:env.NEXO_BACKUP_OUTBOX,tenant,
-        key,media:env.NEXO_BACKUP_MEDIA,slug:env.NEXO_BACKUP_SLUG,managed:!!keys});
-      observe(tenant,{cursor:captured.cursor,state:"ready",at:new Date().toISOString()});
+      const tenant=env.NEXO_BACKUP_TENANT_ID||(await db`SELECT id FROM tenants WHERE slug=${env.NEXO_BACKUP_SLUG} AND status='active'`)[0]?.id;
+      await capturePoint({db,root:env.NEXO_BACKUP_OUTBOX,tenant,
+        key,media:env.NEXO_BACKUP_MEDIA,slug:env.NEXO_BACKUP_SLUG});
       delay=15000;
     }catch{
-      if(tenant)observe(tenant,{state:"failed",at:new Date().toISOString()});
       delay=Math.min(delay*2,300000);
       console.warn("NEXO_BACKUP_CAPTURE_UNAVAILABLE");
     }finally{
@@ -69,7 +67,7 @@ async function receipt(dir,name,tenant,key){
 }
 function encoded(record,key){return JSON.stringify({record,signature:mac(key,JSON.stringify(record))});}
 const point=n=>"point-"+n+".json";
-export async function capturePoint({db,root,tenant,key,media,slug,managed=false}){
+export async function capturePoint({db,root,tenant,key,media,slug}){
   if(!isAbsolute(media)||!/^[a-z0-9][a-z0-9-]{1,62}$/.test(slug))throw Error("invalid_media");
   const dir=await folder(root,tenant,key),seen=new Set();
   const previous=await receipt(dir,"latest.json",tenant,key);
@@ -118,7 +116,7 @@ export async function capturePoint({db,root,tenant,key,media,slug,managed=false}
       files.push([name,before.size,chunks]);
     }
   }
-  const mediaRoot=join(media,managed?"HouseMix-"+tenant:slug);
+  const mediaRoot=join(media,slug);
   if(relative(await realpath(mediaRoot),mediaRoot)!==""||!separate(mediaRoot,dir)||
     !separate(dir,mediaRoot))throw Error("unsafe_media");
   await scan(mediaRoot);

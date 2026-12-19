@@ -1,4 +1,3 @@
-import DatabaseSettings from "./DatabaseSettings";
 import {useCallback,useEffect,useMemo,useState,Suspense,lazy} from "react";
 import type {CommercialRow,LocalProgramsRequest} from "@/hooks/useLocalCommercial";
 import type {LocalMusicSnapshot} from "@/lib/localMusicProjection";
@@ -26,7 +25,6 @@ const LocalTpWorkspace=lazy(()=>import("./tp/LocalTpWorkspace"));
 const ConfigTelaPromoPage=lazy(()=>import("./ConfigTelaPromoPage"));
 const PromocoesKiosk=lazy(()=>import("@/pages/Promocoes"));
 const operationalTabs=[
-  ["settings","Configurações"],
   ["music","Música no Ar"],["programs","Programas"],["presenters","Apresentadores"],["agenda","Agenda"],
   ["scripts","Roteiros"],["clients","Clientes"],["blitz","Blitz"],["logos","Logos de Patrocinadores"],
   ["citations","Citações"],["promotions","Promoções"],["campaigns","Campanhas ADS"],
@@ -226,7 +224,6 @@ export default function LocalHouseMixWorkspace(){
                 ? undefined : (programs,primary)=>{
                   const scoped={effectiveUserId:mode.config.sourceOwner,localRequest:request};
                   switch(tab){
-                    case "settings": return <DatabaseSettings/>;
                     case "presenters": return <LocalPresenterCatalog request={request}/>;
                     case "agenda": return <AgendaPage {...scoped}/>;
                     case "clients": return <ClientesPage {...scoped}/>;

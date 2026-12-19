@@ -2,7 +2,6 @@
 const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),tls=require("node:tls"),os=require("node:os");
 const {spawn,execFile}=require("node:child_process"),{promisify}=require("node:util");
 const {getDesktopDeviceIdentity}=require("./device-identity.cjs");
-const {stationFolders}=require("./station-xml-paths.cjs");
 const run=promisify(execFile);
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function ensure(ok,code){if(!ok)throw Error(code)}
@@ -118,8 +117,6 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,paire
       const {cloudReader}=require(path.join(tools,"activation-cloud.cjs"));
       const cloud={...JSON.parse(fs.readFileSync(path.join(tools,"cloud.json"),"utf8")),owner,deviceId:device.deviceId,accessToken:args.token};
       const identityData=await cloudReader(cloud).identify();
-      const xmlFolders=action==="activate"?stationFolders(owner,identityData.name,
-        JSON.parse(fs.readFileSync(path.join(__dirname,"../dist/xml-paths.json"),"utf8"))):[];
       ensure(!s.config||s.config.station===identityData.station,"station");
       const update=msg=>{progress[owner]={...progress[owner],...msg}};
       const before=progress[owner];
@@ -187,7 +184,7 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,paire
       const result=await executeWorker(exe,{...cloud,action,label:device.deviceName,station:identityData.station,media:stateOf(root).media,
         deviceKey:secret.deviceKey,password:args.password,fingerprint:before?.fingerprint,receipt},update);
       if(action==="activate"){
-        save(profileFile,{...secret,...result,deviceId:device.deviceId,xmlFolders});
+        save(profileFile,{...secret,...result,deviceId:device.deviceId});
         update({...result,phase:"active"});
       }else progress[owner]={...result,phase:"verified"};
     }catch(e){
@@ -195,19 +192,6 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,paire
       progress[owner]={...progress[owner],phase:"failed",reason};
     }finally{busy=false}
   }
-  async function backupChannel(profile){
-    const saved=load();
-    ensure(saved&&saved.tenant===profile.tenant&&saved.owner===profile.owner&&saved.slug===profile.slug,"existing");
-    const keys=unseal(path.join(root,"activation-backup.bin"));
-    const base=path.join(root,"nexo-backup");
-    ensure(keys.owner===saved.owner&&crypto.createPublicKey(keys.privateKey).export({type:"spki",format:"pem"})===
-      fs.readFileSync(path.join(base,"A.pub"),"utf8"),"existing");
-    const channel=await require("./backup-key-channel.cjs").offerBackupKeys({...keys,tenant:saved.tenant,slug:saved.slug},base);
-    Object.assign(channel.env,{HOUSEMIX_AUTHORITY_PLAN:"A",NEXO_BACKUP_TENANT_ID:saved.tenant,
-      NEXO_BACKUP_SLUG:saved.slug,NEXO_BACKUP_EVIDENCE_DIR:base,
-      NEXO_BACKUP_OUTBOX:path.join(base,"outbox"),NEXO_BACKUP_MEDIA:stateOf(root).media});
-    return channel;
-  }
-  return {load,handle,status,backupChannel,isBusy:()=>busy};
+  return {load,handle,status,isBusy:()=>busy};
 }
 module.exports={createActivation,stateOf,sessionEnv};

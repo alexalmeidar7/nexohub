@@ -1,5 +1,4 @@
 import postgres from "postgres";
-import {isDeepStrictEqual} from "node:util";
 import {createHash,createCipheriv,createDecipheriv,randomBytes} from "node:crypto";
 import {readFile,writeFile,mkdir} from "node:fs/promises";
 import {join} from "node:path";
@@ -27,7 +26,7 @@ async function verifyArchive(root,key,id){
   check(hash(data).toString("hex")===id,"archive");
   return data;
 }
-export async function collectObjects(snapshot,input,report,store,request=fetch,restore){
+export async function collectObjects(snapshot,input,report,store,request=fetch){
   const links=new Map();
   const prefix=input.origin+"/storage/v1/object/";
   function scan(v,depth=0){
@@ -38,12 +37,6 @@ export async function collectObjects(snapshot,input,report,store,request=fetch,r
       let parsed;
       try{parsed=JSON.parse(v)}catch{}
       if(parsed){scan(parsed,depth+1);return}
-    }
-    // Never forward station credentials to historical storage projects.
-    for(const [raw] of v.replaceAll("\\/","/").matchAll(/https?:\/\/[^\s"'<>\\/]+\/storage\/v1\/(?:object|render\/image)\//gi)){
-      const url=new URL(raw);
-      if(url.hostname.toLowerCase().replace(/\.$/,"").endsWith(".supabase.co"))
-        check(url.origin===input.origin&&url.pathname==="/storage/v1/object/"&&v.includes(prefix),"media");
     }
     if(v.startsWith(prefix))return add(v);
     if(!v.includes(prefix))return;
@@ -76,52 +69,13 @@ export async function collectObjects(snapshot,input,report,store,request=fetch,r
     manifest.push({url,sha,size});
     const headersCopy=new Headers(response.headers);
     headersCopy.set("content-length",String(size));
-    cache.set(url,{sha,size,bytes:restore?undefined:bytes,headers:headersCopy});
+    cache.set(url,{bytes,headers:headersCopy});
     report({phase:"media",done:manifest.length,total:links.size,mediaBytes});
   }
   return {manifest,fetchObject:async url=>{
     const hit=cache.get(String(url));check(hit,"media");
-    const bytes=restore?await restore(hit.sha):hit.bytes;
-    check(bytes?.length===hit.size&&(!restore||hash(bytes).toString("hex")===hit.sha),"archive");
-    return new Response(bytes,{headers:hit.headers});
+    return new Response(hit.bytes,{headers:hit.headers});
   }};
-}
-function requireStationData(snapshot,owner,station){
-  check(snapshot.station?.id===station&&snapshot.station.user_id===owner&&snapshot.station.ativo===true&&
-    snapshot.settings?.user_id===owner&&snapshot.program?.programs?.some(p=>p.user_id===owner&&p.ativo===true)&&
-    snapshot.music?.records?.some(r=>r.kind==="settings"&&r.id===owner),"integrity");
-}
-
-// Compare the immutable source records, not the operator's projected edits.
-// Run in the same transaction as the authority grant and on receipt recovery.
-async function verifyStationRows(tx,t,snapshot){
-  async function exact(expected,stream){
-    const pending=new Map(expected.map(row=>[(row.kind||"")+"/"+row.id,row.record]));
-    check(pending.size===expected.length);
-    for await(const batch of stream.cursor(100)){
-      for(const row of batch){
-        const key=(row.kind||"")+"/"+row.id;
-        check(pending.has(key)&&isDeepStrictEqual(pending.get(key),row.record));
-        pending.delete(key);
-      }
-    }
-    check(!pending.size);
-  }
-  const rows=list=>list.map(record=>({id:record.id,record}));
-  await exact(rows(snapshot.program.programs),tx`SELECT s.id,s.source_record AS record
-    FROM housemix_imported_program_sources s JOIN housemix_local_programs p USING(tenant_id,id)
-    WHERE s.tenant_id=${t}`);
-  await exact(rows(snapshot.program.presenters),tx`SELECT id,source_record AS record
-    FROM housemix_imported_presenters WHERE tenant_id=${t}`);
-  await exact(snapshot.music.records,tx`SELECT kind,id,record FROM housemix_music_source_rows WHERE tenant_id=${t}`);
-  const scripts=new Map(snapshot.program.scripts.map(s=>[s.id,s]));
-  check(scripts.size===snapshot.program.scripts.length);
-  for await(const batch of tx`SELECT s.script_id,s.source_record FROM housemix_local_script_sources s
-    JOIN housemix_local_scripts l ON l.tenant_id=s.tenant_id AND l.id=s.script_id
-    WHERE s.tenant_id=${t} AND s.applied_version IS NOT NULL`.cursor(50)){
-    for(const row of batch)if(isDeepStrictEqual(scripts.get(row.script_id),row.source_record))scripts.delete(row.script_id);
-  }
-  check(!scripts.size);
 }
 export async function activate(db,input,report,reader=cloudReader({...input,report})){
   const {password,deviceKey,owner,station,action,media,deviceId}=input;
@@ -154,8 +108,6 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
       check(await verifyOperatorPassword(password,account.password_verifier),"password");
       const {snapshot,manifest}=JSON.parse(await verifyArchive(folder,key,r.archiveId));
       check(snapshot.station.id===station&&snapshot.station.user_id===owner&&digest([digest(snapshot),manifest])===r.fingerprint,"archive");
-      requireStationData(snapshot,owner,station);
-      await verifyStationRows(tx,t,snapshot);
       const ids=new Set(manifest.map(entry=>entry.sha));
       for(const row of await tx`SELECT sha256 FROM housemix_station_media WHERE tenant_id=${t}`)ids.add(row.sha256);
       check(ids.size===r.files,"media");
@@ -170,11 +122,9 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
     if(recovered)return recovered;
   }
   const snapshot=await reader.snapshot(identity);
-  requireStationData(snapshot,owner,station);
   check(["import","activate"].includes(action));
   await mkdir(folder,{recursive:true});
-  const objects=await collectObjects(snapshot,input,report,b=>archive(folder,key,b),fetch,
-    id=>verifyArchive(folder,key,id));
+  const objects=await collectObjects(snapshot,input,report,b=>archive(folder,key,b));
   const fingerprint=digest([digest(snapshot),objects.manifest]);
   if(action==="activate")check(input.fingerprint===fingerprint,"changed");
   const archiveId=await archive(folder,key,Buffer.from(JSON.stringify({snapshot,manifest:objects.manifest})));
@@ -228,7 +178,6 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
       }
     }
     check(done===+counts.media);
-    await verifyStationRows(tx,t,snapshot);
     const last=await reader.identify();
     check(last.station===station&&last.owner===owner&&last.deviceId===deviceId,"principal");
     if(action==="activate"&&!authority)

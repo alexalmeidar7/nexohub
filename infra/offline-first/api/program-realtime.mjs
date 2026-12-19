@@ -20,7 +20,7 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
     pending.add(socket);
     const timeout = setTimeout(() => socket.destroy(), 5000);
     try {
-      const device = await authenticate(request.headers,stream);
+      const device = await authenticate(request.headers);
       if (socket.destroyed || closing) return;
       if (!device) return reject(socket, "401 Unauthorized");
       state.device = device;
@@ -39,7 +39,7 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
   function subscribe(ws, state, headers) {
     const { tenant_id: tenant, id: device } = state.device;
     async function authorized() {
-      const current = await authenticate(headers,stream);
+      const current = await authenticate(headers);
       if (current?.id === device && current?.tenant_id === tenant) return true;
       ws.close(1008, "session revoked");
       return false;
