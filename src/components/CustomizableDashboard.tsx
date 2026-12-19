@@ -9,6 +9,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { supabase } from "@/integrations/supabase/client";
+import { createCachedReader } from "@/lib/cachedReader";
 import { useAuth } from "@/hooks/useAuth";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -22,6 +23,12 @@ import { fetchStationDatabaseData, getStationDatabaseSync } from "@/lib/stationD
 import { getSnapshotStreamingChannels } from "@/lib/supabaseDatabaseSnapshot";
 import { fetchTrackCover, getTrackCoverSync } from "@/lib/musicCoverResolver";
 
+
+/* One shared read of the station's dashboard_items: concurrent widgets and remounts reuse it. */
+const dashboardMusicRow = createCachedReader(async (userId: string) => {
+  const { data } = await supabase.from("user_settings").select("dashboard_items").eq("user_id", userId).maybeSingle();
+  return data ?? null;
+}, 30_000);
 
 /* Typewriter text component — animates character-by-character on text change */
 function TypewriterText({ text, className, style }: { text: string; className?: string; style?: React.CSSProperties }) {
@@ -1420,14 +1427,12 @@ function DashboardPlayerWidget({ dataUserId, onVideoChange, onCompactChange, isA
     const targetKey = musicDataKey(effectiveUid);
     let cancelled = false;
 
-    const fetchFromDb = async () => {
+    // `force` is only used by realtime events; every other caller shares the
+    // short-lived cache and any request already in flight.
+    const fetchFromDb = async (force = false) => {
       if (!effectiveUid) return;
       try {
-        const { data } = await supabase
-          .from("user_settings")
-          .select("dashboard_items")
-          .eq("user_id", effectiveUid)
-          .maybeSingle();
+        const data = await dashboardMusicRow.get(effectiveUid, force);
         if (cancelled) return;
         const di = (data?.dashboard_items || {}) as any;
         const titulo = (di.music_current_title || "").toString().trim();
@@ -1443,7 +1448,8 @@ function DashboardPlayerWidget({ dataUserId, onVideoChange, onCompactChange, isA
       } catch {}
     };
 
-    const poll = () => {
+    // Local read only; returns true when localStorage had the current track.
+    const readLocal = () => {
       try {
         const d = readMusicData(effectiveUid) as any;
         if (d && (d.titulo || d.excecao)) {
@@ -1451,11 +1457,20 @@ function DashboardPlayerWidget({ dataUserId, onVideoChange, onCompactChange, isA
             if (prev?.titulo === d.titulo && prev?.artista === (d.artista || "") && prev?.capa === (d.capa || "") && prev?.excecao === (d.excecao || null)) return prev;
             return { titulo: d.titulo || "", artista: d.artista || "", capa: d.capa || "", excecao: d.excecao || null };
           });
-          return;
+          return true;
         }
       } catch {}
+      return false;
+    };
+    const poll = () => {
       // localStorage empty → try DB (mirrored fields written by MusicaNoAr / useGlobalMusicSync)
-      void fetchFromDb();
+      if (!readLocal()) void fetchFromDb();
+    };
+    // A track change fires both subscriptions; one coalesced read serves them.
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const refreshFromRealtime = () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => { void fetchFromDb(true); }, 300);
     };
     poll();
     // Cross-tab: fires when another tab writes to localStorage
@@ -1483,11 +1498,12 @@ function DashboardPlayerWidget({ dataUserId, onVideoChange, onCompactChange, isA
             table: "user_settings",
             filter: `user_id=eq.${effectiveUid}`,
           },
-          () => {
-            void fetchFromDb();
-          }
+          refreshFromRealtime
         )
-        .subscribe();
+        .subscribe(status => {
+          // After a (re)connection, catch up on anything missed while offline.
+          if (status === "SUBSCRIBED") refreshFromRealtime();
+        });
 
       musicasSub = supabase
         .channel(`music-history-${effectiveUid}`)
@@ -1499,23 +1515,20 @@ function DashboardPlayerWidget({ dataUserId, onVideoChange, onCompactChange, isA
             table: "musicas_tocadas",
             filter: `user_id=eq.${effectiveUid}`,
           },
-          () => {
-            void fetchFromDb();
-          }
+          refreshFromRealtime
         )
         .subscribe();
     }
 
-    const iv = setInterval(poll, 1500);
-    // Periodic DB refresh so the widget catches updates written while the user
-    // isn't on the MúsicaNoAr page (which is the only writer of localStorage).
-    const dbIv = setInterval(fetchFromDb, 2500);
+    // Local-only (no network): picks up same-tab localStorage writes. Database
+    // changes arrive through the user-filtered realtime channels above.
+    const iv = setInterval(readLocal, 1500);
     return () => {
       cancelled = true;
+      clearTimeout(refreshTimer);
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(MUSIC_DATA_EVENT, onCustom as EventListener);
       clearInterval(iv);
-      clearInterval(dbIv);
       if (settingsSub) supabase.removeChannel(settingsSub);
       if (musicasSub) supabase.removeChannel(musicasSub);
     };
