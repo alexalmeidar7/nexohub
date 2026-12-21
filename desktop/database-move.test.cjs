@@ -24,7 +24,7 @@ function runtime(counts = () => ({ programs: 3, musicas: 10 })) {
     inventory: async () => { calls.push("inventory"); return counts(); }, freeBytes: async () => 10 * 1024 ** 3 };
 }
 
-test("moves, verifies, switches and only then deletes the old cluster", async () => {
+test("moves, verifies, switches and only then deletes the old cluster", { skip: process.platform !== "win32" && "Windows drive paths" }, async () => {
   const { root, destination } = station();
   const rt = runtime(), phases = new Set();
   const result = await moveDatabase({ root, destination, ...rt, report: p => phases.add(p.phase) });
@@ -39,7 +39,7 @@ test("moves, verifies, switches and only then deletes the old cluster", async ()
   assert.equal(result.rows, 13);
 });
 
-test("different counts after the switch restore the old folder and keep the copy", async () => {
+test("different counts after the switch restore the old folder and keep the copy", { skip: process.platform !== "win32" && "Windows drive paths" }, async () => {
   const { root, destination } = station();
   let n = 0;
   const rt = runtime(() => (++n === 1 ? { programs: 3 } : { programs: 2 }));
@@ -50,7 +50,7 @@ test("different counts after the switch restore the old folder and keep the copy
   assert.deepEqual(rt.calls, ["inventory", "stop", "resume", "inventory", "stop", "resume"]);
 });
 
-test("cancel during the copy removes only the incomplete copy and restarts the original", async () => {
+test("cancel during the copy removes only the incomplete copy and restarts the original", { skip: process.platform !== "win32" && "Windows drive paths" }, async () => {
   const { root, destination } = station();
   const rt = runtime(), controller = new AbortController();
   await assert.rejects(moveDatabase({ root, destination, ...rt, signal: controller.signal,
@@ -61,7 +61,7 @@ test("cancel during the copy removes only the incomplete copy and restarts the o
   assert.equal(rt.calls.at(-1), "resume");
 });
 
-test("refuses a running cluster, missing space or an existing destination without touching the original", async () => {
+test("refuses a running cluster, missing space or an existing destination without touching the original", { skip: process.platform !== "win32" && "Windows drive paths" }, async () => {
   const running = station();
   fs.writeFileSync(path.join(running.data, "postmaster.pid"), "1");
   await assert.rejects(moveDatabase({ root: running.root, destination: running.destination, ...runtime() }), /running/);
@@ -74,7 +74,7 @@ test("refuses a running cluster, missing space or an existing destination withou
   for (const { root } of [running, tight, taken]) assert.equal(config(root).database, root);
 });
 
-test("disks: fixed drives with free space, and new installs suggest the one with most room", async () => {
+test("disks: fixed drives with free space, and new installs suggest the one with most room", { skip: process.platform !== "win32" && "Windows drive paths" }, async () => {
   const disks = parseDisks(JSON.stringify([{ DeviceID: "C:", FreeSpace: 20e9, Size: 240e9, VolumeName: "Sistema" },
     { DeviceID: "D:", FreeSpace: 800e9, Size: 1000e9, VolumeName: null }]));
   assert.deepEqual(disks.map(d => d.drive), ["C:", "D:"]);
