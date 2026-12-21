@@ -16,6 +16,7 @@ import { getLocutorUpdates, type LocalLocutorRequest, type LocalLocutorSnapshot 
 import { findCurrentProgram } from "@/components/OnAirWidget";
 import { fetchStationDatabaseData, getStationDatabaseSync } from "@/lib/stationDatabaseService";
 import { getSnapshotTable } from "@/lib/supabaseDatabaseSnapshot";
+import { applyRowChange, byColumnNullsLast, locutorSettingsChanged, locutorSettingsView, ownerFilter, type LiveRow, type RowChange, type SettingsView } from "@/lib/locutorLiveRows";
 import { resolvePresenterForProgram, resolveSafePresenterPhoto } from "@/lib/onAirPresenterResolver";
 import { ChevronLeft, ChevronRight, Clock, Radio, Globe, Instagram, Youtube, Phone, MessageCircle, Play, Pause, Facebook, X, Maximize, Minimize, Calendar, ImageIcon, Gift, Pizza, Truck, Star, Trophy, Music, Heart, Sparkles, Beer, ShoppingBag, Ticket, Megaphone, PartyPopper, Plus, Minus, Headphones, MonitorPlay, Users, MessageSquareQuote } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -126,6 +127,29 @@ export function resolveSafeProgramCover(nameOrCover?: string): string {
 export function resolveSafeProgramSelo(nameOrSelo?: string): string {
   return isRealImageRef(nameOrSelo) ? (nameOrSelo as string).trim() : "";
 }
+
+// Shared by the loaders and the realtime patches, so both produce the same row.
+const mapLivePromo = (p: any) => ({
+  ...p,
+  imagem_url: resolveSafePromoBanner(p),
+  banner_l_url: p.banner_l_url || "",
+  nome: p.nome || p.botao_url || "Promoção",
+});
+const mapAuthProgram = (p: any) => ({
+  id: p.id,
+  mergedIds: p.mergedIds || [p.id],
+  nome: p.nome,
+  apresentadorId: p.apresentador_id || p.apresentadorId || "",
+  apresentadoresIds: p.apresentadores_ids || p.apresentadoresIds || [],
+  selo: resolveSafeProgramSelo(p.selo),
+  capa: resolveSafeProgramCover(p.capa || p.thumb),
+  thumb: resolveSafeProgramCover(p.thumb || p.capa),
+  diasSemana: p.dias_semana || p.diasSemana || [],
+  horarioInicio: p.horario_inicio || p.horarioInicio || "00:00:00",
+  horarioFim: p.horario_fim || p.horarioFim || "23:59:59",
+  descricao: p.descricao || "",
+  schedules: p.schedules || [{ dias: p.dias_semana || p.diasSemana || [], horarioInicio: p.horario_inicio || p.horarioInicio, horarioFim: p.horario_fim || p.horarioFim }],
+});
 
 export { resolveSafePresenterPhoto };
 
@@ -438,6 +462,15 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
   const [config, setConfig] = useState<EmpresaConfig>({} as EmpresaConfig);
   const [programas, setProgramas] = useState<ProgramaGrade[]>([]);
   const hadOnlineProgramsRef = useRef(false);
+  // Live view: raw rows as last loaded, so a realtime change patches one row
+  // instead of reloading the page. Programs patch only on the authenticated grid.
+  const livePromosRef = useRef<LiveRow[]>([]);
+  const liveTestsRef = useRef<LiveRow[]>([]);
+  const liveProgsRef = useRef<LiveRow[] | null>(null);
+  const liveSettingsRef = useRef(new Map<string, SettingsView>());
+  const reloadLocutorRef = useRef<(() => void) | null>(null);
+  const lastLocutorLoadAtRef = useRef(0);
+  const [liveScope, setLiveScope] = useState<{ key: string; ownerIds: string[]; localUid: string | null; positiva: boolean } | null>(null);
   const [testemunhais, setTestemunhaisRaw] = useState<Testemunhal[]>([]);
   const [lastCitationReadAt, setLastCitationReadAt] = useState<Date | null>(null);
   const setTestemunhais = (rows: Testemunhal[]) => { setTestemunhaisRaw(rows); setLastCitationReadAt(new Date()); };
@@ -491,6 +524,8 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
   const [programLogos, setProgramLogos] = useState<Record<string, string>>({});
   const [syncOwner,setSyncOwner]=useState<string|null>(null);
   const [assetVersion,setAssetVersion]=useState(0);
+  // Re-reads the logo list; assetVersion only refreshes cached image URLs.
+  const [logosVersion,setLogosVersion]=useState(0);
   const versionImage=(value:string)=>{if(!value||!assetVersion)return value;try{const u=new URL(value,window.location.origin);if(u.pathname.includes('/storage/v1/object/public/')&&!u.searchParams.has('token')&&!u.searchParams.has('signature')){u.searchParams.set('nexo_v',String(assetVersion));return u.href}}catch{}return value};
   const [customButtonShortcuts, setCustomButtonShortcuts] = useState<Array<{ id: string; nome: string; shortcut: string; estudio?: string | null }>>([]);
 
@@ -619,7 +654,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
       } catch { /* fallback: usa o selo do programa */ }
     })();
     return () => { cancelled = true; };
-  }, [audienceUserId, syncOwner, isPublicMode, assetVersion]);
+  }, [audienceUserId, syncOwner, isPublicMode, logosVersion]);
 
   // Nos botões de Citações, exibir exclusivamente o selo/logo cadastrado
   // no próprio programa. Capa e thumb são artes promocionais e não devem
@@ -718,6 +753,12 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
     if (localLocutor) return;
     hadOnlineProgramsRef.current = false;
     const isPositivaStation = !validSlug || validSlug === "positivafm" || validSlug === "positiva";
+    // Owners whose rows this page shows; the realtime channel is filtered by them.
+    const publishLiveScope = (ownerIds: string[], localUid: string | null, positiva: boolean) => {
+      const ids = [...new Set(ownerIds.filter(Boolean))].sort();
+      const key = `${ids.join(",")}|${localUid || ""}|${positiva}`;
+      setLiveScope(prev => prev?.key === key ? prev : { key, ownerIds: ids, localUid, positiva });
+    };
 
     const loadPublic = async () => {
       let data: any = null;
@@ -734,6 +775,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
       if (!data && hadOnlineProgramsRef.current) return;
       if (data) {hadOnlineProgramsRef.current = true;setSyncOwner(data.dataOwnerId||data.userId||null);if(Array.isArray(data.programLogos)){const map:Record<string,string>={};for(const l of data.programLogos){if(l.programa_id&&!map[l.programa_id])map[l.programa_id]=l.logo_url;if(l.programa_nome&&!map['n:'+normalizeProgramName(l.programa_nome)])map['n:'+normalizeProgramName(l.programa_nome)]=l.logo_url;}setProgramLogos(map);}}
 
+      if (data) { liveProgsRef.current = null; publishLiveScope([data.dataOwnerId || data.userId], null, isPositivaStation); }
       const syncDb = validSlug ? getStationDatabaseSync(validSlug) : null;
 
       const empresa = data?.empresa || (isPositivaStation ? DEFAULT_POSITIVA_CONFIG : (syncDb?.empresa ? {
@@ -792,12 +834,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
           allPromos = snapPromos.filter((p: any) => p.user_id === syncDb.userId);
         }
       }
-      allPromos = allPromos.map((p: any) => ({
-        ...p,
-        imagem_url: resolveSafePromoBanner(p),
-        banner_l_url: p.banner_l_url || "",
-        nome: p.nome || p.botao_url || "Promoção",
-      }));
+      allPromos = allPromos.map(mapLivePromo);
       setPromocoes(allPromos);
 
       let activeTestemunhais = data?.testemunhais || [];
@@ -908,6 +945,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
       }
 
       setSyncOwner(ownerIds[ownerIds.length-1]||localUid||null);
+      publishLiveScope(ownerIds.length ? ownerIds : isPositivaStation ? [POSITIVA_USER_ID, ...LEGACY_POSITIVA_USER_IDS] : [], localUid, isPositivaStation);
       let empresaData: any = null;
       let promoData: any = null;
       let progsData: any = null;
@@ -940,6 +978,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
           testData = results[3]?.data ?? null;
           const settingsRows: any = results[4]?.data ?? null;
           const rows = Array.isArray(settingsRows) ? settingsRows : (settingsRows ? [settingsRows] : []);
+          for (const r of rows) if (r?.user_id) liveSettingsRef.current.set(String(r.user_id), locutorSettingsView(r));
           settingsData =
             rows.find((r: any) => r.user_id === localUid && (r.cenario_config as any)?.tela_promo_bg) ||
             rows.find((r: any) => (r.cenario_config as any)?.tela_promo_bg) ||
@@ -1039,12 +1078,10 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
         } catch {}
       }
 
-      allPromos = allPromos.map((p: any) => ({
-        ...p,
-        imagem_url: resolveSafePromoBanner(p),
-        banner_l_url: p.banner_l_url || "",
-        nome: p.nome || p.botao_url || "Promoção",
-      }));
+      // Raw rows (as cached above) are the base for realtime row patches.
+      livePromosRef.current = allPromos;
+      liveTestsRef.current = activeTestemunhais;
+      allPromos = allPromos.map(mapLivePromo);
 
       setPromocoes(allPromos);
       setTestemunhais(activeTestemunhais);
@@ -1074,23 +1111,9 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
         rawProgs = DEFAULT_POSITIVA_PROGRAMAS;
       }
 
-       const mapped = rawProgs.map((p: any) => ({
-        id: p.id,
-        mergedIds: p.mergedIds || [p.id],
-        nome: p.nome,
-        apresentadorId: p.apresentador_id || p.apresentadorId || "",
-        apresentadoresIds: p.apresentadores_ids || p.apresentadoresIds || [],
-        selo: resolveSafeProgramSelo(p.selo),
-        capa: resolveSafeProgramCover(p.capa || p.thumb),
-        thumb: resolveSafeProgramCover(p.thumb || p.capa),
-        diasSemana: p.dias_semana || p.diasSemana || [],
-        horarioInicio: p.horario_inicio || p.horarioInicio || "00:00:00",
-        horarioFim: p.horario_fim || p.horarioFim || "23:59:59",
-        descricao: p.descricao || "",
-        schedules: p.schedules || [{ dias: p.dias_semana || p.diasSemana || [], horarioInicio: p.horario_inicio || p.horarioInicio, horarioFim: p.horario_fim || p.horarioFim }],
-      }));
+       const mapped = rawProgs.map(mapAuthProgram);
        if (progsData !== null) hadOnlineProgramsRef.current = true;
-       if (progsData !== null || !hadOnlineProgramsRef.current) setProgramas(mapped);
+       if (progsData !== null || !hadOnlineProgramsRef.current) { liveProgsRef.current = rawProgs; setProgramas(mapped); }
 
       let aprs: any[] = [];
       try {
@@ -1120,24 +1143,18 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
 
     const loadRaw = isPublicMode ? loadPublic : loadAuth;
     let alive=true,busy=false,queued=false;
-    const load=async()=>{if(!alive)return;if(busy){queued=true;return}busy=true;try{await loadRaw()}finally{busy=false;if(alive&&queued){queued=false;void load()}}};
+    const load=async()=>{if(!alive)return;if(busy){queued=true;return}busy=true;lastLocutorLoadAtRef.current=Date.now();try{await loadRaw()}finally{busy=false;lastLocutorLoadAtRef.current=Date.now();if(alive&&queued){queued=false;void load()}}};
+    const reloadPage=()=>{void load()};
+    reloadLocutorRef.current=reloadPage;
     load().finally(() => setLoading(false));
     // Realtime events drive refresh. Ten-minute fallback only while visible
     // protects users if a Realtime notification is missed.
     const interval = setInterval(() => {
       if (document.visibilityState === "visible") void load();
     }, 10 * 60_000);
-    // Atualização instantânea: qualquer alteração nas tabelas da página recarrega do banco.
-    const trigger=()=>{setAssetVersion(Date.now());void load()};
-    const channel = supabase
-      .channel(`locutor-live-${userSlug || "self"}-${Math.random().toString(36).slice(2, 8)}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "testemunhais" }, trigger)
-      .on("postgres_changes", { event: "*", schema: "public", table: "promocoes" }, trigger)
-      .on("postgres_changes", { event: "*", schema: "public", table: "programas" }, trigger)
-      .on("postgres_changes", { event: "*", schema: "public", table: "logos_patrocinadores" }, trigger)
-      .on("postgres_changes", { event: "*", schema: "public", table: "user_settings" }, trigger)
-
-      .subscribe(status=>{if(status==="SUBSCRIBED")trigger()});
+    // Table changes arrive through the station-filtered channel below; this
+    // explicit station broadcast keeps its full refresh.
+    const trigger=()=>{const now=Date.now();setAssetVersion(now);setLogosVersion(now);void load()};
     const changes=(syncOwner||audienceUserId)?supabase.channel(`housemix-locutor-${syncOwner||audienceUserId}`).on("broadcast",{event:"changed"},trigger).subscribe(status=>{if(status==="SUBSCRIBED")trigger()}):null;
     const onVisible = () => { if (document.visibilityState === "visible") load(); };
     document.addEventListener("visibilitychange", onVisible);
@@ -1146,11 +1163,95 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
       clearInterval(interval);
       alive=false;
       if(changes)void supabase.removeChannel(changes);
-      supabase.removeChannel(channel);
+      if(reloadLocutorRef.current===reloadPage)reloadLocutorRef.current=null;
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
   }, [isPublicMode, userSlug, audienceUserId, syncOwner, localLocutor]);
+
+  // Realtime only for this station's rows. Each change patches the row it
+  // carries; a re-read happens only on the public view (one edge call) or when
+  // a Locutor setting really changed, never once per track played.
+  useEffect(() => {
+    if (localLocutor || !liveScope) return;
+    const filter = ownerFilter(liveScope.ownerIds);
+    if (!filter) return;
+    const scope = liveScope;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let subscribed = false;
+    const reload = () => { clearTimeout(timer); timer = setTimeout(() => reloadLocutorRef.current?.(), 300); };
+    const ownerOf = (row: LiveRow) => String(row.user_id ?? "");
+    const owned = (row: LiveRow) => scope.ownerIds.includes(ownerOf(row)) && (scope.positiva || !isPositivaOwnerId(ownerOf(row)));
+    const cache = (name: string, rows: LiveRow[]) => {
+      if (!scope.localUid) return;
+      try { localStorage.setItem(`nexohub_${name}_${scope.localUid}`, JSON.stringify(rows)); } catch { /* cache only */ }
+    };
+    const onPromo = (change: RowChange) => {
+      if (isPublicMode) { setAssetVersion(Date.now()); return reload(); }
+      const next = applyRowChange(livePromosRef.current, change, owned, byColumnNullsLast("data_inicio"));
+      if (next === livePromosRef.current) return;
+      livePromosRef.current = next;
+      cache("promocoes", next);
+      setAssetVersion(Date.now());
+      setPromocoes(next.map(mapLivePromo));
+    };
+    const onTestimonial = (change: RowChange) => {
+      if (isPublicMode) return reload();
+      const next = applyRowChange(liveTestsRef.current, change, row => owned(row) && (scope.positiva || !POSITIVA_TESTEMUNHAIS_IDS.has(String(row.id))));
+      if (next === liveTestsRef.current) return;
+      liveTestsRef.current = next;
+      cache("testemunhais", next);
+      setTestemunhaisRaw(next as unknown as Testemunhal[]);
+      setLastCitationReadAt(new Date());
+    };
+    const onProgram = (change: RowChange) => {
+      const base = liveProgsRef.current;
+      if (isPublicMode || !base) { setAssetVersion(Date.now()); return reload(); }
+      // Same scope as the grid query: owner, active and an FM studio.
+      const next = applyRowChange(base, change, row => scope.ownerIds.includes(ownerOf(row)) && row.ativo === true && /fm/i.test(String(row.estudio ?? "")));
+      if (next === base) return;
+      liveProgsRef.current = next;
+      hadOnlineProgramsRef.current = true;
+      setAssetVersion(Date.now());
+      setProgramas(next.map(mapAuthProgram));
+    };
+    // The logo list has its own query (effect above, keyed by assetVersion).
+    const onLogo = () => { const now = Date.now(); setAssetVersion(now); setLogosVersion(now); if (isPublicMode) reload(); };
+    const onSettings = (change: RowChange) => {
+      const row = change.new;
+      if (!row) return;
+      const previous = liveSettingsRef.current.get(ownerOf(row));
+      const view = locutorSettingsView(row, previous);
+      liveSettingsRef.current.set(ownerOf(row), view);
+      if (!locutorSettingsChanged(previous, view)) return;
+      setAssetVersion(Date.now());
+      reload();
+    };
+    const channel = supabase.channel(`locutor-live-${Math.random().toString(36).slice(2, 10)}`);
+    const watch = (table: string, handler: (change: RowChange) => void, deletes: boolean) => {
+      channel
+        .on("postgres_changes", { event: "INSERT", schema: "public", table, filter }, handler)
+        .on("postgres_changes", { event: "UPDATE", schema: "public", table, filter }, handler);
+      // Supabase cannot filter DELETE events: they carry only the key, and ids
+      // that are not on this page are ignored without any read.
+      if (deletes) channel.on("postgres_changes", { event: "DELETE", schema: "public", table }, handler);
+    };
+    watch("promocoes", onPromo, true);
+    watch("testemunhais", onTestimonial, true);
+    watch("programas", onProgram, true);
+    watch("logos_patrocinadores", onLogo, false);
+    watch("user_settings", onSettings, false);
+    channel.subscribe(status => {
+      if (status !== "SUBSCRIBED") return;
+      // A reconnection (or a slow first join) re-reads once to catch up.
+      if (subscribed || Date.now() - lastLocutorLoadAtRef.current > 5000) reload();
+      subscribed = true;
+    });
+    return () => {
+      clearTimeout(timer);
+      void supabase.removeChannel(channel);
+    };
+  }, [liveScope, isPublicMode, localLocutor]);
 
   useEffect(() => {
     if (!localLocutor) return;
