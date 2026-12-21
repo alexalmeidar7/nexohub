@@ -28,3 +28,6 @@
 !schema/030_local_interaction_media.sql
 !schema/031_listener_vote_changes.sql
 !schema/032_local_telemetry.sql
+!schema/033_local_vmix.sql
+!schema/034_local_station_profile.sql
+!schema/035_local_station_settings.sql

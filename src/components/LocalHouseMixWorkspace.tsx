@@ -9,6 +9,7 @@ import LocalMusicPanel from "./LocalMusicHomologation";
 import SystemStatusChip from "./SystemStatusChip";
 import PairWorkstation from "./PairWorkstation";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import {LocalVmixData} from "@/lib/vmixData";
 const ProgramaForm=lazy(()=>import("./ProgramaForm"));
 const AgendaPage=lazy(()=>import("./AgendaPage"));
 const ClientesPage=lazy(()=>import("./ClientesPage"));
@@ -24,8 +25,9 @@ const TeleprompterPage=lazy(()=>import("./TeleprompterPage"));
 const LocalTpWorkspace=lazy(()=>import("./tp/LocalTpWorkspace"));
 const ConfigTelaPromoPage=lazy(()=>import("./ConfigTelaPromoPage"));
 const PromocoesKiosk=lazy(()=>import("@/pages/Promocoes"));
+const VmixPage=lazy(()=>import("./VmixPage"));
 const operationalTabs=[
-  ["music","Música no Ar"],["programs","Programas"],["presenters","Apresentadores"],["agenda","Agenda"],
+  ["music","Música no Ar"],["vmix","vMix"],["programs","Programas"],["presenters","Apresentadores"],["agenda","Agenda"],
   ["scripts","Roteiros"],["clients","Clientes"],["blitz","Blitz"],["logos","Logos de Patrocinadores"],
   ["citations","Citações"],["promotions","Promoções"],["campaigns","Campanhas ADS"],
   ["broadcast","Broadcast"],["studio-images","Cenários por imagens"],["studio-web","Cenários Web"],["teleprompters","Teleprompter"],
@@ -215,7 +217,13 @@ export default function LocalHouseMixWorkspace(){
     {programState==="blocked"&&<p className="px-6 text-sm">Programas não está provisionado para esta emissora.</p>}
     <div className="flex-1 overflow-y-auto">
       <div hidden={tab!=="music"}><LocalMusicPanel operational expectedOwner={mode.config.sourceOwner} autoStart/></div>
-      {programState==="ready"&&request&&<div hidden={tab==="music"} className="p-6">
+      {/* Always mounted, like the online Dashboard: scheduled vMix buttons and presets keep running on other tabs. */}
+      {programState==="ready"&&request&&<div hidden={tab!=="vmix"} className="p-6">
+        <Suspense fallback={<p role="status">Carregando vMix local…</p>}>
+          <LocalVmixData request={request} ownerId={mode.config.sourceOwner}><VmixPage forcedConnected automationMode/></LocalVmixData>
+        </Suspense>
+      </div>}
+      {programState==="ready"&&request&&<div hidden={tab==="music"||tab==="vmix"} className="p-6">
         <Suspense fallback={<p role="status">Carregando módulo local…</p>}>
           <ProgramaForm effectiveUserId={mode.config.sourceOwner} desktopRequest={request}
             showLocalScripts={tab==="scripts"} showLocalCommercial={tab==="citations"||tab==="promotions"?tab:undefined}
@@ -244,6 +252,7 @@ export default function LocalHouseMixWorkspace(){
                         stationSlug={mode.config.slug} observeMusic={observeMusic} onLocalPreview={setPreview}/>
                     </>;
                     case "teleprompters": return <DesktopTeleprompter request={request}/>;
+                    case "vmix": return null;
                     case "promo-screen": return <DesktopPromoScreen request={request} owner={mode.config.sourceOwner} slug={mode.config.slug??""}/>;
                     default: return <LocalInteractivityPanel key={tab} bridge={request} primary={primary} kind={tab}/>;
                   }

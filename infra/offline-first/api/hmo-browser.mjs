@@ -2,7 +2,7 @@ import { calendarCallback } from "./local-google-calendar.mjs";
 
 const root = "/housemix-local-api";
 const uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
-const domain = "(?:citations|promotions|campaigns|ads-categories|presenters|clients|blitz|agenda|promo-screen|broadcast|studio-web|studio-images|teleprompters)";
+const domain = "(?:citations|promotions|campaigns|ads-categories|presenters|clients|blitz|agenda|promo-screen|broadcast|studio-web|studio-images|teleprompters|vmix-connections|vmix-buttons|vmix-presets|station-profile|station-settings)";
 const routes = {
   GET: new RegExp(`^/v1/(?:operators/session|programs(?:/binding|/broadcast\\.xml|/studio-images\\.xml|/changes|/teleprompter-live|/ads-report|/interaction-history|/blitz-history|/scripts(?:/(?:head|${uuid}))?|/commercial/(?:head|${domain}|studio-web/${uuid})|/media/[0-9a-f]{64}(?:\\.png)?)?|interactivity/(?:head|changes|chat|activities(?:/${uuid}/results)?))$`),
   POST: new RegExp(`^/v1/(?:operators/(?:login|logout)|programs/(?:commercial/media|teleprompter-live|teleprompter-active|blitz-expiry|scripts/${uuid}/fm-xml)|interactivity/(?:chat|activities/${uuid}/(?:votes|import)))$`),
