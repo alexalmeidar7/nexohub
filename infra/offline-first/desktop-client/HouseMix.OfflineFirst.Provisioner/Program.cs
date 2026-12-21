@@ -317,7 +317,8 @@ internal static class Program
             "029_local_interaction_schedule.sql",
             "030_local_interaction_media.sql",
             "031_listener_vote_changes.sql",
-            "032_local_telemetry.sql"
+            "032_local_telemetry.sql",
+            "033_local_vmix.sql"
         })
         {
             var path = Path.Combine(schemaDirectory, fileName);

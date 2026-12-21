@@ -26,6 +26,7 @@ import { registerLocalBackupRoutes } from "./local-backup-routes.mjs";
 import { startNexoStream } from "./nexo-stream.mjs";
 import { evidencePublisher } from "./nexo-evidence.mjs";
 import { createTelemetry } from "./telemetry.mjs";
+import { applySchemaUpgrades } from "./schema-upgrades.mjs";
 import { resolveApiHost, resolveLocalDatabase, resolveSnapshotLan } from "./network-config.mjs";
 import { resolveTlsOptions } from "./tls-config.mjs";
 import { createSnapshotLanServer, lanWorkstationEnrollment } from "./snapshot-lan.mjs";
@@ -53,6 +54,12 @@ delete process.env.HOUSEMIX_SNAPSHOT_LAN_KEY_PEM;
 const databaseUrl = resolveLocalDatabase(process.env.DATABASE_URL);
 const db = postgres(databaseUrl, { max: 10, idle_timeout: 20, connect_timeout: 5 });
 const evidence=evidencePublisher(db,process.env);
+try {
+  const upgraded = await applySchemaUpgrades(db);
+  if (upgraded.length) console.log("House Mix local schema upgraded: " + upgraded.join(", "));
+} catch {
+  console.warn("House Mix local schema upgrade unavailable");
+}
 const telemetry=createTelemetry(db,{onError:()=>console.warn("House Mix local telemetry unavailable")});
 const app = express();
 if (process.env.HOUSEMIX_HMO_BROWSER_ORIGIN) {

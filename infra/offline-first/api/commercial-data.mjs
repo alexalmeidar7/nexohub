@@ -2,11 +2,15 @@ import { createHash } from 'node:crypto';
 
 export const operationsDomains = Object.freeze({ agenda:'agenda_eventos',blitz:'blitz_promocionais',clients:'logos_patrocinadores' });
 export const commercialDomains = Object.freeze({ citations: 'testemunhais', promotions: 'promocoes', campaigns: 'player_ads_campaigns' });
+// Live studio control: connections, buttons (with their schedules) and per-program presets.
+export const vmixDomains = Object.freeze({ 'vmix-connections':'vmix_connections','vmix-buttons':'custom_vmix_buttons','vmix-presets':'preset_commands' });
+// Volatile caches of the last vMix poll: kept in the archived source, not in the working record.
+export const vmixVolatileFields = ['last_state','last_inputs','last_synced_at'];
 export const commercialUuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 export const broadcastId = "6b52c014-151a-42da-ae04-180a8498a917";
 export const promoScreenId = '10a90eb3-dcb9-4477-a7cd-82a7749f6f63';
 export const adsCategoriesId = '6b4c0de1-3701-43e1-9e05-98110e3592eb';
-export const commercialDomain = value => typeof value === 'string' && (['ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value));
+export const commercialDomain = value => typeof value === 'string' && (['ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value));
 export const presenterImages=['foto','background_url'];
 export const commercialMediaFields = ['imagem_url', 'banner_l_url'];
 export const localCommercialHash = value => typeof value === 'string' ? /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(value)?.[1] : undefined;
@@ -97,8 +101,39 @@ function broadcastPatch(input) {
 
 // Validate only fields editable in the existing forms. Identity, other legacy
 // fields, original media metadata and links are preserved by merging on write.
+const optionalText=(value,max)=>value===null||boundedText(value,max);
+const jsonSize=value=>Buffer.byteLength(JSON.stringify(value));
+function vmixCommands(value){
+  return Array.isArray(value)&&value.length<=200&&value.every(object)&&jsonSize(value)<=40*1024;
+}
+function pick(input,rules){
+  if(Object.keys(input).some(key=>!Object.hasOwn(rules,key)))return null;
+  for(const [key,valid] of Object.entries(rules))if(Object.hasOwn(input,key)&&!valid(input[key]))return null;
+  return Object.fromEntries(Object.entries(input).map(([key,value])=>[key,typeof value==='string'&&key!=='password'?value.trim():value]));
+}
+export function vmixPatch(domain,input){
+  if(domain==='vmix-connections')return pick(input,{
+    name:v=>boundedText(v,120,true),
+    url:v=>boundedText(v,512,true)&&/^https?:\/\/[^\s/?#]+[^\s]*$/i.test(v.trim()),
+    username:v=>optionalText(v,120),password:v=>optionalText(v,240),is_default:v=>typeof v==='boolean',
+    ndi_sources:v=>Array.isArray(v)&&v.length<=500&&jsonSize(v)<=32*1024,
+  });
+  if(domain==='vmix-buttons')return pick(input,{
+    nome:v=>boundedText(v,480,true),category:v=>boundedText(v,120),color:v=>optionalText(v,32),
+    icon:v=>optionalText(v,64),shortcut:v=>optionalText(v,32),commands:vmixCommands,
+    estudio:v=>optionalText(v,120),horario:v=>v===null||v===''||clock(v),
+    dias_semana:v=>v===null||Array.isArray(v)&&v.length<=7&&v.every(d=>boundedText(d,16,true)),
+    data_especifica:v=>v===null||day(v),
+  });
+  if(domain==='vmix-presets')return pick(input,{
+    programa_id:commercialUuid,commands:vmixCommands,custom_horario:v=>v===null||v===''||clock(v),
+  });
+  return null;
+}
+
 export function commercialPatch(domain, input) {
   if (!commercialDomain(domain) || !input || typeof input !== 'object' || Array.isArray(input)) return null;
+  if (Object.hasOwn(vmixDomains,domain)) return vmixPatch(domain,input);
   if(domain==='broadcast')return broadcastPatch(input);
   if(domain==='teleprompters'){
     if(Object.keys(input).length===2&&boundedText(input.texto_atual,24000)&&typeof input.is_html==='boolean')

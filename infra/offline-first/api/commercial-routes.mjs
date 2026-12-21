@@ -281,6 +281,9 @@ export function registerCommercialRoutes(route, db, active, onCommitted, waitFor
           WHERE tenant_id=${tenant} AND sha256=${localCommercialHash(patch.logo_url)}`).length)
           return {status:409,error:'commercial_media_missing'};
       }
+      if(domain==='vmix-presets'&&!inactive&&patch.programa_id&&
+        !(await tx`SELECT 1 FROM housemix_local_programs WHERE tenant_id=${tenant} AND id=${patch.programa_id}`).length)
+        return {status:409,error:'commercial_program_link_missing'};
       if ((domain==='citations'||domain==='campaigns'||domain==='studio-images') && !inactive) {
         const links = patch.programa_ids ?? patch.program_ids ?? [];
         if (links.length) {
