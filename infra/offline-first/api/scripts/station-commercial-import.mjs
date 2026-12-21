@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {adsCategoriesId, promoScreenId, broadcastId, commercialDomains, operationsDomains, commercialDigest, commercialDisplay, commercialMediaFields, localCommercialHash, commercialUuid, campaignMediaReferences, campaignMediaHashes} from '../commercial-data.mjs';
+import {adsCategoriesId, promoScreenId, broadcastId, commercialDomains, operationsDomains, vmixDomains, vmixVolatileFields, commercialDigest, commercialDisplay, commercialMediaFields, localCommercialHash, commercialUuid, campaignMediaReferences, campaignMediaHashes} from '../commercial-data.mjs';
 import {appendCommercialRevision} from '../commercial-routes.mjs';
 
 export async function readCommercialSource(tx, owner) {
@@ -11,7 +11,7 @@ export async function readCommercialSource(tx, owner) {
     has_schema_privilege(to_regnamespace('nexo_tv_private'),'USAGE')
     AND has_table_privilege(to_regclass('nexo_tv_private.battle_votes_v24'),'SELECT'),false) AS present`;
   const [sceneTvs]=await tx`SELECT to_regclass('public.cenario_estudio_tvs') IS NOT NULL AS present`;
-  for(const [domain,table] of Object.entries({...commercialDomains,...operationsDomains,"poll-history":"enquetes_agendadas","battle-history":"batalhas_agendadas","quiz-history":"quiz_agendados",teleprompters:"teleprompters",'studio-images':'cenario_estudio_grupos','studio-web':'cenario_estudio_web','blitz-history':'blitz_promocionais_historico'})) {
+  for(const [domain,table] of Object.entries({...commercialDomains,...operationsDomains,...vmixDomains,"poll-history":"enquetes_agendadas","battle-history":"batalhas_agendadas","quiz-history":"quiz_agendados",teleprompters:"teleprompters",'studio-images':'cenario_estudio_grupos','studio-web':'cenario_estudio_web','blitz-history':'blitz_promocionais_historico'})) {
     const [present]=await tx`SELECT to_regclass(${`public.${table}`}) IS NOT NULL AS present`;
     if(!present.present)continue;
     const records=[];let after=null;
@@ -103,6 +103,7 @@ export async function importCommercialRows(tx,{tenant,owner,device,source,projec
       const current=currentById.get(id);
       const activityImages=domain==="battle-history"?["artista1_imagem","artista2_imagem"]:domain==="quiz-history"?["imagem_resposta"]:[];
       const activityProjection={...record};
+      if(domain==="vmix-connections")for(const field of vmixVolatileFields)delete activityProjection[field];
       for(const field of activityImages){
         const image=displays[index][field];
         if(!localCommercialHash(image))continue;

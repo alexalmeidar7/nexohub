@@ -2,7 +2,7 @@ import { DateInput } from "@/components/ui/date-input";
 import { useState, useEffect, createElement } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { supabase } from "@/integrations/supabase/client";
+import { useVmixData } from "@/lib/vmixData";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Trash2, GripVertical, Play, Loader2, X, ChevronDown, ChevronUp, Clock, Tag, Code, Copy, ClipboardPaste, Palette, Music, Radio, Tv, Mic, Volume2, Video, Zap, Star, Sparkles, Clapperboard, Megaphone, Bell, Timer, Sun, Moon, Cloud, Heart, Settings, Power, SkipForward, Pause, StopCircle, Repeat, Shuffle, Image, Type, Layers, Monitor, Disc, Eye, Lock, Unlock, Send, Download, Upload, Bookmark, Flag, Hash, Globe, Phone, Mail, MessageSquare, Calendar, Keyboard, type LucideIcon } from "lucide-react";
 
@@ -475,6 +475,7 @@ function formatButtonShortcut(key: string, modifiers: ShortcutModifier[]): strin
 }
 
 export default function CustomVmixButtonEditor({ open, onClose, buttonId, userId, inputs, onRunCommands, onSaved, inputMapping, estudio }: Props) {
+  const { client: db } = useVmixData();
   const { toast } = useToast();
   const [nome, setNome] = useState("");
   const [color, setColor] = useState("#0756C9");
@@ -521,7 +522,7 @@ export default function CustomVmixButtonEditor({ open, onClose, buttonId, userId
       return;
     }
 
-    (supabase.from("programas") as any)
+    (db.from("programas") as any)
       .select("id, nome, estudio, ativo")
       .eq("user_id", userId)
       .order("nome")
@@ -551,7 +552,7 @@ export default function CustomVmixButtonEditor({ open, onClose, buttonId, userId
     if (!open) return;
     if (buttonId) {
       setLoading(true);
-      (supabase.from("custom_vmix_buttons" as any) as any)
+      (db.from("custom_vmix_buttons" as any) as any)
         .select("*")
         .eq("id", buttonId)
         .maybeSingle()
@@ -624,7 +625,7 @@ export default function CustomVmixButtonEditor({ open, onClose, buttonId, userId
     setCopyOpen(true);
     setCopyLoading(true);
     // Somente leitura: lista os outros botões do usuário para reaproveitar as ações.
-    const { data } = await (supabase.from("custom_vmix_buttons" as any) as any)
+    const { data } = await (db.from("custom_vmix_buttons" as any) as any)
       .select("id, nome, commands")
       .eq("user_id", userId)
       .order("nome");
@@ -709,12 +710,12 @@ export default function CustomVmixButtonEditor({ open, onClose, buttonId, userId
     };
 
     const result = buttonId
-      ? await (supabase.from("custom_vmix_buttons" as any) as any)
+      ? await (db.from("custom_vmix_buttons" as any) as any)
           .update(payload)
           .eq("id", buttonId)
           .select("id")
           .single()
-      : await (supabase.from("custom_vmix_buttons" as any) as any)
+      : await (db.from("custom_vmix_buttons" as any) as any)
           .insert({ ...payload, user_id: userId })
           .select("id")
           .single();

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback, useRef, useMemo } from "react"
 import { useNavigate } from "react-router-dom";
 import Hls from "hls.js";
 import { supabase } from "@/integrations/supabase/client";
+import { useVmixData } from "@/lib/vmixData";
 import { readMusicData, MUSIC_DATA_EVENT } from "@/lib/musicStorageKeys";
 import { getZonedNow } from "@/lib/onAirResolver";
 import { getApresentadores } from "@/components/ApresentadorForm";
@@ -495,7 +496,12 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
   const buttonPreviewWidth = buttonPreviewMode === "mobile" ? 390 : buttonPreviewMode === "tablet" ? 768 : buttonPreviewMode === "desktop" ? 1280 : undefined;
   const [networkInfo, setNetworkInfo] = useState<NetworkInterfaceInfo | null>(null);
   const [lanStatus, setLanStatus] = useState<"checking" | "same_lan" | "different_network" | "unknown">("checking");
-  const { user } = useAuth();
+  const { user: authUser } = useAuth();
+  const vmixData = useVmixData();
+  const db = vmixData.client;
+  // Plano A: the station titular from the local session, never a cloud user/session.
+  const user = useMemo(() => vmixData.local ? (vmixData.ownerId ? { id: vmixData.ownerId, email: null as string | null } : null) : authUser,
+    [vmixData.local, vmixData.ownerId, authUser]);
   const { toast } = useToast();
   const [vmixUrl, setVmixUrl] = useState("");
   const [vmixUser, setVmixUser] = useState("");
@@ -513,7 +519,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
 
   const [vmixConnections, setVmixConnections] = useState<any[]>([]);
   const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
-  const remote = useVmixRemoteControl(selectedConnectionId, user?.id);
+  const remote = useVmixRemoteControl(selectedConnectionId, vmixData.local ? undefined : user?.id);
   const [remoteMode, setRemoteMode] = useState(false);
   const remoteModeRef = useRef(false);
   const [remoteAction, setRemoteAction] = useState("");
@@ -775,7 +781,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     // must not generate a database UPDATE or rewrite large JSONB snapshots.
     if (snapshotKey === lastPersistedVmixSnapshotRef.current) return;
 
-    const { error } = await (supabase.from("vmix_connections" as any) as any)
+    const { error } = await (db.from("vmix_connections" as any) as any)
       .update({ ...snapshot, last_synced_at: new Date().toISOString() })
       .eq("id", selectedConnectionId)
       .eq("user_id", user.id);
@@ -849,7 +855,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     localStorage.setItem("vmix_input_shortcuts", JSON.stringify(inputShortcuts));
     // Also persist to DB
     if (user) {
-      void supabase.from("user_settings")
+      void db.from("user_settings")
         .upsert({ user_id: user.id, vmix_shortcuts: inputShortcuts as any }, { onConflict: "user_id" })
         .then(({ error }) => { if (error) console.warn("Falha ao persistir atalhos vMix:", error); });
     }
@@ -895,7 +901,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     const requestId = ++programasRequestRef.current;
 
     // A grade pertence à emissora; subusuários sempre leem a grade do titular.
-    let query = supabase
+    let query = db
       .from("programas")
       .select("id, nome, ativo, horario_inicio, horario_fim, dias_semana, estudio, apresentador_id, apresentadores_ids, user_id, apresentadores(id, nome, foto)")
       .eq("user_id", ownerId)
@@ -954,7 +960,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     if (!user) return;
     const ownerId = getStationOwnerId();
     if (!ownerId) return;
-    let query = (supabase.from("custom_vmix_buttons" as any) as any)
+    let query = (db.from("custom_vmix_buttons" as any) as any)
       .select("*")
       .eq("user_id", ownerId);
 
@@ -998,7 +1004,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     try {
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(buttonId);
       if (isUuid) {
-        const { data, error } = await (supabase.from("custom_vmix_buttons" as any) as any)
+        const { data, error } = await (db.from("custom_vmix_buttons" as any) as any)
           .update({ commands, category, ...(targetColor ? { color: targetColor } : {}) })
           .eq("id", buttonId).eq("user_id", user.id).select("id").maybeSingle();
         if (error) throw error;
@@ -1053,7 +1059,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     if (!user) return;
     const loadSettings = async () => {
       // Load global shortcuts and input mapping
-      const { data: settings } = await supabase
+      const { data: settings } = await db
         .from("user_settings")
         .select("vmix_shortcuts, vmix_input_mapping")
         .eq("user_id", user.id)
@@ -1071,10 +1077,10 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
       // Load all connections
       let ownerIds: string[] = [user.id];
       try {
-        const { data: parentId } = await (supabase.rpc as any)("current_parent_user_id");
+        const { data: parentId } = await (db.rpc as any)("current_parent_user_id");
         if (parentId && typeof parentId === "string" && parentId !== user.id) ownerIds.push(parentId);
       } catch {}
-      const { data: connections } = await (supabase.from("vmix_connections" as any) as any)
+      const { data: connections } = await (db.from("vmix_connections" as any) as any)
         .select("*")
         .in("user_id", ownerIds)
         .order("created_at", { ascending: false });
@@ -1113,7 +1119,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
         }
       } else {
         // Fallback to old user_settings if no connections in new table yet
-        const { data: oldData } = await supabase
+        const { data: oldData } = await db
           .from("user_settings")
           .select("vmix_url, vmix_user, vmix_pass")
           .eq("user_id", user.id)
@@ -1136,7 +1142,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     if (!user) return [];
     const ids = [user.id];
     try {
-      const { data } = await (supabase.rpc as any)("current_parent_user_id");
+      const { data } = await (db.rpc as any)("current_parent_user_id");
       if (data && typeof data === "string" && data !== user.id) ids.push(data);
     } catch {}
     return ids;
@@ -1145,7 +1151,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
   const loadConnections = async () => {
     if (!user) return;
     const ownerIds = await resolveConnectionOwnerIds();
-    const { data } = await supabase
+    const { data } = await db
       .from("vmix_connections" as any)
       .select("*")
       .in("user_id", ownerIds)
@@ -1162,12 +1168,12 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
       localStorage.setItem(`vmix_last_connected_${user.id}`, connId);
     } catch {}
     try {
-      const { error: clearError } = await (supabase.from("vmix_connections" as any) as any)
+      const { error: clearError } = await (db.from("vmix_connections" as any) as any)
         .update({ is_default: false })
         .eq("user_id", user.id)
         .neq("id", connId);
       if (clearError) throw clearError;
-      const { data, error } = await (supabase.from("vmix_connections" as any) as any)
+      const { data, error } = await (db.from("vmix_connections" as any) as any)
         .update({ is_default: true })
         .eq("id", connId)
         .eq("user_id", user.id)
@@ -1235,7 +1241,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     try {
       let savedConn: any;
       if (selectedConnectionId) {
-        const { data, error } = await (supabase.from("vmix_connections" as any) as any)
+        const { data, error } = await (db.from("vmix_connections" as any) as any)
           .update(payload)
           .eq("id", selectedConnectionId)
           .eq("user_id", user.id)
@@ -1245,7 +1251,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
         if (!data?.id) throw new Error("O banco não confirmou a atualização da conexão.");
         savedConn = data;
       } else {
-        const { data, error } = await (supabase.from("vmix_connections" as any) as any)
+        const { data, error } = await (db.from("vmix_connections" as any) as any)
           .insert(payload)
           .select()
           .single();
@@ -1255,7 +1261,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
         setSelectedConnectionId(data.id);
       }
 
-      const { error: legacyError } = await supabase.from("user_settings").upsert({
+      const { error: legacyError } = await db.from("user_settings").upsert({
         user_id: user.id,
         vmix_url: trimmed,
         vmix_user: vmixUser.trim(),
@@ -1286,7 +1292,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
   const deleteConnection = async (id: string) => {
     if (!user || !id) return;
     try {
-      const { data, error } = await (supabase.from("vmix_connections" as any) as any)
+      const { data, error } = await (db.from("vmix_connections" as any) as any)
         .delete()
         .eq("id", id)
         .eq("user_id", user.id)
@@ -1712,7 +1718,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
         localStorage.setItem("vmix_input_mapping", JSON.stringify(next));
         // Also persist to DB
         if (user) {
-          supabase.from("user_settings")
+          db.from("user_settings")
             .upsert({ user_id: user.id, vmix_input_mapping: next as any }, { onConflict: "user_id" })
             .then(({ error }) => {
               if (error) console.error("Error saving input mapping to DB:", error);
@@ -1970,13 +1976,13 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
       schedulerRefreshInFlightRef.current = true;
       try {
         // Keep reads sequential to avoid creating connection bursts.
-        const { data: presets, error: presetError } = await supabase
+        const { data: presets, error: presetError } = await db
           .from("preset_commands")
           .select("id, programa_id, commands, custom_horario")
           .eq("user_id", user.id);
         if (presetError) throw presetError;
 
-        const { data: buttons, error: buttonsError } = await supabase
+        const { data: buttons, error: buttonsError } = await db
           .from("custom_vmix_buttons")
           .select("id, nome, commands, horario, dias_semana, estudio")
           .eq("user_id", user.id);
@@ -1986,7 +1992,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
         const progIds = [...new Set(presetRows.map((p: any) => p.programa_id).filter(Boolean))];
         let programasRows: any[] = [];
         if (progIds.length > 0) {
-          const { data: progs, error: programasError } = await supabase
+          const { data: progs, error: programasError } = await db
             .from("programas")
             .select("id, nome, horario_inicio, dias_semana")
             .in("id", progIds);
@@ -3256,6 +3262,8 @@ function useAgendaPodcastTriggers({
   runCommandsUnified: (cmds: any[], label: string) => Promise<void>;
   toast: (a: any) => void;
 }) {
+  const vmixData = useVmixData();
+  const db = vmixData.client;
   const isPodcastStudio = normStudio(studioName).includes("podcast");
   const [eventos, setEventos] = useState<AgendaEventoLite[]>([]);
   const [rejected, setRejected] = useState<Set<string>>(() => new Set());
@@ -3290,7 +3298,7 @@ function useAgendaPodcastTriggers({
   const loadEventos = useCallback(async () => {
     if (!user || !isPodcastStudio) return;
     const hoje = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
-    const { data } = await supabase
+    const { data } = await db
       .from("agenda_eventos")
       .select("id, programa_id, data, horario_gravacao, horario_gravacao_fim, tipo_evento, descricao, status")
       .eq("user_id", user.id)
@@ -3312,6 +3320,11 @@ function useAgendaPodcastTriggers({
   // sem exigir que o operador recarregue o Switcher.
   useEffect(() => {
     if (!user || !isPodcastStudio) return;
+    if (vmixData.local) {
+      // Plano A: no cloud Realtime; the local agenda is re-read every 5 s.
+      const id = window.setInterval(() => { void loadEventos(); }, 5000);
+      return () => window.clearInterval(id);
+    }
 
     const channel = supabase
       .channel(`vmix-agenda-${user.id}`)
@@ -3330,7 +3343,7 @@ function useAgendaPodcastTriggers({
       window.clearInterval(id);
       supabase.removeChannel(channel);
     };
-  }, [user, isPodcastStudio, loadEventos]);
+  }, [user, isPodcastStudio, loadEventos, vmixData.local]);
 
   /** próximo evento válido (não rejeitado) por programa */
   const eventoPorPrograma = useMemo(() => {
@@ -3461,6 +3474,8 @@ function SwitcherUI({
   navigate,
   currentTime, auditContextRef
 }: any) {
+  const vmixData = useVmixData();
+  const db = vmixData.client;
   const isAutomationRoute = window.location.pathname === "/vmix-control/automation";
   const [presetSlot,setPresetSlot]=useState<HTMLDivElement|null>(null);
   const defaultButtonPoints = { CAMERAS: 1, DIVS: 1, COMERCIAL: 1, EFEITOS: 1, QUADROS: 1 };
@@ -3768,7 +3783,7 @@ function SwitcherUI({
     const selectedInput = inputs.find((input: VmixInput) => input.number === audioMonitorInput);
     setCreatingAudioMonitor(true);
     try {
-      const { error } = await (supabase.from("custom_vmix_buttons" as any) as any).insert({
+      const { error } = await (db.from("custom_vmix_buttons" as any) as any).insert({
         user_id: user.id,
         estudio: studioName || null,
         nome: audioMonitorName.trim(),
@@ -3814,7 +3829,7 @@ function SwitcherUI({
       const updatedCommands = hasAudioMonitorCommand
         ? commands.map((command: any) => command?.fn === "AudioMonitor" ? { ...command, input: editingAudioMonitorInput, ...thresholdSettings } : command)
         : [{ fn: "AudioMonitor", input: editingAudioMonitorInput, ...thresholdSettings }];
-      const { error } = await (supabase.from("custom_vmix_buttons" as any) as any)
+      const { error } = await (db.from("custom_vmix_buttons" as any) as any)
         .update({
           nome: `Áudio · ${selectedInput?.title || `Input ${editingAudioMonitorInput}`}`,
           // Persist category and monitor input in commands JSON for compatibility with older schemas.
@@ -3840,7 +3855,7 @@ function SwitcherUI({
       destructive: true,
     });
     if (!confirmed) return;
-    const { data, error } = await (supabase.from("custom_vmix_buttons" as any) as any)
+    const { data, error } = await (db.from("custom_vmix_buttons" as any) as any)
       .delete().eq("id", button.id).eq("user_id", user?.id).select("id").maybeSingle();
     if (error || !data?.id) {
       toast({ title: "Erro ao excluir monitor", description: error?.message || "O banco não confirmou a exclusão.", variant: "destructive" });
@@ -3963,7 +3978,7 @@ function SwitcherUI({
     lastAutoPresetKeyRef.current = executionKey;
     void (async () => {
       try {
-        const { data: presetData, error } = await (supabase.from("preset_commands" as any) as any)
+        const { data: presetData, error } = await (db.from("preset_commands" as any) as any)
           .select("commands")
           .eq("user_id", user.id)
           .eq("programa_id", activeProgram.id)
@@ -5627,7 +5642,7 @@ function SwitcherUI({
 
                             <div className="absolute bottom-0 left-0 right-0 flex items-center justify-center gap-1 py-1 opacity-0 group-hover/custom:opacity-100 transition-all duration-200 translate-y-full group-hover/custom:translate-y-0" style={{ backgroundColor: "rgba(0,0,0,0.75)", backdropFilter: "blur(4px)" }}>
                               <button onClick={(e) => { e.stopPropagation(); setEditingCustomButtonId(btn.id); }} className="w-4 h-4 rounded flex items-center justify-center hover:bg-white/20 transition-colors" style={{ color: "#ccc" }} title="Editar"><Wand2 size={9} /></button>
-                              <button onClick={async (e) => { e.stopPropagation(); try { const { data, error } = await (supabase.from("custom_vmix_buttons" as any) as any).delete().eq("id", btn.id).eq("user_id", user?.id).select("id").maybeSingle(); if (error) throw error; if (!data?.id) throw new Error("O banco não confirmou a exclusão do botão."); await loadCustomButtons(); toast({ title: "Botão excluído" }); } catch (err: any) { toast({ title: "Não foi possível excluir o botão", description: err?.message || "Falha ao excluir no servidor.", variant: "destructive" }); } }} className="w-4 h-4 rounded flex items-center justify-center hover:bg-red-500/40 transition-colors" style={{ color: "#f87171" }} title="Excluir"><Trash2 size={9} /></button>
+                              <button onClick={async (e) => { e.stopPropagation(); try { const { data, error } = await (db.from("custom_vmix_buttons" as any) as any).delete().eq("id", btn.id).eq("user_id", user?.id).select("id").maybeSingle(); if (error) throw error; if (!data?.id) throw new Error("O banco não confirmou a exclusão do botão."); await loadCustomButtons(); toast({ title: "Botão excluído" }); } catch (err: any) { toast({ title: "Não foi possível excluir o botão", description: err?.message || "Falha ao excluir no servidor.", variant: "destructive" }); } }} className="w-4 h-4 rounded flex items-center justify-center hover:bg-red-500/40 transition-colors" style={{ color: "#f87171" }} title="Excluir"><Trash2 size={9} /></button>
                             </div>
                           </div>
                         );

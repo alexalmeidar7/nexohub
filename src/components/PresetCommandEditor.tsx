@@ -2,7 +2,7 @@ import { DateInput } from "@/components/ui/date-input";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { supabase } from "@/integrations/supabase/client";
+import { useVmixData } from "@/lib/vmixData";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Trash2, GripVertical, Play, Loader2, X, ChevronDown, ChevronUp, Clock, Calendar } from "lucide-react";
 
@@ -104,6 +104,7 @@ function formatCommandPreview(cmd: PresetCommand, inputs: VmixInput[], inputMapp
 }
 
 export default function PresetCommandEditor({ open, onClose, programaId, programaNome, programaHorario, userId, inputs, onRunCommands, inputMapping, estudioFixo }: Props) {
+  const { client: db } = useVmixData();
   const { toast } = useToast();
   const [commands, setCommands] = useState<PresetCommand[]>([]);
   const [loading, setLoading] = useState(true);
@@ -132,7 +133,7 @@ export default function PresetCommandEditor({ open, onClose, programaId, program
       return;
     }
     setLoading(true);
-    supabase
+    (db as any)
       .from("preset_commands" as any)
       .select("commands, custom_horario")
       .eq("user_id", userId)
@@ -147,7 +148,7 @@ export default function PresetCommandEditor({ open, onClose, programaId, program
         setCustomHorario(data?.custom_horario || "");
       });
 
-    supabase
+    (db as any)
       .from("programas")
       .select("nome, estudio, dias_semana, data_variavel")
       .eq("id", programaId)
@@ -161,7 +162,7 @@ export default function PresetCommandEditor({ open, onClose, programaId, program
         }
         setLoading(false);
       });
-  }, [open, programaId, userId]);
+  }, [open, programaId, userId, db]);
 
   const addCommand = () => {
     setCommands(prev => [...prev, { id: crypto.randomUUID(), fn: "CutDirect" }]);
@@ -198,7 +199,7 @@ export default function PresetCommandEditor({ open, onClose, programaId, program
       // A validação de conflito só se aplica ao criar um programa novo.
       // Ao editar comandos de um programa existente, não compare nem altere horario_inicio.
       if (programaId === "new" && customHorario) {
-        const { data: conflictProgs, error: conflictErr } = await supabase
+        const { data: conflictProgs, error: conflictErr } = await db
           .from("programas")
           .select("id, nome, estudio, horario_inicio, dias_semana, data_variavel")
           .eq("user_id", userId)
@@ -241,7 +242,7 @@ export default function PresetCommandEditor({ open, onClose, programaId, program
 
       // Se for novo ou se quiser atualizar os dados básicos do programa
       if (programaId === "new") {
-        const { data: newProg, error: progErr } = await supabase
+        const { data: newProg, error: progErr } = await db
           .from("programas")
           .insert({
             user_id: userId,
@@ -266,7 +267,7 @@ export default function PresetCommandEditor({ open, onClose, programaId, program
         // Atualizar dados básicos se programa já existe
         // Não atualizar horario_inicio aqui: ele pertence ao Cadastro de Programas.
         // customHorario é salvo em preset_commands.custom_horario e não pode sobrescrever a grade.
-        const { error: updateProgramError } = await supabase
+        const { error: updateProgramError } = await db
           .from("programas")
           .update({
             nome: nome.trim(),
@@ -279,16 +280,16 @@ export default function PresetCommandEditor({ open, onClose, programaId, program
       }
 
       const payload: any = { commands, custom_horario: customHorario || null };
-      const { data: existing } = await (supabase.from("preset_commands" as any) as any)
+      const { data: existing } = await (db.from("preset_commands" as any) as any)
         .select("id")
         .eq("user_id", userId)
         .eq("programa_id", currentProgId)
         .maybeSingle();
 
       if (existing) {
-        await (supabase.from("preset_commands" as any) as any).update(payload).eq("id", existing.id);
+        await (db.from("preset_commands" as any) as any).update(payload).eq("id", existing.id);
       } else {
-        await (supabase.from("preset_commands" as any) as any).insert({ user_id: userId, programa_id: currentProgId, ...payload });
+        await (db.from("preset_commands" as any) as any).insert({ user_id: userId, programa_id: currentProgId, ...payload });
       }
       
       toast({ title: "Ações salvas", description: `${commands.length} comando(s) salvos para ${nome || programaNome}.` });
