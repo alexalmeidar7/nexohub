@@ -2,11 +2,6 @@ import type {Plugin} from "vite";
 import ts from "typescript";
 import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
-import {createRequire} from "node:module";
-
-// Stations with a second XML folder; every other one (the Interativa included) writes one folder.
-// Read from the project root, like clientAuthAccounts.ts below.
-const {XML_MIRROR_SLUGS}=createRequire(process.cwd()+"/")("./desktop/xml-mirror.cjs") as {XML_MIRROR_SLUGS:readonly string[]};
 
 export function xmlPathHashes(code:string,suffixes:Record<string,string>={}){
   const source=ts.createSourceFile("accounts.ts",code,ts.ScriptTarget.Latest,true);
@@ -22,7 +17,7 @@ export function xmlPathHashes(code:string,suffixes:Record<string,string>={}){
           const hash=createHash("sha256").update(fields.id.toLowerCase()+"/"+fields.slug).digest("hex");
           hashes.push(hash);
           const full=fields.nome?.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]/g,"");
-          if(XML_MIRROR_SLUGS.includes(fields.slug)&&full?.startsWith(fields.slug)&&/(fm|am)$/.test(fields.slug)&&/^\d{2,4}$/.test(full.slice(fields.slug.length)))
+          if(full?.startsWith(fields.slug)&&/(fm|am)$/.test(fields.slug)&&/^\d{2,4}$/.test(full.slice(fields.slug.length)))
             suffixes[hash]=full.slice(fields.slug.length);
         }
       }

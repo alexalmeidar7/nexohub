@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const {findXmlMirror, XML_MIRROR_SLUGS} = require("./xml-mirror.cjs");
+const {findXmlMirror} = require("./xml-mirror.cjs");
 
 test("the local publisher follows the mirror folder the renderer created", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "hmd-mirror-"));
@@ -16,11 +16,13 @@ test("the local publisher follows the mirror folder the renderer created", async
     folder("positivafmx");
     folder("interativa991");
     assert.equal(await findXmlMirror(root, "positivafm"), "positivafm991");
-    // Only listed stations have a mirror: the Interativa writes a single folder.
+    // Only fm/am slugs have a numeric mirror, as in the renderer.
     assert.equal(await findXmlMirror(root, "interativa"), null);
+    // The Interativa keeps writing its old folder too, so a vMix reading it never freezes.
     folder("interativafm");
-    folder("interativafm949");
     assert.equal(await findXmlMirror(root, "interativafm"), null);
+    folder("interativafm949");
+    assert.equal(await findXmlMirror(root, "interativafm"), "interativafm949");
     // Two candidates are ambiguous, so nothing is mirrored.
     folder("positivafm99");
     assert.equal(await findXmlMirror(root, "positivafm"), null);
@@ -35,8 +37,4 @@ test("a folder without xmls is not a mirror", async () => {
     fs.mkdirSync(path.join(root, "culturafm973", "imagens"), {recursive: true});
     assert.equal(await findXmlMirror(root, "culturafm"), null);
   } finally { fs.rmSync(root, {recursive: true, force: true}); }
-});
-
-test("only the Positiva keeps a mirror folder", () => {
-  assert.deepEqual([...XML_MIRROR_SLUGS], ["positivafm"]);
 });
