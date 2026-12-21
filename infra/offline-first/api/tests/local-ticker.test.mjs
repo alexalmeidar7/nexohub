@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import postgres from "postgres";
-import {applySchemaUpgrades} from "../schema-upgrades.mjs";
+import {SCHEMA_UPGRADES, applySchemaUpgrades} from "../schema-upgrades.mjs";
 import {commercialDomain, commercialPatch, stationProfileId, stationProfileRows} from "../commercial-data.mjs";
 import {importCommercialRows} from "../scripts/station-commercial-import.mjs";
 
@@ -26,6 +26,14 @@ test("034 accepts the station profile and the import is idempotent", {skip: !url
   try {
     await applySchemaUpgrades(db);
     assert.deepEqual(await applySchemaUpgrades(db), [], "second start applies nothing");
+    // A station provisioned from the migration files has no upgrade records: the
+    // newest present migration is recorded and nothing older runs over it.
+    const provisioned = SCHEMA_UPGRADES.map(upgrade => ({...upgrade, name: upgrade.name.replace(/^0/, "9") + "_" + Date.now()}));
+    assert.deepEqual(await applySchemaUpgrades(db, provisioned), [], "nothing older runs over the newest migration");
+    const marked = await db`SELECT name FROM housemix_schema_upgrades WHERE name IN ${db(provisioned.map(u => u.name))}`;
+    assert.equal(marked.length, provisioned.length, "all are recorded as applied");
+    const [older] = await db`SELECT count(*)::int AS n FROM pg_constraint WHERE conname='housemix_commercial_records_domain_v12_check'`;
+    assert.equal(older.n, 0, "033 did not run over 034");
     for (const name of ["housemix_commercial_records_domain_v13_check", "housemix_commercial_imports_domain_v12_check"]) {
       const [check] = await db`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname=${name}`;
       assert.match(check.def, /station-profile/, name);
