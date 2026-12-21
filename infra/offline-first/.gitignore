@@ -27,3 +27,4 @@
 !schema/029_local_interaction_schedule.sql
 !schema/030_local_interaction_media.sql
 !schema/031_listener_vote_changes.sql
+!schema/032_local_telemetry.sql

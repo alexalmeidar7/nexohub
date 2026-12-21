@@ -91,6 +91,26 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       return request("/v1/devices/workstation-invites", { method: "POST", token, body: {} });
     },
     read: token => request(`/v1/${domain}`, { token }),
+    // Local usage panel: device-authenticated, no operator session and no cloud call.
+    telemetry(value) {
+      const { op, month, id, name, module, detail } = value ?? {};
+      if (domain !== "programs") throw Error("invalid_telemetry_request");
+      if (month != null && (typeof month !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))) throw Error("invalid_month");
+      const query = month ? "?" + new URLSearchParams({ month }) : "";
+      if (op === "dashboard") return request("/v1/telemetry/dashboard" + query);
+      if (op === "errors") return request("/v1/telemetry/errors" + query);
+      if (op === "report") return request("/v1/telemetry/report" + query);
+      if (op === "resolve") {
+        if (!scriptId(id)) throw Error("invalid_telemetry_request");
+        return request(`/v1/telemetry/errors/${id}/resolve`, { method: "POST", body: {} });
+      }
+      if (op === "error") {
+        if (typeof name !== "string" || typeof module !== "string" || name.length > 200 || module.length > 60 ||
+            (detail != null && (typeof detail !== "string" || detail.length > 2000))) throw Error("invalid_telemetry_request");
+        return request("/v1/telemetry/errors", { method: "POST", body: { name, module, detail } });
+      }
+      throw Error("invalid_telemetry_request");
+    },
     operatorSession: token => request("/v1/operators/session", { token }),
     interactivity(token, value) {
       const { method, path, body } = value ?? {};

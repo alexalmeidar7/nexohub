@@ -3,7 +3,7 @@ import {render,fireEvent,screen,waitFor,cleanup} from "@testing-library/react";
 import StationActivation from "@/components/StationActivation";
 vi.mock("@/integrations/supabase/client",()=>({supabase:{auth:{getSession:async()=>({data:{session:{user:{id:"owner"},access_token:"session"}}})}}}));
 const original=window.houseMixDesktop;
-afterEach(()=>{cleanup();Object.defineProperty(window,"houseMixDesktop",{configurable:true,value:original})});
+afterEach(()=>{cleanup();localStorage.clear();Object.defineProperty(window,"houseMixDesktop",{configurable:true,value:original})});
 function setup(state:string,allowed=true,progress?:object){
  const call=vi.fn(async (_action:string,_input:unknown)=>({state,api:state==="prepared",database:"D:/data",media:"E:/media",progress}));
  Object.defineProperty(window,"houseMixDesktop",{configurable:true,value:{stationActivation:call}});
@@ -45,10 +45,34 @@ describe("Ativação da emissora",()=>{
  it("aceite final exige senha local confirmada",async()=>{
    const call=setup("prepared",true,{phase:"verified"});
    const button=await screen.findByText("Revisar e ativar Plano A");
-   fireEvent.click(screen.getByRole("checkbox"));
+   expect((button as HTMLButtonElement).disabled).toBe(true);
    for(const input of screen.getAllByPlaceholderText("Mínimo de 10 caracteres"))
      fireEvent.change(input,{target:{value:"senha-de-laboratorio"}});
    fireEvent.click(button);
    await waitFor(()=>expect(call).toHaveBeenCalledWith("activate",expect.objectContaining({owner:"owner"})));
+ });
+ it("mantém a confirmação do backup após recarregar a tela",async()=>{
+   setup("new");
+   fireEvent.click(await screen.findByRole("checkbox"));
+   cleanup();
+   setup("new");
+   expect(((await screen.findByRole("checkbox")) as HTMLInputElement).checked).toBe(true);
+   expect((screen.getByText("Preparar PostgreSQL") as HTMLButtonElement).disabled).toBe(false);
+ });
+ it("com o banco preparado, avança um passo por vez e mantém as senhas habilitadas",async()=>{
+   const call=setup("prepared");
+   expect(await screen.findByText("2. Criar senha")).toBeTruthy();
+   const inputs=screen.getAllByPlaceholderText("Mínimo de 10 caracteres") as HTMLInputElement[];
+   expect(inputs.every(input=>!input.disabled)).toBe(true);
+   const next=screen.getByText("Continuar") as HTMLButtonElement;
+   expect(next.disabled).toBe(true);
+   for(const input of inputs)fireEvent.change(input,{target:{value:"senha-de-laboratorio"}});
+   fireEvent.click(next);
+   fireEvent.click(await screen.findByText("Importar dados da emissora"));
+   await waitFor(()=>expect(call).toHaveBeenCalledWith("import",expect.objectContaining({owner:"owner",password:"senha-de-laboratorio"})));
+   // The password is cleared after each step (unchanged logic), so the wizard returns to it.
+   expect(await screen.findByText("2. Criar senha")).toBeTruthy();
+   fireEvent.click(screen.getByText("Voltar"));
+   expect(await screen.findByText("1. Preparar computador")).toBeTruthy();
  });
 });
