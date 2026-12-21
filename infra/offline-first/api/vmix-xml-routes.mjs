@@ -1,7 +1,8 @@
 import {label} from "./music-state.mjs";
+import {renderLogosXml} from "./logos-xml.mjs";
 import {
   projectLiveActivity, renderBatalhaXml, renderEnqueteXml, renderGeralXml, renderQuizXml, renderTclockShowsXml,
-  renderVmixLiveXml, vmixXmlFeeds, weatherFields,
+  renderVmixLiveXml, weatherFields,
 } from "./vmix-xml.mjs";
 
 const mediaReference = /\/__housemix_program_media\/([a-f0-9]{64})/g;
@@ -93,6 +94,10 @@ async function snapshot(tx, tenant, kind, now) {
       kind === "batalha" ? loaders.station(tx, tenant) : {}, loaders.history(tx, tenant, domain), loaders.live(tx, tenant, domain, now)]);
     return {...station, [{enquete: "polls", batalha: "battles", quiz: "quizzes"}[kind]]: rows, live};
   }
+  if (kind === "logos") {
+    const [programs, logos] = await Promise.all([loaders.programs(tx, tenant), loaders.logos(tx, tenant)]);
+    return {programs, logos};
+  }
   if (kind === "tclock-shows") {
     const [programs, weatherXml] = await Promise.all([loaders.programs(tx, tenant), loaders.weather(tx, tenant)]);
     const weather = weatherFields(weatherXml);
@@ -114,7 +119,7 @@ async function snapshot(tx, tenant, kind, now) {
 
 const renderers = {
   enquete: renderEnqueteXml, batalha: renderBatalhaXml, quiz: renderQuizXml,
-  "tclock-shows": renderTclockShowsXml, "vmix-live": renderVmixLiveXml, geral: renderGeralXml,
+  "tclock-shows": renderTclockShowsXml, "vmix-live": renderVmixLiveXml, geral: renderGeralXml, logos: renderLogosXml,
 };
 
 /** Renders one feed from the local database; `now` is injectable for tests. */
@@ -135,7 +140,7 @@ export async function renderLocalVmixXml(db, tenant, kind, {canPublish, req, now
 }
 
 export function registerVmixXmlRoutes(route, db, canPublish) {
-  for (const kind of Object.keys(vmixXmlFeeds)) {
+  for (const kind of Object.keys(renderers)) {
     route("get", `/v1/programs/${kind}.xml`, async (req, res, tenant) => {
       const xml = await renderLocalVmixXml(db, tenant, kind, {canPublish, req});
       if (xml === false) return res.status(409).json({error: "station_authority_frozen"});

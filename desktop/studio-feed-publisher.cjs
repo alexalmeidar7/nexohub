@@ -11,12 +11,16 @@ const feeds=[
   {kind:"quiz",filename:"quiz.xml",interval:5000,root:"items"},
   {kind:"tclock-shows",filename:"tclock-shows.xml",interval:10000,root:"items"},
   {kind:"vmix-live",filename:"vmix-live.xml",interval:5000,root:"vmix_live"},
+  // Seven-second logo rotation; checked every second, written only when the logo changes.
+  {kind:"logos",filename:"logos.xml",interval:1000,root:"estudio"},
 ];
+// The cloud blank sponsor image; offline the vMix cannot load it, so a local transparent PNG replaces it.
+const BLANK_LOGO_URL="https://qazvgmgdidjhbvcuinpy.supabase.co/storage/v1/object/public/xml-files/broadcast/imgblanck.png";
 const assetTag=/(>)(\/v1\/programs\/media\/([a-f0-9]{64})(?:\.png)?)(?=<)/g;
 const comparable=xml=>xml.replace(/<(xml_atualizado_em|atualizado_em|gerado_em)>[^<]*<\/\1>/g,"");
 const escapeXml=text=>text.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 
-async function publishStudioFeed(feed,{fetchXml,materialize,persist,active,previous,exists=async()=>true}){
+async function publishStudioFeed(feed,{fetchXml,materialize,persist,active,previous,exists=async()=>true,blank}){
   const xml=await fetchXml(feed.kind);
   if(!new RegExp("^(?:<\\?xml[^?]*\\?>\\s*)?<"+feed.root+">").test(xml) ||
      !xml.trimEnd().endsWith("</"+feed.root+">"))throw Error("invalid_studio_xml");
@@ -25,14 +29,19 @@ async function publishStudioFeed(feed,{fetchXml,materialize,persist,active,previ
     if(!active())return;
     if(!assets.has(reference))assets.set(reference,escapeXml(pathToFileURL(await materialize(hash)).href));
   }
-  const localized=xml.replace(assetTag,(_match,prefix,reference)=>prefix+assets.get(reference));
+  let localized=xml.replace(assetTag,(_match,prefix,reference)=>prefix+assets.get(reference));
+  if(blank&&localized.includes(">"+BLANK_LOGO_URL+"<")){
+    const local=escapeXml(pathToFileURL(await blank()).href);
+    if(!active())return;
+    localized=localized.split(">"+BLANK_LOGO_URL+"<").join(">"+local+"<");
+  }
   if(!active())return;
   const changed=previous===undefined||comparable(previous)!==comparable(localized);
   if((changed||!await exists(feed.filename))&&active())await persist(feed.filename,localized);
   return localized;
 }
 
-function startStudioFeeds({fetchXml,materialize,persist,exists,active,onError=()=>{}}){
+function startStudioFeeds({fetchXml,materialize,persist,exists,active,blank,onError=()=>{}}){
   let stopped=false,running=false,queued=false,timer;
   const state=feeds.map(feed=>({feed,due:0,failures:0,previous:undefined}));
   const isActive=()=>!stopped&&active();
@@ -42,7 +51,7 @@ function startStudioFeeds({fetchXml,materialize,persist,exists,active,onError=()
     for(const item of state){
       if(item.due>Date.now()||!isActive())continue;
       try{
-        item.previous=await publishStudioFeed(item.feed,{fetchXml,materialize,persist,exists,active:isActive,previous:item.previous});
+        item.previous=await publishStudioFeed(item.feed,{fetchXml,materialize,persist,exists,blank,active:isActive,previous:item.previous});
         item.failures=0;
       }catch(error){
         item.failures++;
@@ -69,4 +78,4 @@ function startStudioFeeds({fetchXml,materialize,persist,exists,active,onError=()
   };
 }
 
-module.exports={startStudioFeeds,publishStudioFeed,feeds};
+module.exports={startStudioFeeds,publishStudioFeed,feeds,BLANK_LOGO_URL};
