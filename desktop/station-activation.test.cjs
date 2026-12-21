@@ -68,7 +68,7 @@ test("cancel ends the worker tree and reports a cancelled operation",async()=>{
  setTimeout(()=>controller.abort(),200);
  await assert.rejects(running,/cancelled/);
 });
-test("new installations suggest the disk with most free space and keep the user's choice",async()=>{
+test("new installations suggest the disk with most free space and keep the user's choice",{skip:process.platform!=="win32"&&"Windows drive paths"},async()=>{
  const root=make(),owner=crypto.randomUUID(),disk=fs.mkdtempSync(path.join(os.tmpdir(),"hmd-disk-"));
  const disks=async()=>[{drive:"C:",free:10e9,size:2e11},{drive:"Z:",free:9e11,size:1e12}];
  const service=createActivation({root,runtime:root,app:{getPath:()=>root},paired:()=>false,ready:()=>false,disks,systemRoot:"C:\\Windows"});
@@ -86,7 +86,7 @@ test("new installations suggest the disk with most free space and keep the user'
  assert.equal(after.database,path.join(fs.realpathSync.native(disk),"HouseMix-Dados"));
  assert.equal(after.suggested,false);
 });
-test("move is offered only while Plan A is not active and runs through the wizard",async()=>{
+test("move is offered only while Plan A is not active and runs through the wizard",{skip:process.platform!=="win32"&&"Windows drive paths"},async()=>{
  const root=make(),owner=crypto.randomUUID(),data=path.join(root,"managed-postgres","data"),target=fs.mkdtempSync(path.join(os.tmpdir(),"hmd-target-"));
  fs.mkdirSync(data,{recursive:true});fs.writeFileSync(path.join(data,"PG_VERSION"),"17");
  fs.writeFileSync(path.join(root,"database-credential.bin"),"sealed");

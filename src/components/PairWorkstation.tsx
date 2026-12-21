@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 
-export default function PairWorkstation({ desktop, recovery = false }: {
+export default function PairWorkstation({ desktop, recovery = false, title, defaultOpen = false }: {
   desktop: NonNullable<Window["houseMixDesktop"]>;
   recovery?: boolean;
+  title?: string;
+  defaultOpen?: boolean;
 }) {
   const [available, setAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -24,8 +26,8 @@ export default function PairWorkstation({ desktop, recovery = false }: {
     catch { setError(true); }
     finally { setBusy(false); }
   }
-  return <details className="mt-3 rounded-xl bg-white p-3 text-sm text-slate-800">
-    <summary className="cursor-pointer font-semibold">{recovery ? "Recuperar pareamento" : "Parear computador secundário"}</summary>
+  return <details open={defaultOpen || undefined} className="mt-3 rounded-xl bg-white p-3 text-sm text-slate-800">
+    <summary className="cursor-pointer font-semibold">{title ?? (recovery ? "Recuperar pareamento" : "Parear computador secundário")}</summary>
     {recovery && <p className="mt-2">Use um novo convite do administrador da mesma emissora.</p>}
     <label className="mt-2 block">Nome deste computador
       <input className="mt-1 block w-full rounded border border-slate-300 px-2 py-1" maxLength={120}
