@@ -692,6 +692,7 @@ function configureDesktopIpc() {
     if (localWorkspace && (!api || api.owner !== localEnv.HOUSEMIX_MUSIC_TENANT_ID?.toLowerCase())) throw new Error("local_workspace_station_mismatch");
     if (operation === "status") return api ? { owner: api.owner, primaryConnection: api.localWriterAllowed } : null;
     if (!api) throw new Error("local_programs_disabled");
+    if (operation === "telemetry") return api.telemetry(value);
     if (operation === "unwatch" || operation === "login" || operation === "logout") {
       programWatches.get(event.sender)?.();
       programWatches.delete(event.sender);
