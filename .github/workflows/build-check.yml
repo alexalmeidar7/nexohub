@@ -54,7 +54,7 @@ jobs:
         run: |
           node --check desktop/main.cjs
           node --check desktop/preload.cjs
-          node --test desktop/auto-update-schedule.test.cjs desktop/local-music-source.test.cjs
+          node --test desktop/auto-update-schedule.test.cjs desktop/local-music-source.test.cjs desktop/ticker-feed.test.cjs
 
       - name: Testar recuperação de revisões House Mix
         run: bunx vitest run src/lib/housemixRevisionSync.test.ts

@@ -10,7 +10,28 @@ export const commercialUuid = value => typeof value === 'string' && /^[0-9a-f]{8
 export const broadcastId = "6b52c014-151a-42da-ae04-180a8498a917";
 export const promoScreenId = '10a90eb3-dcb9-4477-a7cd-82a7749f6f63';
 export const adsCategoriesId = '6b4c0de1-3701-43e1-9e05-98110e3592eb';
-export const commercialDomain = value => typeof value === 'string' && (['ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value));
+export const stationProfileId = '2408de17-978b-467f-96a8-0898cf09e2bc';
+// Public station identity used by the ticker (socials, WhatsApp, time zone). Only
+// these fields leave empresa_config; any other column stays in the cloud.
+export const stationProfileFields = ['nome','instagram','facebook','youtube','site','telefone_participacao','timezone'];
+export function stationProfileRows(row, owner) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return [];
+  const data = Object.fromEntries(stationProfileFields
+    .filter(field => typeof row[field] === 'string' && row[field].trim())
+    .map(field => [field, row[field].trim().slice(0, 480)]));
+  return [{ ...data, id: stationProfileId, user_id: owner }];
+}
+export const stationSettingsId = '70beb01c-ea85-4087-a149-77f61ab2e937';
+// user_settings columns the live screens use in Plan A (vMix shortcuts, input
+// mapping and legacy connection, weather location). Music, scene and ads
+// settings already have their own local stores.
+export const stationSettingsFields = ['vmix_shortcuts','vmix_input_mapping','vmix_url','vmix_user','vmix_pass','weather_city','weather_lat','weather_lon'];
+export function stationSettingsRows(row, owner) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return [];
+  const data = Object.fromEntries(stationSettingsFields.filter(field => row[field] !== undefined).map(field => [field, row[field]]));
+  return [{ ...data, id: stationSettingsId, user_id: owner }];
+}
+export const commercialDomain = value => typeof value === 'string' && (['station-profile','station-settings','ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value));
 export const presenterImages=['foto','background_url'];
 export const commercialMediaFields = ['imagem_url', 'banner_l_url'];
 export const localCommercialHash = value => typeof value === 'string' ? /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(value)?.[1] : undefined;
@@ -109,7 +130,18 @@ function vmixCommands(value){
 function pick(input,rules){
   if(Object.keys(input).some(key=>!Object.hasOwn(rules,key)))return null;
   for(const [key,valid] of Object.entries(rules))if(Object.hasOwn(input,key)&&!valid(input[key]))return null;
-  return Object.fromEntries(Object.entries(input).map(([key,value])=>[key,typeof value==='string'&&key!=='password'?value.trim():value]));
+  return Object.fromEntries(Object.entries(input).map(([key,value])=>[key,typeof value==='string'&&key!=='password'&&key!=='vmix_pass'?value.trim():value]));
+}
+const shortcutMap=v=>v===null||(object(v)&&Object.keys(v).length<=500&&Object.values(v).every(x=>x===null||['string','number','boolean'].includes(typeof x)||object(x))&&jsonSize(v)<=64*1024);
+const coordinate=limit=>v=>v===null||(typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=limit);
+export function stationSettingsPatch(input){
+  if(!Object.keys(input).length)return null;
+  return pick(input,{
+    vmix_shortcuts:shortcutMap,vmix_input_mapping:shortcutMap,
+    vmix_url:v=>v===null||v===''||(boundedText(v,512,true)&&/^https?:\/\/[^\s/?#]+[^\s]*$/i.test(v.trim())),
+    vmix_user:v=>optionalText(v,120),vmix_pass:v=>optionalText(v,240),
+    weather_city:v=>optionalText(v,160),weather_lat:coordinate(90),weather_lon:coordinate(180),
+  });
 }
 export function vmixPatch(domain,input){
   if(domain==='vmix-connections')return pick(input,{
@@ -133,6 +165,8 @@ export function vmixPatch(domain,input){
 
 export function commercialPatch(domain, input) {
   if (!commercialDomain(domain) || !input || typeof input !== 'object' || Array.isArray(input)) return null;
+  if (domain === 'station-profile') return null; // read-only in Plan A: imported from the cloud
+  if (domain === 'station-settings') return stationSettingsPatch(input);
   if (Object.hasOwn(vmixDomains,domain)) return vmixPatch(domain,input);
   if(domain==='broadcast')return broadcastPatch(input);
   if(domain==='teleprompters'){

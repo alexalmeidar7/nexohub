@@ -3,6 +3,9 @@ import { supabase } from "@/integrations/supabase/client";
 import type { LocalProgramsRequest } from "@/hooks/useLocalCommercial";
 import { createLocalTableClient, type LocalTables } from "./localTableClient";
 
+/** Same id as stationSettingsId in the local API (infra/offline-first/api/commercial-data.mjs). */
+export const STATION_SETTINGS_ID = "70beb01c-ea85-4087-a149-77f61ab2e937";
+
 type Client = Pick<typeof supabase, "from" | "rpc">;
 type VmixData = { client: Client; local: boolean; ownerId: string | null };
 const VmixDataContext = createContext<VmixData>({ client: supabase, local: false, ownerId: null });
@@ -18,9 +21,8 @@ export function vmixLocalTables(programs: () => LocalProgram[] | Promise<LocalPr
     agenda_eventos: { domain: "agenda", ignoreWrites: true },
     // Program data belongs to the Programas tab (its own versions); edits from vMix are not applied here.
     programas: { rows: async () => (await programs()).map(row => ({ ...(row.data ?? row), id: row.id })), ignoreWrites: true },
-    // Settings move to the local database with the settings module; until then
-    // vMix shortcuts and mappings stay in this computer's storage.
-    user_settings: { rows: () => [], ignoreWrites: true },
+    // Shortcuts, input mapping and the legacy connection, one record per station.
+    user_settings: { domain: "station-settings", singletonId: STATION_SETTINGS_ID },
   };
 }
 

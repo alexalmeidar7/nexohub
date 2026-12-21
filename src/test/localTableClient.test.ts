@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { createLocalTableClient } from "@/lib/localTableClient";
-import { vmixLocalTables } from "@/lib/vmixData";
+import { vmixLocalTables, STATION_SETTINGS_ID } from "@/lib/vmixData";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: new Proxy({}, { get() { throw new Error("cloud must not be used"); } }) }));
 const OWNER = "00000000-0000-4000-8000-0000000000aa";
@@ -68,15 +68,13 @@ describe("Plano A · cliente local das tabelas do vMix", () => {
     expect(result.error).toBeNull();
     expect(saves).toHaveLength(0);
   });
-  it("upsert de preset cria e depois atualiza; configurações ficam neste computador", async () => {
+  it("upsert de preset cria e depois atualiza; programas não são editados pelo vMix", async () => {
     const { request, saves } = station();
     const db = createLocalTableClient(request, OWNER, vmixLocalTables(() => [program]));
     await db.from("preset_commands").insert({ user_id: OWNER, programa_id: program.id, commands: [{ fn: "Fade" }], custom_horario: null });
     const existing = await db.from("preset_commands").select("id").eq("user_id", OWNER).eq("programa_id", program.id).maybeSingle();
     await db.from("preset_commands").update({ commands: [] }).eq("id", (existing.data as any).id);
     expect(saves.map((save: any) => [save.domain, save.expectedVersion])).toEqual([["vmix-presets", 0], ["vmix-presets", 1]]);
-    expect((await db.from("user_settings").upsert({ user_id: OWNER, vmix_shortcuts: {} }, { onConflict: "user_id" })).error).toBeNull();
-    expect((await db.from("user_settings").select("*").eq("user_id", OWNER).maybeSingle()).data).toBeNull();
     expect((await db.from("programas").update({ nome: "x" }).eq("id", program.id)).error).toBeNull();
     expect(saves).toHaveLength(2);
   });
@@ -86,5 +84,25 @@ describe("Plano A · cliente local das tabelas do vMix", () => {
     const result = await db.from("redes_sociais").select("*");
     expect(result.error?.message).toMatch(/indisponível no Plano A/);
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it("user_settings é um registro único: upsert por user_id, gravações em fila e sem revisão quando nada muda", async () => {
+    const { request, saves, store } = station();
+    const db = createLocalTableClient(request, OWNER, vmixLocalTables(() => [program]));
+    expect((await db.from("user_settings").select("vmix_shortcuts").eq("user_id", OWNER).maybeSingle()).data).toBeNull();
+    const [a, b] = await Promise.all([
+      db.from("user_settings").upsert({ user_id: OWNER, vmix_shortcuts: { "1": "F1" } }, { onConflict: "user_id" }),
+      db.from("user_settings").upsert({ user_id: OWNER, vmix_input_mapping: { b: 2, a: 1 } }, { onConflict: "user_id" }),
+    ]);
+    expect(a.error).toBeNull();
+    expect(b.error).toBeNull();
+    expect([...store.get("station-settings")!.keys()]).toEqual([STATION_SETTINGS_ID]);
+    const saved = store.get("station-settings")!.get(STATION_SETTINGS_ID)!;
+    expect(saved.version).toBe(2);
+    expect(saved.data).toEqual({ vmix_shortcuts: { "1": "F1" }, vmix_input_mapping: { b: 2, a: 1 } });
+    await db.from("user_settings").upsert({ user_id: OWNER, vmix_input_mapping: { a: 1, b: 2 } }, { onConflict: "user_id" });
+    expect(saves).toHaveLength(2);
+    const { data } = await db.from("user_settings").select("vmix_shortcuts, vmix_input_mapping").eq("user_id", OWNER).maybeSingle();
+    expect((data as any).vmix_shortcuts).toEqual({ "1": "F1" });
   });
 });

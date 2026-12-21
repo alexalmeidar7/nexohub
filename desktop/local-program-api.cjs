@@ -4,7 +4,7 @@ const { discoverLocalServer, lastDiscoveredServer, privateAddress } = require(".
 const discoveryErrors = new Set(["ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "ABORT_ERR"]);
 const commercialDomains = new Set(["citations", "promotions", "campaigns", "ads-categories",
   "presenters", "clients", "agenda", "blitz", "promo-screen", "broadcast", "studio-web", "studio-images", "teleprompters",
-  "vmix-connections", "vmix-buttons", "vmix-presets"]);
+  "vmix-connections", "vmix-buttons", "vmix-presets", "station-profile", "station-settings"]);
 const commercialDomain = value => commercialDomains.has(value);
 const scriptId = value => typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 

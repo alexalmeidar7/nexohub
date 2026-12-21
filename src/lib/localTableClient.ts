@@ -17,14 +17,28 @@ export type LocalTable = {
   rows?: () => Row[] | Promise<Row[]>;
   /** Accept writes without storing them (state caches). */
   ignoreWrites?: boolean;
+  /** One record per station (e.g. user_settings): every insert/upsert writes this id. */
+  singletonId?: string;
 };
 export type LocalTables = Record<string, LocalTable>;
 
 const IDENTITY = ["id", "user_id", "created_at", "updated_at"];
 const uuid = () => crypto.randomUUID();
+// Key order is not significant (the database stores JSON with its own order).
+const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable)
+  : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable((value as Record<string, unknown>)[key])]))
+  : value ?? null;
+const same = (a: unknown, b: unknown) => JSON.stringify(stable(a)) === JSON.stringify(stable(b));
 
 export function createLocalTableClient(request: LocalProgramsRequest, owner: string, tables: LocalTables) {
   const versions = new Map<string, number>();
+  // Writes run one at a time, so two screens saving together never race on a version.
+  let writing: Promise<unknown> = Promise.resolve();
+  const serial = <T,>(task: () => Promise<T>) => {
+    const job = writing.then(task);
+    writing = job.catch(() => undefined);
+    return job;
+  };
   async function list(table: string): Promise<Row[]> {
     const spec = tables[table];
     if (!spec) throw new Error(`local_table_unavailable:${table}`);
@@ -102,6 +116,12 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
       const spec = tables[this.table];
       if (!spec) return { data: null, error: { message: `Tabela indisponível no Plano A: ${this.table}` } };
       if (this.action !== "select" && spec.ignoreWrites) return { data: this.returning ? [] : null, error: null };
+      return this.action === "select" ? this.execute(spec) : serial(() => this.execute(spec));
+    }
+    private async execute(spec: LocalTable): Promise<Result> {
+      // A write that changes nothing keeps the current version (no new revision).
+      const write = async (row: Row | undefined, id: string, patch: Record<string, unknown>) =>
+        row && Object.entries(patch).every(([key, value]) => same(row[key], value)) ? row : save(this.table, id, patch);
       const current = (await list(this.table)).filter(row => this.match(row));
       if (this.action === "select") {
         const rows = [...current];
@@ -113,14 +133,14 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
       if (this.action === "insert" || this.action === "upsert") {
         const known = new Map((await list(this.table)).map(row => [row.id, row]));
         for (const input of ([] as Record<string, unknown>[]).concat(this.payload as Record<string, unknown>)) {
-          const id = typeof input.id === "string" ? input.id : uuid();
+          const id = spec.singletonId ?? (typeof input.id === "string" ? input.id : uuid());
           if (this.action === "insert" && known.has(id)) return { data: null, error: { message: "duplicate_key" } };
-          written.push(await save(this.table, id, editable(this.table, input)));
+          written.push(await write(known.get(id), id, editable(this.table, input)));
         }
       } else if (this.action === "update") {
         const patch = editable(this.table, this.payload as Record<string, unknown>);
         // A cache-only update (e.g. last vMix state) changes nothing locally.
-        if (Object.keys(patch).length) for (const row of current) written.push(await save(this.table, row.id, patch));
+        if (Object.keys(patch).length) for (const row of current) written.push(await write(row, row.id, patch));
         else written.push(...current);
       } else {
         for (const row of current) { await save(this.table, row.id, null, true); written.push(row); }

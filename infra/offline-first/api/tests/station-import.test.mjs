@@ -48,7 +48,7 @@ try {
   const [{has_settings}] = await db`SELECT to_regclass('public.user_settings') IS NOT NULL AS has_settings`;
   const preview = await run(false);
   assert.deepEqual(preview, { programs: 1, presenters: 1, missingPresenterLinks: 1,
-    ...(has_settings ? {commercial:{"ads-categories":0,"promo-screen":0,broadcast:0}} : {}),
+    commercial:{...(has_settings ? {"ads-categories":0,"promo-screen":0,broadcast:0,"station-settings":0} : {}),"station-profile":1},
     unsupportedPrograms: 0, unsupportedPresenters: 0,
     inlineMedia: { references: 1, invalidReferences: 0, uniqueObjects: 1, uniqueBytes: 1 }, applied: false });
   assert.deepEqual(planInlineStationMedia([{ selo: "data:image/png;base64,YQ==", thumb: "data:image/png;base64,YQ==" },
@@ -232,8 +232,10 @@ try {
   await db`INSERT INTO public.promocoes VALUES (${promo},${owner},'Original promotion','Synthetic','2026-12-09','2026-12-31',${originalMedia})`;
   const migrated = await importScripts();
   assert.equal(migrated.commercialResult.imported,2);
-  const rows = await db`SELECT domain,id,data FROM housemix_commercial_records WHERE tenant_id=${tenant.id} ORDER BY domain`;
+  const rows = await db`SELECT domain,id,data FROM housemix_commercial_records WHERE tenant_id=${tenant.id} AND domain<>'station-profile' ORDER BY domain`;
   assert.equal(rows.length,2);
+  const [profile] = await db`SELECT count(*)::int AS n FROM housemix_commercial_records WHERE tenant_id=${tenant.id} AND domain='station-profile'`;
+  assert.equal(profile.n,1,"the station profile is imported once");
   assert.equal(rows[0].id,citation);
   assert.equal(rows[1].data.imagem_url,`/__housemix_program_media/${mediaHash}`);
   assert.equal((await importScripts()).duplicate,true);

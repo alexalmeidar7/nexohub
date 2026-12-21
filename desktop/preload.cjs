@@ -85,6 +85,7 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     ipcRenderer.invoke("housemix:local-transcripts-append", stationId, text, start, end),
   fetchVmixApi: (base, apiPath, username, password) => ipcRenderer.invoke("housemix:vmix-api", base, apiPath, username, password),
   runVmixBatch: (base, paths, username, password) => ipcRenderer.invoke("housemix:vmix-batch", base, paths, username, password),
+  tickerFeed: (kind, value) => ipcRenderer.invoke("housemix:ticker-feed", kind, value),
   serverSchedulesVmix: process.env.HOUSEMIX_VMIX_SCHEDULER === "true",
   platform: process.platform,
   version: process.env.npm_package_version || "0.0.0",
