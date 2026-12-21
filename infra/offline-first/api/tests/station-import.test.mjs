@@ -48,7 +48,7 @@ try {
   const [{has_settings}] = await db`SELECT to_regclass('public.user_settings') IS NOT NULL AS has_settings`;
   const preview = await run(false);
   assert.deepEqual(preview, { programs: 1, presenters: 1, missingPresenterLinks: 1,
-    commercial:{...(has_settings ? {"ads-categories":0,"promo-screen":0,broadcast:0} : {}),"station-profile":1},
+    commercial:{...(has_settings ? {"ads-categories":0,"promo-screen":0,broadcast:0,"station-settings":0} : {}),"station-profile":1},
     unsupportedPrograms: 0, unsupportedPresenters: 0,
     inlineMedia: { references: 1, invalidReferences: 0, uniqueObjects: 1, uniqueBytes: 1 }, applied: false });
   assert.deepEqual(planInlineStationMedia([{ selo: "data:image/png;base64,YQ==", thumb: "data:image/png;base64,YQ==" },

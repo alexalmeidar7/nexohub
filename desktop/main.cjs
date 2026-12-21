@@ -1037,6 +1037,7 @@ function configureDesktopIpc() {
     }
     if (kind === "quotes") return tickerFeed.quotes();
     if (kind === "rss") return tickerFeed.rss(value);
+    if (kind === "weather") return tickerFeed.weather(value);
     throw Error("invalid_ticker_feed");
   });
   ipcMain.handle("housemix:vmix-api", (_event, base, apiPath, username, password) => fetchVmixApi(base, apiPath, username, password));

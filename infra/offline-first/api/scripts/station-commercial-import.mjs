@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {adsCategoriesId, promoScreenId, broadcastId, stationProfileRows, commercialDomains, operationsDomains, vmixDomains, vmixVolatileFields, commercialDigest, commercialDisplay, commercialMediaFields, localCommercialHash, commercialUuid, campaignMediaReferences, campaignMediaHashes} from '../commercial-data.mjs';
+import {adsCategoriesId, promoScreenId, broadcastId, stationProfileRows, stationSettingsRows, commercialDomains, operationsDomains, vmixDomains, vmixVolatileFields, commercialDigest, commercialDisplay, commercialMediaFields, localCommercialHash, commercialUuid, campaignMediaReferences, campaignMediaHashes} from '../commercial-data.mjs';
 import {appendCommercialRevision} from '../commercial-routes.mjs';
 
 export async function readCommercialSource(tx, owner) {
@@ -45,12 +45,13 @@ export async function readCommercialSource(tx, owner) {
   }
   const [settings] = await tx`SELECT to_regclass('public.user_settings') IS NOT NULL AS present`;
   if (settings.present) {
-    const [row] = await tx`SELECT dashboard_items->'smart_break_categories_v1' AS categories, to_jsonb(s)->'cenario_config'->'tela_promo_bg' AS promo, to_jsonb(s)->'cenario_config'->'broadcast' AS broadcast FROM public.user_settings s WHERE user_id=${owner}`;
+    const [row] = await tx`SELECT dashboard_items->'smart_break_categories_v1' AS categories, to_jsonb(s)->'cenario_config'->'tela_promo_bg' AS promo, to_jsonb(s)->'cenario_config'->'broadcast' AS broadcast, to_jsonb(s) AS record FROM public.user_settings s WHERE user_id=${owner}`;
     result['ads-categories'] = Array.isArray(row?.categories) ? [{id:adsCategoriesId,user_id:owner,categories:row.categories}] : [];
     result['promo-screen'] = row?.promo && typeof row.promo==='object' && !Array.isArray(row.promo)
       ? [{...row.promo,id:promoScreenId,user_id:owner}] : [];
     result.broadcast = row?.broadcast && typeof row.broadcast==='object' && !Array.isArray(row.broadcast)
       ? [{...row.broadcast,id:broadcastId,user_id:owner}] : [];
+    result['station-settings'] = stationSettingsRows(row?.record, owner);
   } else if (result.campaigns) result['ads-categories'] = [];
   const [company] = await tx`SELECT to_regclass('public.empresa_config') IS NOT NULL AS present`;
   if (company.present) {

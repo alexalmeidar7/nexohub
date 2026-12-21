@@ -48,6 +48,7 @@ interface Window {
     tickerFeed?: {
       (kind: "quotes"): Promise<{ ok: boolean; stale?: boolean; error?: string; usd?: { bid: number; pctChange: number } | null; eur?: { bid: number; pctChange: number } | null }>;
       (kind: "rss", url: string): Promise<{ ok: boolean; stale?: boolean; error?: string; titles?: string[] }>;
+      (kind: "weather", location: { lat: number; lon: number }): Promise<{ ok: boolean; stale?: boolean; error?: string; current?: { temperature_2m: number; weather_code: number }; daily?: { temperature_2m_min: number[]; temperature_2m_max: number[]; weather_code: number[] } | null }>;
     };
     runVmixBatch?: (base: string, paths: string[], username?: string, password?: string) => Promise<boolean[]>;
     serverSchedulesVmix?: boolean;
