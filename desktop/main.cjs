@@ -24,6 +24,7 @@ const { appendTranscription, listTranscriptions } = require("./local-transcripti
 const { writeXmlIfChanged } = require("./local-xml-write.cjs");
 const {startStudioFeeds}=require("./studio-feed-publisher.cjs");
 const {findXmlMirror}=require("./xml-mirror.cjs");
+const TRANSPARENT_PNG="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==";
 const { readStationRole, writeStationRole } = require("./lan-role-preference.cjs");
 const { getDesktopDeviceIdentity } = require("./device-identity.cjs");
 const { createActivation, sessionEnv } = require("./station-activation.cjs");
@@ -758,6 +759,17 @@ function configureDesktopIpc() {
               catch(error){if(error?.code==="ENOENT")return false;throw error;}
             }
             return true;
+          },
+          // The transparent PNG the renderer already writes for logos.xml when there is no sponsor.
+          async blank(){
+            const target=path.join(accountAssetsRoot(slug),"imagens","diversas","studio-local","transparente.png");
+            try{
+              const stat=await fs.promises.lstat(target);
+              if(stat.isFile()&&stat.size>8)return target;
+            }catch(error){if(error?.code!=="ENOENT")throw error;}
+            if(!active())throw Error("local_session_closed");
+            await writePng(target,Buffer.from(TRANSPARENT_PNG,"base64"),"image/png");
+            return target;
           },
           async materialize(hash){
             const target=path.join(accountAssetsRoot(slug),"imagens","diversas","studio-local",hash+".png");

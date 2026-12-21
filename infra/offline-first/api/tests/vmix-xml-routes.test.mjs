@@ -89,6 +89,11 @@ try {
   const live = await render(a.id, "vmix-live");
   assert.match(live, new RegExp(`<titulo>Faixa Local</titulo>\\s*<artista>Artista Local</artista>\\s*<capa>/v1/programs/media/${hash}</capa>`));
   assert.match(live, /<nome>Patrocínio Local<\/nome>/);
+  // logos.xml: the on-air program's sponsor, with the station media reference the publisher materializes.
+  const logos = await render(a.id, "logos");
+  assert.match(logos, /^(?:<\?xml[^?]*\?>\s*)?<estudio>/);
+  assert.ok(logos.includes("Tarde Local") && logos.includes("Patrocínio Local") && logos.includes(`/v1/programs/media/${hash}`), logos);
+  assert.ok(!(await render(b.id, "logos")).includes("Patrocínio Local"));
   assert.match(await render(a.id, "enquete"), /<pergunta>Enquete importada<\/pergunta>/);
   assert.match(await render(a.id, "batalha"), /<emissora>Rádio Local A<\/emissora>\s*<artista1_nome><\/artista1_nome>/);
 
@@ -121,7 +126,7 @@ try {
   // The routes answer XML, and refuse the publication when the station authority is frozen.
   const routes = new Map();
   registerVmixXmlRoutes((method, path, handler) => routes.set(path, handler), db, async (_tx, req) => !req.frozen);
-  assert.deepEqual([...routes.keys()].sort(), ["batalha", "enquete", "geral", "quiz", "tclock-shows", "vmix-live"]
+  assert.deepEqual([...routes.keys()].sort(), ["batalha", "enquete", "geral", "logos", "quiz", "tclock-shows", "vmix-live"]
     .map(kind => `/v1/programs/${kind}.xml`).sort());
   const call = async frozen => {
     let status = 200, mime, body;

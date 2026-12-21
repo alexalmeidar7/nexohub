@@ -138,7 +138,7 @@ test("studio feeds and teleprompter keep the operator session and use fixed loca
     }});
     return response({generation,cursor:"1",events:[]});
   });
-  const kinds=["broadcast","studio-images","geral","enquete","batalha","quiz","tclock-shows","vmix-live"];
+  const kinds=["broadcast","studio-images","geral","enquete","batalha","quiz","tclock-shows","vmix-live","logos"];
   for(const feed of kinds)assert.equal(await api.studioXml("operator",feed),xml);
   await api.scriptTicker("operator",generation);
   await api.studioScene("operator",generation);

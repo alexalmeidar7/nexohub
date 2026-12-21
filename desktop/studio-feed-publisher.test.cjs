@@ -3,7 +3,7 @@ const {test}=require("node:test");
 const path=require("node:path");
 const fs=require("node:fs/promises");
 const os=require("node:os");
-const {publishStudioFeed,feeds}=require("./studio-feed-publisher.cjs");
+const {publishStudioFeed,feeds,BLANK_LOGO_URL}=require("./studio-feed-publisher.cjs");
 const {writeXmlIfChanged}=require("./local-xml-write.cjs");
 
 test("every studio feed materializes images on disk before replacing the vMix files",async t=>{
@@ -41,7 +41,27 @@ test("every studio feed materializes images on disk before replacing the vMix fi
     assert.equal(writes,before);
     assert.equal(await fs.readFile(path.join(dir,feed.filename),"utf8"),previous);
   }
-  assert.equal(feeds.length,8);
+  assert.equal(feeds.length,9);
   assert.equal(writes,feeds.length);
   assert.equal(reads,2*feeds.length);
+});
+
+test("the blank sponsor image becomes a local transparent PNG instead of a cloud address",async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),"housemix-blank-"));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const feed=feeds.find(item=>item.kind==="logos");
+  assert.deepEqual({filename:feed.filename,root:feed.root},{filename:"logos.xml",root:"estudio"});
+  const blankFile=path.join(dir,"transparente.png");
+  let blanks=0,written="";
+  const xml=await publishStudioFeed(feed,{
+    active:()=>true,
+    fetchXml:async()=>"<estudio><logo><nome></nome><logo_url>"+BLANK_LOGO_URL+"</logo_url></logo></estudio>",
+    materialize:async()=>{throw Error("no media expected");},
+    blank:async()=>{blanks++;await fs.writeFile(blankFile,"png");return blankFile;},
+    persist:async(_filename,value)=>{written=value;return true;},
+  });
+  assert.equal(blanks,1);
+  assert.ok(!xml.includes(BLANK_LOGO_URL));
+  assert.match(xml,/<logo_url>file:\/\/.+transparente\.png<\/logo_url>/);
+  assert.equal(written,xml);
 });
