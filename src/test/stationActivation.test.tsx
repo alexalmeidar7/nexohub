@@ -37,10 +37,47 @@ describe("Ativação da emissora",()=>{
    expect(await screen.findByText(/instalação parcial/)).toBeTruthy();
    expect(screen.queryByText("Preparar PostgreSQL")).toBeNull();
  });
- it("mostra a contagem da origem e não oferece ativação prematura",async()=>{
-   setup("prepared",true,{phase:"source",done:10,total:27,table:"programas"});
-   expect(await screen.findByText("10 de 27 nesta etapa")).toBeTruthy();
+ it("mostra o painel de progresso com a etapa atual e não oferece ativação prematura",async()=>{
+   const now=Date.now();
+   setup("prepared",true,{operation:"import",phase:"source",step:12,steps:40,done:10,total:27,table:"roteiros",rows:340,startedAt:now,updatedAt:now});
+   expect(await screen.findByText("Copiando tabelas 12 de 40: roteiros")).toBeTruthy();
+   expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toMatch(/^\d+$/);
+   expect(screen.getByText(/340 registros lidos/)).toBeTruthy();
+   expect(screen.queryByText(/Aguardando resposta/)).toBeNull();
    expect(screen.queryByText(/Revisar e ativar/)).toBeNull();
+ });
+ it("sem avanço por 60 s mostra 'Aguardando resposta…' e permite cancelar com segurança",async()=>{
+   const old=Date.now()-61000;
+   const call=vi.fn(async (_a:string,_i?:unknown)=>({state:"prepared",api:true,database:"D:/data",media:"E:/media",busy:true,cancellable:true,
+     progress:{operation:"import",phase:"media",done:3,total:10,startedAt:old-5000,updatedAt:old}}));
+   Object.defineProperty(window,"houseMixDesktop",{configurable:true,value:{stationActivation:call}});
+   render(<StationActivation owner="owner" allowed principal="PRINCIPAL"/>);
+   expect(await screen.findByText(/Aguardando resposta/)).toBeTruthy();
+   expect(screen.getByText(/nada é apagado ou alterado no Supabase/i)).toBeTruthy();
+   fireEvent.click(screen.getByRole("button",{name:"Cancelar"}));
+   await waitFor(()=>expect(call).toHaveBeenCalledWith("cancel",{owner:"owner"}));
+ });
+ it("mostra o espaço livre dos discos e só oferece mover o banco enquanto o Plano A não está ativo",async()=>{
+   const disks=[{drive:"C:",free:20e9,size:240e9,label:"Sistema"},{drive:"D:",free:800e9,size:1000e9,label:""}];
+   const call=vi.fn(async (_a:string,_i?:unknown)=>({state:"prepared",api:true,canMove:true,database:"C:/Users/x/AppData/Local/HouseMix/OfflineFirst",media:"D:/m",disks}));
+   Object.defineProperty(window,"houseMixDesktop",{configurable:true,value:{stationActivation:call}});
+   render(<StationActivation owner="owner" allowed principal="PRINCIPAL"/>);
+   expect((await screen.findAllByText(/livres de/)).length).toBeGreaterThanOrEqual(2);
+   fireEvent.click(await screen.findByText("Mover banco local…"));
+   await waitFor(()=>expect(call).toHaveBeenCalledWith("move",{owner:"owner"}));
+   cleanup();
+   const active=vi.fn(async (_a:string,_i?:unknown)=>({state:"prepared",api:true,active:true,canMove:false,database:"D:/data",media:"D:/m",disks}));
+   Object.defineProperty(window,"houseMixDesktop",{configurable:true,value:{stationActivation:active}});
+   render(<StationActivation owner="owner" allowed principal="PRINCIPAL"/>);
+   await screen.findByText(/Plano A autorizado/);
+   expect(screen.queryByText("Mover banco local…")).toBeNull();
+ });
+ it("no fim mostra o resumo: total, tempo gasto e onde foi salvo",async()=>{
+   setup("prepared",true,{operation:"move",phase:"moved",rows:12345,tables:40,bytes:52428800,files:900,startedAt:1000,finishedAt:126000,
+     database:"D:\\HouseMix-Dados",previous:"C:\\Users\\x\\AppData\\Local\\HouseMix\\OfflineFirst"});
+   expect(await screen.findByText(/12\.345 registros/)).toBeTruthy();
+   expect(screen.getByText(/tempo gasto 2 min 05 s/)).toBeTruthy();
+   expect(screen.getByText(/Salvo em: D:\\HouseMix-Dados/)).toBeTruthy();
  });
  it("aceite final exige senha local confirmada",async()=>{
    const call=setup("prepared",true,{phase:"verified"});

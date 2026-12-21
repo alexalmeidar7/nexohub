@@ -575,6 +575,40 @@ input.login-input:focus {
   box-shadow: 0 0 0 3px rgba(0,219,255,0.25) !important;
 }
 
+/* Dark login fields (HMD / online): the global reset above clears every input
+   background, so the field showed the dark card with dark text. Higher
+   specificity than that reset; white text, readable placeholder and autofill. */
+input.login-input.login-input-dark:not([type="checkbox"]):not([type="radio"]),
+input.login-input.login-input-dark:not([type="checkbox"]):not([type="radio"]):focus,
+input.login-input.login-input-dark:not([type="checkbox"]):not([type="radio"]):active {
+  background-color: #0e1a33 !important;
+  background: #0e1a33 !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  caret-color: #ffffff !important;
+  border: 1px solid #344664 !important;
+}
+input.login-input.login-input-dark:not([type="checkbox"]):not([type="radio"]):focus {
+  background-color: #12223f !important;
+  border-color: #00dbff !important;
+  box-shadow: 0 0 0 3px rgba(0, 219, 255, 0.25) !important;
+}
+input.login-input.login-input-dark:not([type="checkbox"]):not([type="radio"])::placeholder {
+  color: #b8c4da !important;
+  -webkit-text-fill-color: #b8c4da !important;
+  opacity: 1;
+}
+input.login-input.login-input-dark:-webkit-autofill,
+input.login-input.login-input-dark:-webkit-autofill:hover,
+input.login-input.login-input-dark:-webkit-autofill:focus,
+input.login-input.login-input-dark:-webkit-autofill:active {
+  -webkit-text-fill-color: #ffffff !important;
+  caret-color: #ffffff !important;
+  -webkit-box-shadow: 0 0 0 1000px #0e1a33 inset !important;
+  box-shadow: 0 0 0 1000px #0e1a33 inset !important;
+  transition: background-color 600000s 0s;
+}
+
 .mv-content-area .mv-form-header {
   background-color: color-mix(in srgb, var(--layout-accent-color, #2563eb) 8%, var(--layout-page-bg, #ffffff));
   color: var(--layout-accent-color, #2563eb);

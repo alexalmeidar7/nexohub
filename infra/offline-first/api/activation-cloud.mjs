@@ -5,7 +5,8 @@ const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
 export const digest=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fetch,report=()=>{}}){
   if(!uuid(owner)||!uuid(deviceId)||!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(origin)||!accessToken)throw Error("identity");
-  let rows=0,bytes=0;
+  // step/steps: tables read so far and planned, for the overall progress of the import.
+  let rows=0,bytes=0,step=0,steps=0;
   async function get(route,query,exact=false){
     const url=new URL(route,origin);
     url.search=new URLSearchParams(query);
@@ -32,6 +33,7 @@ export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fe
   async function read(table,limit,filter={user_id:"eq."+owner},order="id",select="*"){
     const items=[],ids=new Set();
     let total;
+    step++;
     do{
       const page=await get("/rest/v1/"+table,{...filter,select,order:order+".asc",offset:String(items.length),limit:"500"},true);
       if(page.total>limit||total!==undefined&&total!==page.total||(!page.data.length&&items.length<page.total))throw Error("count");
@@ -42,12 +44,19 @@ export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fe
         bytes+=Buffer.byteLength(JSON.stringify(row));
         if(bytes>256*1024*1024)throw Error("capacity");
       }
-      rows+=page.data.length;report({phase:"source",table,done:items.length,total,rows,bytes});
+      rows+=page.data.length;report({phase:"source",table,done:items.length,total,rows,bytes,step,steps:Math.max(steps,step)});
     }while(items.length<total);
     if(items.length!==total)throw Error("count");
     return items;
   }
   async function snapshot(identity){
+    const domainTables={...commercialDomains,...operationsDomains,...vmixDomains,
+      "poll-history":"enquetes_agendadas","battle-history":"batalhas_agendadas","quiz-history":"quiz_agendados",
+      teleprompters:"teleprompters","studio-images":"cenario_estudio_grupos","studio-web":"cenario_estudio_web",
+      "blitz-history":"blitz_promocionais_historico"};
+    // Station, settings, programs, presenters, scripts, the domains, scene TVs,
+    // agenda participants and the 4 music tables; ad batches are added below.
+    steps=5+Object.keys(domainTables).length+2+4;
     const [station]=await read("empresa_config",1);
     if(station?.id!==identity.station||!station.ativo)throw Error("station");
     const [settings]=await read("user_settings",1,undefined,"user_id");
@@ -56,10 +65,7 @@ export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fe
     const scripts=await read("roteiros",5000);
     for(const r of scripts){delete r.share_login;delete r.share_token;}
     const commercial={};
-    for(const [key,table] of Object.entries({...commercialDomains,...operationsDomains,...vmixDomains,
-      "poll-history":"enquetes_agendadas","battle-history":"batalhas_agendadas","quiz-history":"quiz_agendados",
-      teleprompters:"teleprompters","studio-images":"cenario_estudio_grupos","studio-web":"cenario_estudio_web",
-      "blitz-history":"blitz_promocionais_historico"}))commercial[key]=await read(table,5000);
+    for(const [key,table] of Object.entries(domainTables))commercial[key]=await read(table,5000);
     const groups=new Map(commercial["studio-images"].map(g=>[g.id,Object.assign(g,{tvs:[]})]));
     for(const tv of await read("cenario_estudio_tvs",10000)){
       if(!groups.has(tv.grupo_id))throw Error("integrity");
@@ -79,6 +85,7 @@ export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fe
     commercial["station-profile"]=stationProfileRows(station,owner);
     commercial["station-settings"]=stationSettingsRows(settings,owner);
     const adsReport=[];
+    steps+=Math.ceil(commercial.campaigns.length/40);
     for(let n=0;n<commercial.campaigns.length;n+=40){
       const ids=commercial.campaigns.slice(n,n+40).map(r=>r.id);
       const events=await read("player_ads_events",100000-adsReport.length,{campaign_id:"in.("+ids.join(",")+")"});

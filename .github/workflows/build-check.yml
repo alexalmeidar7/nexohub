@@ -62,6 +62,11 @@ jobs:
       - name: Testar redução de polling de música no HMD
         run: bunx vitest run src/lib/musicSyncPolling.test.ts src/hooks/useGlobalMusicSync.test.ts src/lib/localMusicReader.test.ts src/lib/localCuriosityImport.test.ts src/hooks/useDesktopMusicMode.test.ts src/lib/localMusicProjection.test.ts src/lib/houseMixGateway.test.ts src/lib/houseMixSchedule.test.ts src/components/player/tv/tvNowPlaying.test.ts src/components/__tests__/LocalInteractivity.test.tsx
 
+      - name: Testar painel de progresso e mudança do banco local
+        run: bunx vitest run src/test/activationProgress.test.ts
+      - name: Testar mudança do banco local no Desktop
+        run: node --test desktop/database-move.test.cjs desktop/station-activation.test.cjs
+
       - name: Testar metadados da página Downloads
         run: bunx vitest run src/lib/desktopRelease.test.ts
 

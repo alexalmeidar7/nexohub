@@ -105,26 +105,22 @@ const inputStyle: React.CSSProperties = {
   transition: "all 0.2s ease",
 };
 
+// Dark field with white text: the card is dark, so the typed and autofilled text must be light.
+const darkInputStyle: React.CSSProperties = { ...inputStyle, background: "#0E1A33", color: "#FFFFFF", caretColor: "#FFFFFF" };
+
 export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (authId: string) => Promise<void> } = {}) {
   const desktop = onLocutorLogin ? undefined : window.houseMixDesktop;
-  const [localServer, setLocalServer] = useState<"hidden" | "available" | "running" | "prepared" | "failed">("hidden");
-  const [stationName, setStationName] = useState("");
+  const fieldStyle = onLocutorLogin ? inputStyle : darkInputStyle;
+  const fieldClass = onLocutorLogin ? "login-input" : "login-input login-input-dark";
+  // Only when the login fails for lack of a reachable server on a computer that can still be paired.
+  const [pairable, setPairable] = useState(false);
+  const [pairingOpen, setPairingOpen] = useState(false);
   useEffect(() => {
     let active = true;
-    desktop?.canProvisionLocalServer?.().then((allowed) => {
-      if (active && allowed) setLocalServer("available");
-    }).catch(() => {});
+    desktop?.canPairWorkstation?.().then(value => { if (active) setPairable(value === true); }).catch(() => {});
     return () => { active = false; };
   }, [desktop]);
-  async function prepareLocalServer() {
-    if (!desktop?.provisionLocalServer || !stationName.trim() || localServer === "running") return;
-    setLocalServer("running");
-    try {
-      setLocalServer(await desktop.provisionLocalServer(stationName) ? "prepared" : "available");
-    } catch {
-      setLocalServer("failed");
-    }
-  }
+  const [serverMissing, setServerMissing] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState(() => {
     try {
@@ -211,6 +207,7 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
     if (loading) return;
     setLoading(true);
     setError("");
+    setServerMissing(false);
     // O bloqueio pós-logout só é removido após confirmação do Supabase.
     localStorage.setItem(KEEP_CONNECTED_KEY, onLocutorLogin || keepConnected ? "true" : "false");
     if (rememberLogin) {
@@ -263,6 +260,7 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
     } catch (err) {
       const rawMessage = getErrorMessage(err);
       console.error("[AuthLogin] login request threw", err);
+      setServerMissing(isConnectionLikeError(err));
       setError(
         isConnectionLikeError(err)
           ? "Não foi possível concluir a conexão com o servidor. Sua senha não foi alterada; tente novamente."
@@ -311,8 +309,8 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
                 onChange={(e) => setEmail(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !loading) handleSubmit(); }}
                 disabled={loading}
-                className="login-input"
-                style={inputStyle}
+                className={fieldClass}
+                style={fieldStyle}
                 onFocus={(e) => {
                   e.currentTarget.style.borderColor = "#0055ff";
                   e.currentTarget.style.backgroundColor = "#ffffff";
@@ -338,8 +336,8 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
                 onChange={(e) => setPass(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter" && !loading) handleSubmit(); }}
                 disabled={loading}
-                className="login-input"
-                style={inputStyle}
+                className={fieldClass}
+                style={fieldStyle}
                 onFocus={(e) => {
                   e.currentTarget.style.borderColor = "#0055ff";
                   e.currentTarget.style.backgroundColor = "#ffffff";
@@ -458,17 +456,11 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
           </div>
         </div>
 
-        {localServer !== "hidden" && <section className="mt-3 rounded-xl bg-white p-3 text-sm text-slate-800">
-          {localServer === "prepared" ? <p role="status">PostgreSQL local preparado. O House Mix está iniciando o servidor.</p> :
-            <details open={localServer === "running" || localServer === "failed" ? true : undefined}>
-              <summary className="cursor-pointer font-semibold">Configurar este computador como servidor local</summary>
-              <label className="mt-2 block">Nome da emissora<input className="mt-1 block w-full rounded border border-slate-300 px-2 py-1" value={stationName} disabled={localServer === "running"} maxLength={160} onChange={(event) => setStationName(event.target.value)} /></label>
-              <button type="button" className="mt-2 rounded bg-blue-700 px-3 py-2 text-white disabled:opacity-50" disabled={!stationName.trim() || localServer === "running"} onClick={() => void prepareLocalServer()}>{localServer === "running" ? "Preparando banco local…" : "Preparar servidor"}</button>
-              {localServer === "failed" && <p role="alert" className="mt-2">Não foi possível preparar o servidor local. Tente novamente com o mesmo nome.</p>}
-            </details>}
+        {serverMissing && pairable && desktop && <section className="mt-3 rounded-xl bg-white p-3 text-sm text-slate-800" role="alert">
+          <p>Este computador não encontrou o servidor local da emissora. Se ele é um computador secundário ainda não pareado, faça o pareamento para ter acesso.</p>
+          {!pairingOpen && <button type="button" className="mt-2 font-semibold text-blue-700 underline" onClick={() => setPairingOpen(true)}>Parear este computador</button>}
+          {pairingOpen && <PairWorkstation desktop={desktop} title="Parear este computador" defaultOpen />}
         </section>}
-
-        {desktop?.canPairWorkstation && <PairWorkstation desktop={desktop} />}
 
         {/* Forgot Password Sub-Card */}
         <div
@@ -517,8 +509,8 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
                   value={forgotEmail}
                   onChange={(e) => setForgotEmail(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleForgot()}
-                  className="login-input"
-                style={inputStyle}
+                  className={fieldClass}
+                style={fieldStyle}
                   onFocus={(e) => {
                     e.currentTarget.style.borderColor = "#0055ff";
                     e.currentTarget.style.backgroundColor = "#ffffff";

@@ -1421,8 +1421,23 @@ function resolveLocalApiHostPath() {
   return path.join(__dirname, "runtime", "local-api-host", "HouseMix.OfflineFirst.Host.exe");
 }
 
+// Paused while the local database is moved: no automatic restart in between.
+let localRuntimePaused = false;
+async function stopLocalRuntime() {
+  localRuntimePaused = true;
+  clearTimeout(localApiRestart);
+  const host = localApiHost;
+  localApiHost = null;
+  await host?.stop();
+  publishLocalServerStatus("stopped");
+}
+function resumeLocalRuntime() {
+  localRuntimePaused = false;
+  return startLocalRuntime();
+}
+
 async function startLocalRuntime() {
-  if (isQuitting || localApiHost) return;
+  if (isQuitting || localApiHost || localRuntimePaused) return;
   let host;
   try {
     host = startLocalApiHost({ executablePath: resolveLocalApiHostPath(), env: process.env, spawnProcess: spawn });
@@ -1440,7 +1455,7 @@ async function startLocalRuntime() {
   } finally {
     if (host && localApiHost === host) localApiHost = null;
   }
-  if (!isQuitting) {
+  if (!isQuitting && !localRuntimePaused) {
     publishLocalServerStatus("retrying");
     localApiFailures = Math.min(localApiFailures + 1, 6);
     localApiRestart = setTimeout(() => void startLocalRuntime(), 1000 * 2 ** localApiFailures + crypto.randomInt(1000));
@@ -1478,7 +1493,7 @@ app.whenReady().then(async () => {
       if(!isProgramsHomologation&&!pairedWorkstation){
         activation=createActivation({app,dialog,safeStorage,runtime:path.join(process.resourcesPath,"runtime"),
           root:path.join(process.env.LOCALAPPDATA,"HouseMix","OfflineFirst"),
-          ready:()=>localServerStatus==="ready",start:startLocalRuntime,paired:()=>!!pairedWorkstation});
+          ready:()=>localServerStatus==="ready",start:resumeLocalRuntime,stop:stopLocalRuntime,paired:()=>!!pairedWorkstation});
         const saved=activation.load();
         if(saved){
           const choice=await dialog.showMessageBox({type:"question",title:"House Mix Desktop",
