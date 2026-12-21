@@ -10,6 +10,7 @@ import SystemStatusChip from "./SystemStatusChip";
 import PairWorkstation from "./PairWorkstation";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {LocalVmixData} from "@/lib/vmixData";
+import {LocalSorteiosData} from "@/lib/sorteiosData";
 const ProgramaForm=lazy(()=>import("./ProgramaForm"));
 const AgendaPage=lazy(()=>import("./AgendaPage"));
 const ClientesPage=lazy(()=>import("./ClientesPage"));
@@ -26,12 +27,13 @@ const LocalTpWorkspace=lazy(()=>import("./tp/LocalTpWorkspace"));
 const ConfigTelaPromoPage=lazy(()=>import("./ConfigTelaPromoPage"));
 const PromocoesKiosk=lazy(()=>import("@/pages/Promocoes"));
 const VmixPage=lazy(()=>import("./VmixPage"));
+const SorteiosPage=lazy(()=>import("./SorteiosPage"));
 const operationalTabs=[
   ["music","Música no Ar"],["vmix","vMix"],["programs","Programas"],["presenters","Apresentadores"],["agenda","Agenda"],
   ["scripts","Roteiros"],["clients","Clientes"],["blitz","Blitz"],["logos","Logos de Patrocinadores"],
   ["citations","Citações"],["promotions","Promoções"],["campaigns","Campanhas ADS"],
   ["broadcast","Broadcast"],["studio-images","Cenários por imagens"],["studio-web","Cenários Web"],["teleprompters","Teleprompter"],
-  ["promo-screen","Tela de Promoções"],
+  ["promo-screen","Tela de Promoções"],["sorteios","Sorteios"],
   ["poll","Enquetes"],["battle","Batalha Musical"],["quiz","Quiz"],["interactivity","Interatividade"],
 ] as const;
 type OperationalTab=typeof operationalTabs[number][0];
@@ -253,6 +255,9 @@ export default function LocalHouseMixWorkspace(){
                     </>;
                     case "teleprompters": return <DesktopTeleprompter request={request}/>;
                     case "vmix": return null;
+                    case "sorteios": return <LocalSorteiosData request={request} ownerId={mode.config.sourceOwner}>
+                      <SorteiosPage effectiveUserId={mode.config.sourceOwner}/>
+                    </LocalSorteiosData>;
                     case "promo-screen": return <DesktopPromoScreen request={request} owner={mode.config.sourceOwner} slug={mode.config.slug??""}/>;
                     default: return <LocalInteractivityPanel key={tab} bridge={request} primary={primary} kind={tab}/>;
                   }

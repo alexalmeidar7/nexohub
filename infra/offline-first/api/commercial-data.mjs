@@ -6,6 +6,12 @@ export const commercialDomains = Object.freeze({ citations: 'testemunhais', prom
 export const vmixDomains = Object.freeze({ 'vmix-connections':'vmix_connections','vmix-buttons':'custom_vmix_buttons','vmix-presets':'preset_commands' });
 // Volatile caches of the last vMix poll: kept in the archived source, not in the working record.
 export const vmixVolatileFields = ['last_state','last_inputs','last_synced_at'];
+// Prize draws: prizes, winners and the stock given to each program.
+export const sorteioDomains = Object.freeze({ 'sorteio-premios':'sorteio_premios','sorteio-sorteios':'sorteio_sorteios','sorteio-premio-programas':'sorteio_premio_programas' });
+// Listeners are imported read-only and without sensitive registration data (CPF, e-mail,
+// birth date, income...): the draws only need to identify and call the winner.
+export const listenerFields = ['id','user_id','nome','telefone','cidade','pontuacao','banido','origem_cadastro','created_at','updated_at'];
+export const listenerRow = row => Object.fromEntries(listenerFields.filter(field => row?.[field] !== undefined).map(field => [field, row[field]]));
 export const commercialUuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 export const broadcastId = "6b52c014-151a-42da-ae04-180a8498a917";
 export const promoScreenId = '10a90eb3-dcb9-4477-a7cd-82a7749f6f63';
@@ -31,7 +37,7 @@ export function stationSettingsRows(row, owner) {
   const data = Object.fromEntries(stationSettingsFields.filter(field => row[field] !== undefined).map(field => [field, row[field]]));
   return [{ ...data, id: stationSettingsId, user_id: owner }];
 }
-export const commercialDomain = value => typeof value === 'string' && (['station-profile','station-settings','ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value));
+export const commercialDomain = value => typeof value === 'string' && (['station-profile','station-settings','ouvintes','ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value)||Object.hasOwn(sorteioDomains,value));
 export const presenterImages=['foto','background_url'];
 export const commercialMediaFields = ['imagem_url', 'banner_l_url'];
 export const localCommercialHash = value => typeof value === 'string' ? /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(value)?.[1] : undefined;
@@ -143,6 +149,24 @@ export function stationSettingsPatch(input){
     weather_city:v=>optionalText(v,160),weather_lat:coordinate(90),weather_lon:coordinate(180),
   });
 }
+const nullableUuid=v=>v===null||commercialUuid(v);
+const nullableTime=v=>v===null||(typeof v==='string'&&v.length<=40&&Number.isFinite(Date.parse(v)));
+const count=(min,max)=>v=>Number.isInteger(v)&&v>=min&&v<=max;
+export function sorteioPatch(domain,input){
+  if(!Object.keys(input).length)return null;
+  const image=v=>v===null||v===''||Boolean(localCommercialHash(v))||(boundedText(v,2048)&&/^(?:https?:)?\/\//i.test(v));
+  if(domain==='sorteio-premios')return pick(input,{
+    nome:v=>boundedText(v,240,true),descricao:v=>optionalText(v,2000),imagem_url:image,
+    quantidade_estoque:count(0,1000000),dias_validade:count(1,3650),ativo:v=>typeof v==='boolean',programa_id:nullableUuid});
+  if(domain==='sorteio-premio-programas')return pick(input,{
+    premio_id:commercialUuid,programa_id:commercialUuid,quantidade:count(0,1000000)});
+  return pick(input,{
+    premio_id:commercialUuid,ouvinte_id:nullableUuid,nome_ganhador:v=>boundedText(v,240,true),telefone_ganhador:v=>optionalText(v,64),
+    observacoes:v=>optionalText(v,2000),programa_id:nullableUuid,programa_nome:v=>optionalText(v,240),apresentador_nome:v=>optionalText(v,240),
+    entrega_token:v=>boundedText(v,128,true),entrega_pin:v=>optionalText(v,16),data_sorteio:nullableTime,data_expiracao:nullableTime,
+    data_entrega:nullableTime,entrega_registrada_em:nullableTime,entregue:v=>typeof v==='boolean',expirado:v=>typeof v==='boolean',
+    foto_entrega_url:v=>optionalText(v,2048)});
+}
 export function vmixPatch(domain,input){
   if(domain==='vmix-connections')return pick(input,{
     name:v=>boundedText(v,120,true),
@@ -167,6 +191,8 @@ export function commercialPatch(domain, input) {
   if (!commercialDomain(domain) || !input || typeof input !== 'object' || Array.isArray(input)) return null;
   if (domain === 'station-profile') return null; // read-only in Plan A: imported from the cloud
   if (domain === 'station-settings') return stationSettingsPatch(input);
+  if (domain === 'ouvintes') return null; // read-only in Plan A: imported without sensitive fields
+  if (Object.hasOwn(sorteioDomains,domain)) return sorteioPatch(domain,input);
   if (Object.hasOwn(vmixDomains,domain)) return vmixPatch(domain,input);
   if(domain==='broadcast')return broadcastPatch(input);
   if(domain==='teleprompters'){
