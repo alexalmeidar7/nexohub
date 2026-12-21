@@ -28,7 +28,7 @@ const TRANSPARENT_PNG="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4n
 const { readStationRole, writeStationRole } = require("./lan-role-preference.cjs");
 const { getDesktopDeviceIdentity } = require("./device-identity.cjs");
 const { createActivation, sessionEnv } = require("./station-activation.cjs");
-const { assertStationActivationAllowed } = require("./plan-a-activation-lock.cjs");
+const { assertStationActivationRequest } = require("./plan-a-activation-lock.cjs");
 let activation, primarySession;
 const { createLocalMusicSourceManager } = require("./local-music-source.cjs");
 const { saveVmixUpdateRestore, takeVmixUpdateRestore } = require("./auto-update-schedule.cjs");
@@ -450,7 +450,7 @@ function configureDesktopIpc() {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
   };
   ipcMain.handle("housemix:station-activation", async(event,action,args)=>{
-    assertStationActivationAllowed(action);
+    assertStationActivationRequest(action);
     requireSetupRenderer(event);
     if(!activation||event.sender!==mainWindow?.webContents||localWorkspace)throw Error("activation_unavailable");
     return activation.handle(mainWindow,action,args);

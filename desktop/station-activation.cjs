@@ -2,6 +2,7 @@
 const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),tls=require("node:tls"),os=require("node:os");
 const {spawn,execFile}=require("node:child_process"),{promisify}=require("node:util");
 const {getDesktopDeviceIdentity}=require("./device-identity.cjs");
+const lock=require("./plan-a-activation-lock.cjs");
 const run=promisify(execFile);
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function ensure(ok,code){if(!ok)throw Error(code)}
@@ -47,14 +48,20 @@ function sessionEnv(profile){
     HOUSEMIX_MUSIC_API_URL:api,HOUSEMIX_MUSIC_TENANT_ID:profile.tenant,
     HOUSEMIX_MUSIC_SOURCE_OWNER_ID:profile.owner,HOUSEMIX_MUSIC_STATION_SLUG:profile.slug};
 }
-function executeWorker(exe,input,onProgress){
+// A worker that stops reporting is ended, so an interrupted import never leaves
+// the activation busy (and the password fields disabled) until the HMD restarts.
+const WORKER_IDLE_MS=15*60*1000;
+function executeWorker(exe,input,onProgress,idleMs=WORKER_IDLE_MS,args=["--activation-worker"]){
   return new Promise((resolve,reject)=>{
-    const child=spawn(exe,["--activation-worker"],{stdio:["pipe","pipe","ignore"],windowsHide:true});
-    let buf="",result,error;
+    const child=spawn(exe,args,{stdio:["pipe","pipe","ignore"],windowsHide:true});
+    let buf="",result,error,idle;
+    const watch=()=>{clearTimeout(idle);idle=setTimeout(()=>{error="runtime";child.kill()},idleMs)};
+    watch();
+    child.on("close",()=>clearTimeout(idle));
     child.on("error",()=>reject(Error("runtime")));
     child.stdin.on("error",()=>reject(Error("runtime")));
     child.stdout.setEncoding("utf8").on("data",chunk=>{
-      buf+=chunk;
+      buf+=chunk;watch();
       while(buf.includes("\n")){
         const idx=buf.indexOf("\n"),line=buf.slice(0,idx);buf=buf.slice(idx+1);
         try{const msg=JSON.parse(line);if(msg.progress)onProgress(msg.progress);
@@ -66,7 +73,7 @@ function executeWorker(exe,input,onProgress){
     child.stdin.end(JSON.stringify(input));
   });
 }
-function createActivation({root,runtime,app,dialog,safeStorage,ready,start,paired}){
+function createActivation({root,runtime,app,dialog,safeStorage,ready,start,paired,allowed=lock.planAActivationAllowedFor,worker=executeWorker}){
   const exe=path.join(runtime,"provisioner","HouseMix.OfflineFirst.Provisioner.exe");
   const tools=path.join(runtime,"tools"),profileFile=path.join(root,"plan-a.bin");
   const selected={},progress={};
@@ -84,18 +91,18 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,paire
     ensure(saved.deviceId===identity().deviceId&&stateOf(root).state==="prepared","existing");
     return saved;
   }
-  async function status(owner){
+  async function status(owner,email){
     const s=stateOf(root),bound=!s.config||s.config.owner===owner;
     const active=bound&&fs.existsSync(profileFile);
     const ok=s.state==="prepared"&&ready()&&await healthy();
     return {state:!bound||paired()?"other":s.state,api:!!ok,lan:!!ok&&s.certificate&&await lanReady(root),certificate:s.certificate,
       database:bound?(selected[owner]?.database||s.database):"",media:bound?(selected[owner]?.media||s.media):"",
-      locked:!!s.config,active,busy,progress:progress[owner]};
+      locked:!!s.config,active,busy,progress:progress[owner],activationAllowed:allowed(email)};
   }
   async function handle(win,action,args){
     const owner=args?.owner;
     ensure(typeof owner==="string"&&/^[0-9a-f-]{36}$/.test(owner),"identity");
-    if(action==="status")return status(owner);
+    if(action==="status")return status(owner,args?.email);
     ensure(!busy&&!paired()&&!fs.existsSync(profileFile),"busy");
     busy=true;
     try{
@@ -120,7 +127,11 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,paire
       ensure(!s.config||s.config.station===identityData.station,"station");
       const update=msg=>{progress[owner]={...progress[owner],...msg}};
       const before=progress[owner];
-      if(action==="activate")ensure(before?.phase==="verified","review");
+      if(action==="activate"){
+        // The allow list is checked against the e-mail confirmed by the cloud token.
+        ensure(allowed(identityData.email),"locked");
+        ensure(before?.phase==="verified","review");
+      }
       const confirmation=await dialog.showMessageBox(win,{type:"question",defaultId:0,cancelId:0,
         message:identityData.name+" • "+device.deviceName,
         detail:{prepare:"Preparar o PostgreSQL neste computador? A operação continuará online.",
@@ -181,17 +192,17 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,paire
       }
       const receipt=fs.existsSync(intentFile)?unseal(intentFile):undefined;
       progress[owner]={phase:"source"};
-      const result=await executeWorker(exe,{...cloud,action,label:device.deviceName,station:identityData.station,media:stateOf(root).media,
+      const result=await worker(exe,{...cloud,action,label:device.deviceName,station:identityData.station,media:stateOf(root).media,
         deviceKey:secret.deviceKey,password:args.password,fingerprint:before?.fingerprint,receipt},update);
       if(action==="activate"){
         save(profileFile,{...secret,...result,deviceId:device.deviceId});
         update({...result,phase:"active"});
       }else progress[owner]={...result,phase:"verified"};
     }catch(e){
-      const reason=/^(review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime)$/.test(e.message)?e.message:"runtime";
+      const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime)$/.test(e.message)?e.message:"runtime";
       progress[owner]={...progress[owner],phase:"failed",reason};
     }finally{busy=false}
   }
   return {load,handle,status,isBusy:()=>busy};
 }
-module.exports={createActivation,stateOf,sessionEnv};
+module.exports={createActivation,stateOf,sessionEnv,executeWorker};

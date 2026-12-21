@@ -32,3 +32,32 @@ test("other owner may not inspect paths, select a directory or start setup",asyn
  assert.equal((await service.status(owner)).progress.reason,"existing");
  assert.equal(stateOf(root).state,"new");
 });
+test("activate is refused for an account outside the allow list, using the e-mail confirmed by the cloud",async()=>{
+ const root=make(),runtime=make(),tools=path.join(runtime,"tools"),owner=crypto.randomUUID();
+ fs.mkdirSync(tools);
+ fs.writeFileSync(path.join(tools,"cloud.json"),"{}");
+ fs.writeFileSync(path.join(tools,"activation-cloud.cjs"),
+  "exports.cloudReader=()=>({identify:async()=>({station:'s',name:'Rádio',email:process.env.HMD_TEST_EMAIL})});");
+ const dialog={showMessageBox:async()=>{throw Error("dialog must not open before the lock")}};
+ const {createAllowList}=require("./plan-a-activation-lock.cjs");
+ const allowed=createAllowList([crypto.createHash("sha256").update("titular@example.invalid").digest("hex")]);
+ const service=createActivation({root,runtime,app:{getPath:()=>root},dialog,paired:()=>false,ready:()=>false,allowed});
+ delete require.cache[path.join(tools,"activation-cloud.cjs")];
+ process.env.HMD_TEST_EMAIL="outra@example.invalid";
+ await service.handle(null,"activate",{owner,token:"t"});
+ assert.equal((await service.status(owner)).progress.reason,"locked");
+ assert.equal((await service.status(owner,"outra@example.invalid")).activationAllowed,false);
+ process.env.HMD_TEST_EMAIL="titular@example.invalid";
+ await service.handle(null,"activate",{owner,token:"t"});
+ // Allowed account passes the lock and stops at the next check: the import was not verified.
+ assert.equal((await service.status(owner)).progress.reason,"review");
+ assert.equal((await service.status(owner,"titular@example.invalid")).activationAllowed,true);
+ assert.equal((await service.status(owner)).busy,false);
+ delete process.env.HMD_TEST_EMAIL;
+});
+test("a worker that stops reporting is ended, so the activation does not stay busy",async()=>{
+ const {executeWorker}=require("./station-activation.cjs");
+ const started=Date.now();
+ await assert.rejects(executeWorker(process.execPath,{},()=>{},300,["-e","setTimeout(()=>{},60000)"]),/runtime/);
+ assert.ok(Date.now()-started<10000);
+});

@@ -3,7 +3,7 @@ import {Database,FolderOpen,Loader2,ShieldCheck} from "lucide-react";
 import {supabase} from "@/integrations/supabase/client";
 
 type Progress={phase:string;table?:string;total?:number;done?:number;bytes?:number;rows?:number;files?:number;mediaBytes?:number;reason?:string;recovered?:boolean};
-type Status={state:"new"|"resume"|"prepared"|"partial"|"other";certificate:boolean;api:boolean;lan:boolean;busy:boolean;active:boolean;database:string;media:string;locked:boolean;progress?:Progress};
+type Status={state:"new"|"resume"|"prepared"|"partial"|"other";certificate:boolean;api:boolean;lan:boolean;busy:boolean;active:boolean;database:string;media:string;locked:boolean;progress?:Progress;activationAllowed?:boolean};
 const messages:Record<string,string>={
   identity:"Entre novamente com a conta titular da emissora.",station:"Não foi possível confirmar uma única emissora ativa para a conta.",
   principal:"O computador principal mudou. Confira a seleção antes de continuar.",existing:"Há outra instalação ou vínculo. Preserve as pastas e confira a conta e o computador.",
@@ -12,6 +12,7 @@ const messages:Record<string,string>={
   password:"Confira a senha local do titular.",media:"Há mídias, vínculos ou conflitos pendentes. Revise a origem antes de continuar.",
   count:"A listagem está incompleta. Repita quando a origem estiver estável.",archive:"O arquivo local não confere. Preserve a cópia para revisão.",
   authority:"Já existe uma autoridade de operação. Não crie outro principal.",capacity:"O acervo ultrapassa o limite seguro desta importação.",
+  locked:"A ativação definitiva não está liberada para esta conta.",
   runtime:"Confira o espaço, as permissões e a inicialização do servidor. Não apague a instalação."
 };
 const phases:Record<string,string>={prepare:"Preparando PostgreSQL",ready:"Banco preparado",source:"Lendo dados da emissora",programs:"Importando programação e mídias",music:"Validando histórico musical",media:"Verificando arquivos",verified:"Importação verificada",active:"Plano A autorizado",failed:"Etapa interrompida"};
@@ -22,10 +23,10 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
   const [password,setPassword]=useState(""),[repeat,setRepeat]=useState(""),[backup,setBackup]=useState(false);
   const refresh=useCallback(async()=>{
     if(!call)return;
-    const state=await call("status",{owner}) as Status;
+    const state=await call("status",{owner,email}) as Status;
     setStatus(state);
     return state;
-  },[owner,call]);
+  },[owner,email,call]);
   useEffect(()=>{
     if(!call)return;
     let stopped=false,timer:ReturnType<typeof setTimeout>;
@@ -80,8 +81,8 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
         <p>Programação, apresentadores, roteiros, agenda, comercial, músicas, históricos, configurações e mídias compatíveis. As configurações de origem ficam também no arquivo protegido. A senha local é independente do login online.</p>
         <div className="grid gap-2 sm:grid-cols-2">{[password,repeat].map((v,i)=><label key={i}>{i?"Repita a senha":"Senha local do titular"}<input className="mt-1 block w-full rounded-lg border p-2" type="password" value={v} minLength={10} maxLength={128} autoComplete="new-password" placeholder="Mínimo de 10 caracteres" onChange={e=>(i?setRepeat:setPassword)(e.target.value)}/></label>)}</div>
         <button type="button" className={button} disabled={password.length<10||password!==repeat} onClick={()=>void execute("import")}>{p?"Revalidar e retomar":"Importar dados da emissora"}</button>
-        {verified&&import.meta.env.MODE==="hmd-r5"&&<p>Ativação definitiva desabilitada nesta versão. A operação online permanece ativa.</p>}
-        {verified&&import.meta.env.MODE!=="hmd-r5"&&<div className="space-y-2"><h4 className="font-semibold">{p.recovered?"3. Recuperar perfil do Plano A":"3. Confirmar entrada em operação"}</h4>
+        {verified&&import.meta.env.MODE==="hmd-r5"&&!status.activationAllowed&&<p>Ativação definitiva desabilitada nesta versão. A operação online permanece ativa.</p>}
+        {verified&&(import.meta.env.MODE!=="hmd-r5"||status.activationAllowed)&&<div className="space-y-2"><h4 className="font-semibold">{p.recovered?"3. Recuperar perfil do Plano A":"3. Confirmar entrada em operação"}</h4>
           <p>{p.recovered?"O banco já confirmou a ativação. Digite novamente a senha local para recuperar o acesso neste computador. Os registros não serão importados novamente.":"Digite novamente a senha local. A origem será conferida antes de conceder autoridade ao principal."}</p>
           <button type="button" className={button} disabled={password.length<10||password!==repeat} onClick={()=>void execute("activate")}>{p.recovered?"Recuperar perfil":"Revisar e ativar Plano A"}</button></div>}
       </fieldset>}
