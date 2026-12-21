@@ -29,7 +29,7 @@ interface Window {
     onLocalMusic?: (callback: (snapshot: unknown) => void) => () => void;
     onLocalMusicXmlStatus?: (callback: (status: {path:string;ok:boolean}) => void) => () => void;
     onLocalMusicStatus?: (callback: (status: unknown) => void) => () => void;
-    localPrograms?: (operation: "status" | "login" | "logout" | "list" | "write" | "watch" | "unwatch" | "media" | "invite-workstation" | "database-status" | "operator-list" | "operator-revoke" | "operator-session" | "interactivity" | "interactivity-history" | "script-list" | "script-get" | "script-save" | "script-watch" | "script-unwatch" | "script-publish" | "commercial-list" | "commercial-save" | "commercial-upload" | "commercial-watch" | "commercial-unwatch" | "commercial-report" | "blitz-history" | "agenda-script" | "script-ticker" | "studio-xml" | "studio-scene" | "teleprompter", value?: unknown) => Promise<unknown>;
+    localPrograms?: (operation: "status" | "login" | "logout" | "list" | "write" | "watch" | "unwatch" | "media" | "invite-workstation" | "database-status" | "operator-list" | "operator-revoke" | "operator-session" | "interactivity" | "interactivity-history" | "script-list" | "script-get" | "script-save" | "script-watch" | "script-unwatch" | "script-publish" | "commercial-list" | "commercial-save" | "commercial-upload" | "commercial-watch" | "commercial-unwatch" | "commercial-report" | "blitz-history" | "agenda-script" | "script-ticker" | "studio-xml" | "studio-scene" | "teleprompter" | "telemetry", value?: unknown) => Promise<unknown>;
     onLocalPrograms?: (callback: (snapshot: unknown) => void) => () => void;
     onLocalCommercial?: (callback: (snapshot: { cursor: string } | null) => void) => () => void;
     onLocalScripts?: (callback: (snapshot: { cursor: string } | null) => void) => () => void;
@@ -53,7 +53,7 @@ interface Window {
     onPlayerOAuthCallback: (callback: (url: string) => void) => () => void;
     getAppVersion: () => Promise<string>;
     getDeviceIdentity?: () => Promise<{ deviceId: string; deviceName: string }>;
-    stationActivation?: (action:string,args:{owner:string;token?:string;password?:string}) => Promise<unknown>;
+    stationActivation?: (action:string,args:{owner:string;email?:string;token?:string;password?:string}) => Promise<unknown>;
     getLanRole?: (stationId: string) => Promise<{selected:"principal"|"secondary"; effective:"cloud"|"lan"; lanActive:boolean; transport:string; message:string}>;
     setLanRole?: (stationId:string, role:"principal"|"secondary") => Promise<{selected:"principal"|"secondary"; effective:"cloud"|"lan"; lanActive:boolean; transport:string; message:string}>;
     onLanRoleChanged?: (callback:(status:{stationId:string;selected:"principal"|"secondary";effective:"cloud"|"lan";lanActive:boolean;transport:string;message:string})=>void)=>()=>void;

@@ -25,6 +25,7 @@ import { startStationBackup,startScheduledAdsReplay,startScheduledInteractivityR
 import { registerLocalBackupRoutes } from "./local-backup-routes.mjs";
 import { startNexoStream } from "./nexo-stream.mjs";
 import { evidencePublisher } from "./nexo-evidence.mjs";
+import { createTelemetry } from "./telemetry.mjs";
 import { resolveApiHost, resolveLocalDatabase, resolveSnapshotLan } from "./network-config.mjs";
 import { resolveTlsOptions } from "./tls-config.mjs";
 import { createSnapshotLanServer, lanWorkstationEnrollment } from "./snapshot-lan.mjs";
@@ -52,6 +53,7 @@ delete process.env.HOUSEMIX_SNAPSHOT_LAN_KEY_PEM;
 const databaseUrl = resolveLocalDatabase(process.env.DATABASE_URL);
 const db = postgres(databaseUrl, { max: 10, idle_timeout: 20, connect_timeout: 5 });
 const evidence=evidencePublisher(db,process.env);
+const telemetry=createTelemetry(db,{onError:()=>console.warn("House Mix local telemetry unavailable")});
 const app = express();
 if (process.env.HOUSEMIX_HMO_BROWSER_ORIGIN) {
   app.use(localHmoBrowser({origin:process.env.HOUSEMIX_HMO_BROWSER_ORIGIN,deviceKey:process.env.HOUSEMIX_HMO_BROWSER_DEVICE_KEY}));
@@ -60,6 +62,7 @@ const changeWaiters = new Map();
 let waitersCount = 0;
 app.disable("x-powered-by");
 app.use(express.json({ limit: "64kb", strict: true }));
+app.use(telemetry.middleware);
 
 const hash = (value) => crypto.createHash("sha256").update(value, "utf8").digest();
 const constantTimeEqual = (a, b) => {
@@ -198,6 +201,7 @@ async function authenticateDevice(req, res, next) {
 }
 
 const resolveOperatorSession = registerLocalOperatorRoutes(app, db, authenticateDevice);
+telemetry.register(app, authenticateDevice);
 if(process.env.HOUSEMIX_HMO_GOOGLE_CLIENT_ID)registerLocalGoogleCalendar(app,db,authenticateDevice,resolveOperatorSession,{
   origin:process.env.HOUSEMIX_HMO_BROWSER_ORIGIN,clientId:process.env.HOUSEMIX_HMO_GOOGLE_CLIENT_ID,
   clientSecret:process.env.HOUSEMIX_HMO_GOOGLE_CLIENT_SECRET,storageKey:process.env.HOUSEMIX_HMO_GOOGLE_STORAGE_KEY,
@@ -727,6 +731,7 @@ server.listen(port, host, () => {
   }
   stopNexo=startNexoStream(process.env,db);
   evidence?.start();
+  telemetry.start();
   stopBackup = startStationBackup(process.env, databaseUrl, {
     db,
     onError: () => console.warn("House Mix station backup unavailable"),
@@ -783,6 +788,7 @@ async function shutdown() {
   stopBackup();
   stopNexo();
   evidence?.stop();
+  await telemetry.stop();
   stopAdsReplay();
   stopInteractivityReplay();
   stopBlitzExpiry();

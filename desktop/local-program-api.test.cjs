@@ -158,3 +158,23 @@ test("studio feeds and teleprompter keep the operator session and use fixed loca
     "/v1/programs/teleprompter-live",
   ]);
 });
+
+test("usage panel reads only the local telemetry routes, without operator session", async () => {
+  const calls = [];
+  const api = createLocalProgramApi(environment(randomUUID()), async (url, opts) => {
+    calls.push({ route: url.pathname + url.search, method: opts.method, session: opts.headers["x-housemix-operator-session"] });
+    return response({ ok: true });
+  });
+  const id = randomUUID();
+  await api.telemetry({ op: "dashboard" });
+  await api.telemetry({ op: "errors", month: "2026-12" });
+  await api.telemetry({ op: "report", month: "2026-11" });
+  await api.telemetry({ op: "resolve", id });
+  await api.telemetry({ op: "error", name: "XML atrasado", module: "vmix" });
+  assert.deepEqual(calls.map(call => call.method + " " + call.route), [
+    "GET /v1/telemetry/dashboard", "GET /v1/telemetry/errors?month=2026-12", "GET /v1/telemetry/report?month=2026-11",
+    "POST /v1/telemetry/errors/" + id + "/resolve", "POST /v1/telemetry/errors"]);
+  assert.ok(calls.every(call => call.session === undefined));
+  for (const bad of [{ op: "delete" }, { op: "errors", month: "2026-13" }, { op: "resolve", id: "../x" }, { op: "error", name: 1, module: "x" }])
+    assert.throws(() => api.telemetry(bad), /invalid_/);
+});
