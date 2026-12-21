@@ -13,6 +13,7 @@ const { createLocalMusicRuntime } = require("./local-music-runtime.cjs");
 const { createLocalMusicXmlSink } = require("./local-music-xml.cjs");
 const { openLocalJournalReplica } = require("./local-journal-replica.cjs");
 const { createWeatherReplica, weatherReplicaConfig } = require("./weather-replica.cjs");
+const { createTickerFeed } = require("./ticker-feed.cjs");
 const { createImageDownloadCoordinator } = require("./image-download-coordinator.cjs");
 const { startNdiBridge } = require("./ndi-bridge.cjs");
 const { fetchVmixApi, createVmixRunner } = require("./vmix-api.cjs");
@@ -1028,6 +1029,15 @@ function configureDesktopIpc() {
       return queued;
     }
     return null;
+  });
+  const tickerFeed = createTickerFeed();
+  ipcMain.handle("housemix:ticker-feed", (event, kind, value) => {
+    if (event.senderFrame !== event.sender.mainFrame || !event.senderFrame.url.startsWith("housemix://desktop/")) {
+      throw Error("ticker_feed_unavailable");
+    }
+    if (kind === "quotes") return tickerFeed.quotes();
+    if (kind === "rss") return tickerFeed.rss(value);
+    throw Error("invalid_ticker_feed");
   });
   ipcMain.handle("housemix:vmix-api", (_event, base, apiPath, username, password) => fetchVmixApi(base, apiPath, username, password));
   ipcMain.handle("housemix:vmix-batch", (event, base, paths, username, password) => {

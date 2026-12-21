@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {adsCategoriesId, promoScreenId, broadcastId, commercialDomains, operationsDomains, vmixDomains, vmixVolatileFields, commercialDigest, commercialDisplay, commercialMediaFields, localCommercialHash, commercialUuid, campaignMediaReferences, campaignMediaHashes} from '../commercial-data.mjs';
+import {adsCategoriesId, promoScreenId, broadcastId, stationProfileRows, commercialDomains, operationsDomains, vmixDomains, vmixVolatileFields, commercialDigest, commercialDisplay, commercialMediaFields, localCommercialHash, commercialUuid, campaignMediaReferences, campaignMediaHashes} from '../commercial-data.mjs';
 import {appendCommercialRevision} from '../commercial-routes.mjs';
 
 export async function readCommercialSource(tx, owner) {
@@ -52,6 +52,11 @@ export async function readCommercialSource(tx, owner) {
     result.broadcast = row?.broadcast && typeof row.broadcast==='object' && !Array.isArray(row.broadcast)
       ? [{...row.broadcast,id:broadcastId,user_id:owner}] : [];
   } else if (result.campaigns) result['ads-categories'] = [];
+  const [company] = await tx`SELECT to_regclass('public.empresa_config') IS NOT NULL AS present`;
+  if (company.present) {
+    const [row] = await tx`SELECT to_jsonb(e) AS record FROM public.empresa_config e WHERE user_id=${owner} ORDER BY id LIMIT 1`;
+    result['station-profile'] = stationProfileRows(row?.record, owner);
+  }
   return result;
 }
 

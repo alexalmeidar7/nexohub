@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {commercialDomains,operationsDomains,vmixDomains,adsCategoriesId,promoScreenId,broadcastId} from "./commercial-data.mjs";
+import {commercialDomains,operationsDomains,vmixDomains,adsCategoriesId,promoScreenId,broadcastId,stationProfileRows} from "./commercial-data.mjs";
 
 const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 export const digest=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
@@ -76,6 +76,7 @@ export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fe
     commercial["ads-categories"]=Array.isArray(categories)?[{id:adsCategoriesId,user_id:owner,categories}]:[];
     commercial["promo-screen"]=scene?.tela_promo_bg?[{...scene.tela_promo_bg,id:promoScreenId,user_id:owner}]:[];
     commercial.broadcast=scene?.broadcast?[{...scene.broadcast,id:broadcastId,user_id:owner}]:[];
+    commercial["station-profile"]=stationProfileRows(station,owner);
     const adsReport=[];
     for(let n=0;n<commercial.campaigns.length;n+=40){
       const ids=commercial.campaigns.slice(n,n+40).map(r=>r.id);

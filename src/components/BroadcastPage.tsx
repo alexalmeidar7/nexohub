@@ -190,6 +190,26 @@ function timeToSeconds(hhmm: string | null | undefined): number {
   return Number.isFinite(total) ? total : -1;
 }
 
+// Social list shown by the ticker, from empresa_config (online) or the
+// imported station profile (Plan A).
+function stationSocials(emp: Record<string, unknown> | null | undefined): SocialItem[] {
+  const text = (key: string) => typeof emp?.[key] === "string" ? (emp[key] as string).trim() : "";
+  const socials: SocialItem[] = [];
+  if (text("instagram")) socials.push({ tipo: "instagram", valor: extractHandle(text("instagram")), icon: <Instagram size={11} />, iconPng: "https://cdn.jsdelivr.net/npm/simple-icons@v9/icons/instagram.png" });
+  if (text("facebook")) socials.push({ tipo: "facebook", valor: extractHandle(text("facebook")), icon: <Facebook size={11} />, iconPng: "https://cdn.jsdelivr.net/npm/simple-icons@v9/icons/facebook.png" });
+  if (text("youtube")) socials.push({ tipo: "youtube", valor: extractHandle(text("youtube")), icon: <Youtube size={11} />, iconPng: "https://cdn.jsdelivr.net/npm/simple-icons@v9/icons/youtube.png" });
+  if (text("site")) socials.push({ tipo: "site", valor: normalizeSiteDomain(text("site")), icon: <Globe size={11} />, iconPng: "https://cdn.jsdelivr.net/npm/simple-icons@v9/icons/googlechrome.png" });
+  if (text("telefone_participacao")) socials.push({ tipo: "whatsapp", valor: text("telefone_participacao"), icon: <MessageCircle size={11} />, iconPng: "https://cdn.jsdelivr.net/npm/simple-icons@v9/icons/whatsapp.png" });
+  return socials;
+}
+
+function quoteLabel(label: string, bid: number, pctChange: number) {
+  const val = bid.toLocaleString("pt-BR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  const sign = pctChange >= 0 ? "▲" : "▼";
+  const pct = `${pctChange >= 0 ? "+" : "−"}${Math.abs(pctChange).toFixed(2)}%`;
+  return `${label} R$ ${val} ${sign} ${pct}`;
+}
+
 interface SocialItem {
   tipo: string;
   valor: string;
@@ -212,6 +232,7 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
 
   const catalogue = useLocalCommercial("broadcast",localRequest);
   const localAgenda=useLocalCommercial("agenda",localRequest);
+  const localProfile=useLocalCommercial("station-profile",localRequest).rows[0]?.data;
   const localBroadcast = catalogue.rows[0];
   const studioLive = useLocalStudioLive(localRequest);
   const [localBackground,setLocalBackground] = useState("");
@@ -363,6 +384,13 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
     });
   },[localRequest]);
   useEffect(() => {
+    if (!localRequest) return;
+    setEmpresaSocials(stationSocials(localProfile));
+    const phone=typeof localProfile?.telefone_participacao==="string"?localProfile.telefone_participacao.trim():"";
+    if (phone) setWhatsappNumber(phone);
+    if (typeof localProfile?.timezone==="string"&&localProfile.timezone) setTimezone(localProfile.timezone);
+  },[localRequest,localProfile]);
+  useEffect(() => {
     if (!localRequest || !localBroadcast) return;
     const persisted=localBroadcast.data;
     const config=Object.fromEntries(Object.entries(defaultBroadcast).map(([key,value])=>[key,persisted[key]??value]));
@@ -433,16 +461,8 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
       if (emp?.timezone) setTimezone(emp.timezone);
 
       // Build social list from empresa_config
-      const socials: SocialItem[] = [];
-      if (emp?.instagram) socials.push({ tipo: "instagram", valor: extractHandle(emp.instagram), icon: <Instagram size={11} />, iconPng: "https://cdn.jsdelivr.net/npm/simple-icons@v9/icons/instagram.png" });
-      if (emp?.facebook) socials.push({ tipo: "facebook", valor: extractHandle(emp.facebook), icon: <Facebook size={11} />, iconPng: "https://cdn.jsdelivr.net/npm/simple-icons@v9/icons/facebook.png" });
-      if (emp?.youtube) socials.push({ tipo: "youtube", valor: extractHandle(emp.youtube), icon: <Youtube size={11} />, iconPng: "https://cdn.jsdelivr.net/npm/simple-icons@v9/icons/youtube.png" });
-      if (emp?.site) socials.push({ tipo: "site", valor: normalizeSiteDomain(emp.site), icon: <Globe size={11} />, iconPng: "https://cdn.jsdelivr.net/npm/simple-icons@v9/icons/googlechrome.png" });
-      if (emp?.telefone_participacao) {
-        socials.push({ tipo: "whatsapp", valor: emp.telefone_participacao, icon: <MessageCircle size={11} />, iconPng: "https://cdn.jsdelivr.net/npm/simple-icons@v9/icons/whatsapp.png" });
-        setWhatsappNumber(emp.telefone_participacao);
-      }
-      setEmpresaSocials(socials);
+      setEmpresaSocials(stationSocials(emp));
+      if (emp?.telefone_participacao) setWhatsappNumber(emp.telefone_participacao);
     } catch (e) {
       console.warn("[BroadcastPage] Empresa config load notice:", e);
     }
@@ -867,6 +887,15 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
     const load = async () => {
       try {
         const parts: string[] = [];
+        // Plan A: the renderer has no network; the desktop main process fetches and caches.
+        const desktopFeed = localRequest ? window.houseMixDesktop?.tickerFeed : undefined;
+        if (localRequest) {
+          const feed = await desktopFeed?.("quotes");
+          if (feed?.usd) parts.push(quoteLabel("Dólar", feed.usd.bid, feed.usd.pctChange));
+          if (feed?.eur) parts.push(quoteLabel("Euro", feed.eur.bid, feed.eur.pctChange));
+          if (!cancelled && parts.length) setQuotesText(parts.join(" | "));
+          return;
+        }
         // Currencies USD + EUR via awesomeapi
         try {
           const res = await fetch("https://economia.awesomeapi.com.br/last/USD-BRL,EUR-BRL");
@@ -893,11 +922,10 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
     load();
     const id = setInterval(load, 30 * 1000);
     return () => { cancelled = true; clearInterval(id); };
-  }, [data.tickerQuotes]);
+  }, [data.tickerQuotes,localRequest]);
 
   // Fetch news titles from a custom RSS/XML URL when enabled
   useEffect(() => {
-    if (localRequest) return;
     if (!data.tickerRssEnabled || !data.tickerRssUrl) {
       setRssStatus({ state: "idle" });
       return;
@@ -905,6 +933,17 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
     let cancelled = false;
     const load = async () => {
       setRssStatus(s => ({ ...s, state: "loading" }));
+      if (localRequest) {
+        const feed = await window.houseMixDesktop?.tickerFeed?.("rss", data.tickerRssUrl);
+        if (cancelled) return;
+        if (feed?.titles?.length) {
+          setNewsTitles(feed.titles);
+          setRssStatus({ state: "ok", via: feed.stale ? "desktop (último válido)" : "desktop", count: feed.titles.length, lastAt: Date.now() });
+        } else {
+          setRssStatus({ state: "error", message: feed?.error === "invalid_rss_url" ? "Endereço do feed inválido." : feed?.error || "Feed indisponível neste computador.", lastAt: Date.now() });
+        }
+        return;
+      }
       try {
         const { data: resp, error } = await supabase.functions.invoke("fetch-rss-titles", {
           body: { url: data.tickerRssUrl },
@@ -963,6 +1002,7 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
     })();
   }, []);
 
+  const localRssActive = !!(data.tickerRssEnabled && data.tickerRssUrl);
   useEffect(() => {
     if (!localRequest || !data.tickerNews) return;
     let disposed=false;
@@ -979,14 +1019,14 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
         setRoteirosOptions(rows.map(({id,data})=>({id,titulo:data.program||data.title||"Roteiro",
           tipo_programa:null,created_at:data.airDate??"",count:titles(data.tickerTitles).length})));
         const picked=data.tickerNewsRoteiroId?rows.find(row=>row.id===data.tickerNewsRoteiroId):rows.find(row=>titles(row.data.tickerTitles).length);
-        setNewsTitles(titles(picked?.data.tickerTitles));
+        if (!localRssActive) setNewsTitles(titles(picked?.data.tickerTitles));
       } catch { /* Keep the last confirmed ticker. */ }
       finally {busy=false;if(refreshQueued&&!disposed){refreshQueued=false;void refresh();}}
     };
     const off=localRequest.subscribeScripts?.(()=>{void refresh();});
     void refresh();
     return ()=>{disposed=true;off?.();};
-  },[localRequest,data.tickerNews,data.tickerNewsRoteiroId]);
+  },[localRequest,data.tickerNews,data.tickerNewsRoteiroId,localRssActive]);
 
   const selectedSocialTypes = useMemo(() => {
     const sel = data.tickerSocialTypes;

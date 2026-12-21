@@ -29,3 +29,4 @@
 !schema/031_listener_vote_changes.sql
 !schema/032_local_telemetry.sql
 !schema/033_local_vmix.sql
+!schema/034_local_station_profile.sql

@@ -10,7 +10,18 @@ export const commercialUuid = value => typeof value === 'string' && /^[0-9a-f]{8
 export const broadcastId = "6b52c014-151a-42da-ae04-180a8498a917";
 export const promoScreenId = '10a90eb3-dcb9-4477-a7cd-82a7749f6f63';
 export const adsCategoriesId = '6b4c0de1-3701-43e1-9e05-98110e3592eb';
-export const commercialDomain = value => typeof value === 'string' && (['ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value));
+export const stationProfileId = '2408de17-978b-467f-96a8-0898cf09e2bc';
+// Public station identity used by the ticker (socials, WhatsApp, time zone). Only
+// these fields leave empresa_config; any other column stays in the cloud.
+export const stationProfileFields = ['nome','instagram','facebook','youtube','site','telefone_participacao','timezone'];
+export function stationProfileRows(row, owner) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return [];
+  const data = Object.fromEntries(stationProfileFields
+    .filter(field => typeof row[field] === 'string' && row[field].trim())
+    .map(field => [field, row[field].trim().slice(0, 480)]));
+  return [{ ...data, id: stationProfileId, user_id: owner }];
+}
+export const commercialDomain = value => typeof value === 'string' && (['station-profile','ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value));
 export const presenterImages=['foto','background_url'];
 export const commercialMediaFields = ['imagem_url', 'banner_l_url'];
 export const localCommercialHash = value => typeof value === 'string' ? /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(value)?.[1] : undefined;
@@ -133,6 +144,7 @@ export function vmixPatch(domain,input){
 
 export function commercialPatch(domain, input) {
   if (!commercialDomain(domain) || !input || typeof input !== 'object' || Array.isArray(input)) return null;
+  if (domain === 'station-profile') return null; // read-only in Plan A: imported from the cloud
   if (Object.hasOwn(vmixDomains,domain)) return vmixPatch(domain,input);
   if(domain==='broadcast')return broadcastPatch(input);
   if(domain==='teleprompters'){

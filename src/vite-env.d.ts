@@ -45,6 +45,10 @@ interface Window {
       ok?: boolean;
     }) => void) => () => void;
     fetchVmixApi?: (base: string, path: string, username?: string, password?: string) => Promise<string>;
+    tickerFeed?: {
+      (kind: "quotes"): Promise<{ ok: boolean; stale?: boolean; error?: string; usd?: { bid: number; pctChange: number } | null; eur?: { bid: number; pctChange: number } | null }>;
+      (kind: "rss", url: string): Promise<{ ok: boolean; stale?: boolean; error?: string; titles?: string[] }>;
+    };
     runVmixBatch?: (base: string, paths: string[], username?: string, password?: string) => Promise<boolean[]>;
     serverSchedulesVmix?: boolean;
     platform: string;

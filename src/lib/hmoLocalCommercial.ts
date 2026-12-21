@@ -5,7 +5,7 @@ import type { LocalMusicSnapshot } from "@/lib/localMusicProjection";
 export type HmoMusicSnapshot=LocalMusicSnapshot&{history:{id:string;artista:string;musica:string}[]};
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const domains=new Set(["citations","promotions","campaigns","ads-categories","presenters","clients","blitz","agenda","promo-screen","broadcast","studio-web","studio-images","teleprompters","vmix-connections","vmix-buttons","vmix-presets"]);
+const domains=new Set(["citations","promotions","campaigns","ads-categories","presenters","clients","blitz","agenda","promo-screen","broadcast","studio-web","studio-images","teleprompters","vmix-connections","vmix-buttons","vmix-presets","station-profile"]);
 function poll(read:(signal:AbortSignal)=>Promise<void>, unavailable:()=>void, interval:number) {
   const controller=new AbortController();
   let timer:ReturnType<typeof setTimeout>|undefined;

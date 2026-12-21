@@ -35,7 +35,7 @@ test("upgrade runs once and vMix rows import without volatile caches", {skip: !u
   try {
     assert.ok(Array.isArray(await applySchemaUpgrades(db)));
     assert.deepEqual(await applySchemaUpgrades(db), [], "second start applies nothing");
-    const [check] = await db`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname='housemix_commercial_records_domain_v12_check'`;
+    const [check] = await db`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid='housemix_commercial_records'::regclass AND conname LIKE 'housemix_commercial_records_domain_v%_check'`;
     assert.match(check.def, /vmix-presets/);
 
     const tenant = randomUUID(), owner = randomUUID(), device = randomUUID();
