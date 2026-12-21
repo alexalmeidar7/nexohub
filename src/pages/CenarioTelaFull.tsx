@@ -12,6 +12,7 @@ import SatelliteMap from "@/components/SatelliteMap";
 import CenarioQuotesPanel from "@/components/cenario/CenarioQuotesPanel";
 import { musicDataKey, musicStartKey, MUSIC_DATA_EVENT } from "@/lib/musicStorageKeys";
 import { resolveSponsorLogoUrl } from "@/lib/sponsorLogoResolver";
+import { startPublicCenarioPoll } from "@/lib/publicCenarioPoll";
 import { extractDominantPair } from "@/lib/dominantColors";
 
 /* ─── types (mirrored from CenarioInterativoPage) ─── */
@@ -165,7 +166,7 @@ const normalizeSceneTab = (tab: unknown, fallback = "home") =>
 
 export default function CenarioTelaFull() {
   const [chatMessages, setChatMessages] = useState<{ user: string; text: string; avatar?: string }[]>(defaultMessages);
-  const [isUpdatingChat, setIsUpdatingChat] = useState(false);
+  const updatingChatRef = useRef(false);
   const { user } = useAuth();
   usePageTitle("NexoHub - CENÁRIO 2");
   const uidFromUrl = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("uid") : null;
@@ -213,7 +214,7 @@ export default function CenarioTelaFull() {
         const dayNames = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
         const day = dayNames[now.getDay()];
         const time = now.toTimeString().slice(0, 5);
-        const baseUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/public-cenario-data?uid=${uid}&day=${encodeURIComponent(day)}&time=${time}${ytUrl ? `&ytUrl=${encodeURIComponent(ytUrl)}` : ""}&_t=${Date.now()}`;
+        const baseUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/public-cenario-data?uid=${uid}&day=${encodeURIComponent(day)}&time=${time}${ytUrl ? `&ytUrl=${encodeURIComponent(ytUrl)}` : ""}`;
         const resp = await fetch(baseUrl, {
           headers: { "apikey": import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY },
         });
@@ -252,8 +253,8 @@ export default function CenarioTelaFull() {
   }, []);
 
   const updateChatMessages = useCallback(async () => {
-    if (!effectiveUserId || activeTab !== "chat" || isUpdatingChat) return;
-    setIsUpdatingChat(true);
+    if (!effectiveUserId || activeTab !== "chat" || updatingChatRef.current) return;
+    updatingChatRef.current = true;
     try {
       const result = await fetchViaEdgeFunction(effectiveUserId, config.chat?.youtubeVideoUrl);
       if (result?.youtubeChatMessages && result.youtubeChatMessages.length > 0) {
@@ -270,17 +271,16 @@ export default function CenarioTelaFull() {
     } catch (err) {
       console.error("Error updating chat:", err);
     } finally {
-      setIsUpdatingChat(false);
+      updatingChatRef.current = false;
     }
-  }, [effectiveUserId, activeTab, isUpdatingChat, config.chat?.youtubeVideoUrl, fetchViaEdgeFunction]);
+  }, [effectiveUserId, activeTab, config.chat?.youtubeVideoUrl, fetchViaEdgeFunction]);
 
   useEffect(() => {
-    if (activeTab === "chat") {
-      updateChatMessages(); // Initial fetch
-      const interval = setInterval(updateChatMessages, 10000); // Poll every 10s
-      return () => clearInterval(interval);
+    // Unauthenticated scenes receive chat in the public poll below.
+    if (activeTab === "chat" && user) {
+      return startPublicCenarioPoll(async () => { await updateChatMessages(); return publicBackoffRef.current.consecutive === 0; });
     }
-  }, [activeTab, updateChatMessages]);
+  }, [activeTab, user, updateChatMessages]);
 
   useEffect(() => {
     if (activeTab === "chat" && chatMessages.length > 0) {
@@ -818,18 +818,10 @@ export default function CenarioTelaFull() {
     connectSync();
 
     // Fallback forte para navegador do vMix: polling curto da config pública
-    let pollTimer: ReturnType<typeof setTimeout> | null = null;
-    let pollingPublic = false;
+    let stopPublicPoll: (() => void) | null = null;
     if (!isAuthenticated) {
-      const schedulePoll = () => {
-        const bo = publicBackoffRef.current;
-        const delay = Math.min(bo.BASE * Math.pow(2, bo.consecutive), bo.MAX) + Math.random() * 5000;
-        pollTimer = setTimeout(doPoll, delay);
-      };
-      const doPoll = async () => {
-        if (destroyed) return;
-        if (pollingPublic) return;
-        pollingPublic = true;
+      const doPoll = async (): Promise<boolean> => {
+        if (destroyed) return true;
         try {
           const result = await fetchViaEdgeFunction(effectiveUserId, config.chat?.youtubeVideoUrl);
           if (result?.cenario_config) applyConfig(result.cenario_config);
@@ -878,15 +870,14 @@ export default function CenarioTelaFull() {
               }
             }
           }
-        } finally {
-          pollingPublic = false;
-          if (!destroyed) schedulePoll();
-        }
+        } catch { /* keep the last valid scene */ }
+        return publicBackoffRef.current.consecutive === 0;
       };
-      schedulePoll();
+      // 10 s after each answer, paused while hidden, backing off on errors.
+      stopPublicPoll = startPublicCenarioPoll(doPoll, { immediate: false });
     }
 
-    return () => { destroyed = true; setRealtimeConnected(false); if (channel) supabase.removeChannel(channel); if (pollTimer) clearTimeout(pollTimer); };
+    return () => { destroyed = true; setRealtimeConnected(false); if (channel) supabase.removeChannel(channel); stopPublicPoll?.(); };
   }, [effectiveUserId, isAuthenticated, fetchViaEdgeFunction]);
 
   /* Keep cache synced — handled entirely by applyConfig, remove standalone sync to avoid overwriting _screenRotation etc */
@@ -1179,51 +1170,7 @@ export default function CenarioTelaFull() {
       })();
     }
 
-    // ─── 4. Unauthenticated: resilient music polling via edge function + direct XML every 4s ───
-    let fallbackInterval: ReturnType<typeof setInterval> | null = null;
-    if (!isAuthenticated && effectiveUserId) {
-      let musicPollBusy = false;
-      fallbackInterval = setInterval(async () => {
-        if (musicPollBusy) return;
-        musicPollBusy = true;
-        try {
-          // Always try edge function first (works even when music_xml_url is empty)
-          const now = new Date();
-          const dayNames = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
-          const day = dayNames[now.getDay()];
-          const time = now.toTimeString().slice(0, 5);
-          const baseUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/public-cenario-data?uid=${effectiveUserId}&day=${encodeURIComponent(day)}&time=${time}&ytUrl=${encodeURIComponent(config.chat.youtubeVideoUrl || "")}&date=${new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(now)}&_cache=0&_t=${Date.now()}`;
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 6000);
-          const resp = await fetch(baseUrl, {
-            headers: { "apikey": import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY },
-            signal: controller.signal,
-          });
-          clearTimeout(timer);
-          if (resp.ok) {
-            const json = await resp.json();
-            if (json?.ok && json.musicData?.titulo && json.musicData.titulo !== "Sem título") {
-              setMusicWithCoverFallback(json.musicData.titulo, json.musicData.artista || "", json.musicData.capa || "", undefined, json.musicStartTime || null);
-            }
-            if (json?.youtubeChatMessages && json.youtubeChatMessages.length > 0) {
-              setChatMessages(json.youtubeChatMessages);
-            } else if (json?.ok) {
-              setChatMessages([]);
-            } else {
-              // Fallback: try direct XML from browser (for local-network XMLs)
-              const xmlUrl = json?.musicXmlUrl || musicXmlUrlRef.current;
-              if (xmlUrl) {
-                const directMusic = await fetchMusicFromXmlDirect(xmlUrl);
-                if (directMusic) {
-                  setMusicWithCoverFallback(directMusic.titulo, directMusic.artista, directMusic.capa, undefined, null);
-                }
-              }
-            }
-          }
-        } catch { /* silent */ }
-        musicPollBusy = false;
-      }, 6000);
-    }
+    // ─── 4. Unauthenticated: music, chat and the direct XML fallback come from the public poll (10 s) ───
     // ─── 5. Same-tab polling — SCOPED to effectiveUserId ───
     let localPollInterval: ReturnType<typeof setInterval> | null = null;
     if (isAuthenticated && SCOPED_DATA_KEY) {
@@ -1247,7 +1194,6 @@ export default function CenarioTelaFull() {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(MUSIC_DATA_EVENT, onSameTabMusic);
       if (realtimeCh) supabase.removeChannel(realtimeCh);
-      if (fallbackInterval) clearInterval(fallbackInterval);
       if (localPollInterval) clearInterval(localPollInterval);
     };
   }, [effectiveUserId, isAuthenticated, fetchViaEdgeFunction, fetchItunesCover]);

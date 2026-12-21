@@ -21,12 +21,12 @@ it("shares one loop per station and aborts it after its last consumer leaves", a
     expect(first).toHaveBeenCalledWith(payload);
     expect(second).toHaveBeenCalledWith(payload);
     leaveFirst();
-    await vi.advanceTimersByTimeAsync(8_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(invoke).toHaveBeenCalledTimes(4);
     const signal = invoke.mock.calls.find(([url]) => url.includes("uid=alpha"))?.[1].signal;
     leaveSecond();
     expect(signal?.aborted).toBe(true);
-    await vi.advanceTimersByTimeAsync(8_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(invoke).toHaveBeenCalledTimes(5);
     expect(first).toHaveBeenCalledTimes(1);
   } finally {

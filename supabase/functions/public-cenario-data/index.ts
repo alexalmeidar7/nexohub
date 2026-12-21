@@ -57,6 +57,9 @@ function decodeXmlBuffer(buffer: ArrayBuffer, contentType: string): string {
   return utf8.replace(/^\uFEFF/, "");
 }
 
+// Short shared cache for successful public answers; stale and error answers are never cached.
+const PUBLIC_CACHE_CONTROL = "public, max-age=0, s-maxage=5";
+
 // Simple in-memory cache per uid (absorb request bursts)
 const uidCache = new Map<string, { data: any; ts: number }>();
 const CACHE_TTL_MS = 5000; // Absorve polling sincronizado sem atrasar a atualização visual.
@@ -89,7 +92,7 @@ Deno.serve(async (req) => {
 
     if (!userId) {
       return new Response(JSON.stringify({ ok: false, error: "uid required" }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" },
       });
     }
 
@@ -101,7 +104,7 @@ Deno.serve(async (req) => {
     
     if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
       return new Response(JSON.stringify(cached.data), {
-        headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-cache" },
+        headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": PUBLIC_CACHE_CONTROL },
       });
     }
 
@@ -447,7 +450,7 @@ Deno.serve(async (req) => {
     }
 
     return new Response(JSON.stringify(responsePayload), {
-      headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-cache" },
+      headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": PUBLIC_CACHE_CONTROL },
     });
   } catch (err) {
     // On DB timeout, serve stale cache if available
@@ -466,7 +469,7 @@ Deno.serve(async (req) => {
         const stale = uidCache.get(cacheKey) || uidCache.get(userId);
         if (stale) {
           return new Response(JSON.stringify({ ...stale.data, _stale: true }), {
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
+            headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" },
           });
         }
       }
@@ -474,7 +477,7 @@ Deno.serve(async (req) => {
 
     return new Response(
       JSON.stringify({ ok: false, error: String(err) }),
-      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      { headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "no-store" } }
     );
   }
 });
