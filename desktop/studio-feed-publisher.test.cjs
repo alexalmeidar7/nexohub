@@ -6,7 +6,7 @@ const os=require("node:os");
 const {publishStudioFeed,feeds}=require("./studio-feed-publisher.cjs");
 const {writeXmlIfChanged}=require("./local-xml-write.cjs");
 
-test("both studio feeds materialize images on disk before replacing the vMix files",async t=>{
+test("every studio feed materializes images on disk before replacing the vMix files",async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),"housemix-studio-"));
   t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const hash="d".repeat(64);
@@ -41,6 +41,7 @@ test("both studio feeds materialize images on disk before replacing the vMix fil
     assert.equal(writes,before);
     assert.equal(await fs.readFile(path.join(dir,feed.filename),"utf8"),previous);
   }
-  assert.equal(writes,2);
-  assert.equal(reads,4);
+  assert.equal(feeds.length,8);
+  assert.equal(writes,feeds.length);
+  assert.equal(reads,2*feeds.length);
 });

@@ -3,6 +3,7 @@ import { programSnapshotDigest } from "./program-backup-recovery.mjs";
 import {registerTeleprompterRoutes} from "./teleprompter-routes.mjs";
 import {registerStudioImagesRoutes} from "./studio-images-routes.mjs";
 import { registerBroadcastRoutes } from "./broadcast-routes.mjs";
+import { registerVmixXmlRoutes } from "./vmix-xml-routes.mjs";
 import { registerScriptRoutes } from "./script-routes.mjs";
 import { registerCommercialRoutes } from "./commercial-routes.mjs";
 
@@ -112,6 +113,7 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
   };
   registerBroadcastRoutes(route,db,studioPublicationAllowed);
   registerStudioImagesRoutes(route,db,studioPublicationAllowed);
+  registerVmixXmlRoutes(route,db,studioPublicationAllowed);
   registerScriptRoutes(route, db, active, tenant => distribution?.publish(tenant, "scripts"));
   registerCommercialRoutes(route,db,active,wakeCommercial,commercialChanges?.wait);
 

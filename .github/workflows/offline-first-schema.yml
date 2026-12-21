@@ -130,6 +130,7 @@ jobs:
           node infra/offline-first/api/tests/local-operator-api.test.mjs
           node --test infra/offline-first/api/tests/commercial-data.test.mjs
           node infra/offline-first/api/tests/station-import.test.mjs
+          node infra/offline-first/api/tests/vmix-xml-routes.test.mjs
           node --test infra/offline-first/api/tests/music-state.test.mjs
           node infra/offline-first/api/tests/music-api.test.mjs
           node infra/offline-first/api/tests/music-import.test.mjs

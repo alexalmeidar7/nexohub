@@ -27,7 +27,7 @@ jobs:
         run: bunx --bun -p @typescript/native-preview tsgo -p tsconfig.app.json --noEmit
 
       - name: Testar resolução de imagens do Desktop
-        run: bunx vitest run src/lib/programImageResolver.test.ts src/lib/ownedRealtimeChannel.test.ts src/lib/desktopPromotionBanners.test.ts src/lib/desktopLogosXml.test.ts src/lib/desktopXmlRefresh.test.ts src/lib/desktopRoteiroPublish.test.ts src/lib/desktopLocalOnAir.test.ts src/components/__tests__/DesktopLocalMediaSync.test.tsx src/lib/vmixRemoteRoom.test.ts src/lib/vmixPreviewSession.test.ts src/components/vmix/StudioPreview.test.tsx
+        run: bunx vitest run src/lib/programImageResolver.test.ts src/lib/ownedRealtimeChannel.test.ts src/lib/desktopPromotionBanners.test.ts src/lib/desktopLogosXml.test.ts src/test/positivaXmlFolder.test.ts src/lib/desktopStationSlug.test.ts src/lib/desktopXmlRefresh.test.ts src/lib/desktopRoteiroPublish.test.ts src/lib/desktopLocalOnAir.test.ts src/components/__tests__/DesktopLocalMediaSync.test.tsx src/lib/vmixRemoteRoom.test.ts src/lib/vmixPreviewSession.test.ts src/components/vmix/StudioPreview.test.tsx
 
       - name: Testar Link Bio (logos e cores)
         run: bunx vitest run src/lib/linkBioImages.test.ts src/lib/linkBio.test.ts
@@ -94,3 +94,20 @@ jobs:
 
       - name: Compilar NexoHub Bridge para Windows
         run: dotnet publish tools/NexoHubBridge/NexoHubBridge.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o /tmp/nexohub-bridge
+
+      # Os geradores locais importam helpers .ts das Edge Functions; o Node 24 lê esses arquivos sem build.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Testar XMLs do vMix gerados pela API local (HMD)
+        run: |
+          node --check desktop/studio-feed-publisher.cjs
+          node --test infra/offline-first/api/tests/vmix-xml.test.mjs desktop/xml-mirror.test.cjs desktop/studio-feed-publisher.test.cjs
+
+      - name: Contrato dos XMLs locais com as Edge Functions (sem rede)
+        run: deno test --no-config --no-remote --import-map=infra/offline-first/api/tests/vmix-xml-contract/import_map.json --allow-read --allow-env infra/offline-first/api/tests/vmix-xml-contract/contract.test.ts

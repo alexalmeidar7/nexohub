@@ -27,6 +27,14 @@ describe("pasta do XML da Positiva no build oficial",()=>{
     expect(hashes).toContain(hash);
     expect("positivafm"+suffixes[hash]).toBe("positivafm991");
   });
+  it("a Interativa grava uma única pasta, sem espelho",async()=>{
+    const interativa=CLIENT_ACCOUNTS.find(c=>c.slug==="interativafm"&&!c.parentUserId)!;
+    const hash=createHash("sha256").update(interativa.id.toLowerCase()+"/interativafm").digest("hex");
+    expect(hashes).toContain(hash);
+    expect(suffixes[hash]).toBeUndefined();
+    expect(Object.keys(suffixes)).toEqual([createHash("sha256").update(main.id.toLowerCase()+"/positivafm").digest("hex")]);
+    expect(await slug(interativa.id,interativa.nome)).toBe("interativafm");
+  });
   it("subcontas (OPEC) usam a pasta da conta principal",async()=>{
     expect(subs.length).toBeGreaterThan(0);
     for(const sub of subs){

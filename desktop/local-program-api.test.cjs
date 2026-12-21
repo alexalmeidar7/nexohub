@@ -138,17 +138,19 @@ test("studio feeds and teleprompter keep the operator session and use fixed loca
     }});
     return response({generation,cursor:"1",events:[]});
   });
-  for(const feed of ["broadcast","studio-images"])assert.equal(await api.studioXml("operator",feed),xml);
+  const kinds=["broadcast","studio-images","geral","enquete","batalha","quiz","tclock-shows","vmix-live"];
+  for(const feed of kinds)assert.equal(await api.studioXml("operator",feed),xml);
   await api.scriptTicker("operator",generation);
   await api.studioScene("operator",generation);
   await api.teleprompter("operator",{action:"read",after:"0",generation});
   await api.teleprompter("operator",{action:"ensure"});
   await api.teleprompter("operator",{action:"send",event:{event:"tp-command",payload:{action:"pause"}}});
   await assert.rejects(api.studioXml("operator","https://other.invalid/feed.xml"),/invalid_studio_xml/);
+  await assert.rejects(api.studioXml("operator","geral.xml"),/invalid_studio_xml/);
+  await assert.rejects(api.studioXml("operator","tempo"),/invalid_studio_xml/);
   assert.throws(()=>api.teleprompter("operator",{action:"read",after:"0&scope=other",generation}),/invalid_teleprompter_cursor/);
   assert.deepEqual(calls,[
-    "/v1/programs/broadcast.xml",
-    "/v1/programs/studio-images.xml",
+    ...kinds.map(kind=>"/v1/programs/"+kind+".xml"),
     "/v1/programs/scripts?ticker=1&selected="+generation,
     "/v1/programs/commercial/studio-web/"+generation,
     "/v1/programs/teleprompter-live?after=0&generation="+generation,

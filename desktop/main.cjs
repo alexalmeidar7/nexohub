@@ -23,6 +23,7 @@ const { transcribeLocalAudio } = require("./local-whisper.cjs");
 const { appendTranscription, listTranscriptions } = require("./local-transcription-store.cjs");
 const { writeXmlIfChanged } = require("./local-xml-write.cjs");
 const {startStudioFeeds}=require("./studio-feed-publisher.cjs");
+const {findXmlMirror}=require("./xml-mirror.cjs");
 const { readStationRole, writeStationRole } = require("./lan-role-preference.cjs");
 const { getDesktopDeviceIdentity } = require("./device-identity.cjs");
 const { createActivation, sessionEnv } = require("./station-activation.cjs");
@@ -741,13 +742,22 @@ function configureDesktopIpc() {
         const sender=event.sender,token=result.token;
         const slug=safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG);
         const active=()=>!sender.isDestroyed()&&programSessions.get(sender)===token;
+        // Same folders as the renderer's writeBoth: two for the Positiva (positivafm991), one for every other station.
+        let mirror;
+        const folders=async()=>{
+          if(mirror===undefined)mirror=await findXmlMirror(getLocalAssetsRoot(),slug).catch(()=>null);
+          return mirror?[slug,mirror]:[slug];
+        };
         const publisher=startStudioFeeds({
           active,
           onError:(filename,error)=>console.warn("Local studio feed",filename,error.message),
           fetchXml:kind=>api.studioXml(token,kind,true),
           async exists(filename){
-            try{return (await fs.promises.lstat(xmlFilePath(slug,filename))).isFile();}
-            catch(error){if(error?.code==="ENOENT")return false;throw error;}
+            for(const folder of await folders()){
+              try{if(!(await fs.promises.lstat(xmlFilePath(folder,filename))).isFile())return false;}
+              catch(error){if(error?.code==="ENOENT")return false;throw error;}
+            }
+            return true;
           },
           async materialize(hash){
             const target=path.join(accountAssetsRoot(slug),"imagens","diversas","studio-local",hash+".png");
@@ -763,11 +773,13 @@ function configureDesktopIpc() {
             return target;
           },
           async persist(filename,xml){
-            const target=xmlFilePath(slug,filename);
-            await fs.promises.mkdir(path.dirname(target),{recursive:true});
-            if(active())await writeXmlIfChanged(target,xml,{
-              emit:activity=>{if(active())sender.send("housemix:local-activity",activity);},
-            });
+            for(const folder of await folders()){
+              const target=xmlFilePath(folder,filename);
+              await fs.promises.mkdir(path.dirname(target),{recursive:true});
+              if(active())await writeXmlIfChanged(target,xml,{
+                emit:activity=>{if(active())sender.send("housemix:local-activity",activity);},
+              });
+            }
           },
         });
         const cleanup=()=>{sender.removeListener("destroyed",cleanup);publisher.stop();};

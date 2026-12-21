@@ -4,9 +4,16 @@ const {pathToFileURL}=require("node:url");
 const feeds=[
   {kind:"broadcast",filename:"broadcast.xml",interval:5000,root:"items"},
   {kind:"studio-images",filename:"cenarios-estudio.xml",interval:30000,root:"cenarios_estudio"},
+  // Same cadence as the 1.0.104 cloud refresh; files only change on disk when their content changes.
+  {kind:"geral",filename:"geral.xml",interval:5000,root:"geral"},
+  {kind:"enquete",filename:"enquete.xml",interval:5000,root:"items"},
+  {kind:"batalha",filename:"batalha.xml",interval:5000,root:"items"},
+  {kind:"quiz",filename:"quiz.xml",interval:5000,root:"items"},
+  {kind:"tclock-shows",filename:"tclock-shows.xml",interval:10000,root:"items"},
+  {kind:"vmix-live",filename:"vmix-live.xml",interval:5000,root:"vmix_live"},
 ];
 const assetTag=/(>)(\/v1\/programs\/media\/([a-f0-9]{64})(?:\.png)?)(?=<)/g;
-const comparable=xml=>xml.replace(/<(xml_atualizado_em|atualizado_em)>[^<]*<\/\1>/g,"");
+const comparable=xml=>xml.replace(/<(xml_atualizado_em|atualizado_em|gerado_em)>[^<]*<\/\1>/g,"");
 const escapeXml=text=>text.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 
 async function publishStudioFeed(feed,{fetchXml,materialize,persist,active,previous,exists=async()=>true}){

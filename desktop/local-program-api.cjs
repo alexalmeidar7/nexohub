@@ -138,7 +138,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       return request("/v1/programs/teleprompter-live"+(after?"?"+new URLSearchParams({after,generation}):""),{token});
     },
     async studioXml(token, kind, publish=false) {
-      if(domain!=="programs" || !["broadcast","studio-images"].includes(kind)) throw Error("invalid_studio_xml");
+      if(domain!=="programs" || !["broadcast","studio-images","enquete","batalha","quiz","tclock-shows","vmix-live","geral"].includes(kind)) throw Error("invalid_studio_xml");
       const response=await sendWithRecovery("/v1/programs/"+kind+".xml","GET",()=>({
         method:"GET",redirect:"error",signal:AbortSignal.timeout(6000),
         headers:{authorization:"Bearer "+deviceKey,"x-housemix-operator-session":token,
