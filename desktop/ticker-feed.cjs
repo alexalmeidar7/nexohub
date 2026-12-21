@@ -1,5 +1,5 @@
 "use strict";
-// Public ticker feeds (currency quotes and the station's RSS) fetched by the main
+// Public ticker feeds (currency quotes, weather and the station's RSS) fetched by the main
 // process, because Plan A blocks every network request in the renderer. Each feed
 // is cached, deduplicated while in flight and backed off after a failure, so a
 // ticker that re-renders or several open tabs never multiply the requests. The
@@ -7,6 +7,7 @@
 
 const QUOTES_URL = "https://economia.awesomeapi.com.br/last/USD-BRL,EUR-BRL";
 const QUOTES_TTL = 60_000;
+const WEATHER_TTL = 10 * 60_000;
 const RSS_TTL = 4 * 60_000;
 const FAILURE_BACKOFF = 5 * 60_000;
 const MAX_BYTES = 1_000_000;
@@ -52,6 +53,16 @@ function rssTitles(xml) {
 function quote(value) {
   const bid = Number.parseFloat(value?.bid), pctChange = Number.parseFloat(value?.pctChange);
   return Number.isFinite(bid) && bid > 0 && Number.isFinite(pctChange) ? { bid, pctChange } : null;
+}
+
+const numbers = (value, length) => Array.isArray(value) && value.length >= length && value.slice(0, length).every(Number.isFinite);
+function forecast(data) {
+  const current = data?.current, daily = data?.daily;
+  if (!Number.isFinite(current?.temperature_2m) || !Number.isInteger(current?.weather_code)) throw Error("weather_unavailable");
+  const tomorrow = numbers(daily?.temperature_2m_min, 2) && numbers(daily?.temperature_2m_max, 2) && numbers(daily?.weather_code, 2);
+  return { current: { temperature_2m: current.temperature_2m, weather_code: current.weather_code },
+    daily: tomorrow ? { temperature_2m_min: daily.temperature_2m_min.slice(0, 2), temperature_2m_max: daily.temperature_2m_max.slice(0, 2),
+      weather_code: daily.weather_code.slice(0, 2) } : null };
 }
 
 function createTickerFeed({ fetch = globalThis.fetch, now = Date.now, timeoutMs = 10_000 } = {}) {
@@ -108,6 +119,16 @@ function createTickerFeed({ fetch = globalThis.fetch, now = Date.now, timeoutMs 
       if (!usd && !eur) throw Error("quotes_unavailable");
       return { usd, eur };
     }),
+    weather: location => {
+      const lat = Number(location?.lat), lon = Number(location?.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) {
+        return Promise.resolve({ ok: false, error: "invalid_weather_location" });
+      }
+      const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+      return cached(`weather:${key}`, WEATHER_TTL, async () => forecast(JSON.parse(await download(
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}` +
+        "&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=auto&forecast_days=2"))));
+    },
     rss: value => {
       const url = rssUrl(value);
       if (!url) return Promise.resolve({ ok: false, error: "invalid_rss_url" });

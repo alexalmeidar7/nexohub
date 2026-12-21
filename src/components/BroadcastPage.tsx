@@ -203,6 +203,20 @@ function stationSocials(emp: Record<string, unknown> | null | undefined): Social
   return socials;
 }
 
+type Forecast = { current?: { temperature_2m?: number; weather_code?: number }; daily?: { temperature_2m_min?: number[]; temperature_2m_max?: number[]; weather_code?: number[] } | null };
+function weatherLine(d: Forecast, cityName: string) {
+  const currentLabel = WMO_LABELS[d.current?.weather_code as number] || "—";
+  const tomorrow = d.daily;
+  let tomorrowPart = "";
+  if (tomorrow?.temperature_2m_min?.[1] !== undefined) {
+    const tMin = Math.round(tomorrow.temperature_2m_min[1]);
+    const tMax = Math.round(tomorrow.temperature_2m_max?.[1] as number);
+    const tLabel = WMO_LABELS[tomorrow.weather_code?.[1] as number] || "—";
+    tomorrowPart = ` | Amanhã: ${tMin}°–${tMax}° ${tLabel}`;
+  }
+  return `${cityName ? cityName + ": " : ""}Agora ${Math.round(d.current?.temperature_2m as number)}° ${currentLabel}${tomorrowPart}`;
+}
+
 function quoteLabel(label: string, bid: number, pctChange: number) {
   const val = bid.toLocaleString("pt-BR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
   const sign = pctChange >= 0 ? "▲" : "▼";
@@ -233,6 +247,10 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
   const catalogue = useLocalCommercial("broadcast",localRequest);
   const localAgenda=useLocalCommercial("agenda",localRequest);
   const localProfile=useLocalCommercial("station-profile",localRequest).rows[0]?.data;
+  const localSettings=useLocalCommercial("station-settings",localRequest).rows[0]?.data;
+  const localLat=typeof localSettings?.weather_lat==="number"?localSettings.weather_lat:null;
+  const localLon=typeof localSettings?.weather_lon==="number"?localSettings.weather_lon:null;
+  const localCity=typeof localSettings?.weather_city==="string"?localSettings.weather_city:"";
   const localBroadcast = catalogue.rows[0];
   const studioLive = useLocalStudioLive(localRequest);
   const [localBackground,setLocalBackground] = useState("");
@@ -764,23 +782,7 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
           const { data: wxResp } = await supabase.functions.invoke("fetch-weather", {
             body: { action: "forecast", lat: settings.weather_lat, lon: settings.weather_lon, forecast_days: 2 },
           });
-          if (wxResp?.ok && wxResp.data) {
-            const d = wxResp.data;
-            const currentTemp = d.current?.temperature_2m;
-            const currentCode = d.current?.weather_code;
-            const currentLabel = WMO_LABELS[currentCode] || "—";
-            const tomorrow = d.daily;
-            let tomorrowPart = "";
-            if (tomorrow?.temperature_2m_min?.[1] !== undefined) {
-              const tMin = Math.round(tomorrow.temperature_2m_min[1]);
-              const tMax = Math.round(tomorrow.temperature_2m_max[1]);
-              const tCode = tomorrow.weather_code?.[1];
-              const tLabel = WMO_LABELS[tCode] || "—";
-              tomorrowPart = ` | Amanhã: ${tMin}°–${tMax}° ${tLabel}`;
-            }
-            const cityName = settings.weather_city || "";
-            setWeatherText(`${cityName ? cityName + ": " : ""}Agora ${Math.round(currentTemp)}° ${currentLabel}${tomorrowPart}`);
-          }
+          if (wxResp?.ok && wxResp.data) setWeatherText(weatherLine(wxResp.data, settings.weather_city || ""));
         } catch { /* silent */ }
       }
 
@@ -879,6 +881,19 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
       clearInterval(logoRefreshInterval);
     };
   }, [user, activeProgramaId, loadInitialData]);
+
+  // Plan A: weather from the local settings, fetched and cached by the desktop.
+  useEffect(() => {
+    if (!localRequest || !data.tickerWeather || localLat===null || localLon===null) return;
+    let cancelled=false;
+    const load=async()=>{
+      const feed=await window.houseMixDesktop?.tickerFeed?.("weather",{lat:localLat,lon:localLon});
+      if (!cancelled&&feed?.current) setWeatherText(weatherLine(feed,localCity));
+    };
+    void load();
+    const id=setInterval(load,10*60*1000);
+    return ()=>{cancelled=true;clearInterval(id);};
+  },[localRequest,data.tickerWeather,localLat,localLon,localCity]);
 
   // Fetch quotes (currencies + stock indices)
   useEffect(() => {
