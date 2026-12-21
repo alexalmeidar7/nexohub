@@ -743,7 +743,7 @@ function configureDesktopIpc() {
         const sender=event.sender,token=result.token;
         const slug=safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG);
         const active=()=>!sender.isDestroyed()&&programSessions.get(sender)===token;
-        // Same two folders as the renderer's writeBoth (positivafm and positivafm991).
+        // Same folders as the renderer's writeBoth: two for the Positiva (positivafm991), one for every other station.
         let mirror;
         const folders=async()=>{
           if(mirror===undefined)mirror=await findXmlMirror(getLocalAssetsRoot(),slug).catch(()=>null);
