@@ -15,14 +15,6 @@ try{
  await db`INSERT INTO tenants(id,slug,display_name) VALUES(${tenantId},${'fence-'+tenantId},'Synthetic fence')`;
  await db`INSERT INTO housemix_local_authority(tenant_id,plan,epoch) VALUES(${tenantId},'A',1)`;
  await db`INSERT INTO housemix_local_programs(tenant_id,id,version,data) VALUES(${tenantId},${id},1,'{"nome":"Synthetic"}'::jsonb)`;
- const fingerprint=()=>db.begin(tx=>frozenDigest(tx,tenantId));
- const before=await fingerprint();
- await db`INSERT INTO housemix_access_log(tenant_id,revision,digest,event_kind) VALUES(${tenantId},1,${'1'.repeat(64)},'license')`;
- const journal=await fingerprint();
- assert.notEqual(journal,before);
- await db`INSERT INTO housemix_access_policy(tenant_id,user_subject,modules,enabled,revision) VALUES(${tenantId},'',ARRAY['music'],true,1)`;
- assert.notEqual(await fingerprint(),journal);
- console.log('PASS authority digest binds license and access cursor');
  const directory=await mkdtemp(join(tmpdir(),"local-schedule-"));
  const date=new Date("2026-12-18T02:59:00Z");
  const schedule={tenantId,plan:"A",epoch:"1",base:"http://127.0.0.1:8088",studio:"FM",

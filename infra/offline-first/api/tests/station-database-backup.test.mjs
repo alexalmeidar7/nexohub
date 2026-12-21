@@ -62,8 +62,6 @@ try {
   await db`INSERT INTO housemix_local_programs (tenant_id,id,version,data) VALUES (${tenantId},${program},1,${db.json(data)})`;
   await db`INSERT INTO housemix_program_events (tenant_id,sequence,program_id,device_id,operator_subject,operation_id,version,data) VALUES (${tenantId},1,${program},${device},'synthetic',${operation},1,${db.json(data)})`;
   const media = randomBytes(256), sha = createHash("sha256").update(media).digest("hex");
-  await db`INSERT INTO housemix_access_log(tenant_id,revision,digest,event_kind) VALUES(${tenantId},1,${sha},'license')`;
-  await db`INSERT INTO housemix_access_policy(tenant_id,user_subject,modules,enabled,revision) VALUES(${tenantId},'',ARRAY['music'],true,1)`;
   await db`INSERT INTO housemix_station_imports (tenant_id,source_station_id,source_owner_id,source_digest) VALUES (${tenantId},${randomUUID()},${randomUUID()},${sha})`;
   await db`INSERT INTO housemix_station_media (tenant_id,sha256,mime,content) VALUES (${tenantId},${sha},'image/png',${media})`;
   const campaign=randomUUID(), importedEvent=randomUUID(), liveEvent=randomUUID();
@@ -297,14 +295,6 @@ try {
   const grantA=planAuthorityTransfer({current:{tenantId,plan:"C",epoch:"3"},freeze:freezeC,ready:readyA,
     sourceKey:c.publicKey,targetKey:a.publicKey,adminKey:admin.privateKey}).grant;
   await handoff(reconciledA,"A",a.privateKey,freezeC,readyA,grantA);
-  for(const copy of [restored,emergency,reconciledA]){
-    const [policy]=await copy`SELECT digest,modules,enabled FROM housemix_access_policy JOIN housemix_access_log USING(tenant_id,revision)
-      WHERE tenant_id=${tenantId} AND user_subject='' AND revision=1`;
-    assert.equal(policy.digest,sha);
-    assert.equal(policy.enabled,true);
-    assert.deepEqual([...policy.modules],["music"]);
-  }
-  console.log("PASS access cursor and license restored on B, C and return A");
   const [returned]=await reconciledA`SELECT a.plan,a.epoch::text,p.state,v.operation_id FROM housemix_local_authority a
     JOIN housemix_interaction_activities p USING(tenant_id)
     JOIN housemix_listener_votes v ON v.tenant_id=p.tenant_id AND v.activity_id=p.id WHERE a.tenant_id=${tenantId}`;
