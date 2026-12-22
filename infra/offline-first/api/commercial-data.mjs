@@ -6,6 +6,10 @@ export const commercialDomains = Object.freeze({ citations: 'testemunhais', prom
 export const vmixDomains = Object.freeze({ 'vmix-connections':'vmix_connections','vmix-buttons':'custom_vmix_buttons','vmix-presets':'preset_commands' });
 // Volatile caches of the last vMix poll: kept in the archived source, not in the working record.
 export const vmixVolatileFields = ['last_state','last_inputs','last_synced_at'];
+// Audience history (listeners counted on the stream, per program): read-only in Plan A.
+// Only the last 12 months are imported; the cloud keeps the whole series.
+export const audienceDomains = Object.freeze({ 'audience-history':'audiencia_historico' });
+export const audienceWindowMonths = 12;
 export const commercialUuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 export const broadcastId = "6b52c014-151a-42da-ae04-180a8498a917";
 export const promoScreenId = '10a90eb3-dcb9-4477-a7cd-82a7749f6f63';
@@ -31,7 +35,7 @@ export function stationSettingsRows(row, owner) {
   const data = Object.fromEntries(stationSettingsFields.filter(field => row[field] !== undefined).map(field => [field, row[field]]));
   return [{ ...data, id: stationSettingsId, user_id: owner }];
 }
-export const commercialDomain = value => typeof value === 'string' && (['station-profile','station-settings','ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value));
+export const commercialDomain = value => typeof value === 'string' && (['station-profile','station-settings','ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value)||Object.hasOwn(audienceDomains,value));
 export const presenterImages=['foto','background_url'];
 export const commercialMediaFields = ['imagem_url', 'banner_l_url'];
 export const localCommercialHash = value => typeof value === 'string' ? /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(value)?.[1] : undefined;
@@ -167,6 +171,7 @@ export function commercialPatch(domain, input) {
   if (!commercialDomain(domain) || !input || typeof input !== 'object' || Array.isArray(input)) return null;
   if (domain === 'station-profile') return null; // read-only in Plan A: imported from the cloud
   if (domain === 'station-settings') return stationSettingsPatch(input);
+  if (Object.hasOwn(audienceDomains,domain)) return null; // read-only in Plan A: history imported from the cloud
   if (Object.hasOwn(vmixDomains,domain)) return vmixPatch(domain,input);
   if(domain==='broadcast')return broadcastPatch(input);
   if(domain==='teleprompters'){

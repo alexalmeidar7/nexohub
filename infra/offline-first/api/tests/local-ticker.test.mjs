@@ -36,7 +36,7 @@ test("034 accepts the station profile and the import is idempotent", {skip: !url
     assert.equal(older.n, 0, "033 did not run over 034");
     for (const table of ["housemix_commercial_records", "housemix_commercial_imports"]) {
       const checks = await db`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
-        WHERE conrelid=${table}::regclass AND conname LIKE ${table + "_domain_v%_check"}`;
+        WHERE conrelid=${table}::regclass AND conname LIKE ${table + "_domain_%check"}`;
       assert.equal(checks.length, 1, table);
       assert.match(checks[0].def, /station-profile/, table);
     }

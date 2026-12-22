@@ -31,3 +31,4 @@
 !schema/033_local_vmix.sql
 !schema/034_local_station_profile.sql
 !schema/035_local_station_settings.sql
+!schema/037_local_audiencia.sql
