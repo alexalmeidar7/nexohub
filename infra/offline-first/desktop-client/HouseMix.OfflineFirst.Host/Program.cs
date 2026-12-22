@@ -33,6 +33,16 @@ internal static class Program
             shutdown.Cancel();
         });
 
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var stage = "configuration";
+        void Stage(string name)
+        {
+            // Startup timing per part, read by the Desktop (never contains data or secrets).
+            Console.Out.WriteLine($"HOUSEMIX_LOCAL_API_STAGE:{name}:{clock.ElapsedMilliseconds}");
+            Console.Out.Flush();
+            clock.Restart();
+        }
+        LocalApiHostManager? running = null;
         try
         {
             var nodePath = RequiredPath("HOUSEMIX_LOCAL_API_NODE_PATH");
@@ -44,16 +54,23 @@ internal static class Program
                 : int.Parse(portText, System.Globalization.CultureInfo.InvariantCulture);
 
             // The database URL is never accepted from environment variables or command-line arguments.
+            stage = "credential";
             var credentialStore = new LocalDatabaseCredentialStore();
             var databaseUrl = await credentialStore.LoadAsync(shutdown.Token).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(databaseUrl))
                 throw new InvalidOperationException("Local database has not been provisioned.");
+            Stage("credential");
+            stage = "storage";
             var managed = new ManagedPostgres(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "postgres")));
             if (new Uri(databaseUrl).Port == ManagedPostgres.DefaultPort && managed.IsInitialized)
             {
                 using var setupLock = managed.AcquireSetupLock();
+                stage = "postgres";
                 await managed.StartAsync(shutdown.Token).ConfigureAwait(false);
+                Stage("postgres");
+                stage = "schema";
                 await ManagedSchemaUpgrade.ApplyAsync(databaseUrl, shutdown.Token).ConfigureAwait(false);
+                Stage("schema");
                 if (Environment.GetEnvironmentVariable("HOUSEMIX_ENABLE_LOCAL_INTERACTIVITY") is null)
                     Environment.SetEnvironmentVariable("HOUSEMIX_ENABLE_LOCAL_INTERACTIVITY", "true");
             }
@@ -81,10 +98,15 @@ internal static class Program
                     return null;
                 }
             }
+            stage = "lan";
             var lan = await CheckLanAsync().ConfigureAwait(false);
+            Stage("lan");
+            stage = "api";
             var options = new LocalApiHostOptions(nodePath, serverPath, workingDirectory, databaseUrl, port, Backup: backup, Lan: lan);
             await using var manager = new LocalApiHostManager(options);
+            running = manager;
             await manager.StartAsync(shutdown.Token).ConfigureAwait(false);
+            Stage("api");
 
             Console.Out.WriteLine("HOUSEMIX_LOCAL_API_READY");
             Console.Out.Flush();
@@ -105,6 +127,7 @@ internal static class Program
                     }
                 }
                 await exited.ConfigureAwait(false);
+                foreach (var line in manager.RecentErrorOutput) Console.Error.WriteLine(line);
                 Console.Error.WriteLine("HOUSEMIX_LOCAL_API_EXITED");
                 return 1;
             }
@@ -120,7 +143,12 @@ internal static class Program
         }
         catch (Exception exception)
         {
-            Console.Error.WriteLine($"HOUSEMIX_LOCAL_API_START_FAILED:{Classify(exception)}");
+            // The local API's own error lines (without the database URL) explain most failures.
+            if (running is not null)
+                foreach (var line in running.RecentErrorOutput) Console.Error.WriteLine(line);
+            Console.Error.WriteLine($"HOUSEMIX_LOCAL_API_STAGE_FAILED:{stage}:{exception.GetType().Name}");
+            Console.Error.WriteLine($"HOUSEMIX_LOCAL_API_FAILURE_REASON:{Reason(exception)}");
+            Console.Error.WriteLine($"HOUSEMIX_LOCAL_API_START_FAILED:{Classify(exception, stage, running)}");
             return 1;
         }
     }
@@ -131,6 +159,27 @@ internal static class Program
         if (string.IsNullOrWhiteSpace(value) || !Path.IsPathFullyQualified(value))
             throw new InvalidOperationException($"{name} must be an absolute path.");
         return value;
+    }
+
+    // The real cause for the station log: one line, no connection string, no control characters.
+    private static string Reason(Exception exception)
+    {
+        var text = $"{exception.GetType().Name}: {exception.Message}";
+        if (exception.InnerException is { } inner) text += $" <- {inner.GetType().Name}: {inner.Message}";
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"postgres(?:ql)?://\S+", "postgres://***");
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"(?i)(password|pwd)\s*=\s*[^;\s]+", "$1=***");
+        text = new string(text.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
+        return text.Length > 400 ? text[..400] : text;
+    }
+
+    private static string Classify(Exception exception, string stage, LocalApiHostManager? running)
+    {
+        if (stage == "postgres") return "postgres_start_failed";
+        if (stage == "schema") return "schema_upgrade_failed";
+        if (stage == "storage" && exception is InvalidOperationException) return "storage_unavailable";
+        if (stage == "api" && running is not null && running.RecentErrorOutput.Any(line => line.Contains("EADDRINUSE", StringComparison.Ordinal)))
+            return "port_in_use";
+        return Classify(exception);
     }
 
     private static string Classify(Exception exception) => exception switch

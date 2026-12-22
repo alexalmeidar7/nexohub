@@ -57,8 +57,10 @@ const evidence=evidencePublisher(db,process.env);
 try {
   const upgraded = await applySchemaUpgrades(db);
   if (upgraded.length) console.log("House Mix local schema upgraded: " + upgraded.join(", "));
-} catch {
-  console.warn("House Mix local schema upgrade unavailable");
+} catch (error) {
+  // The real reason goes to the station log (through the host); never the connection string.
+  console.warn("House Mix local schema upgrade unavailable: " +
+    String(error?.message ?? error).replace(/postgres(?:ql)?:\/\/\S+/gi, "postgres://***").replace(/[\r\n]+/g, " ").slice(0, 300));
 }
 const telemetry=createTelemetry(db,{onError:()=>console.warn("House Mix local telemetry unavailable")});
 const app = express();

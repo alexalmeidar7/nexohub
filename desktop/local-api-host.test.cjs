@@ -117,3 +117,27 @@ test("waits for readiness and stops the supervised process", async (t) => {
   await host.stop();
   assert.equal(child.killed, true);
 });
+
+test("an unfinished schema upgrade fails at once with its real reason and no secrets", async (t) => {
+  onWindows(t);
+  const child = fakeChild();
+  const { failureMessage } = require("./local-api-host.cjs");
+  const host = startLocalApiHost({ executablePath: path.resolve("host.exe"), env: { HOUSEMIX_LOCAL_API_ENABLED: "true" },
+    spawnProcess: () => child });
+  const began = Date.now();
+  child.stdout.emit("data", Buffer.from("HOUSEMIX_LOCAL_API_STAGE:credential:9\nHOUSEMIX_LOCAL_API_STAGE:postgres:420\n"));
+  child.stderr.emit("data", Buffer.from(
+    "HOUSEMIX_LOCAL_API_STAGE_FAILED:schema:InvalidOperationException\n" +
+    "HOUSEMIX_LOCAL_API_FAILURE_REASON:InvalidOperationException: Incomplete local campaigns migration (records check v12) postgres://housemix_runtime:Segredo@127.0.0.1:55433/housemix_local\n" +
+    "HOUSEMIX_LOCAL_API_START_FAILED:schema_upgrade_failed\n"));
+  child.exitCode = 1;
+  child.emit("exit", 1, null);
+  await assert.rejects(host.ready, error => {
+    assert.equal(error.code, "schema_upgrade_failed");
+    assert.match(error.reason, /^InvalidOperationException: Incomplete local campaigns migration \(records check v12\)/);
+    assert.doesNotMatch(error.reason + error.diagnostics.join("\n"), /Segredo/);
+    return true;
+  });
+  assert.ok(Date.now() - began < 1000, "no blind wait");
+  assert.equal(failureMessage("schema_upgrade_failed"), "A atualização do banco não terminou.");
+});

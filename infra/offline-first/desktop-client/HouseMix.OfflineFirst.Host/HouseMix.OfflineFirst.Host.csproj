@@ -7,6 +7,9 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="HouseMix.OfflineFirst.Host.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Npgsql" Version="8.0.6" />
     <ProjectReference Include="../HouseMix.OfflineFirst.Transport/HouseMix.OfflineFirst.Transport.csproj" />
     <EmbeddedResource Include="../../schema/012_local_scripts.sql" LogicalName="012_local_scripts.sql" />

@@ -63,6 +63,7 @@ export default function SystemStatusChip() {
   const [localStatus, setLocalStatus] = useState<LocalMusicStatus | null>(null);
   const [details, setDetails] = useState(false);
   const [serverStatus, setServerStatus] = useState<HouseMixLocalServerStatus | null>(null);
+  const [serverProblem, setServerProblem] = useState<HouseMixLocalServerProblem | null>(null);
   const [presence, setPresence] = useState<DistributionPresence | null>(null);
   const [responseTimeMs, setResponseTimeMs] = useState<number | null>(null);
   const [presenceUnavailable, setPresenceUnavailable] = useState(false);
@@ -76,7 +77,15 @@ export default function SystemStatusChip() {
     void desktop?.getLocalServerStatus?.().then(status => {
       if (active && !receivedEvent) setServerStatus(status);
     }).catch(() => {});
-    return () => { active = false; off?.(); };
+    let receivedProblem = false;
+    const offProblem = desktop?.onLocalServerProblem?.(problem => {
+      receivedProblem = true;
+      setServerProblem(problem);
+    });
+    void desktop?.getLocalServerProblem?.().then(problem => {
+      if (active && !receivedProblem) setServerProblem(problem);
+    }).catch(() => {});
+    return () => { active = false; off?.(); offProblem?.(); };
   }, [desktop]);
   useEffect(() => {
     setPresence(null);
@@ -149,7 +158,7 @@ export default function SystemStatusChip() {
     } else if (serverStatus === "starting") {
       text = "Preparando servidor local";
     } else if (serverStatus === "retrying") {
-      text = "Reconectando ao servidor local";
+      text = serverProblem ? serverProblem.message : "Reconectando ao servidor local";
     } else {
       text = localStatus?.error ? "Música · Reconectando" : "Música · Aguardando conexão";
     }
@@ -160,7 +169,7 @@ export default function SystemStatusChip() {
   } else if (desktop && !operations.length && !notice) {
     text = serverStatus === "ready" ? "Banco local pronto · uso online" :
       serverStatus === "starting" ? "Iniciando banco local" :
-      serverStatus === "retrying" ? "Reconectando ao banco local" : "Banco local inativo";
+      serverStatus === "retrying" ? (serverProblem ? serverProblem.message : "Reconectando ao banco local") : "Banco local inativo";
   }
 
   const palette = tone === "idle" ? null : TONES[tone];
@@ -251,6 +260,7 @@ export default function SystemStatusChip() {
         {responseTimeMs !== null && <p className="text-xs">Tempo de resposta da API pela LAN: {responseTimeMs} ms</p>}
         {presenceUnavailable && <p className="text-xs">Dados de distribuição indisponíveis.</p>}
         {serverStatus && <p className="text-xs">Servidor neste computador: {SERVER_STATUS[serverStatus]}</p>}
+        {serverProblem && serverStatus !== "ready" && <p className="text-xs">Motivo: {serverProblem.cause} O registro completo fica em %LOCALAPPDATA%\HouseMix\OfflineFirst\logs\local-server.log.</p>}
         {presence?.lastVerifiedBackup && <p className="text-xs">Último backup verificado: {new Date(presence.lastVerifiedBackup).toLocaleString("pt-BR")}</p>}
         {presence?.lastAdsReplay && <p className="text-xs">Último replay ADS na Reserva: {new Date(presence.lastAdsReplay.completedAt).toLocaleString("pt-BR")} · {presence.lastAdsReplay.copiedEvents} eventos copiados</p>}
         {localStatus?.lastSyncAt && <p className="text-xs">Último contato de Música: {new Date(localStatus.lastSyncAt).toLocaleString("pt-BR")}</p>}

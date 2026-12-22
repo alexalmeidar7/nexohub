@@ -5,7 +5,8 @@ const { pathToFileURL, fileURLToPath } = require("node:url");
 const { app, BrowserWindow, dialog, shell, protocol, net, Notification, ipcMain, safeStorage, nativeImage, session } = require("electron");
 const { spawn, execFile } = require("node:child_process");
 const { createWindowOptions, isAllowedExternalUrl, resolveRendererRequestPath } = require("./runtime.cjs");
-const { startLocalApiHost, hasProvisionedDatabase } = require("./local-api-host.cjs");
+const { startLocalApiHost, hasProvisionedDatabase, failureMessage } = require("./local-api-host.cjs");
+const { createLocalServerLog } = require("./local-server-log.cjs");
 const { createWorkstationPairing, workstationEnvironment } = require("./workstation-pairing.cjs");
 const { createLocalProgramApi } = require("./local-program-api.cjs");
 const { createLocalMusicApi } = require("./local-music-api.cjs");
@@ -61,6 +62,15 @@ protocol.registerSchemesAsPrivileged([{
 let mainWindow;
 let localApiHost;
 let localServerStatus = "inactive";
+// Why the last start failed (plain words for the screen); the exact reason is in the log file.
+let localServerProblem = null;
+let localServerLog = null;
+const writeLocalServerLog = line => {
+  try {
+    localServerLog ??= createLocalServerLog(path.join(process.env.LOCALAPPDATA || app.getPath("userData"), "HouseMix", "OfflineFirst", "logs"));
+    localServerLog.write(line);
+  } catch {}
+};
 let localApiRestart;
 let localApiFailures = 0;
 let weatherReplica;
@@ -541,6 +551,10 @@ function configureDesktopIpc() {
   ipcMain.handle("housemix:local-server-status", event => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
     return localServerStatus;
+  });
+  ipcMain.handle("housemix:local-server-problem", event => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+    return localServerProblem;
   });
   ipcMain.handle("housemix:smart-cut", (event, request) => {
     if (!isTrustedDesktopRenderer(event)) throw new Error("untrusted_renderer");
@@ -1440,17 +1454,26 @@ async function startLocalRuntime() {
   if (isQuitting || localApiHost || localRuntimePaused) return;
   let host;
   try {
-    host = startLocalApiHost({ executablePath: resolveLocalApiHostPath(), env: process.env, spawnProcess: spawn });
+    host = startLocalApiHost({ executablePath: resolveLocalApiHostPath(), env: process.env, spawnProcess: spawn,
+      onStage: (name, ms) => writeLocalServerLog(`stage ${name} ${ms}ms`) });
     if (!host.configured) return;
     localApiHost = host;
     publishLocalServerStatus("starting");
     await host.ready;
+    writeLocalServerLog(`ready ${Object.entries(host.stages()).map(([name, ms]) => `${name}=${ms}ms`).join(" ")}`);
+    localServerProblem = null;
+    publishLocalServerProblem();
     publishLocalServerStatus("ready");
     const started = Date.now();
     await host.exited;
     if (Date.now() - started > 120_000) localApiFailures = 0;
-  } catch {
-    console.warn("House Mix local API unavailable");
+  } catch (error) {
+    const code = error?.code ?? "host_startup_error";
+    writeLocalServerLog(`start failed code=${code} after ${error?.elapsedMs ?? "?"}ms${error?.reason ? ` reason=${error.reason}` : ""}`);
+    for (const line of (error?.diagnostics ?? []).slice(-15)) writeLocalServerLog(`host ${line}`);
+    localServerProblem = { code, message: "O banco deste computador não ligou.", cause: failureMessage(code), at: Date.now() };
+    publishLocalServerProblem();
+    console.warn(`House Mix local API unavailable (${code})`);
     await host?.stop().catch(() => {});
   } finally {
     if (host && localApiHost === host) localApiHost = null;
@@ -1461,6 +1484,10 @@ async function startLocalRuntime() {
     localApiRestart = setTimeout(() => void startLocalRuntime(), 1000 * 2 ** localApiFailures + crypto.randomInt(1000));
     localApiRestart.unref();
   }
+}
+
+function publishLocalServerProblem() {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("housemix:local-server-problem", localServerProblem);
 }
 
 function publishLocalServerStatus(status) {

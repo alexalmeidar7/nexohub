@@ -14,6 +14,7 @@ interface HouseMixDesktopUpdateStatus {
 }
 
 type HouseMixLocalServerStatus = "inactive" | "starting" | "ready" | "retrying";
+type HouseMixLocalServerProblem = { code: string; message: string; cause: string; at: number };
 
 interface Window {
   showOpenFilePicker?: (options?: any) => Promise<FileSystemFileHandle[]>;
@@ -25,6 +26,8 @@ interface Window {
     pairWorkstation?: (invite: string, label: string) => Promise<boolean>;
     getLocalServerStatus?: () => Promise<HouseMixLocalServerStatus>;
     onLocalServerStatus?: (callback: (status: HouseMixLocalServerStatus) => void) => () => void;
+    getLocalServerProblem?: () => Promise<HouseMixLocalServerProblem | null>;
+    onLocalServerProblem?: (callback: (problem: HouseMixLocalServerProblem | null) => void) => () => void;
     localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush" | "catalog" | "save-curiosity" | "save-blocked" | "import-curiosities" | "distribution-status", value?: unknown) => Promise<unknown>;
     onLocalMusic?: (callback: (snapshot: unknown) => void) => () => void;
     onLocalMusicXmlStatus?: (callback: (status: {path:string;ok:boolean}) => void) => () => void;

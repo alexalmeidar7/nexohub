@@ -17,6 +17,32 @@ public sealed class LocalApiHostManager : IAsyncDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Process? _process;
     private bool _disposed;
+    private readonly Queue<string> _errorTail = new();
+
+    /// <summary>Last lines the local API wrote to stderr, with the database URL removed.</summary>
+    public IReadOnlyList<string> RecentErrorOutput
+    {
+        get { lock (_errorTail) return _errorTail.ToArray(); }
+    }
+
+    private async Task CaptureErrorsAsync(StreamReader reader)
+    {
+        try
+        {
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                var clean = line.Replace(_options.DatabaseUrl, "postgres://***", StringComparison.Ordinal);
+                if (clean.Length > 500) clean = clean[..500];
+                lock (_errorTail)
+                {
+                    _errorTail.Enqueue(clean);
+                    while (_errorTail.Count > 20) _errorTail.Dequeue();
+                }
+            }
+        }
+        catch (IOException) { }
+        catch (ObjectDisposedException) { }
+    }
 
     public LocalApiHostManager(LocalApiHostOptions options)
     {
@@ -105,7 +131,8 @@ public sealed class LocalApiHostManager : IAsyncDisposable
             _process = process;
             // Drain both pipes to avoid a child process blocking when its output buffers fill.
             _ = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
-            _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+            // stderr is kept (last lines only, without the database URL) to explain a failure.
+            _ = CaptureErrorsAsync(process.StandardError);
 
             var healthUri = new Uri($"http://127.0.0.1:{_options.Port}/health");
             var startup = Stopwatch.StartNew();
