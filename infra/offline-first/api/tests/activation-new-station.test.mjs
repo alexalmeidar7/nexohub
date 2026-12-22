@@ -1,4 +1,4 @@
-// A new station (Brahma FM case): programs registered, no user_settings row, no music, no commercial.
+// A new station: programs registered, no user_settings row, no music, no commercial.
 // Real PostgreSQL (disposable test database), fake cloud with fake data only; the cloud only receives GETs.
 import {activate} from "../activate-station.mjs";
 import {cloudReader} from "../activation-cloud.mjs";
