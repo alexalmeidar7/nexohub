@@ -1,7 +1,8 @@
 import { createCostAwareFetch } from "./requestBudget";
 import { measuredSupabaseFetch, recordLocalReuse } from "./consumption";
+import { notifyRestWrite } from "@/lib/restWriteSignal";
 
-const costAwareFetch = createCostAwareFetch(measuredSupabaseFetch, Date.now, recordLocalReuse);
+const costAwareFetch = createCostAwareFetch(measuredSupabaseFetch, Date.now, recordLocalReuse, notifyRestWrite);
 
 // Auth can return 500/504 during service interruptions. Bound each request and
 // abort abandoned work so retries do not accumulate in the browser.

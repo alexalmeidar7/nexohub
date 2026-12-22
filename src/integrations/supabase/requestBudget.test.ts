@@ -29,6 +29,16 @@ describe("cost-aware Supabase reads", () => {
     expect(transport).toHaveBeenCalledTimes(2);
   });
 
+  it("reports the written table so longer screen caches drop their data", async () => {
+    const written: string[] = [];
+    const transport = vi.fn(async () => json("{}"));
+    const request = createCostAwareFetch(transport as typeof fetch, Date.now, undefined, table => written.push(table));
+    await request(endpoint);
+    await request("https://qazvgmgdidjhbvcuinpy.supabase.co/rest/v1/programas?id=eq.1", { method: "PATCH", body: "{}" });
+    await request("https://qazvgmgdidjhbvcuinpy.supabase.co/rest/v1/apresentadores?id=eq.1", { method: "DELETE" }).catch(() => null);
+    expect(written).toEqual(["programas", "apresentadores"]);
+  });
+
   it("invalidates table reads when a mutation happens", async () => {
     const transport = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
       json(init?.method === "PATCH" ? "{}" : "[]"));

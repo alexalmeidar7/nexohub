@@ -339,7 +339,10 @@ export default function DesktopLocalMediaSync() {
     for (const table of ["programas", "roteiros", "agenda_eventos", "apresentadores", "empresa_config", "user_settings", "logos_patrocinadores", "promocoes", "enquetes_agendadas", "quiz_agendados", "batalhas_agendadas", "musicas_tocadas", "cenario_estudio_grupos", "cenario_estudio_tvs"]) {
       if(!cloudMusic && table==="musicas_tocadas") continue;
       const handler = table === "musicas_tocadas" ? onMusicChange
-        : ["programas", "cenario_estudio_grupos", "cenario_estudio_tvs"].includes(table) ? () => { void onAir.refresh(); onChange(); }
+        : ["programas", "cenario_estudio_grupos", "cenario_estudio_tvs"].includes(table) ? () => {
+            if (table === "programas") window.dispatchEvent(new CustomEvent("housemix:programas-remote-change"));
+            void onAir.refresh(); onChange();
+          }
           : onChange;
       channel.on("postgres_changes", { event: "*", schema: "public", table, filter: `user_id=eq.${ownerId}` }, handler);
     }

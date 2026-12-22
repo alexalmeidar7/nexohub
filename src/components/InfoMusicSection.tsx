@@ -386,7 +386,9 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       .on("postgres_changes",{event:"*",schema:"public",table:"infomusic",filter:"user_id=eq."+owner},schedule)
       .on("postgres_changes",{event:"*",schema:"public",table:"infomusic_excecoes",filter:"user_id=eq."+owner},()=>{void loadExcecoes();schedule();})
       .subscribe();
-    const fallback=setInterval(schedule,30000);
+    // Realtime (INSERT/edits) and the track-change effect reload at once; this is only
+    // a repair pass for lost events. Each pass re-reads the whole catalog (~130 KB).
+    const fallback=setInterval(schedule,5*60_000);
     return()=>{authorityLoadRevision.current++;clearTimeout(timer);clearInterval(fallback);window.removeEventListener(MUSIC_JOURNAL_CHANGED,localHistoryChanged);void supabase.removeChannel(channel);};
   },[user?.id,effectiveUserId]);
   useEffect(()=>{if(music?.titulo||music?.artista){const t=setTimeout(()=>void load(),750);return()=>clearTimeout(t);}},[music?.titulo,music?.artista]);

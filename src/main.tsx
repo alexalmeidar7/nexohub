@@ -94,6 +94,11 @@ window.addEventListener("unhandledrejection", (event) => {
 
 
 const root = createRoot(document.getElementById("root")!);
+// Desktop main window only (the vMix control window keeps its own indicators):
+// decorative loops rest while vMix has the focus, so the shared GPU stays free.
+if ((window as { houseMixDesktop?: unknown }).houseMixDesktop && !window.location.pathname.startsWith("/vmix-control")) {
+  void import("./lib/unfocusedAnimationPause").then(({ installUnfocusedAnimationPause }) => installUnfocusedAnimationPause()).catch(() => {});
+}
 const isProgramsHomologation = window.location.protocol === "housemix:" &&
   new URLSearchParams(window.location.search).get("app") === "programs-homologation";
 const isMusicHomologation = window.location.protocol === "housemix:" &&

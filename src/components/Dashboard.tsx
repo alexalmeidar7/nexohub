@@ -108,6 +108,17 @@ import SuperAdminHeader from "./SuperAdminHeader";
 import HouseMixHeader from "./HouseMixHeader";
 import HouseMixWindow from "./HouseMixWindow";
 import ServerClock from "./ServerClock";
+import { onRestWrite } from "@/lib/restWriteSignal";
+
+// Artwork of the program on air: the 30 s turnover check reads only the light grid
+// columns and fetches one program's (often embedded) selo, kept until an edit.
+const ON_AIR_SELO_TTL_MS = 5 * 60_000;
+const onAirSeloCache = new Map<string, { at: number; selo: string | null }>();
+if (typeof window !== "undefined") {
+  const clearSelo = () => onAirSeloCache.clear();
+  for (const name of ["nexohub:programas-updated", "housemix:programas-updated", "housemix:programas-remote-change"]) window.addEventListener(name, clearSelo);
+  onRestWrite(table => { if (table === "programas") clearSelo(); });
+}
 
 type Page = "redessociais" | "linkbio" | "nexoplugins" | "dashboard" | "previsao" | "noticias" | "apresentadores" | "ouvintes" | "programas" | "musica" | "agenda" | "configuracoes" | "testemunhais" | "promocoes" | "logos" | "curtidas" | "shopping" | "preroll" | "cortevideo" | "playerconfig" | "vmix" | "propostas" | "tp" | "cenario" | "fans" | "configtelapromo" | "broadcast" | "batalha" | "enquete" | "quiz" | "site" | "sorteios" | "blitz" | "clientes" | "modulos" | "subusuarios" | "pacotes" | "admininfomusic" | "financeiro" | "chatbot" | "housemix" | "produtos" | "backup" | "relatorios";
 
@@ -732,7 +743,23 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
     if (!uid) return;
     let cancelled = false;
     const DIAS_MAP: Record<number, string> = { 1: "Segunda", 2: "Terça", 3: "Quarta", 4: "Quinta", 5: "Sexta", 6: "Sábado", 0: "Domingo" };
-    const load = async () => {
+    // The grid and presenter photos change only on edits; the on-air turnover is
+    // computed from the clock every 10 s. Re-read the data once a minute or on any
+    // edit signal instead of on every tick.
+    const SCHEDULE_TTL_MS = 60_000;
+    let schedule: { at: number; data: any[] | null; tz: string | null } | null = null;
+    const presenters = new Map<string, { nome: string; foto: string | null }>();
+    let allPresenters: Promise<any[]> | null = null;
+    const presenterList = () => (allPresenters ||= import("./ApresentadorForm").then(m => m.getApresentadores(uid, user?.email)).catch(error => { allPresenters = null; throw error; }));
+    const presenterById = async (id: string) => {
+      const hit = presenters.get(id);
+      if (hit) return hit;
+      const { data: ap } = await supabase.from("apresentadores").select("nome, foto").eq("id", id).maybeSingle();
+      const value = { nome: (ap as any)?.nome || "", foto: (ap as any)?.foto || null };
+      if (ap) presenters.set(id, value);
+      return value;
+    };
+    const fetchSchedule = async () => {
       let progRes: any = { data: null };
       let empRes: any = { data: null };
       if (isUuid(uid)) {
@@ -782,6 +809,18 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
         }
       }
 
+      return { data: (data || null) as any[] | null, tz };
+    };
+    const load = async () => {
+      if (!schedule || Date.now() - schedule.at > SCHEDULE_TTL_MS) {
+        const fresh = await fetchSchedule();
+        if (cancelled) return;
+        schedule = fresh.data ? { at: Date.now(), ...fresh } : null;
+        presenters.clear(); allPresenters = null;
+        if (!fresh.data) return;
+      }
+      if (!schedule) return;
+      const { data, tz } = schedule;
       if (cancelled || !data) return;
       const now = new Date();
 
@@ -811,12 +850,10 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
         setOnAirTimes({ inicio: current.horario_inicio, fim: current.horario_fim });
         let foto: string | null = null;
         if (current.apresentador_id) {
-          const { data: ap } = await supabase.from("apresentadores").select("foto").eq("id", current.apresentador_id).maybeSingle();
-          foto = (ap as any)?.foto || null;
+          foto = (await presenterById(current.apresentador_id)).foto;
         }
         if (!foto) {
-          const { getApresentadores } = await import("./ApresentadorForm");
-          const aps = await getApresentadores(uid, user?.email);
+          const aps = await presenterList();
           const resCurrent = resolvePresenterForProgram(current, aps, uid || user?.email);
           foto = resCurrent?.foto || null;
         }
@@ -827,13 +864,12 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
         let apNome = "";
         let apFoto: string | null = null;
         if (next.apresentador_id) {
-          const { data: ap } = await supabase.from("apresentadores").select("nome, foto").eq("id", next.apresentador_id).maybeSingle();
-          apNome = (ap as any)?.nome || "";
-          apFoto = (ap as any)?.foto || null;
+          const ap = await presenterById(next.apresentador_id);
+          apNome = ap.nome;
+          apFoto = ap.foto;
         }
         if (!apFoto || !apNome) {
-          const { getApresentadores } = await import("./ApresentadorForm");
-          const aps = await getApresentadores(uid, user?.email);
+          const aps = await presenterList();
           const resNext = resolvePresenterForProgram(next, aps, uid || user?.email);
           if (!apNome) apNome = resNext?.nome || "";
           if (!apFoto) apFoto = resNext?.foto || null;
@@ -842,9 +878,13 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
       } else if (!cancelled) setNextProgram(null);
     };
     load();
-    // Poll a cada 10s para pegar a virada com precisão
+    // Poll a cada 10s para pegar a virada com precisão (sem rede entre as releituras)
     const iv = setInterval(load, 10000);
-    return () => { cancelled = true; clearInterval(iv); };
+    const reread = () => { schedule = null; presenters.clear(); allPresenters = null; void load(); };
+    const events = ["nexohub:programas-updated", "housemix:programas-updated", "housemix:programas-remote-change", "apresentadores-updated"];
+    for (const name of events) window.addEventListener(name, reread);
+    const offWrite = onRestWrite(table => { if (table === "programas" || table === "apresentadores" || table === "empresa_config") reread(); });
+    return () => { cancelled = true; clearInterval(iv); for (const name of events) window.removeEventListener(name, reread); offWrite(); };
   }, [user, effectiveUserId]);
 
   // Helper: find current on-air program and fetch only its thumb
@@ -858,7 +898,7 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
       const res = await Promise.all([
         supabase
           .from("programas")
-          .select("id, dias_semana, horario_inicio, horario_fim, selo")
+          .select("id, dias_semana, horario_inicio, horario_fim")
           .eq("user_id", uid)
           .eq("ativo", true)
           .ilike("estudio", "%fm%"),
@@ -881,13 +921,17 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
     if (!current) return null;
 
     if ((current as any)?.selo) return (current as any).selo;
-    const { data: thumbData } = await supabase
+    const id = String((current as any).id || "");
+    const hit = onAirSeloCache.get(id);
+    if (hit && Date.now() - hit.at < ON_AIR_SELO_TTL_MS) return hit.selo;
+    const { data: thumbData, error: thumbError } = await supabase
       .from("programas")
       .select("selo")
       .eq("id", (current as any).id)
       .maybeSingle();
-    if ((thumbData as any)?.selo) return (thumbData as any).selo;
-    return null;
+    const selo = (thumbData as any)?.selo || null;
+    if (!thumbError && id) onAirSeloCache.set(id, { at: Date.now(), selo });
+    return selo;
   }, [user, effectiveUserId]);
 
   const updateContentScrollIndicator = useCallback(() => {

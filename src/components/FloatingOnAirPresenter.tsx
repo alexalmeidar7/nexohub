@@ -3,7 +3,7 @@ import { Clock, User, Radio, ArrowRight } from "lucide-react";
 import { useAlbumColors } from "@/hooks/useAlbumColors";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
-import { getProgramas, getProgramasSync, findCurrentProgram } from "@/components/OnAirWidget";
+import { getProgramas, getProgramasSync, findCurrentProgram, invalidateProgramasCache } from "@/components/OnAirWidget";
 import { getApresentadores } from "@/components/ApresentadorForm";
 import { getZonedNow, resolveEffectiveOnAir } from "@/lib/onAirResolver";
 import { getStationDatabaseSync } from "@/lib/stationDatabaseService";
@@ -272,7 +272,7 @@ export default function FloatingOnAirPresenter({
     if (!targetUid) return;
     const channel = supabase
       .channel(`floating-onair-${targetUid}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "programas", filter: `user_id=eq.${targetUid}` }, () => { void resolveOnAir(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "programas", filter: `user_id=eq.${targetUid}` }, () => { invalidateProgramasCache(); void resolveOnAir(); })
       .on("postgres_changes", { event: "*", schema: "public", table: "apresentadores", filter: `user_id=eq.${targetUid}` }, () => { void resolveOnAir(); })
       .subscribe();
 

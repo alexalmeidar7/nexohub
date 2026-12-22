@@ -61,6 +61,7 @@ export function createCostAwareFetch(
   transport: typeof fetch,
   now: () => number = () => Date.now(),
   onReuse?: (resource: string, joined: boolean) => void,
+  onWrite?: (table: string) => void,
 ): typeof fetch {
   const cache = new Map<string, CacheEntry>();
   const pending = new Map<string, { resource: string; promise: Promise<Response> }>();
@@ -80,7 +81,10 @@ export function createCostAwareFetch(
       // concurrent read must never repopulate the cache with pre-write data.
       invalidate(spec.resource);
       try { return await transport(input, init); }
-      finally { invalidate(spec.resource); }
+      finally {
+        invalidate(spec.resource);
+        onWrite?.(spec.resource.slice(spec.resource.lastIndexOf("/") + 1));
+      }
     }
     const read = spec.read;
     if (!read) return transport(input, init);

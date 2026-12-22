@@ -8,6 +8,7 @@ import { lazyRetry } from "@/lib/lazyRetry";
 import { getClientHouseMixProgramsSync } from "@/lib/houseMixProgramasService";
 import { resolvePresenterForProgram } from "@/lib/onAirPresenterResolver";
 import { findClientAccountById, findClientAccountByEmail } from "@/lib/clientAuthAccounts";
+import { onRestWrite } from "@/lib/restWriteSignal";
 
 const DashboardGradeDialog = lazyRetry(() => import("./DashboardGradeDialog"));
 
@@ -63,34 +64,60 @@ export function getProgramasSync(userId?: string, userEmail?: string | null): Pr
   }));
 }
 
-export async function getProgramas(userId?: string, userEmail?: string | null): Promise<Programa[]> {
-  try {
+// The program grid carries embedded artwork (often over 1 MB). Several mounted
+// widgets read it every 15-30 s; share one read per station for a minute and
+// drop it at once on any edit signal, so on-air turnover (computed locally from
+// the clock) and edits stay as fast as before.
+const PROGRAMAS_TTL_MS = 60_000;
+type ProgramasEntry = { at: number; promise: Promise<Programa[] | null> };
+const programasCache = new Map<string, ProgramasEntry>();
+export function invalidateProgramasCache() { programasCache.clear(); }
+if (typeof window !== "undefined") {
+  window.addEventListener("nexohub:programas-updated", invalidateProgramasCache);
+  window.addEventListener("housemix:programas-updated", invalidateProgramasCache);
+  // Realtime change seen by the desktop sync (edits made on another computer).
+  window.addEventListener("housemix:programas-remote-change", invalidateProgramasCache);
+  onRestWrite(table => { if (table === "programas") invalidateProgramasCache(); });
+  supabase.auth.onAuthStateChange(event => { if (event !== "TOKEN_REFRESHED") invalidateProgramasCache(); });
+}
+
+function readCloudProgramas(userId?: string): Promise<Programa[] | null> {
+  const key = userId || "";
+  const hit = programasCache.get(key);
+  if (hit && Date.now() - hit.at < PROGRAMAS_TTL_MS) return hit.promise;
+  const promise = (async () => {
     let query = supabase
       .from("programas")
       .select("*, thumb, apresentador_id, apresentadores_ids")
       .eq("ativo", true)
       .ilike("estudio", "%fm%")
       .order("horario_inicio");
-
-
     if (userId) query = query.eq("user_id", userId);
+    const { data, error } = await query;
+    if (error || !data || data.length === 0) return null;
+    return data.map(p => ({
+      id: p.id,
+      nome: p.nome,
+      apresentadorId: p.apresentador_id || "",
+      apresentadoresIds: p.apresentadores_ids || [],
+      selo: p.selo || p.thumb || "",
+      diasSemana: p.dias_semana || [],
+      horarioInicio: p.horario_inicio,
+      horarioFim: p.horario_fim,
+      estudio: p.estudio || "",
+      classificacaoEtaria: p.classificacao_etaria || "",
+    }));
+  })().catch(() => null);
+  const entry = { at: Date.now(), promise };
+  programasCache.set(key, entry);
+  // Failures and empty answers are never kept: the next caller asks again.
+  void promise.then(list => { if (!list && programasCache.get(key) === entry) programasCache.delete(key); });
+  return promise;
+}
 
-    const { data } = await query;
-    if (data && data.length > 0) {
-      return data.map(p => ({
-        id: p.id,
-        nome: p.nome,
-        apresentadorId: p.apresentador_id || "",
-        apresentadoresIds: p.apresentadores_ids || [],
-        selo: p.selo || p.thumb || "",
-        diasSemana: p.dias_semana || [],
-        horarioInicio: p.horario_inicio,
-        horarioFim: p.horario_fim,
-        estudio: p.estudio || "",
-        classificacaoEtaria: p.classificacao_etaria || "",
-      }));
-    }
-  } catch {}
+export async function getProgramas(userId?: string, userEmail?: string | null): Promise<Programa[]> {
+  const cloud = await readCloudProgramas(userId);
+  if (cloud) return cloud.map(p => ({ ...p, apresentadoresIds: [...p.apresentadoresIds], diasSemana: [...p.diasSemana] }));
 
   const stationData = await fetchStationDatabaseData(userId || userEmail);
   if (stationData?.programas && stationData.programas.length > 0) {
