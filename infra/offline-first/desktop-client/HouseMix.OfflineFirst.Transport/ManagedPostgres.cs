@@ -1,3 +1,4 @@
+using System.Text;
 using System.Diagnostics;
 using System.Globalization;
 
@@ -104,17 +105,39 @@ public sealed class ManagedPostgres
             alive: async token => await RunAsync("pg_ctl", ["-D", DataDirectory, "status"], TimeSpan.FromSeconds(5), token) == 0);
     }
 
-    // Size and last write of the server log: PostgreSQL reports recovery progress there about every 10 s.
+    // Count of server log lines that show real work (redo progress, checkpoints, state changes). Not counted:
+    // the connections refused while it is not ready (our own pg_isready probes cause them every second) and the
+    // idle "waiting for WAL" line a standby repeats forever; otherwise a server that will never be ready would
+    // look busy. The log is read incrementally from where the last call stopped.
+    private long _logOffset, _logProgress;
+    private string _logRest = "";
     private long LogMarker()
     {
         try
         {
-            var info = new FileInfo(LogPath);
-            return info.Exists ? info.Length ^ info.LastWriteTimeUtc.Ticks : 0;
+            using var stream = new FileStream(LogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length < _logOffset) { _logOffset = 0; _logRest = ""; }
+            stream.Seek(_logOffset, SeekOrigin.Begin);
+            using var reader = new StreamReader(stream, new UTF8Encoding(false));
+            var text = _logRest + reader.ReadToEnd();
+            _logOffset = stream.Length;
+            var lines = text.Split('\n');
+            _logRest = lines[^1];
+            for (var i = 0; i < lines.Length - 1; i++)
+                if (IsProgressLine(lines[i])) _logProgress++;
+            return _logProgress;
         }
-        catch (IOException) { return 0; }
-        catch (UnauthorizedAccessException) { return 0; }
+        catch (FileNotFoundException) { return _logProgress; }
+        catch (DirectoryNotFoundException) { return _logProgress; }
+        catch (IOException) { return _logProgress; }
+        catch (UnauthorizedAccessException) { return _logProgress; }
     }
+
+    internal static bool IsProgressLine(string line) =>
+        line.Contains(" LOG: ", StringComparison.Ordinal)
+        && !line.Contains("waiting for WAL to become available", StringComparison.Ordinal)
+        && !line.Contains("connection received", StringComparison.Ordinal)
+        && !line.Contains("connection authorized", StringComparison.Ordinal);
 
     /// <summary>
     /// Polls until <paramref name="probe"/> returns 0 (pg_isready: accepting connections). Gives up only after

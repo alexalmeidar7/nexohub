@@ -91,6 +91,19 @@ public sealed class ManagedPostgresTests
 
     // Real PostgreSQL refusing connections for 120 s while its log advances (as during a long journal replay):
     // StartAsync must not give up at 90 s.
+    [Theory]
+    [InlineData("2026-12-22 12:10:30.200 -03 [1] LOG:  redo in progress, elapsed time: 30.10 s, current LSN: 0/9A000000", true)]
+    [InlineData("2026-12-22 12:10:00.100 -03 [1] LOG:  checkpoint starting: end-of-recovery immediate wait", true)]
+    [InlineData("2026-12-22 12:11:00.000 -03 [2] LOG:  waiting for WAL to become available at 0/1002000", false)]
+    [InlineData("2026-12-22 12:12:06.204 -03 [3] FATAL:  the database system is not accepting connections", false)]
+    [InlineData("2026-12-22 12:12:06.204 -03 [3] DETAIL:  Hot standby mode is disabled.", false)]
+    [InlineData("2026-12-22 12:12:06.204 -03 [3] LOG:  connection received: host=127.0.0.1 port=50000", false)]
+    public void Only_real_work_in_the_log_counts_as_progress(string line, bool progress) =>
+        Assert.Equal(progress, ManagedPostgres.IsProgressLine(line));
+
+    // Real PostgreSQL, real recovery past 90 s: a base backup replays ~30 archived WAL segments, each fetched in
+    // ~4 s. The server refuses connections the whole time and writes "restored log file ... from archive" (LOG)
+    // per segment; StartAsync must keep waiting while those lines appear and return once it accepts connections.
     [Fact]
     public async Task Real_postgres_still_recovering_after_90_s_is_not_given_up_while_its_log_advances()
     {
@@ -101,32 +114,35 @@ public sealed class ManagedPostgresTests
         using var setup = postgres.AcquireSetupLock();
         var secret = Guid.NewGuid().ToString("N");
         await postgres.InitializeAsync(secret);
+        var archive = Directory.CreateDirectory(Path.Combine(profile.FullName, "archive")).FullName;
+        var backup = Path.Combine(profile.FullName, "base-backup");
+        var archivePath = archive.Replace("\\", "\\\\");
         await postgres.StartAsync();
-        await postgres.StopAsync();
-        File.AppendAllText(Path.Combine(postgres.DataDirectory, "postgresql.conf"), "\nhot_standby = off\nlog_min_messages = debug1\n");
-        File.WriteAllText(Path.Combine(postgres.DataDirectory, "standby.signal"), "");
+        try
+        {
+            await PsqlAsync(runtime, postgres, secret, $"ALTER SYSTEM SET archive_mode = on; ALTER SYSTEM SET archive_command = 'copy \"%p\" \"{archivePath}\\\\%f\"'");
+            await postgres.StopAsync();
+            await postgres.StartAsync();
+            Assert.Equal(0, await RunToolWithPasswordAsync(runtime, secret, "pg_basebackup", "-h", "127.0.0.1", "-p", "55437", "-U", "postgres", "-w", "-D", backup, "-X", "fetch", "-c", "fast"));
+            var load = string.Join("\n", ["CREATE TABLE replay_load (n int);",
+                .. Enumerable.Range(0, 30).Select(_ => "INSERT INTO replay_load SELECT generate_series(1, 2000); SELECT pg_switch_wal();")]);
+            await PsqlAsync(runtime, postgres, secret, load);
+            for (var i = 0; i < 120 && Directory.GetFiles(archive).Length < 30; i++) await Task.Delay(500);
+            Assert.True(Directory.GetFiles(archive).Length >= 30, "WAL segments were not archived");
+        }
+        finally { await postgres.StopAsync(); }
+        Directory.Move(postgres.DataDirectory, postgres.DataDirectory + "-primary");
+        Directory.Move(backup, postgres.DataDirectory);
+        File.AppendAllText(Path.Combine(postgres.DataDirectory, "postgresql.conf"),
+            "\nhot_standby = off\narchive_mode = off\n" +
+            $"restore_command = 'ping -n 5 127.0.0.1 >NUL & copy \"{archivePath}\\\\%f\" \"%p\"'\n");
+        File.WriteAllText(Path.Combine(postgres.DataDirectory, "recovery.signal"), "");
         try
         {
             var clock = Stopwatch.StartNew();
             var progressed = 0;
-            var starting = postgres.StartAsync(default, () => progressed++);
-            // PostgreSQL reports redo progress in its log while it replays; keep the log advancing as it would.
-            using var replaying = new CancellationTokenSource();
-            var writer = Task.Run(async () =>
-            {
-                while (!replaying.IsCancellationRequested)
-                {
-                    try { await Task.Delay(TimeSpan.FromSeconds(10), replaying.Token); } catch (OperationCanceledException) { break; }
-                    File.AppendAllText(postgres.LogPath, $"LOG:  redo in progress, elapsed time: {clock.Elapsed.TotalSeconds:F0} s\n");
-                }
-            });
-            await Task.Delay(TimeSpan.FromSeconds(120));
-            replaying.Cancel();
-            await writer;
-            Assert.False(starting.IsCompleted, "StartAsync gave up before the server accepted connections");
-            Assert.Equal(0, await RunToolAsync(runtime, "pg_ctl", "-D", postgres.DataDirectory, "-w", "promote"));
-            await starting.WaitAsync(TimeSpan.FromSeconds(30));
-            Assert.InRange(clock.Elapsed.TotalSeconds, 120, 160);
+            await postgres.StartAsync(default, () => progressed++);
+            Assert.InRange(clock.Elapsed.TotalSeconds, 95, 600);
             Assert.True(progressed > 0, "progress must be reported while the log advances");
             await AssertLoopbackAndClusterAsync(runtime, postgres, secret);
         }
@@ -136,8 +152,6 @@ public sealed class ManagedPostgresTests
         }
     }
 
-    // Real PostgreSQL: a standby with hot_standby=off is running but refuses connections, exactly like a server
-    // replaying its journal. It is promoted after 40 s; StartAsync must wait for it instead of failing at 20 s.
     [Fact]
     public async Task Real_postgres_that_takes_40_s_to_accept_connections_is_waited_for()
     {
@@ -196,13 +210,29 @@ public sealed class ManagedPostgresTests
         }
     }
 
-    private static async Task<int> RunToolAsync(string runtime, string tool, params string[] arguments)
+    private static async Task PsqlAsync(string runtime, ManagedPostgres postgres, string password, string sql)
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, sql);
+            Assert.Equal(0, await RunToolWithPasswordAsync(runtime, password, "psql", "-w", "-X", "-q", "-v", "ON_ERROR_STOP=1",
+                "-h", "127.0.0.1", "-p", postgres.Port.ToString(), "-U", "postgres", "-f", file));
+        }
+        finally { File.Delete(file); }
+    }
+
+    private static Task<int> RunToolAsync(string runtime, string tool, params string[] arguments) =>
+        RunToolWithPasswordAsync(runtime, null, tool, arguments);
+
+    private static async Task<int> RunToolWithPasswordAsync(string runtime, string? password, string tool, params string[] arguments)
     {
         var info = new ProcessStartInfo(Path.Combine(runtime, "bin", tool + ".exe"))
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
         };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
+        if (password is not null) info.Environment["PGPASSWORD"] = password;
         using var child = Process.Start(info)!;
         _ = child.StandardOutput.ReadToEndAsync();
         _ = child.StandardError.ReadToEndAsync();

@@ -34,6 +34,27 @@ function databaseFolder(root) {
 // Same window the host uses: a log quiet for 30 s means PostgreSQL is no longer making progress.
 const RECOVERY_QUIET_MS = 30000;
 
+// A line that shows PostgreSQL working (redo progress, checkpoints, state changes). Refused connections
+// (our own readiness checks cause them every second) and a standby's idle "waiting for WAL" are not progress.
+// Same rule as ManagedPostgres.IsProgressLine (the cluster is created with --no-locale: messages in English).
+const isProgressLine = line => / LOG: /.test(line) && !/waiting for WAL to become available|connection received|connection authorized/.test(line);
+// Time of the last progress line in the server log (its own timestamp), or null.
+function lastLogProgress(file) {
+  try {
+    const fd = fs.openSync(file, "r");
+    try {
+      const size = fs.fstatSync(fd).size, length = Math.min(size, 256 * 1024), buffer = Buffer.alloc(length);
+      fs.readSync(fd, buffer, 0, length, size - length);
+      const lines = buffer.toString("utf8").split(/\r?\n/).reverse();
+      const line = lines.find(isProgressLine);
+      const stamp = line && /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?) ([+-]\d{2})(\d{2})?\b/.exec(line);
+      if (!stamp) return null;
+      const at = Date.parse(`${stamp[1]}T${stamp[2]}${stamp[3]}:${stamp[4] ?? "00"}`);
+      return Number.isFinite(at) ? at : null;
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+}
+
 function createRuntimeRepair({ runtimeDir, root, port = 8787, postgresPort = 55433, system = {}, log = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
   const processes = system.processes ?? (async () => json(await powershell(
     "Get-CimInstance Win32_Process -Filter \"Name='HouseMix.OfflineFirst.Host.exe' OR Name='node.exe' OR Name='postgres.exe'\" | " +
@@ -49,7 +70,7 @@ function createRuntimeRepair({ runtimeDir, root, port = 8787, postgresPort = 554
   const rename = system.rename ?? ((from, to) => fs.renameSync(from, to));
   const exists = system.exists ?? (file => fs.existsSync(file));
   const readText = system.readText ?? (file => fs.readFileSync(file, "utf8"));
-  const modifiedAt = system.modifiedAt ?? (file => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null);
+  const lastProgressAt = system.lastProgressAt ?? lastLogProgress;
   const now = system.now ?? (() => Date.now());
 
   const ours = item => {
@@ -80,7 +101,7 @@ function createRuntimeRepair({ runtimeDir, root, port = 8787, postgresPort = 554
 
   // The server log is written next to the data folder (managed-postgres/postgres.log).
   const recovering = data => {
-    const changed = modifiedAt(path.join(path.dirname(data), "postgres.log"));
+    const changed = lastProgressAt(path.join(path.dirname(data), "postgres.log"));
     return typeof changed === "number" && now() - changed < RECOVERY_QUIET_MS;
   };
 
@@ -123,4 +144,4 @@ function createRuntimeRepair({ runtimeDir, root, port = 8787, postgresPort = 554
   return { diagnose, repair, databaseFolder: () => databaseFolder(root) };
 }
 
-module.exports = { createRuntimeRepair, databaseFolder, inside, RECOVERY_QUIET_MS };
+module.exports = { createRuntimeRepair, databaseFolder, inside, RECOVERY_QUIET_MS, lastLogProgress, isProgressLine };

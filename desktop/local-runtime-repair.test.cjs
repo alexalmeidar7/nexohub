@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createRuntimeRepair } = require("./local-runtime-repair.cjs");
+const { createRuntimeRepair, lastLogProgress } = require("./local-runtime-repair.cjs");
 
 const runtimeDir = "C:\\Program Files\\House Mix\\resources\\runtime";
 const hostExe = runtimeDir + "\\local-api-host\\HouseMix.OfflineFirst.Host.exe";
@@ -122,7 +122,7 @@ test("PostgreSQL running, not answering, but its log moved in the last 30 s: it 
   fs.writeFileSync(path.join(data, "postmaster.pid"), "5555\n");
   const log = path.join(path.dirname(data), "postgres.log");
   const s = { ...system({ processes: [{ ProcessId: 5555, Name: "postgres.exe", ExecutablePath: runtimeDir + "\\postgres\\bin\\postgres.exe" }], ready: 2 }),
-    modifiedAt: file => (file === log ? 1_000_000 : null), now: () => 1_000_000 + 12_000 };
+    lastProgressAt: file => (file === log ? 1_000_000 : null), now: () => 1_000_000 + 12_000 };
   const result = await createRuntimeRepair({ runtimeDir, root, system: s, sleep: async () => {} }).repair();
   assert.equal(result.ok, false);
   assert.equal(result.blocked, "recovering");
@@ -136,8 +136,24 @@ test("PostgreSQL running, not answering and its log quiet for over 30 s: it is r
   const { root, data } = station(t);
   fs.writeFileSync(path.join(data, "postmaster.pid"), "5555\n");
   const s = { ...system({ processes: [{ ProcessId: 5555, Name: "postgres.exe", ExecutablePath: runtimeDir + "\\postgres\\bin\\postgres.exe" }], ready: 2 }),
-    modifiedAt: () => 1_000_000, now: () => 1_000_000 + 31_000 };
+    lastProgressAt: () => 1_000_000, now: () => 1_000_000 + 31_000 };
   const result = await createRuntimeRepair({ runtimeDir, root, system: s, sleep: async () => {} }).repair();
   assert.equal(result.ok, true);
   assert.equal(s.pgCalls[0].at(-1), "stop");
+});
+
+test("recovery progress is read from the log's own lines: refused connections and idle WAL waits do not count", t => {
+  const { root, data } = station(t);
+  const log = path.join(path.dirname(data), "postgres.log");
+  fs.writeFileSync(log, [
+    "2026-12-22 12:10:00.100 -03 [1] LOG:  database system was interrupted; last known up at 2026-12-22 11:00:00 -03",
+    "2026-12-22 12:10:30.200 -03 [1] LOG:  redo in progress, elapsed time: 30.10 s, current LSN: 0/9A000000",
+    "2026-12-22 12:11:00.000 -03 [2] LOG:  waiting for WAL to become available at 0/1002000",
+    "2026-12-22 12:12:06.204 -03 [3] FATAL:  the database system is not accepting connections",
+    "2026-12-22 12:12:06.204 -03 [3] DETAIL:  Hot standby mode is disabled.",
+    ""].join("\n"));
+  assert.equal(lastLogProgress(log), Date.parse("2026-12-22T12:10:30.200-03:00"));
+  fs.writeFileSync(log, "2026-12-22 12:12:06.204 -03 [3] FATAL:  the database system is not accepting connections\n");
+  assert.equal(lastLogProgress(log), null);
+  assert.equal(lastLogProgress(path.join(root, "missing.log")), null);
 });

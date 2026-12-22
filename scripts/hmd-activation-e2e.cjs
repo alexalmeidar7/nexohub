@@ -57,17 +57,25 @@ const start = async () => {
 const stop = async () => { hostReady = false; const h = host; host = null; await h?.stop(); };
 const logLines = [], log = l => logLines.push(l);
 const PASSWORD = "senha-nova-local-e2e";
+let token = "";
 const main = async () => {
   await new Promise(r => server.listen(0, "127.0.0.1", r));
   const origin = `http://127.0.0.1:${server.address().port}`;
+  // The three places that only accept https://<project>.supabase.co also accept this one local test origin.
   let patched = 0;
-  for (const f of ["activate-station.mjs", "activation-cloud.cjs"]) {
-    const file = path.join(runtime, "tools", f), text = fs.readFileSync(file, "utf8");
-    const guard = "/^https:\\/\\/[a-z0-9]+\\.supabase\\.co$/.test(origin)";
-    const n = text.split(guard).length - 1; patched += n;
-    fs.writeFileSync(file, text.split(guard).join(`(${guard}||origin===${JSON.stringify(origin)})`));
-  }
-  fs.writeFileSync(path.join(runtime, "tools", "cloud.json"), JSON.stringify({ origin, apiKey: "chave-de-teste" }));
+  const widen = (f, from, to) => {
+    const file = path.join(runtime, "tools", f), text = fs.readFileSync(file, "utf8"), n = text.split(from).length - 1;
+    if (!n) throw new Error(`test setup: guard not found in ${f}: ${from.slice(0, 60)}`);
+    patched += n; fs.writeFileSync(file, text.split(from).join(to));
+  };
+  const guard = "/^https:\\/\\/[a-z0-9]+\\.supabase\\.co$/.test(origin)";
+  widen("activate-station.mjs", guard, `(${guard}||origin===${JSON.stringify(origin)})`);
+  widen("activation-cloud.cjs", guard, `(${guard}||origin===${JSON.stringify(origin)})`);
+  widen("activate-station.mjs", "function storageOrigin(value) {", `function storageOrigin(value) {\n  if (value === ${JSON.stringify(origin)} || value === ${JSON.stringify(origin + "/")}) return ${JSON.stringify(origin)};`);
+  fs.writeFileSync(path.join(runtime, "tools", "cloud.json"), JSON.stringify({ origin, apiKey: "sb_publishable_chave_de_teste" }));
+  // Session token shaped like a Supabase one (claims only; the test cloud does not check signatures, nothing real).
+  const b64 = v => Buffer.from(JSON.stringify(v)).toString("base64url");
+  token = [b64({ alg: "HS256", typ: "JWT" }), b64({ sub: owner, role: "authenticated", iss: `${origin}/auth/v1`, exp: Math.floor(Date.now() / 1000) + 6 * 3600 }), "assinatura-de-teste"].join(".");
   out.runtimePatch = { originGuardsWidened: patched, cloud: "local test server, fake data" };
   // The station's chosen folders, as the wizard writes them.
   fs.mkdirSync(root, { recursive: true });
@@ -79,7 +87,7 @@ const main = async () => {
     ready: () => hostReady, start, stop, paired: () => false, log });
   const exe = path.join(runtime, "provisioner", "HouseMix.OfflineFirst.Provisioner.exe");
   const counts = async () => (await executeWorker(exe, { action: "inventory" }, () => {}, 120000)).counts;
-  const run = async password => { await service.handle(null, "start", { owner, token: "token-de-teste", password }); return (await service.status(owner)).progress; };
+  const run = async password => { await service.handle(null, "start", { owner, token, password }); return (await service.status(owner)).progress; };
   const total = c => Object.values(c).reduce((a, b) => a + b, 0);
 
   let s = await service.status(owner);
@@ -87,17 +95,19 @@ const main = async () => {
   let p = await run(PASSWORD);
   step("senha nova + cópia completa (prepara o banco, liga, copia, confere)", p.phase === "verified", { phase: p.phase, reason: p.reason, rows: p.rows, files: p.files, ms: p.finishedAt - p.startedAt });
   const afterCopy = await counts();
-  step("contagem do banco após a cópia", afterCopy.programas === 2 && afterCopy.local_operator_accounts === 1 && afterCopy.tenants === 1, { programas: afterCopy.programas, contas: afterCopy.local_operator_accounts, tenants: afterCopy.tenants, total: total(afterCopy) });
+  step("contagem do banco após a cópia", afterCopy.housemix_local_programs === 2 && afterCopy.local_operator_accounts === 1 && afterCopy.tenants === 1, { programas: afterCopy.housemix_local_programs, contas: afterCopy.local_operator_accounts, tenants: afterCopy.tenants, total: total(afterCopy) });
   await new Promise(r => setTimeout(r, 1500));
   s = await service.status(owner);
   step("status depois: senha existe (um campo)", s.state === "prepared" && s.password === true, { state: s.state, password: s.password });
   const before = requests.length;
   p = await run("senha-errada-e2e");
   const wrong = await counts();
-  step("senha errada: recusada antes de ler a nuvem, banco igual", p.phase === "failed" && p.reason === "password" && requests.length === before && JSON.stringify(wrong) === JSON.stringify(afterCopy), { phase: p.phase, reason: p.reason, cloudRequests: requests.length - before });
+  // Before the password, the app only confirms the account (user, principal computer, station): nothing is copied.
+  const identityOnly = requests.slice(before).every(r => /^GET \/(auth\/v1\/user|rest\/v1\/(housemix_station_primary|empresa_config))$/.test(r));
+  step("senha errada: recusada antes de copiar, banco igual", p.phase === "failed" && p.reason === "password" && identityOnly && JSON.stringify(wrong) === JSON.stringify(afterCopy), { phase: p.phase, reason: p.reason, cloudReads: requests.slice(before), sameCounts: JSON.stringify(wrong) === JSON.stringify(afterCopy) });
   p = await run(PASSWORD);
   const right = await counts();
-  step("senha certa: copia e confere de novo, sem duplicar", p.phase === "verified" && right.programas === 2 && right.local_operator_accounts === 1, { phase: p.phase, reason: p.reason, programas: right.programas, total: total(right) });
+  step("senha certa: copia e confere de novo, sem duplicar", p.phase === "verified" && right.housemix_local_programs === 2 && right.local_operator_accounts === 1, { phase: p.phase, reason: p.reason, programas: right.housemix_local_programs, total: total(right) });
   delayMs = 1500;
   const cancelled = run(PASSWORD);
   for (let i = 0; i < 120; i++) { await new Promise(r => setTimeout(r, 500)); const x = await service.status(owner); if (x.cancellable && x.progress?.phase === "source") break; }
@@ -105,13 +115,13 @@ const main = async () => {
   p = await cancelled;
   delayMs = 0;
   const afterCancel = await counts();
-  step("cancelamento: para a cópia, nada apagado", p.phase === "cancelled" && afterCancel.programas === 2 && afterCancel.local_operator_accounts === 1, { phase: p.phase, reason: p.reason, programas: afterCancel.programas, total: total(afterCancel) });
+  step("cancelamento: para a cópia, nada apagado", p.phase === "cancelled" && afterCancel.housemix_local_programs === 2 && afterCancel.local_operator_accounts === 1, { phase: p.phase, reason: p.reason, programas: afterCancel.housemix_local_programs, total: total(afterCancel) });
   p = await run(PASSWORD);
   const final = await counts();
   step("depois do cancelamento: recomeça e confere", p.phase === "verified" && JSON.stringify(final) === JSON.stringify(right), { phase: p.phase, reason: p.reason, total: total(final) });
   step("nuvem de teste: só leituras (GET)", requests.every(r => r.startsWith("GET ")), { requests: requests.length });
   const leaked = logLines.join("\n");
-  step("log sem senha nem token", !leaked.includes(PASSWORD) && !leaked.includes("token-de-teste"), { lines: logLines.length });
+  step("log sem senha nem token", !leaked.includes(PASSWORD) && !leaked.includes(token) && !leaked.includes(token.split(".")[1]), { lines: logLines.length });
 };
 main().catch(e => step("erro inesperado", false, { error: String(e?.message ?? e), diagnostics: e?.diagnostics })).finally(async () => {
   await stop().catch(() => {});
