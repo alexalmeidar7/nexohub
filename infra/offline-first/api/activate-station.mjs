@@ -80,9 +80,13 @@ export async function collectObjects(snapshot,input,report,store,request=fetch){
 // A copy is only valid when the cloud returned this station, its settings, at least one active program and
 // the music settings. An empty or partial answer (expired session, filtered read) must never be "verified".
 function requireStationData(snapshot,owner,station){
+  // Settings are always present here: the cloud row, or the defaults the reader supplies after a
+  // complete read that found no row (a new station). They are never written back to the cloud.
   check(snapshot.station?.id===station&&snapshot.station.user_id===owner&&snapshot.station.ativo===true&&
-    snapshot.settings?.user_id===owner&&snapshot.program?.programs?.some(p=>p.user_id===owner&&p.ativo===true)&&
+    snapshot.settings?.user_id===owner&&Array.isArray(snapshot.program?.programs)&&
     snapshot.music?.records?.some(r=>r.kind==="settings"&&r.id===owner),"incomplete");
+  // A complete read with no active program: the station has no schedule yet.
+  check(snapshot.program.programs.some(p=>p.user_id===owner&&p.ativo===true),"programs");
 }
 export async function activate(db,input,report,reader=cloudReader({...input,report})){
   const {password,deviceKey,owner,station,action,media,deviceId}=input;

@@ -16,7 +16,8 @@ export type ActivationStatus={state:"new"|"resume"|"prepared"|"partial"|"other";
   password?:boolean|null};
 type Screen="where"|"move"|"backup"|"password"|"done"|"pick-time"|"later"|"change";
 
-const reasons:Record<string,string>={
+/** One message for every error code the activation can return (checked by a test). */
+export const activationReasons:Record<string,string>={
   identity:"Entre de novo com a conta titular da rádio e tente outra vez.",station:"Não foi possível confirmar a rádio desta conta.",
   principal:"O computador principal da rádio mudou. Confira antes de continuar.",existing:"Já existe uma instalação ou pasta com esse nome. Nada foi apagado.",
   changed:"Os dados da rádio mudaram durante a cópia. Comece de novo para copiar a versão atual.",path:"Escolha uma pasta deste computador, fora do Google Drive e do OneDrive.",
@@ -29,7 +30,10 @@ const reasons:Record<string,string>={
   worker:"A etapa parou sem terminar. Nada foi apagado. Use “Enviar diagnóstico” para ver a causa.",
   cancelled:"Você parou a cópia. Nada foi apagado.",space:"Não há espaço livre suficiente nesse disco.",running:"O banco ainda estava em uso. Tente de novo.",
   integrity:"A conferência não bateu. O banco anterior foi mantido.",
-  incomplete:"Os dados da rádio vieram incompletos da internet (rádio ativa, configurações ou programação ativa). Nada foi copiado nem alterado. Confira a rádio no House Mix online e tente de novo.",review:"Copie e confira os dados de novo antes de mudar.",
+  programs:"Esta rádio ainda não tem programação cadastrada. Cadastre os programas e tente de novo.",
+  settings:"As configurações da rádio vieram com outra conta. Nada foi copiado nem alterado. Entre com a conta titular e tente de novo.",
+  partial:"Uma instalação anterior do banco deste computador ficou pela metade. Nada foi apagado. Use “Enviar diagnóstico” para conferirmos antes de continuar.",
+  incomplete:"Os dados da rádio vieram incompletos da internet. Nada foi copiado nem alterado. Confira a rádio no House Mix online e tente de novo.",review:"Copie e confira os dados de novo antes de mudar.",
 };
 // Shown while the final switch is not released (same text as desktop/plan-a-activation-lock.cjs).
 const FINAL_SWITCH_LOCKED="Mudança final: em breve. Sua internet está normal e não há nada para fazer aqui.";
@@ -107,7 +111,7 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
       return true;
     }catch(e){
       const code=/(\w+)$/.exec(String((e as Error)?.message??""))?.[1]??"";
-      setError(["space","path","existing"].includes(code)?reasons[code]:"Não deu certo agora. Confira se a conta titular está conectada e tente de novo.");
+      setError(["space","path","existing"].includes(code)?activationReasons[code]:"Não deu certo agora. Confira se a conta titular está conectada e tente de novo.");
       return false;
     }finally{setWorking(false)}
   }
@@ -220,11 +224,11 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
   if(p&&(p.phase==="failed"||p.phase==="cancelled")&&dismissed!==p.finishedAt){
     return wrap(<div className="space-y-5">
       {serverBanner}
-      <Title sub={reasons[p.reason??""]??"Algo interrompeu a etapa. Nada foi apagado."}>{p.reason==="password"?"A senha local não confere":p.phase==="cancelled"?"A cópia foi interrompida":p.operation==="move"?"O banco não mudou de disco":"A cópia não terminou"}</Title>
-      {p.reason!=="password"&&p.reason!=="incomplete"&&<p className="text-base text-slate-700">{p.operation==="move"?"O banco continua no disco de antes.":"O que já foi copiado fica guardado e é conferido de novo quando você recomeçar."}</p>}
+      <Title sub={activationReasons[p.reason??""]??"Algo interrompeu a etapa. Nada foi apagado."}>{p.reason==="password"?"A senha local não confere":p.phase==="cancelled"?"A cópia foi interrompida":p.operation==="move"?"O banco não mudou de disco":"A cópia não terminou"}</Title>
+      {!["password","incomplete","programs"].includes(p.reason??"")&&<p className="text-base text-slate-700">{p.operation==="move"?"O banco continua no disco de antes.":"O que já foi copiado fica guardado e é conferido de novo quando você recomeçar."}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <Primary onClick={()=>{setDismissed(p.finishedAt);setScreen(p.operation==="move"?"move":"password")}}>Tentar de novo</Primary>
-        {(p.reason==="database"||p.reason==="worker")&&<button data-nexo-skip="" type="button" className={linkClass} onClick={()=>void diagnostic()}>Enviar diagnóstico</button>}
+        {(p.reason==="database"||p.reason==="worker"||p.reason==="partial")&&<button data-nexo-skip="" type="button" className={linkClass} onClick={()=>void diagnostic()}>Enviar diagnóstico</button>}
       </div>
     </div>,technical);
   }

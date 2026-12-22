@@ -13,8 +13,10 @@ export async function readMusicSource(source,binding){
   return source.begin("isolation level repeatable read read only",async tx=>{
     if(!(await tx`SELECT 1 FROM public.empresa_config WHERE id=${station} AND user_id=${owner}`).length)throw Error("source_station_owner_mismatch");
     const settings=await tx`SELECT user_id AS id, jsonb_build_object('user_id',user_id,'infomusic_excecoes',infomusic_excecoes,'music_source_mode',music_source_mode,'music_xml_url',music_xml_url) AS record FROM public.user_settings WHERE user_id=${owner}`;
-    if(settings.length!==1)throw Error("music_source_settings_missing");
-    const records=[{kind:"settings",id:settings[0].id,record:settings[0].record}];
+    // No row: a new station; the local copy uses the cloud column defaults. Never more than one.
+    if(settings.length>1)throw Error("music_source_settings_missing");
+    const record=settings[0]?.record??{user_id:owner,infomusic_excecoes:"",music_source_mode:"online",music_xml_url:""};
+    const records=[{kind:"settings",id:owner,record}];
     let bytes=Buffer.byteLength(JSON.stringify(records)),sharedAvailable=false;
     const [shared]=await tx`SELECT to_regclass('public.music_curiosity_catalog') IS NOT NULL AS present`;
     sharedAvailable=shared.present;

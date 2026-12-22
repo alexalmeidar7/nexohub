@@ -2,6 +2,10 @@ import {createHash} from "node:crypto";
 import {commercialDomains,operationsDomains,vmixDomains,sorteioDomains,audienceDomains,audienceWindowMonths,listenerFields,listenerRow,adsCategoriesId,promoScreenId,broadcastId,stationProfileRows,stationSettingsRows} from "./commercial-data.mjs";
 
 const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
+// A new station may not have a user_settings row yet. Only after a successful, complete read that
+// returned no row, the local copy uses the same defaults as the cloud columns; nothing is written
+// to the cloud. A failed or partial read still refuses (source/count/integrity).
+export const defaultStationSettings=owner=>({user_id:owner,infomusic_excecoes:"",music_source_mode:"online",music_xml_url:""});
 export const digest=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fetch,report=()=>{}}){
   if(!uuid(owner)||!uuid(deviceId)||!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(origin)||!accessToken)throw Error("identity");
@@ -59,8 +63,10 @@ export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fe
     steps=5+Object.keys(domainTables).length+2+4;
     const [station]=await read("empresa_config",1);
     if(station?.id!==identity.station||!station.ativo)throw Error("station");
-    const [settings]=await read("user_settings",1,undefined,"user_id");
-    if(!settings)throw Error("settings");
+    const settingsRows=await read("user_settings",1,undefined,"user_id");
+    const settingsDefault=settingsRows.length===0;
+    const settings=settingsRows[0]??defaultStationSettings(owner);
+    if(settings.user_id!==owner)throw Error("settings");
     const programs=await read("programas",500),presenters=await read("apresentadores",2000);
     const scripts=await read("roteiros",5000);
     for(const r of scripts){delete r.share_login;delete r.share_token;}
@@ -88,7 +94,7 @@ export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fe
     commercial["promo-screen"]=scene?.tela_promo_bg?[{...scene.tela_promo_bg,id:promoScreenId,user_id:owner}]:[];
     commercial.broadcast=scene?.broadcast?[{...scene.broadcast,id:broadcastId,user_id:owner}]:[];
     commercial["station-profile"]=stationProfileRows(station,owner);
-    commercial["station-settings"]=stationSettingsRows(settings,owner);
+    commercial["station-settings"]=settingsDefault?[]:stationSettingsRows(settings,owner);
     const adsReport=[];
     steps+=Math.ceil(commercial.campaigns.length/40);
     for(let n=0;n<commercial.campaigns.length;n+=40){
@@ -103,7 +109,7 @@ export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fe
       const data=await read(table,250000-records.length,kind==="shared_catalog"?{}:undefined);
       for(const record of data)records.push({kind,id:record.id,record});
     }
-    return {station,settings,program:{programs,presenters,scripts,commercial,adsReport},music:{records,sharedAvailable:true},rows,bytes};
+    return {station,settings,settingsDefault,program:{programs,presenters,scripts,commercial,adsReport},music:{records,sharedAvailable:true},rows,bytes};
   }
   return {identify,snapshot};
 }

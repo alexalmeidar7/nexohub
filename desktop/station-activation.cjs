@@ -354,7 +354,7 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       }else finish(owner,{...result,...where,phase:"verified"});
       passwordKnown[owner]=true;
     }catch(e){
-      const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|database|worker|incomplete|cancelled|space|running)$/.test(e.message)?e.message:"worker";
+      const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|database|worker|incomplete|programs|cancelled|space|running)$/.test(e.message)?e.message:"worker";
       // The real cause goes to the local server log (and so to "Enviar diagnóstico"), never to the screen.
       log(`activation ${action} failed reason=${reason}${e.exitCode!=null?` exit=${e.exitCode}`:""}`);
       for(const line of e.diagnostics??[])log(`activation cause ${line}`);
