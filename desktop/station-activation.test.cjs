@@ -41,24 +41,27 @@ test("activate is refused for an account outside the allow list, using the e-mai
  const dialog={showMessageBox:async()=>{throw Error("dialog must not open before the lock")}};
  const {createAllowList}=require("./plan-a-activation-lock.cjs");
  const allowed=createAllowList([crypto.createHash("sha256").update("titular@example.invalid").digest("hex")]);
- const service=createActivation({root,runtime,app:{getPath:()=>root},dialog,paired:()=>false,ready:()=>false,allowed});
+ // The mechanism stays ready for a reviewed release: here the final switch is released for the test only.
+ const service=createActivation({root,runtime,app:{getPath:()=>root},dialog,paired:()=>false,ready:()=>false,allowed,switchReleased:()=>true});
  delete require.cache[path.join(tools,"activation-cloud.cjs")];
  process.env.HMD_TEST_EMAIL="outra@example.invalid";
  await service.handle(null,"activate",{owner,token:"t"});
  assert.equal((await service.status(owner)).progress.reason,"locked");
- assert.equal((await service.status(owner,"outra@example.invalid")).activationAllowed,false);
+ assert.equal((await service.status(owner,"outra@example.invalid")).switchAllowed,false);
+ assert.equal((await service.status(owner,"outra@example.invalid")).activationAllowed,true,"copying is open to every station");
  process.env.HMD_TEST_EMAIL="titular@example.invalid";
  await service.handle(null,"activate",{owner,token:"t"});
  // Allowed account passes the lock and stops at the next check: the import was not verified.
  assert.equal((await service.status(owner)).progress.reason,"review");
- assert.equal((await service.status(owner,"titular@example.invalid")).activationAllowed,true);
+ assert.equal((await service.status(owner,"titular@example.invalid")).switchAllowed,true);
  assert.equal((await service.status(owner)).busy,false);
  delete process.env.HMD_TEST_EMAIL;
 });
 test("a worker that stops reporting is ended, so the activation does not stay busy",async()=>{
  const {executeWorker}=require("./station-activation.cjs");
  const started=Date.now();
- await assert.rejects(executeWorker(process.execPath,{},()=>{},300,["-e","setTimeout(()=>{},60000)"]),/runtime/);
+ // A silent worker is a stopped step ("worker"), not "the database did not answer".
+ await assert.rejects(executeWorker(process.execPath,{},()=>{},300,["-e","setTimeout(()=>{},60000)"]),e=>e.message==="worker"&&e.diagnostics.some(l=>/silent/.test(l)));
  assert.ok(Date.now()-started<10000);
 });
 test("cancel ends the worker tree and reports a cancelled operation",async()=>{
@@ -243,7 +246,7 @@ test("a scheduled change is only a reminder: stored, read back and cancelled",as
  const root=make(),owner=crypto.randomUUID();
  let clock=1_000_000;
  fs.writeFileSync(path.join(root,"activation-path.json"),JSON.stringify({owner,database:root,media:root}));
- const service=createActivation({root,runtime:root,app:{getPath:()=>root},paired:()=>false,ready:()=>false,disks:async()=>[],now:()=>clock});
+ const service=createActivation({root,runtime:root,app:{getPath:()=>root},paired:()=>false,ready:()=>false,disks:async()=>[],now:()=>clock,switchReleased:()=>true});
  await assert.rejects(service.handle(null,"schedule",{owner,at:clock-1}),/schedule/);
  await assert.rejects(service.handle(null,"schedule",{owner:crypto.randomUUID(),at:clock+3600e3}),/identity/);
  await service.handle(null,"schedule",{owner,at:clock+3600e3});
@@ -251,4 +254,50 @@ test("a scheduled change is only a reminder: stored, read back and cancelled",as
  assert.equal(fs.existsSync(path.join(root,"plan-a.bin")),false);
  await service.handle(null,"unschedule",{owner});
  assert.equal((await service.status(owner)).schedule,null);
+});
+test("1.0.116: copying is open to every station, the final switch is locked for all (schedule and activate refused)",async()=>{
+ const root=make(),owner=crypto.randomUUID();
+ const clock=1_000_000;
+ fs.writeFileSync(path.join(root,"activation-path.json"),JSON.stringify({owner,database:root,media:root}));
+ const service=createActivation({root,runtime:root,app:{getPath:()=>root},paired:()=>false,ready:()=>false,disks:async()=>[],now:()=>clock});
+ for(const email of ["titular@example.invalid","outra@example.invalid",undefined]){
+  const s=await service.status(owner,email);
+  assert.equal(s.activationAllowed,true);
+  assert.equal(s.switchAllowed,false);
+ }
+ await assert.rejects(service.handle(null,"schedule",{owner,at:clock+3600e3}),/locked/);
+ assert.equal(fs.existsSync(path.join(root,"plan-a-schedule.json")),false);
+ assert.equal(fs.existsSync(path.join(root,"plan-a.bin")),false,"nothing switches");
+ await service.handle(null,"unschedule",{owner});
+});
+test("the worker's stderr reaches the error (for the log), without passwords, tokens, keys or e-mails",async()=>{
+ const {executeWorker}=require("./station-activation.cjs");
+ const script="process.stderr.write('HOUSEMIX_WORKER_CAUSE:PostgresError:28P01:password=segredo-xyz token=abc123 user titular@example.invalid\\n');"+
+  "process.stdout.write(JSON.stringify({error:'database'})+'\\n');process.exitCode=1";
+ const error=await executeWorker(process.execPath,{},()=>{},10000,["-e",script]).catch(e=>e);
+ assert.equal(error.message,"database");
+ assert.equal(error.exitCode,1);
+ const text=error.diagnostics.join("\n");
+ assert.match(text,/HOUSEMIX_WORKER_CAUSE:PostgresError:28P01/);
+ for(const secret of ["segredo-xyz","abc123","titular@example.invalid"])assert.ok(!text.includes(secret),secret);
+});
+test("a launch failure reported by the Provisioner keeps its meaning: no local database is 'database', not 'runtime'",async()=>{
+ const {executeWorker}=require("./station-activation.cjs");
+ const script="process.stderr.write('HOUSEMIX_WORKER_FAILURE:database_not_provisioned\\n');process.exitCode=2";
+ const error=await executeWorker(process.execPath,{},()=>{},10000,["-e",script]).catch(e=>e);
+ assert.equal(error.message,"database");
+ assert.equal(error.exitCode,2);
+});
+test("input arrives whole and UTF-8 output (with or without BOM) is read back",async()=>{
+ const {executeWorker}=require("./station-activation.cjs");
+ const script="let t='';process.stdin.setEncoding('utf8').on('data',c=>t+=c).on('end',()=>{const i=JSON.parse(t);"+
+  "process.stdout.write('\\uFEFF'+JSON.stringify({progress:{phase:'source'}})+'\\n'+JSON.stringify({result:{echo:i.name}})+'\\n')})";
+ const seen=[];
+ const result=await executeWorker(process.execPath,{name:"Rádio Ação ♪"},p=>seen.push(p),10000,["-e",script]);
+ assert.deepEqual(result,{echo:"Rádio Ação ♪"});
+ assert.deepEqual(seen,[{phase:"source"}]);
+});
+test("a worker that cannot be started is reported as 'worker'",async()=>{
+ const {executeWorker}=require("./station-activation.cjs");
+ await assert.rejects(executeWorker(path.join(os.tmpdir(),"nao-existe-"+crypto.randomUUID()+".exe"),{},()=>{},10000),/worker/);
 });

@@ -77,6 +77,13 @@ export async function collectObjects(snapshot,input,report,store,request=fetch){
     return new Response(hit.bytes,{headers:hit.headers});
   }};
 }
+// A copy is only valid when the cloud returned this station, its settings, at least one active program and
+// the music settings. An empty or partial answer (expired session, filtered read) must never be "verified".
+function requireStationData(snapshot,owner,station){
+  check(snapshot.station?.id===station&&snapshot.station.user_id===owner&&snapshot.station.ativo===true&&
+    snapshot.settings?.user_id===owner&&snapshot.program?.programs?.some(p=>p.user_id===owner&&p.ativo===true)&&
+    snapshot.music?.records?.some(r=>r.kind==="settings"&&r.id===owner),"incomplete");
+}
 export async function activate(db,input,report,reader=cloudReader({...input,report})){
   const {password,deviceKey,owner,station,action,media,deviceId}=input;
   const identity=await reader.identify();
@@ -108,6 +115,7 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
       check(await verifyOperatorPassword(password,account.password_verifier),"password");
       const {snapshot,manifest}=JSON.parse(await verifyArchive(folder,key,r.archiveId));
       check(snapshot.station.id===station&&snapshot.station.user_id===owner&&digest([digest(snapshot),manifest])===r.fingerprint,"archive");
+      requireStationData(snapshot,owner,station);
       const ids=new Set(manifest.map(entry=>entry.sha));
       for(const row of await tx`SELECT sha256 FROM housemix_station_media WHERE tenant_id=${t}`)ids.add(row.sha256);
       check(ids.size===r.files,"media");
@@ -122,6 +130,7 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
     if(recovered)return recovered;
   }
   const snapshot=await reader.snapshot(identity);
+  requireStationData(snapshot,owner,station);
   check(["import","activate"].includes(action));
   await mkdir(folder,{recursive:true});
   const objects=await collectObjects(snapshot,input,report,b=>archive(folder,key,b));

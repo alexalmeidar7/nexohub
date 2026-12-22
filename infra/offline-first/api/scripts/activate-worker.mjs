@@ -33,6 +33,10 @@ try{
   const result=input.action==="inventory"?{counts:await inventory(db)}:input.action==="password"?await passwordState(db,input):await activate(db,input,progress=>send({progress}));
   send({result});
 }catch(e){
-  const safe=["identity","database","station","settings","existing","authority","principal","capacity","media","source","changed","count","quota","password","integrity","archive"];
-  send({error:safe.includes(e.message)?e.message:"review"});process.exitCode=1;
+  const safe=["identity","database","station","settings","existing","authority","principal","capacity","media","source","changed","count","quota","password","integrity","incomplete","archive"];
+  // The local PostgreSQL refused or did not answer: say so, instead of a generic "review".
+  const local=["ECONNREFUSED","ECONNRESET","ETIMEDOUT","CONNECT_TIMEOUT","CONNECTION_CLOSED","CONNECTION_ENDED","28P01","28000","3D000","57P03"].includes(e?.code);
+  send({error:safe.includes(e?.message)?e.message:local?"database":"review"});process.exitCode=1;
+  // The real cause, for the log and "Enviar diagnóstico" (the desktop removes secrets again before writing).
+  if(!safe.includes(e?.message))process.stderr.write(`HOUSEMIX_WORKER_CAUSE:${e?.name??"Error"}:${e?.code??""}:${String(e?.message??e).replace(/[\r\n]+/g," ").slice(0,240)}\n`);
 }finally{await db?.end({timeout:3})}

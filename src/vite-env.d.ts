@@ -16,7 +16,7 @@ interface HouseMixDesktopUpdateStatus {
 type HouseMixLocalServerStatus = "inactive" | "starting" | "ready" | "retrying";
 type HouseMixLocalServerProblem = { code: string; message: string; cause: string; at: number };
 type HouseMixLocalServerDetail = {
-  phase: "inactive" | "starting" | "slow" | "repairing" | "ready" | "retrying" | "failed" | "stopped";
+  phase: "inactive" | "starting" | "slow" | "recovering" | "repairing" | "ready" | "retrying" | "failed" | "stopped";
   message: string | null;
   cause?: string;
   code: string | null;

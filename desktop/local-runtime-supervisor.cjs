@@ -17,11 +17,13 @@ const messages = {
 };
 const simpleMessage = code => messages[code] ?? "O servidor local parou inesperadamente.";
 // The original channel only knows these values; the detail channel carries the rest.
-const legacyStatus = phase => ({ slow: "starting", repairing: "retrying", failed: "retrying" })[phase] ?? phase;
+const legacyStatus = phase => ({ slow: "starting", recovering: "starting", repairing: "retrying", failed: "retrying" })[phase] ?? phase;
+// PostgreSQL replaying its journal after an abrupt shutdown: never stopped, only waited for.
+const recoveringMessage = "O banco está se recuperando de um desligamento. Isso pode levar alguns minutos.";
 
 function createLocalRuntimeSupervisor({ startHost, repair, log = () => {}, publish = () => {}, now = () => Date.now(),
   setTimer = setTimeout, clearTimer = clearTimeout, random = () => Math.floor(Math.random() * 1000),
-  slowAfterMs = 2000, repairAfterMs = 160000 }) {
+  slowAfterMs = 2000, repairAfterMs = 160000, recoveringRetryMs = 10000 }) {
   let host = null;
   let paused = false;
   let quitting = false;
@@ -61,9 +63,26 @@ function createLocalRuntimeSupervisor({ startHost, repair, log = () => {}, publi
     if (quitting || paused || host) return;
     const mine = ++attempt;
     let current;
+    let stuck = null;
+    const armStuck = () => {
+      clearTimer(stuck);
+      stuck = repaired ? null : setTimer(() => {
+        if (host !== current || attempt !== mine) return;
+        log(`start still not ready after ${Math.round(repairAfterMs / 1000)} s`);
+        void recover(current, "health_check_timeout");
+      }, repairAfterMs);
+    };
+    let reported = false;
     try {
       current = startHost({
         onStage: (name, ms) => log(`stage ${name} ${ms}ms`),
+        // The database log is still advancing: show it and give the wait a fresh window instead of repairing.
+        onProgress: name => {
+          if (host !== current || attempt !== mine) return;
+          if (!reported) { reported = true; log(`${name} still recovering, waiting`); }
+          armStuck();
+          if (detail.phase !== "recovering") set("recovering", { message: recoveringMessage, code: "recovering" });
+        },
         onLog: line => log(`host ${line}`),
       });
     } catch (error) {
@@ -75,11 +94,7 @@ function createLocalRuntimeSupervisor({ startHost, repair, log = () => {}, publi
     const began = now();
     set("starting");
     let slow = setTimer(() => { if (host === current && detail.phase === "starting") set("slow", { message: "Ligando o banco…" }); }, slowAfterMs);
-    let stuck = repaired ? null : setTimer(() => {
-      if (host !== current || attempt !== mine) return;
-      log(`start still not ready after ${Math.round(repairAfterMs / 1000)} s`);
-      void recover(current, "health_check_timeout");
-    }, repairAfterMs);
+    armStuck();
     try {
       await current.ready;
       clearTimer(slow); clearTimer(stuck);
@@ -119,6 +134,7 @@ function createLocalRuntimeSupervisor({ startHost, repair, log = () => {}, publi
       const result = await runRepair(code);
       if (quitting || paused) return;
       if (result.ok) return run({ repaired: true });
+      if (result.blocked === "recovering") return waitRecovering();
       return failed(result.blocked ?? code, result);
     }
     return failed(code);
@@ -128,6 +144,15 @@ function createLocalRuntimeSupervisor({ startHost, repair, log = () => {}, publi
     const actions = result?.actions?.map(action => action.message) ?? detail.actions;
     set("failed", { code, message: "O banco deste computador não ligou.", cause: simpleMessage(code), actions });
     schedule();
+  }
+
+  // Not a failure: the database is still working. Look again shortly, with no repair and no backoff growth.
+  function waitRecovering() {
+    set("recovering", { message: recoveringMessage, code: "recovering" });
+    if (quitting || paused) return;
+    clearTimer(restart);
+    restart = setTimer(() => void run(), recoveringRetryMs);
+    restart?.unref?.();
   }
 
   function retry() { set("retrying", { message: "Ligando o banco de novo…" }); schedule(); }
@@ -151,7 +176,11 @@ function createLocalRuntimeSupervisor({ startHost, repair, log = () => {}, publi
       host = null;
       await current?.stop?.().catch(() => {});
       const result = await runRepair("manual");
-      if (!result.ok) { failed(result.blocked ?? "host_startup_error", result); return { ...detail }; }
+      if (!result.ok) {
+        if (result.blocked === "recovering") waitRecovering();
+        else failed(result.blocked ?? "host_startup_error", result);
+        return { ...detail };
+      }
       const finished = outcome(20000);
       void run({ repaired: true });
       await finished;
@@ -179,4 +208,4 @@ function createLocalRuntimeSupervisor({ startHost, repair, log = () => {}, publi
   };
 }
 
-module.exports = { createLocalRuntimeSupervisor, simpleMessage, legacyStatus };
+module.exports = { createLocalRuntimeSupervisor, simpleMessage, legacyStatus, recoveringMessage };

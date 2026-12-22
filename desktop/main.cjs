@@ -32,7 +32,7 @@ const TRANSPARENT_PNG="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4n
 const { readStationRole, writeStationRole } = require("./lan-role-preference.cjs");
 const { getDesktopDeviceIdentity } = require("./device-identity.cjs");
 const { createActivation, sessionEnv } = require("./station-activation.cjs");
-const { assertStationActivationRequest } = require("./plan-a-activation-lock.cjs");
+const { assertStationActivationRequest, finalSwitchReleased } = require("./plan-a-activation-lock.cjs");
 let activation, primarySession;
 const { createLocalMusicSourceManager } = require("./local-music-source.cjs");
 const { saveVmixUpdateRestore, takeVmixUpdateRestore } = require("./auto-update-schedule.cjs");
@@ -1504,6 +1504,8 @@ async function saveLocalServerDiagnostic() {
 let planAReminder = null, planASnoozedUntil = 0;
 function watchPlanASchedule() {
   clearInterval(planAReminder);
+  // The final switch is not released in this version: no reminder, even for an older schedule file.
+  if (!finalSwitchReleased()) return;
   planAReminder = setInterval(async () => {
     try {
       const file = path.join(localRuntimeRoot(), "plan-a-schedule.json");
@@ -1551,7 +1553,8 @@ app.whenReady().then(async () => {
       if(!isProgramsHomologation&&!pairedWorkstation){
         activation=createActivation({app,dialog,safeStorage,runtime:path.join(process.resourcesPath,"runtime"),
           root:path.join(process.env.LOCALAPPDATA,"HouseMix","OfflineFirst"),
-          ready:()=>localRuntime.status()==="ready",start:resumeLocalRuntime,stop:stopLocalRuntime,paired:()=>!!pairedWorkstation});
+          ready:()=>localRuntime.status()==="ready",start:resumeLocalRuntime,stop:stopLocalRuntime,paired:()=>!!pairedWorkstation,
+          log:writeLocalServerLog});
         const saved=activation.load();
         if(saved){
           const choice=await dialog.showMessageBox({type:"question",title:"House Mix Desktop",

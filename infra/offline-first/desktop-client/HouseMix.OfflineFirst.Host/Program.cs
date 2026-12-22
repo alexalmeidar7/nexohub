@@ -66,7 +66,15 @@ internal static class Program
             {
                 using var setupLock = managed.AcquireSetupLock();
                 stage = "postgres";
-                await managed.StartAsync(shutdown.Token).ConfigureAwait(false);
+                // While PostgreSQL recovers its log advances: tell the Desktop so it keeps waiting (never stops it).
+                var lastProgress = System.Diagnostics.Stopwatch.StartNew();
+                await managed.StartAsync(shutdown.Token, () =>
+                {
+                    if (lastProgress.Elapsed < TimeSpan.FromSeconds(5)) return;
+                    lastProgress.Restart();
+                    Console.Out.WriteLine("HOUSEMIX_LOCAL_API_PROGRESS:postgres");
+                    Console.Out.Flush();
+                }).ConfigureAwait(false);
                 Stage("postgres");
                 stage = "schema";
                 await ManagedSchemaUpgrade.ApplyAsync(databaseUrl, shutdown.Token).ConfigureAwait(false);

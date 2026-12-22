@@ -12,10 +12,11 @@ const DISABLED_MESSAGE = "Ativação definitiva desabilitada nesta versão.";
 // e-mail (no client e-mail ships in the installer). The e-mail compared here
 // is the one confirmed by the cloud token during activation, never a value
 // sent by the renderer.
-//   Interativa FM (titular).
-const PLAN_A_ALLOWED_OWNERS = Object.freeze([
-  "071ecc0a7403eb505da52750e22e416e2672134b64868cd83a4f5030e824e278",
-]);
+// 1.0.116: empty for every station. Copying the data to this computer is open
+// to all; the final switch waits for the return to the internet and for the
+// cloud upload of local changes, which are not in this version.
+const PLAN_A_ALLOWED_OWNERS = Object.freeze([]);
+const FINAL_SWITCH_LOCKED_MESSAGE = "Mudança final: em breve. Sua internet está normal e não há nada para fazer aqui.";
 
 const ownerDigest = email => createHash("sha256").update(String(email).trim().toLowerCase()).digest("hex");
 function createAllowList(digests, enabled = false) {
@@ -23,10 +24,13 @@ function createAllowList(digests, enabled = false) {
 }
 const planAActivationAllowedFor = createAllowList(PLAN_A_ALLOWED_OWNERS, PLAN_A_ACTIVATION_ENABLED);
 
+// Whether any station at all may make the final switch (schedule, reminder, activate).
+const finalSwitchReleased = () => PLAN_A_ACTIVATION_ENABLED || PLAN_A_ALLOWED_OWNERS.length > 0;
+
 // First check in the IPC handler, before the identity is known: "activate" is
 // refused outright when no owner can ever be allowed.
 function assertStationActivationRequest(action) {
-  if (action === "activate" && !PLAN_A_ACTIVATION_ENABLED && PLAN_A_ALLOWED_OWNERS.length === 0) throw new Error(DISABLED_MESSAGE);
+  if ((action === "activate" || action === "schedule") && !finalSwitchReleased()) throw new Error(DISABLED_MESSAGE);
 }
 
 // Without an identity only the preparatory steps pass; "activate" must be
@@ -35,4 +39,4 @@ function assertStationActivationAllowed(action, identity) {
   if (action === "activate" && !planAActivationAllowedFor(identity?.email)) throw new Error(DISABLED_MESSAGE);
 }
 
-module.exports = { assertStationActivationRequest, assertStationActivationAllowed, planAActivationAllowedFor, createAllowList, ownerDigest, PLAN_A_ACTIVATION_ENABLED, PLAN_A_ALLOWED_OWNERS, DISABLED_MESSAGE };
+module.exports = { assertStationActivationRequest, assertStationActivationAllowed, planAActivationAllowedFor, finalSwitchReleased, createAllowList, ownerDigest, PLAN_A_ACTIVATION_ENABLED, PLAN_A_ALLOWED_OWNERS, DISABLED_MESSAGE, FINAL_SWITCH_LOCKED_MESSAGE };

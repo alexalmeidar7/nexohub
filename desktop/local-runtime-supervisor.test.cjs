@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const { createLocalRuntimeSupervisor, legacyStatus } = require("./local-runtime-supervisor.cjs");
+const { createLocalRuntimeSupervisor, legacyStatus, recoveringMessage } = require("./local-runtime-supervisor.cjs");
 const { startLocalApiHost, sanitizeLogLine } = require("./local-api-host.cjs");
 
 // Manual clock: timers fire only when the test advances time.
@@ -41,7 +41,7 @@ function fakeHost() {
 function harness({ repair = async () => ({ ok: true, actions: [] }) } = {}) {
   const c = clock(); const hosts = []; const published = []; const logs = [];
   const supervisor = createLocalRuntimeSupervisor({
-    startHost: () => { const host = fakeHost(); hosts.push(host); return host; },
+    startHost: hooks => { const host = fakeHost(); host.hooks = hooks; hosts.push(host); return host; },
     repair, log: line => logs.push(line), publish: (status, detail) => published.push({ status, ...detail }),
     now: c.now, setTimer: c.setTimer, clearTimer: c.clearTimer, random: () => 0,
   });
@@ -164,7 +164,7 @@ test("paused for a database move: no restart until resumed", async () => {
 });
 
 test("legacy channel never receives values the old screens do not know", () => {
-  for (const phase of ["inactive", "starting", "slow", "repairing", "ready", "retrying", "failed"])
+  for (const phase of ["inactive", "starting", "slow", "recovering", "repairing", "ready", "retrying", "failed"])
     assert.ok(["inactive", "starting", "ready", "retrying"].includes(legacyStatus(phase)), phase);
 });
 
@@ -194,4 +194,44 @@ test("host failure is reported immediately with its real cause", async t => {
   assert.deepEqual(stages, [["credential", 12], ["postgres", 430]]);
   assert.ok(logs.every(line => !line.includes("Segredo")));
   await host.stop();
+});
+
+test("PostgreSQL still recovering after 160 s while its log advances: never stopped or repaired, the screen explains", async () => {
+  const h = harness();
+  void h.supervisor.start();
+  for (let s = 5; s <= 600; s += 5) { await h.c.advance(5000); h.hosts[0].hooks.onProgress("postgres"); }
+  await flush();
+  assert.equal(h.hosts[0].stopped, 0, "never stopped while it recovers");
+  assert.equal(h.hosts.length, 1);
+  assert.ok(!h.phases().includes("repairing"));
+  assert.equal(h.supervisor.detail().phase, "recovering");
+  assert.equal(h.supervisor.detail().message, recoveringMessage);
+  assert.equal(h.published.at(-1).status, "starting", "old screens keep seeing 'starting'");
+  assert.equal(h.logs.filter(line => line === "postgres still recovering, waiting").length, 1, "logged once, not every 5 s");
+  h.hosts[0].succeed(); await flush();
+  assert.equal(h.supervisor.status(), "ready");
+});
+
+test("progress stops: the 160 s guard applies again from the last report", async () => {
+  const h = harness();
+  void h.supervisor.start();
+  await h.c.advance(100000); h.hosts[0].hooks.onProgress("postgres");
+  await h.c.advance(159000); await flush();
+  assert.equal(h.hosts[0].stopped, 0);
+  await h.c.advance(1000); await flush();
+  assert.equal(h.hosts[0].stopped, 1);
+});
+
+test("repair finds the database recovering: it waits and looks again, never 'não ligou'", async () => {
+  const h = harness({ repair: async () => ({ ok: false, blocked: "recovering", actions: [{ message: "O banco está se recuperando; o House Mix espera ele terminar." }] }) });
+  void h.supervisor.start();
+  h.hosts[0].fail("postgres_start_failed"); await flush(); await flush();
+  assert.equal(h.supervisor.detail().phase, "recovering");
+  assert.equal(h.supervisor.detail().message, recoveringMessage);
+  assert.ok(!h.phases().includes("failed"));
+  assert.equal(h.hosts.length, 1);
+  await h.c.advance(10000); await flush();
+  assert.equal(h.hosts.length, 2, "tried again after 10 s");
+  h.hosts[1].succeed(); await flush();
+  assert.equal(h.supervisor.status(), "ready");
 });

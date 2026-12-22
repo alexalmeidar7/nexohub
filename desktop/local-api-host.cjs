@@ -25,7 +25,7 @@ const failureCodes = new Set(["windows_required", "runtime_file_missing", "runti
   "postgres_start_failed", "schema_upgrade_failed", "port_in_use", "storage_unavailable"]);
 
 function startLocalApiHost({ executablePath, env = process.env, spawnProcess = spawn, startupTimeoutMs = 150000,
-  idleTimeoutMs = 100000, onStage = () => {}, onLog = () => {} }) {
+  idleTimeoutMs = 100000, onStage = () => {}, onProgress = () => {}, onLog = () => {} }) {
   const setting = env.HOUSEMIX_LOCAL_API_ENABLED;
   const provisioned = process.platform === "win32" && setting === undefined && hasProvisionedDatabase(env);
   if (process.platform !== "win32" || (setting !== "true" && !provisioned)) {
@@ -93,7 +93,11 @@ function startLocalApiHost({ executablePath, env = process.env, spawnProcess = s
     idle = setTimeout(() => fail("health_check_timeout", "Local API host stopped reporting progress."), idleTimeoutMs);
   };
   touch();
-  timeout = setTimeout(() => fail("health_check_timeout", "Local API host startup timed out."), startupTimeoutMs);
+  const arm = () => {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => fail("health_check_timeout", "Local API host startup timed out."), startupTimeoutMs);
+  };
+  arm();
   child.once("error", () => fail("runtime_file_missing", "Local API host process could not be started."));
   child.once("exit", (code) => {
     if (!settled) fail(failure ?? (tail.some(line => /EADDRINUSE/.test(line)) ? "port_in_use" : "host_startup_error"),
@@ -112,6 +116,10 @@ function startLocalApiHost({ executablePath, env = process.env, spawnProcess = s
   lines(child.stdout, line => {
     const stage = /^HOUSEMIX_LOCAL_API_STAGE:([a-z_]+):(\d{1,7})$/.exec(line);
     if (stage) { stages[stage[1]] = Number(stage[2]); touch(); onStage(stage[1], Number(stage[2])); return; }
+    // PostgreSQL still recovering: its log keeps advancing, so this is progress, not a hang. The host
+    // itself gives up once the log goes quiet; until then neither timer may stop it.
+    const progress = /^HOUSEMIX_LOCAL_API_PROGRESS:([a-z_]+)$/.exec(line);
+    if (progress) { if (!settled) { touch(); arm(); onProgress(progress[1]); } return; }
     if (line === "HOUSEMIX_LOCAL_API_READY" && !settled) {
       settled = true;
       clearTimeout(timeout);

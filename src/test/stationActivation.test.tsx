@@ -204,4 +204,38 @@ describe("Usar o House Mix sem internet",()=>{
     expect(disabled.length).toBeGreaterThan(0);
     for(const button of disabled)expect(button.parentElement?.querySelector("[data-testid=blocked-reason]")?.textContent).toBeTruthy();
   });
+  it("1.0.116: cópia liberada, mudança final travada: o fim mostra só o aviso, sem Agendar nem Mudar agora",async()=>{
+    const {call}=setup({state:"prepared",api:true,switchAllowed:false,progress:{operation:"start",phase:"verified",rows:10,files:2,startedAt:1,finishedAt:2}});
+    expect(await screen.findByText("Tudo copiado e conferido")).toBeTruthy();
+    expect(screen.getByText("Mudança final: em breve. Sua internet está normal e não há nada para fazer aqui.")).toBeTruthy();
+    expect(screen.queryByRole("button",{name:"Agendar mudança"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Deixar para depois"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Mudar agora"})).toBeNull();
+    expect(call).not.toHaveBeenCalledWith("schedule",expect.anything());
+    expect(call).not.toHaveBeenCalledWith("activate",expect.anything());
+  });
+  it("1.0.116: um agendamento antigo vencido não abre a mudança enquanto ela está travada",async()=>{
+    const {call}=setup({state:"prepared",api:true,switchAllowed:false,schedule:{owner:"owner",at:Date.now()-1000},progress:{operation:"start",phase:"verified",startedAt:1,finishedAt:2}});
+    expect(await screen.findByText("Mudança final: em breve. Sua internet está normal e não há nada para fazer aqui.")).toBeTruthy();
+    expect(screen.queryByText("Mudar para o modo sem internet")).toBeNull();
+    expect(screen.queryByRole("button",{name:"Mudar agora"})).toBeNull();
+    fireEvent.click(screen.getByRole("button",{name:"Cancelar o agendamento anterior"}));
+    await waitFor(()=>expect(call).toHaveBeenCalledWith("unschedule",expect.anything()));
+  });
+  it("1.0.116: com a mudança travada, criar a senha e copiar continuam disponíveis",async()=>{
+    localStorage.setItem("hmd-plan-a-backup-confirmed:owner","1");
+    const {call}=setup({state:"prepared",api:true,password:false,switchAllowed:false});
+    expect(await screen.findByText("Crie a senha local")).toBeTruthy();
+    fillPassword("senha-nova-local");
+    fireEvent.click(screen.getByRole("button",{name:"Começar"}));
+    await waitFor(()=>expect(call).toHaveBeenCalledWith("start",expect.objectContaining({password:"senha-nova-local"})));
+    expect(await screen.findByText("Mudança final: em breve. Sua internet está normal e não há nada para fazer aqui.")).toBeTruthy();
+  });
+  it("banco se recuperando de um desligamento: explica e não oferece corrigir",async()=>{
+    localStorage.setItem("hmd-plan-a-backup-confirmed:owner","1");
+    setup({state:"prepared",api:false},{server:{phase:"recovering",message:"O banco está se recuperando de um desligamento. Isso pode levar alguns minutos."}});
+    expect(await screen.findByText("O banco está se recuperando de um desligamento. Isso pode levar alguns minutos.")).toBeTruthy();
+    expect(screen.queryByRole("button",{name:"Corrigir agora"})).toBeNull();
+    expect(screen.queryByText("O banco deste computador não ligou.")).toBeNull();
+  });
 });

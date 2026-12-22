@@ -31,6 +31,9 @@ function databaseFolder(root) {
   return path.join(root, "managed-postgres", "data");
 }
 
+// Same window the host uses: a log quiet for 30 s means PostgreSQL is no longer making progress.
+const RECOVERY_QUIET_MS = 30000;
+
 function createRuntimeRepair({ runtimeDir, root, port = 8787, postgresPort = 55433, system = {}, log = () => {}, sleep = ms => new Promise(r => setTimeout(r, ms)) }) {
   const processes = system.processes ?? (async () => json(await powershell(
     "Get-CimInstance Win32_Process -Filter \"Name='HouseMix.OfflineFirst.Host.exe' OR Name='node.exe' OR Name='postgres.exe'\" | " +
@@ -46,6 +49,8 @@ function createRuntimeRepair({ runtimeDir, root, port = 8787, postgresPort = 554
   const rename = system.rename ?? ((from, to) => fs.renameSync(from, to));
   const exists = system.exists ?? (file => fs.existsSync(file));
   const readText = system.readText ?? (file => fs.readFileSync(file, "utf8"));
+  const modifiedAt = system.modifiedAt ?? (file => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? null);
+  const now = system.now ?? (() => Date.now());
 
   const ours = item => {
     const exe = item.ExecutablePath ?? "";
@@ -73,6 +78,12 @@ function createRuntimeRepair({ runtimeDir, root, port = 8787, postgresPort = 554
     return { stale, portOwner: owner ? { pid: Number(owner.ProcessId), name: owner.Name, ours: ours(owner) || stale.some(item => Number(item.ProcessId) === Number(owner.ProcessId)) } : null, postgres, data };
   }
 
+  // The server log is written next to the data folder (managed-postgres/postgres.log).
+  const recovering = data => {
+    const changed = modifiedAt(path.join(path.dirname(data), "postgres.log"));
+    return typeof changed === "number" && now() - changed < RECOVERY_QUIET_MS;
+  };
+
   // Each action is reported in plain language (what the screen shows) and kept in the log.
   async function repair(report = () => {}) {
     const actions = [];
@@ -93,6 +104,11 @@ function createRuntimeRepair({ runtimeDir, root, port = 8787, postgresPort = 554
       const parked = lock + ".antigo-" + new Date().toISOString().replace(/[:.]/g, "-");
       say("stale_lock", "Liberando a trava deixada pelo desligamento inesperado do banco.");
       rename(lock, parked);
+    } else if (found.postgres.running && !found.postgres.responding && recovering(found.data)) {
+      // Running, not answering yet, but its log moved recently: it is replaying its journal. Stopping it now
+      // would only restart that work, so it is left alone and the start is tried again later.
+      say("postgres_recovering", "O banco está se recuperando; o House Mix espera ele terminar.");
+      return { ok: false, blocked: "recovering", actions };
     } else if (found.postgres.running && !found.postgres.responding) {
       say("postgres_stuck", "Reiniciando o banco, que estava ligado mas sem responder.");
       const fast = await pgCtl(["-D", found.data, "-m", "fast", "-w", "-t", "15", "stop"]);
@@ -107,4 +123,4 @@ function createRuntimeRepair({ runtimeDir, root, port = 8787, postgresPort = 554
   return { diagnose, repair, databaseFolder: () => databaseFolder(root) };
 }
 
-module.exports = { createRuntimeRepair, databaseFolder, inside };
+module.exports = { createRuntimeRepair, databaseFolder, inside, RECOVERY_QUIET_MS };

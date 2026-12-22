@@ -174,3 +174,44 @@ test("a host silent for longer than the 90 s PostgreSQL wait is reported as stuc
   await assert.rejects(host.ready, error => error.code === "health_check_timeout");
   t.mock.timers.reset();
 });
+
+test("PostgreSQL still recovering past every timer is waited for while the host reports progress", async (t) => {
+  onWindows(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const child = fakeChild();
+  const progress = [];
+  const host = startLocalApiHost({
+    executablePath: path.resolve("host.exe"), env: { HOUSEMIX_LOCAL_API_ENABLED: "true" }, spawnProcess: () => child,
+    onProgress: name => progress.push(name)
+  });
+  let outcome = "pending";
+  host.ready.then(() => { outcome = "ready"; }, error => { outcome = error.code; });
+  // 6 minutes of recovery, progress every 5 s: far past the 100 s idle and 150 s total limits.
+  for (let second = 5; second <= 360; second += 5) {
+    t.mock.timers.tick(5000);
+    child.stdout.emit("data", Buffer.from("HOUSEMIX_LOCAL_API_PROGRESS:postgres\n"));
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(outcome, "pending");
+  assert.equal(child.killed, false);
+  assert.equal(progress.length, 72);
+  assert.equal(progress[0], "postgres");
+  child.stdout.emit("data", Buffer.from("HOUSEMIX_LOCAL_API_READY\n"));
+  assert.equal(await host.ready, true);
+  t.mock.timers.reset();
+  await host.stop();
+});
+
+test("once the progress reports stop, the idle limit applies again", async (t) => {
+  onWindows(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const child = fakeChild();
+  const host = startLocalApiHost({
+    executablePath: path.resolve("host.exe"), env: { HOUSEMIX_LOCAL_API_ENABLED: "true" }, spawnProcess: () => child
+  });
+  t.mock.timers.tick(80000);
+  child.stdout.emit("data", Buffer.from("HOUSEMIX_LOCAL_API_PROGRESS:postgres\n"));
+  t.mock.timers.tick(100000);
+  await assert.rejects(host.ready, error => error.code === "health_check_timeout");
+  t.mock.timers.reset();
+});

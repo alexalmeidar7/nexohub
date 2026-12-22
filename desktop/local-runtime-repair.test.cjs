@@ -116,3 +116,28 @@ test("House Mix's node running another project's server.mjs is not ended", async
   assert.deepEqual(s.killed, []);
   assert.equal(result.blocked, "port_in_use");
 });
+
+test("PostgreSQL running, not answering, but its log moved in the last 30 s: it is left alone to finish recovering", async t => {
+  const { root, data } = station(t);
+  fs.writeFileSync(path.join(data, "postmaster.pid"), "5555\n");
+  const log = path.join(path.dirname(data), "postgres.log");
+  const s = { ...system({ processes: [{ ProcessId: 5555, Name: "postgres.exe", ExecutablePath: runtimeDir + "\\postgres\\bin\\postgres.exe" }], ready: 2 }),
+    modifiedAt: file => (file === log ? 1_000_000 : null), now: () => 1_000_000 + 12_000 };
+  const result = await createRuntimeRepair({ runtimeDir, root, system: s, sleep: async () => {} }).repair();
+  assert.equal(result.ok, false);
+  assert.equal(result.blocked, "recovering");
+  assert.deepEqual(s.pgCalls, [], "no stop, fast or immediate");
+  assert.deepEqual(s.killed, []);
+  assert.equal(result.actions.at(-1).message, "O banco está se recuperando; o House Mix espera ele terminar.");
+  assert.ok(fs.existsSync(path.join(data, "postmaster.pid")), "the lock of a live server is kept");
+});
+
+test("PostgreSQL running, not answering and its log quiet for over 30 s: it is restarted as stuck", async t => {
+  const { root, data } = station(t);
+  fs.writeFileSync(path.join(data, "postmaster.pid"), "5555\n");
+  const s = { ...system({ processes: [{ ProcessId: 5555, Name: "postgres.exe", ExecutablePath: runtimeDir + "\\postgres\\bin\\postgres.exe" }], ready: 2 }),
+    modifiedAt: () => 1_000_000, now: () => 1_000_000 + 31_000 };
+  const result = await createRuntimeRepair({ runtimeDir, root, system: s, sleep: async () => {} }).repair();
+  assert.equal(result.ok, true);
+  assert.equal(s.pgCalls[0].at(-1), "stop");
+});

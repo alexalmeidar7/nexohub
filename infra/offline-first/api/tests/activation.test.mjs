@@ -30,10 +30,10 @@ try{
  const run=()=>activate(db,input,()=>{},cloudReader({...input,request}));
  const schedule=data.programas;
  data.programas=[];
- await assert.rejects(run,/integrity/);
+ await assert.rejects(run,/incomplete/);
  data.programas=schedule;
  data.programas[0].ativo=false;
- await assert.rejects(run,/integrity/);
+ await assert.rejects(run,/incomplete/);
  data.programas[0].ativo=true;
  assert.equal((await db`SELECT * FROM housemix_local_authority WHERE tenant_id=${tenant.id}`).length,0);
  data.housemix_station_primary[0].device_id=randomUUID();

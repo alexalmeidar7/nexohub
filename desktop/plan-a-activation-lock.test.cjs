@@ -14,9 +14,9 @@ test("a ativação definitiva continua bloqueada para quem não está na lista, 
 });
 
 test("a lista de permissão guarda só hashes e compara o e-mail normalizado", () => {
-  // A única entrada é a conta titular da Interativa FM, guardada como SHA-256.
-  assert.equal(lock.PLAN_A_ALLOWED_OWNERS.length, 1);
-  assert.match(lock.PLAN_A_ALLOWED_OWNERS[0], /^[0-9a-f]{64}$/);
+  // 1.0.116: nenhuma rádio na lista, nem a Interativa: a mudança final fica travada para todas.
+  assert.equal(lock.PLAN_A_ALLOWED_OWNERS.length, 0);
+  for (const entry of lock.PLAN_A_ALLOWED_OWNERS) assert.match(entry, /^[0-9a-f]{64}$/);
   const source = fs.readFileSync(path.join(__dirname, "plan-a-activation-lock.cjs"), "utf8");
   assert.doesNotMatch(source, /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i, "nenhum e-mail em texto no instalador");
   const allowed = lock.createAllowList([digest("titular@example.invalid")]);
@@ -41,4 +41,16 @@ test("o IPC de ativação do main.cjs aplica a trava antes de qualquer outra eta
   // A conferência por conta usa o e-mail confirmado pelo token, dentro da ativação.
   const activation = fs.readFileSync(path.join(__dirname, "station-activation.cjs"), "utf8");
   assert.match(activation, /ensure\(allowed\(identityData\.email\),"locked"\)/);
+});
+
+test("1.0.116: a mudança final (ativar e agendar) fica travada para todas as rádios, com o texto combinado", () => {
+  assert.equal(lock.finalSwitchReleased(), false);
+  for (const action of ["activate", "schedule"]) assert.throws(() => lock.assertStationActivationRequest(action), { message: lock.DISABLED_MESSAGE });
+  // Copiar e conferir continuam liberados para todas.
+  for (const action of ["status", "start", "choose", "database", "media", "move", "cancel", "unschedule", "lan"])
+    assert.doesNotThrow(() => lock.assertStationActivationRequest(action), action);
+  assert.equal(lock.FINAL_SWITCH_LOCKED_MESSAGE, "Mudança final: em breve. Sua internet está normal e não há nada para fazer aqui.");
+  const source = fs.readFileSync(path.join(__dirname, "main.cjs"), "utf8");
+  const reminder = source.slice(source.indexOf("function watchPlanASchedule()"));
+  assert.match(reminder.slice(0, 300), /if \(!finalSwitchReleased\(\)\) return;/, "sem lembrete de mudança enquanto travada");
 });

@@ -77,7 +77,12 @@ public sealed class ManagedPostgres
     /// <summary>How long a PostgreSQL that is starting or replaying its journal (after a power cut) is waited for.</summary>
     public static readonly TimeSpan StartWait = TimeSpan.FromSeconds(90);
 
-    public async Task StartAsync(CancellationToken cancellationToken = default)
+    /// <summary>Past <see cref="StartWait"/>, the wait goes on while the server log keeps advancing within this window.</summary>
+    public static readonly TimeSpan QuietLimit = TimeSpan.FromSeconds(30);
+
+    public string LogPath => Path.Combine(_root, "postgres.log");
+
+    public async Task StartAsync(CancellationToken cancellationToken = default, Action? onProgress = null)
     {
         RequireInitializedCluster();
         var running = await RunAsync("pg_ctl", ["-D", DataDirectory, "status"], TimeSpan.FromSeconds(5), cancellationToken);
@@ -85,31 +90,61 @@ public sealed class ManagedPostgres
         var port = Port.ToString(CultureInfo.InvariantCulture);
         if (running == 3)
         {
-            var seconds = ((int)StartWait.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+            // Launch only: the wait below follows the log, reports progress and never stops the server.
             await RequireSuccessAsync("pg_ctl", [
-                "-D", DataDirectory, "-l", Path.Combine(_root, "postgres.log"), "-w", "-t", seconds,
+                "-D", DataDirectory, "-l", LogPath, "-W",
                 "-o", $"-h 127.0.0.1 -p {port}", "start"
-            ], StartWait + TimeSpan.FromSeconds(5), cancellationToken);
+            ], TimeSpan.FromSeconds(20), cancellationToken);
         }
         // Running is not the same as ready: a server that is still starting or recovering refuses connections.
         // Wait for it instead of failing (and never stop it: stopping would restart the recovery).
         await WaitUntilAcceptingAsync(
             async token => await RunAsync("pg_isready", ["-h", "127.0.0.1", "-p", port, "-t", "5"], TimeSpan.FromSeconds(10), token),
-            StartWait, TimeSpan.FromSeconds(1), cancellationToken);
+            StartWait, TimeSpan.FromSeconds(1), cancellationToken, progress: LogMarker, onProgress: onProgress,
+            alive: async token => await RunAsync("pg_ctl", ["-D", DataDirectory, "status"], TimeSpan.FromSeconds(5), token) == 0);
     }
 
-    /// <summary>Polls until <paramref name="probe"/> returns 0 (pg_isready: accepting connections), up to <paramref name="limit"/>.</summary>
+    // Size and last write of the server log: PostgreSQL reports recovery progress there about every 10 s.
+    private long LogMarker()
+    {
+        try
+        {
+            var info = new FileInfo(LogPath);
+            return info.Exists ? info.Length ^ info.LastWriteTimeUtc.Ticks : 0;
+        }
+        catch (IOException) { return 0; }
+        catch (UnauthorizedAccessException) { return 0; }
+    }
+
+    /// <summary>
+    /// Polls until <paramref name="probe"/> returns 0 (pg_isready: accepting connections). Gives up only after
+    /// <paramref name="limit"/> and once <paramref name="progress"/> has not changed for <see cref="QuietLimit"/>.
+    /// </summary>
     internal static async Task WaitUntilAcceptingAsync(Func<CancellationToken, Task<int>> probe, TimeSpan limit, TimeSpan interval,
-        CancellationToken cancellationToken, Func<TimeSpan, CancellationToken, Task>? delay = null, Func<DateTime>? clock = null)
+        CancellationToken cancellationToken, Func<TimeSpan, CancellationToken, Task>? delay = null, Func<DateTime>? clock = null,
+        Func<long>? progress = null, Action? onProgress = null, Func<CancellationToken, Task<bool>>? alive = null)
     {
         delay ??= Task.Delay;
         clock ??= () => DateTime.UtcNow;
-        var until = clock() + limit;
-        while (true)
+        var started = clock();
+        var marker = progress?.Invoke() ?? 0;
+        var lastChange = started;
+        for (var attempt = 1; ; attempt++)
         {
             if (await probe(cancellationToken) == 0) return;
-            if (clock() >= until)
-                throw new InvalidOperationException("Managed PostgreSQL did not accept connections within 90 s.");
+            // A server that exited while starting (port taken, bad configuration) is reported at once.
+            if (alive is not null && attempt % 5 == 0 && !await alive(cancellationToken))
+                throw new InvalidOperationException("Managed PostgreSQL stopped while starting.");
+            var now = clock();
+            var current = progress?.Invoke() ?? marker;
+            if (current != marker)
+            {
+                marker = current;
+                lastChange = now;
+                onProgress?.Invoke();
+            }
+            if (now - started >= limit && now - lastChange >= QuietLimit)
+                throw new InvalidOperationException("Managed PostgreSQL did not accept connections within 90 s and its log stopped advancing.");
             await delay(interval, cancellationToken);
         }
     }

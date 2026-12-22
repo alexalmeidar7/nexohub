@@ -20,28 +20,7 @@ internal static class Program
             return 1;
         }
 
-        if (args is ["--activation-worker"])
-        {
-            try
-            {
-                if (!Console.IsInputRedirected || !Console.IsOutputRedirected) return 2;
-                var url = await new LocalDatabaseCredentialStore().LoadAsync();
-                if (url is null || new Uri(url).Host != "127.0.0.1" || new Uri(url).Port != ManagedPostgres.DefaultPort) return 2;
-                var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
-                var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(root,"node","node.exe"))
-                    { UseShellExecute=false, WorkingDirectory=root, CreateNoWindow=true };
-                start.ArgumentList.Add(Path.Combine(root,"tools","activate-station.mjs"));
-                start.Environment.Clear();
-                foreach(var k in new[]{"SystemRoot","WINDIR","LOCALAPPDATA","TEMP","TMP"})
-                    start.Environment[k]=Environment.GetEnvironmentVariable(k);
-                start.Environment["HMD_LOCAL_DATABASE"]=url;
-                using var worker=System.Diagnostics.Process.Start(start);
-                if(worker is null) return 2;
-                await worker.WaitForExitAsync();
-                return worker.ExitCode;
-            }
-            catch { return 1; }
-        }
+        if (args is ["--activation-worker"]) return await RunActivationWorkerAsync();
         if (args is ["--validate-schema"])
         {
             try
@@ -386,6 +365,81 @@ internal static class Program
         }
         Console.WriteLine();
         return builder.ToString();
+    }
+
+    // The Electron side writes one JSON request to our stdin and reads JSON lines from our stdout. node must be
+    // given those same streams: started without redirection and with CreateNoWindow it gets a new hidden console,
+    // waits for console input forever and never answers (1.0.115 "Começar" failing with reason=runtime).
+    // Bytes are passed through unchanged (UTF-8, no BOM); the exit code is node's. Cancelling ends this process tree.
+    private static async Task<int> RunActivationWorkerAsync()
+    {
+        try
+        {
+            if (!Console.IsInputRedirected || !Console.IsOutputRedirected)
+            {
+                Console.Error.WriteLine("HOUSEMIX_WORKER_FAILURE:streams_not_redirected");
+                return 2;
+            }
+            var url = await new LocalDatabaseCredentialStore().LoadAsync();
+            if (url is null)
+            {
+                Console.Error.WriteLine("HOUSEMIX_WORKER_FAILURE:database_not_provisioned");
+                return 2;
+            }
+            var target = new Uri(url);
+            if (target.Host != "127.0.0.1" || target.Port != ManagedPostgres.DefaultPort)
+            {
+                Console.Error.WriteLine("HOUSEMIX_WORKER_FAILURE:database_not_local");
+                return 2;
+            }
+            var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+            var utf8 = new UTF8Encoding(false);
+            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(root, "node", "node.exe"))
+            {
+                UseShellExecute = false, WorkingDirectory = root, CreateNoWindow = true,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardInputEncoding = utf8, StandardOutputEncoding = utf8, StandardErrorEncoding = utf8,
+            };
+            start.ArgumentList.Add(Path.Combine(root, "tools", "activate-station.mjs"));
+            start.Environment.Clear();
+            foreach (var k in new[] { "SystemRoot", "WINDIR", "LOCALAPPDATA", "TEMP", "TMP" })
+                start.Environment[k] = Environment.GetEnvironmentVariable(k);
+            start.Environment["HMD_LOCAL_DATABASE"] = url;
+            using var worker = System.Diagnostics.Process.Start(start);
+            if (worker is null)
+            {
+                Console.Error.WriteLine("HOUSEMIX_WORKER_FAILURE:node_not_started");
+                return 2;
+            }
+            var input = Task.Run(async () =>
+            {
+                try { await Pump(Console.OpenStandardInput(), worker.StandardInput.BaseStream); }
+                catch (IOException) { }
+                finally { try { worker.StandardInput.Close(); } catch (IOException) { } }
+            });
+            var output = Pump(worker.StandardOutput.BaseStream, Console.OpenStandardOutput());
+            var errors = Pump(worker.StandardError.BaseStream, Console.OpenStandardError());
+            await worker.WaitForExitAsync();
+            await Task.WhenAll(output, errors);
+            return worker.ExitCode;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine($"HOUSEMIX_WORKER_FAILURE:{Classify(exception)}");
+            return 1;
+        }
+    }
+
+    // Copies as bytes arrive, flushing each piece so progress lines are seen at once.
+    private static async Task Pump(Stream from, Stream to)
+    {
+        var buffer = new byte[16384];
+        int read;
+        while ((read = await from.ReadAsync(buffer)) > 0)
+        {
+            await to.WriteAsync(buffer.AsMemory(0, read));
+            await to.FlushAsync();
+        }
     }
 
     private static string Classify(Exception exception) => exception switch

@@ -3,6 +3,7 @@ const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypt
 const {spawn,execFile}=require("node:child_process"),{promisify}=require("node:util");
 const {getDesktopDeviceIdentity}=require("./device-identity.cjs");
 const lock=require("./plan-a-activation-lock.cjs");
+const {sanitizeLogLine}=require("./local-api-host.cjs");
 const {createDiskReader,suggestStorage,storageOn,usable,isCloudFolder,driveOf,MIN_FREE_BYTES}=require("./local-disks.cjs");
 const {moveDatabase}=require("./database-move.cjs");
 const run=promisify(execFile);
@@ -60,34 +61,55 @@ function endTree(child){
   if(process.platform==="win32"&&child.pid)execFile("taskkill",["/PID",String(child.pid),"/T","/F"],{windowsHide:true},()=>{});
   else child.kill();
 }
+// Worker launch failures the Provisioner reports on stderr, and what the screen calls them.
+const workerFailures={database_not_provisioned:"database",database_not_local:"database",streams_not_redirected:"worker",node_not_started:"worker"};
+// stderr is kept (last lines, no passwords, tokens, keys or e-mails) so the log and "Enviar diagnóstico" show the real cause.
+const cleanCause=line=>sanitizeLogLine(line).replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g,"***@***").trim();
 function executeWorker(exe,input,onProgress,idleMs=WORKER_IDLE_MS,args=["--activation-worker"],signal){
   return new Promise((resolve,reject)=>{
-    const child=spawn(exe,args,{stdio:["pipe","pipe","ignore"],windowsHide:true});
-    let buf="",result,error,idle;
-    const watch=()=>{clearTimeout(idle);idle=setTimeout(()=>{error="runtime";endTree(child)},idleMs)};
+    let child;
+    try{child=spawn(exe,args,{stdio:["pipe","pipe","pipe"],windowsHide:true})}
+    catch{return reject(Object.assign(Error("worker"),{diagnostics:["worker could not be started"]}))}
+    let buf="",errBuf="",result,error,idle,settled=false;
+    const tail=[];
+    const keep=line=>{const clean=cleanCause(line);if(clean){tail.push(clean);if(tail.length>20)tail.shift()}};
+    const done=(fn,value)=>{if(!settled){settled=true;fn(value)}};
+    const failWith=(code,exitCode)=>{
+      if(!error){
+        const reported=tail.map(l=>/^HOUSEMIX_WORKER_FAILURE:([a-z_]+)/.exec(l)?.[1]).filter(Boolean).at(-1);
+        error=(reported&&workerFailures[reported])||"worker";
+      }
+      done(reject,Object.assign(Error(error),{diagnostics:[...tail],exitCode}));
+    };
+    const watch=()=>{clearTimeout(idle);idle=setTimeout(()=>{if(!error){error="worker";keep(`worker silent for ${Math.round(idleMs/1000)} s, ended`)}endTree(child)},idleMs)};
     const abort=()=>{error="cancelled";endTree(child)};
     if(signal?.aborted)abort();else signal?.addEventListener("abort",abort,{once:true});
     child.on("close",()=>signal?.removeEventListener("abort",abort));
     watch();
     child.on("close",()=>clearTimeout(idle));
-    child.on("error",()=>reject(Error("runtime")));
-    child.stdin.on("error",()=>reject(Error("runtime")));
+    child.on("error",e=>{keep(`worker start error ${e?.code??""}`);clearTimeout(idle);failWith("worker",null)});
+    child.stdin.on("error",e=>keep(`worker input error ${e?.code??""}`));
+    child.stderr.setEncoding("utf8").on("data",chunk=>{
+      errBuf+=chunk;if(errBuf.length>16384)errBuf=errBuf.slice(-16384);
+      const parts=errBuf.split(/\r?\n/);errBuf=parts.pop();for(const line of parts)keep(line);
+    });
     child.stdout.setEncoding("utf8").on("data",chunk=>{
       buf+=chunk;watch();
       while(buf.includes("\n")){
-        const idx=buf.indexOf("\n"),line=buf.slice(0,idx);buf=buf.slice(idx+1);
+        const idx=buf.indexOf("\n"),line=buf.slice(0,idx).replace(/^\uFEFF/,"");buf=buf.slice(idx+1);
+        if(!line.trim())continue;
         try{const msg=JSON.parse(line);if(msg.progress)onProgress(msg.progress);
-          if(msg.result)result=msg.result;if(msg.error)error=msg.error;
-        }catch{error="runtime"}
+          if(msg.result)result=msg.result;if(msg.error&&!error)error=msg.error;
+        }catch{keep(`worker unexpected output: ${line.slice(0,120)}`);if(!error)error="worker"}
       }
     });
-    child.on("close",code=>code===0&&result&&!error?resolve(result):reject(Error(error||"runtime")));
+    child.on("close",code=>{if(errBuf)keep(errBuf);code===0&&result&&!error?done(resolve,result):failWith(error,code)});
     child.stdin.end(JSON.stringify(input));
   });
 }
 const freeBytes=folder=>{const info=fs.statfsSync(path.parse(folder).root);return info.bavail*info.bsize};
-function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=async()=>{},paired,allowed=lock.planAActivationAllowedFor,
-  worker=executeWorker,disks=createDiskReader(),free=freeBytes,systemRoot=process.env.SystemRoot,now=Date.now,provision}){
+function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=async()=>{},paired,allowed=lock.planAActivationAllowedFor,switchReleased=lock.finalSwitchReleased,
+  worker=executeWorker,disks=createDiskReader(),free=freeBytes,systemRoot=process.env.SystemRoot,now=Date.now,provision,log=()=>{}}){
   const exe=path.join(runtime,"provisioner","HouseMix.OfflineFirst.Provisioner.exe");
   const tools=path.join(runtime,"tools"),profileFile=path.join(root,"plan-a.bin");
   // A change scheduled by the operator: only a reminder; the switch itself still asks for the
@@ -110,13 +132,13 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
   }
   async function passwordState(owner,password){
     const result=await worker(exe,password===undefined?{action:"password",owner}:{action:"password",owner,password},()=>{},60000);
-    ensure(result&&typeof result.exists==="boolean","runtime");
+    ensure(result&&typeof result.exists==="boolean","worker");
     passwordKnown[owner]=result.exists;
     return result;
   }
   async function inventory(){
     const result=await worker(exe,{action:"inventory"},()=>{});
-    ensure(result?.counts&&typeof result.counts==="object","runtime");
+    ensure(result?.counts&&typeof result.counts==="object","worker");
     return result.counts;
   }
   function unseal(file){return JSON.parse(safeStorage.decryptString(fs.readFileSync(file)))}
@@ -153,7 +175,9 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       schedule:bound?readSchedule(owner):null,minFree:MIN_FREE_BYTES,canMove:bound&&s.state==="prepared"&&!active&&!paired(),cancellable:busy&&cancellable,
       state:!bound||paired()?"other":s.state,api:!!ok,lan:!!ok&&s.certificate&&await lanReady(root),certificate:s.certificate,
       suggested:!!selected[owner]?.suggested,database:bound?(selected[owner]?.database||s.database):"",media:bound?(selected[owner]?.media||s.media):"",
-      locked:!!s.config,active,busy,progress:progress[owner],activationAllowed:allowed(email)};
+      locked:!!s.config,active,busy,progress:progress[owner],
+      // Copying the data here is open to every station; the final switch only where it was released.
+      activationAllowed:true,switchAllowed:switchReleased()&&allowed(email)};
   }
   async function handle(win,action,args){
     const owner=args?.owner;
@@ -164,6 +188,7 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
     if(action==="schedule"||action==="unschedule"){
       ensure(stateOf(root).config?.owner===owner,"identity");
       if(action==="unschedule"){fs.rmSync(scheduleFile,{force:true});return;}
+      ensure(switchReleased(),"locked");
       const at=Number(args?.at);
       ensure(Number.isFinite(at)&&at>now()&&at<now()+30*864e5,"schedule");
       fs.writeFileSync(scheduleFile+".tmp",JSON.stringify({owner,at}));fs.renameSync(scheduleFile+".tmp",scheduleFile);
@@ -329,7 +354,10 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       }else finish(owner,{...result,...where,phase:"verified"});
       passwordKnown[owner]=true;
     }catch(e){
-      const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|cancelled|space|running)$/.test(e.message)?e.message:"runtime";
+      const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|database|worker|incomplete|cancelled|space|running)$/.test(e.message)?e.message:"worker";
+      // The real cause goes to the local server log (and so to "Enviar diagnóstico"), never to the screen.
+      log(`activation ${action} failed reason=${reason}${e.exitCode!=null?` exit=${e.exitCode}`:""}`);
+      for(const line of e.diagnostics??[])log(`activation cause ${line}`);
       // Choosing where to save is not an operation: the reason goes back to the screen, the last progress stays.
       if(["choose","database","media"].includes(action))throw Error(reason);
       progress[owner]={...progress[owner],phase:reason==="cancelled"?"cancelled":"failed",reason,finishedAt:now(),updatedAt:now()};

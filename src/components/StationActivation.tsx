@@ -10,7 +10,7 @@ type Progress=OperationProgress&{recovered?:boolean};
 type Disk={drive:string;free:number;size:number;label:string};
 type Schedule={owner:string;at:number};
 export type ActivationStatus={state:"new"|"resume"|"prepared"|"partial"|"other";certificate:boolean;api:boolean;lan:boolean;busy:boolean;active:boolean;
-  database:string;media:string;locked:boolean;progress?:Progress;activationAllowed?:boolean;disks?:Disk[];canMove?:boolean;cancellable?:boolean;
+  database:string;media:string;locked:boolean;progress?:Progress;activationAllowed?:boolean;switchAllowed?:boolean;disks?:Disk[];canMove?:boolean;cancellable?:boolean;
   suggested?:boolean;recommended?:string|null;chosenDrive?:string|null;schedule?:Schedule|null;minFree?:number;
   /** The local password already exists (true), does not exist yet (false), or is not known yet (null). */
   password?:boolean|null};
@@ -25,9 +25,14 @@ const reasons:Record<string,string>={
   count:"A lista de dados veio incompleta. Tente de novo em alguns minutos.",archive:"A cópia guardada não confere. Ela foi mantida para revisão.",
   authority:"Outro computador já está no comando desta rádio. Não crie um segundo.",capacity:"A rádio tem mais dados do que esta cópia consegue levar de uma vez.",
   locked:"Esta rádio ainda não está liberada para usar sem internet.",runtime:"O banco deste computador não respondeu. Nada foi apagado.",
+  database:"O House Mix não conseguiu entrar no banco deste computador. Nada foi apagado. Use “Enviar diagnóstico” para ver a causa.",
+  worker:"A etapa parou sem terminar. Nada foi apagado. Use “Enviar diagnóstico” para ver a causa.",
   cancelled:"Você parou a cópia. Nada foi apagado.",space:"Não há espaço livre suficiente nesse disco.",running:"O banco ainda estava em uso. Tente de novo.",
-  integrity:"A conferência não bateu. O banco anterior foi mantido.",review:"Copie e confira os dados de novo antes de mudar.",
+  integrity:"A conferência não bateu. O banco anterior foi mantido.",
+  incomplete:"Os dados da rádio vieram incompletos da internet (rádio ativa, configurações ou programação ativa). Nada foi copiado nem alterado. Confira a rádio no House Mix online e tente de novo.",review:"Copie e confira os dados de novo antes de mudar.",
 };
+// Shown while the final switch is not released (same text as desktop/plan-a-activation-lock.cjs).
+const FINAL_SWITCH_LOCKED="Mudança final: em breve. Sua internet está normal e não há nada para fazer aqui.";
 const backupKey=(owner:string)=>"hmd-plan-a-backup-confirmed:"+owner;
 const readBackup=(owner:string)=>{try{return localStorage.getItem(backupKey(owner))==="1"}catch{return false}};
 const writeBackup=(owner:string)=>{try{localStorage.setItem(backupKey(owner),"1")}catch{/* storage unavailable */}};
@@ -169,6 +174,7 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
   </details>;
   const serverBanner=dbExists&&server&&!status.active&&(server.phase==="slow"?
     <p role="status" className="flex items-center gap-2 rounded-xl bg-[#e6eeff] p-4 text-lg text-slate-900"><Loader2 className="animate-spin" size={20}/>Ligando o banco…</p>:
+    server.phase==="recovering"?<p role="status" className="flex items-center gap-2 rounded-xl bg-[#e6eeff] p-4 text-lg text-slate-900"><Loader2 className="animate-spin" size={20}/>{server.message||"O banco está se recuperando de um desligamento. Isso pode levar alguns minutos."}</p>:
     server.phase==="repairing"?<p role="status" className="flex items-center gap-2 rounded-xl bg-[#e6eeff] p-4 text-lg"><Loader2 className="animate-spin" size={20}/>{server.message||"Corrigindo o banco…"}</p>:
     serverDown?<div role="alert" className="space-y-3 rounded-xl bg-amber-50 p-4 text-amber-950">
       <p className="flex items-center gap-2 text-lg font-bold"><AlertCircle size={22}/>O banco deste computador não ligou.</p>
@@ -215,15 +221,23 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
     return wrap(<div className="space-y-5">
       {serverBanner}
       <Title sub={reasons[p.reason??""]??"Algo interrompeu a etapa. Nada foi apagado."}>{p.reason==="password"?"A senha local não confere":p.phase==="cancelled"?"A cópia foi interrompida":p.operation==="move"?"O banco não mudou de disco":"A cópia não terminou"}</Title>
-      {p.reason!=="password"&&<p className="text-base text-slate-700">{p.operation==="move"?"O banco continua no disco de antes.":"O que já foi copiado fica guardado e é conferido de novo quando você recomeçar."}</p>}
-      <Primary onClick={()=>{setDismissed(p.finishedAt);setScreen(p.operation==="move"?"move":"password")}}>Tentar de novo</Primary>
+      {p.reason!=="password"&&p.reason!=="incomplete"&&<p className="text-base text-slate-700">{p.operation==="move"?"O banco continua no disco de antes.":"O que já foi copiado fica guardado e é conferido de novo quando você recomeçar."}</p>}
+      <div className="flex flex-wrap items-center gap-3">
+        <Primary onClick={()=>{setDismissed(p.finishedAt);setScreen(p.operation==="move"?"move":"password")}}>Tentar de novo</Primary>
+        {(p.reason==="database"||p.reason==="worker")&&<button data-nexo-skip="" type="button" className={linkClass} onClick={()=>void diagnostic()}>Enviar diagnóstico</button>}
+      </div>
     </div>,technical);
   }
 
   const verified=p?.phase==="verified";
   const schedule=status.schedule;
   const due=!!schedule&&schedule.at<=Date.now();
-  const current:Screen=screen??(due?"change":verified?"done":schedule?"later":dbExists?"backup":"where");
+  // Final switch not released (1.0.116: every station): copying stays open, the change screens are not shown.
+  // A change already registered on this computer can still recover its access.
+  const switchLocked=status.switchAllowed===false&&!p?.recovered;
+  const wanted:Screen=screen??(due?"change":verified?"done":schedule?"later":dbExists?"backup":"where");
+  const current:Screen=switchLocked&&(wanted==="change"||wanted==="pick-time"||wanted==="later")?(verified?"done":dbExists?"backup":"where"):wanted;
+  const lockedNote=<p role="status" className="rounded-xl bg-slate-100 p-4 text-lg text-slate-900">{FINAL_SWITCH_LOCKED}</p>;
   const backupDone=readBackup(owner);
   // Only an existing password is typed once; a new one (or one not confirmed yet) is typed twice.
   const typeOnce=status.state==="prepared"&&status.password===true;
@@ -300,13 +314,16 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
 
   // 6. Done: schedule the change or leave it for later.
   if(current==="done")return wrap(<div className="space-y-6">
-    <Title sub="O House Mix continua usando a internet. Escolha quando passar a usar este computador sem internet.">
+    <Title sub={switchLocked?"Os dados copiados ficam guardados neste computador. O House Mix continua usando a internet.":"O House Mix continua usando a internet. Escolha quando passar a usar este computador sem internet."}>
       <span className="flex items-center gap-2"><CheckCircle2 className="text-emerald-700" size={28}/>Tudo copiado e conferido</span></Title>
     {p&&<p className="text-lg">{p.rows!=null?`${new Intl.NumberFormat("pt-BR").format(p.rows)} registros`:""}{p.files!=null?` · ${new Intl.NumberFormat("pt-BR").format(p.files)} arquivos`:""}{p.startedAt&&p.finishedAt?` · levou ${formatDuration(p.finishedAt-p.startedAt)}`:""}</p>}
-    <div className="flex flex-wrap items-center gap-3">
+    {switchLocked?<>
+      {lockedNote}
+      {schedule&&<button data-nexo-skip="" type="button" className={linkClass} disabled={busy} onClick={()=>void act("unschedule")}>Cancelar o agendamento anterior</button>}
+    </>:<div className="flex flex-wrap items-center gap-3">
       <Primary onClick={()=>setScreen("pick-time")}>Agendar mudança</Primary>
       <button data-nexo-skip="" type="button" className={secondaryClass} onClick={()=>setScreen("later")}>Deixar para depois</button>
-    </div>
+    </div>}
   </div>,technical);
   if(current==="pick-time"){
     const options=[{label:"Hoje às 23h",at:nextAt(23)},{label:"Amanhã às 3h",at:nextAt(3,1)}].filter(o=>o.at>Date.now()+60000);
