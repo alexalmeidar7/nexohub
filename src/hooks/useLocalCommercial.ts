@@ -18,7 +18,7 @@ export type LocalProgramsRequest = NonNullable<NonNullable<Window["houseMixDeskt
   subscribePrograms?: (listener:(snapshot:unknown) => void) => () => void;
   subscribeScripts?: (listener:(snapshot:{cursor:string}|null) => void) => () => void;
 };
-export type CommercialDomain = "citations" | "promotions" | "campaigns" | "ads-categories" | "presenters" | "clients" | "blitz" | "agenda" | "promo-screen" | "broadcast" | "studio-web" | "studio-images" | "teleprompters" | "vmix-connections" | "vmix-buttons" | "vmix-presets" | "station-profile" | "station-settings";
+export type CommercialDomain = "citations" | "promotions" | "campaigns" | "ads-categories" | "presenters" | "clients" | "blitz" | "agenda" | "promo-screen" | "broadcast" | "studio-web" | "studio-images" | "teleprompters" | "vmix-connections" | "vmix-buttons" | "vmix-presets" | "station-profile" | "station-settings" | "audience-history";
 export type CommercialRow = { id: string; version: number; data: Record<string, unknown> };
 type Catalogue = { rows: CommercialRow[]; canWrite: boolean; conflicts: number; sourceCount: number };
 const empty: Catalogue = { rows: [], canWrite: false, conflicts: 0, sourceCount: 0 };
