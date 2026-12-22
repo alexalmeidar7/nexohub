@@ -11,6 +11,7 @@ import PairWorkstation from "./PairWorkstation";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {LocalVmixData} from "@/lib/vmixData";
 import {LocalSorteiosData} from "@/lib/sorteiosData";
+import LocalOnlineOnlyModule from "./LocalOnlineOnlyModule";
 const ProgramaForm=lazy(()=>import("./ProgramaForm"));
 const AgendaPage=lazy(()=>import("./AgendaPage"));
 const ClientesPage=lazy(()=>import("./ClientesPage"));
@@ -34,7 +35,7 @@ const operationalTabs=[
   ["scripts","Roteiros"],["clients","Clientes"],["blitz","Blitz"],["logos","Logos de Patrocinadores"],
   ["citations","Citações"],["promotions","Promoções"],["campaigns","Campanhas ADS"],
   ["broadcast","Broadcast"],["studio-images","Cenários por imagens"],["studio-web","Cenários Web"],["teleprompters","Teleprompter"],
-  ["promo-screen","Tela de Promoções"],["sorteios","Sorteios"],["audience","Audiência"],
+  ["promo-screen","Tela de Promoções"],["sorteios","Sorteios"],["audience","Audiência"],["social","Redes sociais"],
   ["poll","Enquetes"],["battle","Batalha Musical"],["quiz","Quiz"],["interactivity","Interatividade"],
 ] as const;
 type OperationalTab=typeof operationalTabs[number][0];
@@ -260,6 +261,9 @@ export default function LocalHouseMixWorkspace(){
                       <SorteiosPage effectiveUserId={mode.config.sourceOwner}/>
                     </LocalSorteiosData>;
                     case "audience": return <LocalAudienceHistory request={request}/>;
+                    case "social": return <LocalOnlineOnlyModule title="Redes sociais"
+                      reason="As contas do Instagram e do YouTube são conectadas por OAuth e as publicações agendadas são feitas pela nuvem, que guarda as credenciais. Sem internet e sem a nuvem não há como conectar contas, agendar nem publicar."
+                      items={["Conectar ou desconectar contas","Agendar, acompanhar e cancelar publicações","Regras por programa e integração do WhatsApp"]}/>;
                     case "promo-screen": return <DesktopPromoScreen request={request} owner={mode.config.sourceOwner} slug={mode.config.slug??""}/>;
                     default: return <LocalInteractivityPanel key={tab} bridge={request} primary={primary} kind={tab}/>;
                   }
