@@ -61,3 +61,55 @@ test("a worker that stops reporting is ended, so the activation does not stay bu
  await assert.rejects(executeWorker(process.execPath,{},()=>{},300,["-e","setTimeout(()=>{},60000)"]),/runtime/);
  assert.ok(Date.now()-started<10000);
 });
+test("cancel ends the worker tree and reports a cancelled operation",async()=>{
+ const {executeWorker}=require("./station-activation.cjs");
+ const controller=new AbortController();
+ const running=executeWorker(process.execPath,{},()=>{},60000,["-e","setTimeout(()=>{},60000)"],controller.signal);
+ setTimeout(()=>controller.abort(),200);
+ await assert.rejects(running,/cancelled/);
+});
+test("new installations suggest the disk with most free space and keep the user's choice",{skip:process.platform!=="win32"&&"Windows drive paths"},async()=>{
+ const root=make(),owner=crypto.randomUUID(),disk=fs.mkdtempSync(path.join(os.tmpdir(),"hmd-disk-"));
+ const disks=async()=>[{drive:"C:",free:10e9,size:2e11},{drive:"Z:",free:9e11,size:1e12}];
+ const service=createActivation({root,runtime:root,app:{getPath:()=>root},paired:()=>false,ready:()=>false,disks,systemRoot:"C:\\Windows"});
+ const first=await service.status(owner);
+ assert.equal(first.database,"Z:\\HouseMix\\HouseMix-Dados");
+ assert.equal(first.media,"Z:\\HouseMix\\HouseMix-Midias");
+ assert.equal(first.suggested,true);
+ assert.equal(first.disks.length,2);
+ assert.equal(first.canMove,false,"nothing to move before the database exists");
+ const dialog={showOpenDialog:async()=>({canceled:false,filePaths:[fs.realpathSync.native(disk)]})};
+ const chosen=createActivation({root,runtime:root,app:{getPath:()=>root},dialog,paired:()=>false,ready:()=>false,disks,systemRoot:"C:\\Windows"});
+ await chosen.status(owner);
+ await chosen.handle(null,"database",{owner});
+ const after=await chosen.status(owner);
+ assert.equal(after.database,path.join(fs.realpathSync.native(disk),"HouseMix-Dados"));
+ assert.equal(after.suggested,false);
+});
+test("move is offered only while Plan A is not active and runs through the wizard",{skip:process.platform!=="win32"&&"Windows drive paths"},async()=>{
+ const root=make(),owner=crypto.randomUUID(),data=path.join(root,"managed-postgres","data"),target=fs.mkdtempSync(path.join(os.tmpdir(),"hmd-target-"));
+ fs.mkdirSync(data,{recursive:true});fs.writeFileSync(path.join(data,"PG_VERSION"),"17");
+ fs.writeFileSync(path.join(root,"database-credential.bin"),"sealed");
+ fs.writeFileSync(path.join(root,"activation-path.json"),JSON.stringify({owner,database:root,media:path.join(root,"media"),deviceId:"d"}));
+ const identity=require("./device-identity.cjs");
+ const device=identity.getDesktopDeviceIdentity(root);
+ fs.writeFileSync(path.join(root,"activation-path.json"),JSON.stringify({owner,database:root,media:path.join(root,"media"),deviceId:device.deviceId}));
+ const realFetch=global.fetch;
+ global.fetch=async()=>new Response(JSON.stringify({ok:true,service:"housemix-local-api"}),{headers:{"X-HouseMix-Local-Process":"1"}});
+ try{
+  const dialog={showOpenDialog:async()=>({canceled:false,filePaths:[fs.realpathSync.native(target)]}),showMessageBox:async()=>({response:1})};
+  const worker=async(_exe,input)=>({counts:{programs:1}});
+  const service=createActivation({root,runtime:root,app:{getPath:()=>root},dialog,paired:()=>false,ready:()=>true,start:async()=>{},stop:async()=>{},
+   worker,disks:async()=>[],free:()=>1e12});
+  assert.equal((await service.status(owner)).canMove,true);
+  await service.handle(null,"move",{owner});
+  const done=(await service.status(owner)).progress;
+  assert.equal(done.phase,"moved",JSON.stringify(done));
+  assert.equal(done.database,path.join(fs.realpathSync.native(target),"HouseMix-Dados"));
+  assert.ok(done.finishedAt>=done.startedAt);
+  assert.equal(stateOf(root).state,"prepared");
+  assert.equal(stateOf(root).database,done.database);
+  fs.writeFileSync(path.join(root,"plan-a.bin"),"x");
+  assert.equal((await service.status(owner)).canMove,false,"never while Plan A is active");
+ }finally{global.fetch=realFetch}
+});

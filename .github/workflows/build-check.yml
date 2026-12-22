@@ -64,6 +64,10 @@ jobs:
 
       - name: Testar tela de login do Desktop
         run: bunx vitest run src/test/loginScreen.test.tsx
+      - name: Testar painel de progresso e mudança do banco local
+        run: bunx vitest run src/test/activationProgress.test.ts
+      - name: Testar mudança do banco local no Desktop
+        run: node --test desktop/database-move.test.cjs desktop/station-activation.test.cjs
 
       - name: Testar metadados da página Downloads
         run: bunx vitest run src/lib/desktopRelease.test.ts

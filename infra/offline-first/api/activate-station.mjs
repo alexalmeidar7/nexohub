@@ -114,7 +114,7 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
       let done=0,mediaBytes=0;
       for(const id of ids){
         mediaBytes+=(await verifyArchive(folder,key,id)).length;
-        report({phase:"media",done:++done,total:ids.size,mediaBytes});
+        report({phase:"verify",done:++done,total:ids.size,mediaBytes});
       }
       check(mediaBytes===r.mediaBytes,"media");
       return {...r,recovered:true};
@@ -174,7 +174,7 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
       for(const row of batch){
         check(await archive(folder,key,row.content)===row.sha256,"media");
         verified.set(row.sha256,row.content.length);mediaBytes+=row.content.length;
-        report({phase:"media",done:++done,total:+counts.media,mediaBytes});
+        report({phase:"verify",done:++done,total:+counts.media,mediaBytes});
       }
     }
     check(done===+counts.media);

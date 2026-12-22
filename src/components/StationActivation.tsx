@@ -1,9 +1,12 @@
 import {useCallback,useEffect,useState} from "react";
-import {Check,Database,FolderOpen,Loader2,ShieldCheck} from "lucide-react";
+import {Check,Database,FolderOpen,HardDrive,ShieldCheck} from "lucide-react";
+import ActivationProgressPanel from "./ActivationProgressPanel";
+import {formatGb,running,type OperationProgress} from "@/lib/activationProgress";
 import {supabase} from "@/integrations/supabase/client";
 
-type Progress={phase:string;table?:string;total?:number;done?:number;bytes?:number;rows?:number;files?:number;mediaBytes?:number;reason?:string;recovered?:boolean};
-type Status={state:"new"|"resume"|"prepared"|"partial"|"other";certificate:boolean;api:boolean;lan:boolean;busy:boolean;active:boolean;database:string;media:string;locked:boolean;progress?:Progress;activationAllowed?:boolean};
+type Progress=OperationProgress&{recovered?:boolean};
+type Disk={drive:string;free:number;size:number;label:string};
+type Status={state:"new"|"resume"|"prepared"|"partial"|"other";certificate:boolean;api:boolean;lan:boolean;busy:boolean;active:boolean;database:string;media:string;locked:boolean;progress?:Progress;activationAllowed?:boolean;disks?:Disk[];canMove?:boolean;cancellable?:boolean;suggested?:boolean};
 const messages:Record<string,string>={
   identity:"Entre novamente com a conta titular da emissora.",station:"Não foi possível confirmar uma única emissora ativa para a conta.",
   principal:"O computador principal mudou. Confira a seleção antes de continuar.",existing:"Há outra instalação ou vínculo. Preserve as pastas e confira a conta e o computador.",
@@ -13,16 +16,25 @@ const messages:Record<string,string>={
   count:"A listagem está incompleta. Repita quando a origem estiver estável.",archive:"O arquivo local não confere. Preserve a cópia para revisão.",
   authority:"Já existe uma autoridade de operação. Não crie outro principal.",capacity:"O acervo ultrapassa o limite seguro desta importação.",
   locked:"A ativação definitiva não está liberada para esta conta.",
-  runtime:"Confira o espaço, as permissões e a inicialização do servidor. Não apague a instalação."
+  runtime:"Confira o espaço, as permissões e a inicialização do servidor. Não apague a instalação.",
+  cancelled:"Cancelado. Nada foi apagado no Supabase.",space:"Espaço livre insuficiente no disco de destino.",
+  running:"O PostgreSQL local ainda estava em uso. Tente novamente."
 };
-const phases:Record<string,string>={prepare:"Preparando PostgreSQL",ready:"Banco preparado",source:"Lendo dados da emissora",programs:"Importando programação e mídias",music:"Validando histórico musical",media:"Verificando arquivos",verified:"Importação verificada",active:"Plano A autorizado",failed:"Etapa interrompida"};
 const steps=[
   {title:"Preparar computador",hint:"Escolha onde ficam o banco e as mídias e prepare o PostgreSQL neste computador."},
   {title:"Criar senha",hint:"A senha local é independente do login online e protege o acesso ao banco desta emissora."},
   {title:"Importar dados",hint:"Copia programação, músicas, roteiros, comercial e mídias da emissora para este computador."},
   {title:"Ativar e reiniciar",hint:"Confere a origem, entrega o Plano A a este principal e pede o reinício do HMD."},
 ];
-const size=(bytes=0)=>new Intl.NumberFormat("pt-BR",{maximumFractionDigits:2}).format(bytes/1048576)+" MB";
+const driveOf=(folder:string)=>/^[a-z]:/i.test(folder)?folder.slice(0,2).toUpperCase():"";
+function DiskList({disks,highlight}:{disks:Disk[];highlight?:string}){
+  if(!disks.length)return null;
+  return <ul className="grid gap-1 text-xs sm:grid-cols-2" aria-label="Espaço livre dos discos">
+    {disks.map(d=><li key={d.drive} className={"flex items-center gap-2 rounded-lg px-2 py-1 "+(d.drive===highlight?"bg-blue-50 ring-1 ring-blue-300":"bg-slate-50")}>
+      <HardDrive size={13}/><b>{d.drive}</b>{d.label&&<span className="truncate text-slate-500">{d.label}</span>}
+      <span className="ml-auto whitespace-nowrap">{formatGb(d.free)} livres de {formatGb(d.size)}</span></li>)}
+  </ul>;
+}
 // The backup confirmation survives remounts and app updates; once the database is prepared it is implied.
 const backupKey=(owner:string)=>"hmd-plan-a-backup-confirmed:"+owner;
 const readBackup=(owner:string)=>{try{return localStorage.getItem(backupKey(owner))==="1"}catch{return false}};
@@ -61,6 +73,11 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
     }catch{setError("Etapa não concluída. Confira a sessão do titular e tente novamente.")}
     finally{setWorking(false);setPassword("");setRepeat("")}
   }
+  async function local(action:"cancel"|"move"){
+    if(!call||working&&action==="move")return;
+    setError("");
+    try{await call(action,{owner});await refresh()}catch{setError("Etapa não concluída. Confira o computador e tente novamente.")}
+  }
   const p=status?.progress,busy=working||!!status?.busy,verified=p?.phase==="verified";
   const backup=backupChecked||(!!status&&status.state!=="new"&&status.state!=="resume");
   const passwordReady=password.length>=10&&password===repeat;
@@ -77,7 +94,6 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
   return <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-800">
     <div className="flex flex-wrap items-center gap-3"><Database size={22} className="text-blue-700"/>
       <div><h3 className="font-bold">Modo local · Plano A</h3><p className="text-xs text-slate-600">{email} · Principal {principal||"não definido"}</p></div>
-      {busy&&<Loader2 className="animate-spin" size={18}/>}
     </div>
     <div className="grid gap-2 sm:grid-cols-2">
       <div className="rounded-lg bg-slate-50 p-3">PostgreSQL · <b>{!status?"Verificando":status.api?"API e banco disponíveis":status.state==="new"?"Não preparado":status.state==="prepared"?"Aguardando servidor":"Verificar instalação"}</b></div>
@@ -99,6 +115,8 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
         <p className="text-xs text-slate-600">{steps[step].hint}</p>
         {step===0&&<>
           <p>O HMD continua online até a confirmação e o reinício. O assistente não desliga o Supabase.</p>
+          <DiskList disks={status.disks??[]} highlight={driveOf(status.database)}/>
+          {status.suggested&&<p className="text-xs text-blue-900">Sugestão: o disco com mais espaço livre. Use "Escolher" para outra pasta.</p>}
           {(["database","media"] as const).map(k=><div key={k} className="flex items-center gap-3">
             <div className="min-w-0 grow"><b>{k==="database"?"Banco de dados":"Cópia protegida das mídias"}</b><div className="break-all text-xs text-slate-600">{status[k]}</div></div>
             {!status.locked&&(k==="media"||status.state==="new")&&<button className="flex items-center gap-1 rounded-lg border px-3 py-2" type="button" onClick={()=>void execute(k)}><FolderOpen size={15}/>Escolher</button>}
@@ -130,6 +148,13 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
           {step<3&&<button type="button" className={secondary} disabled={!canContinue} onClick={()=>setView(step+1)}>Continuar</button>}
         </div>
       </fieldset>}
+      {status.canMove&&!status.active&&<div className="space-y-2 rounded-xl bg-slate-50 p-3">
+        <b>Mover banco local para outra pasta</b>
+        <p className="text-xs text-slate-600">Disponível enquanto o Plano A não está ativado. O PostgreSQL local é parado, a pasta de dados é copiada, a cópia é conferida arquivo por arquivo, o banco é reiniciado no novo local e validado. Só então a pasta antiga é apagada. Nada é alterado no Supabase.</p>
+        <p className="break-all text-xs">Banco atual: <b>{status.database}</b></p>
+        <DiskList disks={status.disks??[]} highlight={driveOf(status.database)}/>
+        <button type="button" disabled={busy||running(p)} className="rounded-lg border px-3 py-2 disabled:opacity-40" onClick={()=>void local("move")}>Mover banco local…</button>
+      </div>}
       {(status.active||step===3)&&status.api&&<div className="rounded-xl bg-slate-50 p-3">
         <b>Pareamento LAN (opcional)</b>
         <p className="text-xs text-slate-600">Permite que os computadores secundários leiam este banco pela rede da rádio.</p>
@@ -137,12 +162,8 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
           <button type="button" disabled={busy} className="mt-2 rounded-lg border px-3 py-2" onClick={()=>void execute("lan")}>Preparar pareamento LAN</button>}
       </div>}
     </>}
-    {p&&<div className="rounded-xl bg-slate-50 p-3" role="status"><b>{phases[p.phase]}</b>
-      {p.phase==="source"&&p.table&&<p>{p.table}</p>}
-      {["source","media"].includes(p.phase)&&!!p.total&&<><progress className="w-full" value={p.done} max={p.total}/><p>{p.done} de {p.total} nesta etapa</p></>}
-      {p.rows!=null&&<p>{p.rows} registros lidos · {size(p.bytes)} · {p.files??0} arquivos conferidos · {size(p.mediaBytes)}</p>}
-      {p.reason&&<p className="text-red-800">{messages[p.reason]||"Divergência na importação. Mantenha a operação online e revise os registros antes de prosseguir."}</p>}
-    </div>}
+    {p&&<ActivationProgressPanel progress={p} cancellable={!!status?.cancellable} onCancel={()=>void local("cancel")}
+      failure={p.reason?messages[p.reason]||"Divergência na importação. Mantenha a operação online e revise os registros antes de prosseguir.":undefined}/>}
     {error&&<p role="alert">{error}</p>}
   </section>
 }
