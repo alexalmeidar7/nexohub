@@ -12,6 +12,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import {LocalVmixData} from "@/lib/vmixData";
 import {LocalSorteiosData} from "@/lib/sorteiosData";
 import LocalOnlineOnlyModule from "./LocalOnlineOnlyModule";
+import {LocalReportsData} from "@/lib/reportsData";
 const ProgramaForm=lazy(()=>import("./ProgramaForm"));
 const AgendaPage=lazy(()=>import("./AgendaPage"));
 const ClientesPage=lazy(()=>import("./ClientesPage"));
@@ -30,12 +31,13 @@ const PromocoesKiosk=lazy(()=>import("@/pages/Promocoes"));
 const VmixPage=lazy(()=>import("./VmixPage"));
 const SorteiosPage=lazy(()=>import("./SorteiosPage"));
 const LocalAudienceHistory=lazy(()=>import("./LocalAudienceHistory"));
+const RelatoriosPage=lazy(()=>import("./RelatoriosPage"));
 const operationalTabs=[
   ["music","Música no Ar"],["vmix","vMix"],["programs","Programas"],["presenters","Apresentadores"],["agenda","Agenda"],
   ["scripts","Roteiros"],["clients","Clientes"],["blitz","Blitz"],["logos","Logos de Patrocinadores"],
   ["citations","Citações"],["promotions","Promoções"],["campaigns","Campanhas ADS"],
   ["broadcast","Broadcast"],["studio-images","Cenários por imagens"],["studio-web","Cenários Web"],["teleprompters","Teleprompter"],
-  ["promo-screen","Tela de Promoções"],["sorteios","Sorteios"],["audience","Audiência"],["social","Redes sociais"],["site","Site"],["link-bio","Link Bio"],
+  ["promo-screen","Tela de Promoções"],["sorteios","Sorteios"],["audience","Audiência"],["social","Redes sociais"],["site","Site"],["link-bio","Link Bio"],["reports","Relatórios"],
   ["poll","Enquetes"],["battle","Batalha Musical"],["quiz","Quiz"],["interactivity","Interatividade"],
 ] as const;
 type OperationalTab=typeof operationalTabs[number][0];
@@ -270,6 +272,9 @@ export default function LocalHouseMixWorkspace(){
                     case "link-bio": return <LocalOnlineOnlyModule title="Link Bio"
                       reason="A página pública do Link Bio é servida pela nuvem e lida diretamente dela. Edições feitas no Plano A não voltam para a nuvem e não apareceriam para quem acessa o link."
                       items={["Logo, cores, botões e links","Imagens da página","Prévia dos dados públicos do player"]}/>;
+                    case "reports": return <LocalReportsData request={request} ownerId={mode.config.sourceOwner}>
+                      <RelatoriosPage effectiveUserId={mode.config.sourceOwner}/>
+                    </LocalReportsData>;
                     case "promo-screen": return <DesktopPromoScreen request={request} owner={mode.config.sourceOwner} slug={mode.config.slug??""}/>;
                     default: return <LocalInteractivityPanel key={tab} bridge={request} primary={primary} kind={tab}/>;
                   }
