@@ -32,9 +32,16 @@ describe("Usar o House Mix sem internet",()=>{
     setup({activationAllowed:false});
     expect(await screen.findByText("Ainda não disponível para esta rádio")).toBeTruthy();
     expect(screen.queryByText("Onde salvar os dados")).toBeNull();
-    expect(screen.queryByText("Repita a senha")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByText("Detalhes técnicos")).toBeNull();
+  });
+  it("fica fora do estilo em maiúsculas da página: tela e botões marcados, sem <label>",async()=>{
+    setup({});
+    expect(await screen.findByText("Onde salvar os dados")).toBeTruthy();
+    const root=document.querySelector("section[data-hm-offline]")!;
+    expect(root.hasAttribute("data-nexo-skip")).toBe(true);
+    for(const button of root.querySelectorAll("button"))expect(button.hasAttribute("data-nexo-skip")).toBe(true);
+    expect(root.querySelectorAll("label").length).toBe(0);
   });
   it("fora do computador principal não oferece o assistente",async()=>{
     setup({},{allowed:false});
@@ -87,6 +94,8 @@ describe("Usar o House Mix sem internet",()=>{
     setup({state:"prepared",api:true,canMove:true,database:"D:\\HouseMix\\HouseMix-Dados",chosenDrive:"D:"});
     expect(await screen.findByText("Digite a senha local")).toBeTruthy();
     expect(screen.getByText(/O banco já existe neste computador, no disco D\./)).toBeTruthy();
+    expect(screen.queryByText("Repita a senha")).toBeNull();
+    expect(document.querySelectorAll("input[type=password]").length).toBe(1);
     expect(screen.queryByText("Onde salvar os dados")).toBeNull();
     expect(screen.queryByRole("button",{name:"Voltar"})).toBeNull();
     fireEvent.click(screen.getByRole("button",{name:"Mudar o banco de disco"}));

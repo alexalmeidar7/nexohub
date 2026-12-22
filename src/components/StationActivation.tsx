@@ -42,7 +42,7 @@ const linkClass="text-base font-semibold text-[#0047d6] underline underline-offs
 /** The main button; when it cannot be used, the reason is written right next to it. */
 function Primary({children,onClick,blocked}:{children:ReactNode;onClick:()=>void;blocked?:string}){
   return <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-    <button type="button" className={primaryClass} disabled={!!blocked} onClick={onClick}>{children}</button>
+    <button data-nexo-skip="" type="button" className={primaryClass} disabled={!!blocked} onClick={onClick}>{children}</button>
     {blocked&&<p className="text-base text-slate-700" data-testid="blocked-reason">{blocked}</p>}
   </div>;
 }
@@ -131,7 +131,7 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
     catch{setNotice("Não foi possível salvar o diagnóstico.")}
   }
 
-  const wrap=(body:ReactNode,details?:ReactNode)=><section className="space-y-6 rounded-2xl bg-white p-6 text-slate-900 sm:p-8" aria-labelledby="hm-offline-title">
+  const wrap=(body:ReactNode,details?:ReactNode)=><section data-hm-offline="" data-nexo-skip="" className="space-y-6 rounded-2xl bg-white p-6 text-slate-900 sm:p-8" aria-labelledby="hm-offline-title">
     <div className="flex items-center gap-3">
       <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#e6eeff] text-[#0047d6]"><WifiOff size={24}/></span>
       <h2 id="hm-offline-title" className="text-xl font-bold text-slate-950">Usar o House Mix sem internet</h2>
@@ -162,7 +162,7 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
       {p?.reason&&<><dt className="font-semibold">Último erro</dt><dd>{p.reason}</dd></>}
       <dt className="font-semibold">Principal</dt><dd>{principal||"não definido"}{email?` · ${email}`:""}</dd>
     </dl>
-    {status.api&&!status.certificate&&<button type="button" className={linkClass+" mt-3"} disabled={busy} onClick={()=>void act("lan",{},true)}>Preparar pareamento LAN</button>}
+    {status.api&&!status.certificate&&<button data-nexo-skip="" type="button" className={linkClass+" mt-3"} disabled={busy} onClick={()=>void act("lan",{},true)}>Preparar pareamento LAN</button>}
     {status.api&&!status.certificate&&busy&&<span className="ml-3 text-sm">Aguarde a etapa em andamento.</span>}
   </details>;
   const serverBanner=dbExists&&server&&!status.active&&(server.phase==="slow"?
@@ -172,9 +172,9 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
       <p className="flex items-center gap-2 text-lg font-bold"><AlertCircle size={22}/>O banco deste computador não ligou.</p>
       <p className="text-base">{server.cause||server.message||"O House Mix vai tentar de novo sozinho."} O House Mix tenta de novo sozinho.</p>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className={primaryClass} disabled={fixing||busy} onClick={()=>void fixNow()}>{fixing?<><Loader2 className="animate-spin" size={18}/>Corrigindo…</>:"Corrigir agora"}</button>
+        <button data-nexo-skip="" type="button" className={primaryClass} disabled={fixing||busy} onClick={()=>void fixNow()}>{fixing?<><Loader2 className="animate-spin" size={18}/>Corrigindo…</>:"Corrigir agora"}</button>
         {busy&&!fixing&&<span className="text-base">Aguarde a etapa em andamento terminar.</span>}
-        <button type="button" className={linkClass} onClick={()=>void diagnostic()}>Enviar diagnóstico</button>
+        <button data-nexo-skip="" type="button" className={linkClass} onClick={()=>void diagnostic()}>Enviar diagnóstico</button>
       </div>
     </div>:null);
 
@@ -202,7 +202,7 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
         </ol>
         <p className="text-base text-slate-700">Tempo decorrido: {formatDuration(Date.now()-(p!.startedAt??Date.now()))}</p>
         {status.cancellable&&<div className="flex flex-wrap items-center gap-3">
-          <button type="button" className={secondaryClass} onClick={()=>void call("cancel",{owner})}>Parar</button>
+          <button data-nexo-skip="" type="button" className={secondaryClass} onClick={()=>void call("cancel",{owner})}>Parar</button>
           <span className="text-base text-slate-700">Parar é seguro: nada é apagado. Depois é só começar de novo.</span></div>}
       </div>:<ActivationProgressPanel progress={p!} cancellable={!!status.cancellable} onCancel={()=>void call("cancel",{owner})}/>}
     </div>,technical);
@@ -227,14 +227,14 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
   const busyReason=busy?"Aguarde: outra etapa está em andamento.":undefined;
   const serverReason=serverDown?"O banco precisa ligar primeiro. Use “Corrigir agora”.":undefined;
   const passwordInputs=(two:boolean)=><div className="grid max-w-xl gap-4">
-    <label className="space-y-1 text-lg font-semibold">Senha local
-      <input className="block h-12 w-full rounded-xl bg-slate-100 px-4 text-lg font-normal outline-none focus:bg-white focus:ring-2 focus:ring-[#0055ff]" type="password"
-        value={password} minLength={10} maxLength={128} autoComplete={two?"new-password":"current-password"} onChange={e=>setPassword(e.target.value)}/></label>
-    {two&&<label className="space-y-1 text-lg font-semibold">Repita a senha
-      <input className="block h-12 w-full rounded-xl bg-slate-100 px-4 text-lg font-normal outline-none focus:bg-white focus:ring-2 focus:ring-[#0055ff]" type="password"
-        value={repeat} minLength={10} maxLength={128} autoComplete="new-password" onChange={e=>setRepeat(e.target.value)}/></label>}
+    <div className="space-y-1"><span id="hm-offline-pw" className="block text-lg font-semibold">Senha local</span>
+      <input aria-labelledby="hm-offline-pw" className="block h-12 w-full rounded-xl bg-slate-100 px-4 text-lg font-normal outline-none focus:bg-white focus:ring-2 focus:ring-[#0055ff]" type="password"
+        value={password} minLength={10} maxLength={128} autoComplete={two?"new-password":"current-password"} onChange={e=>setPassword(e.target.value)}/></div>
+    {two&&<div className="space-y-1"><span id="hm-offline-pw2" className="block text-lg font-semibold">Repita a senha</span>
+      <input aria-labelledby="hm-offline-pw2" className="block h-12 w-full rounded-xl bg-slate-100 px-4 text-lg font-normal outline-none focus:bg-white focus:ring-2 focus:ring-[#0055ff]" type="password"
+        value={repeat} minLength={10} maxLength={128} autoComplete="new-password" onChange={e=>setRepeat(e.target.value)}/></div>}
   </div>;
-  const back=(to:Screen)=><button type="button" className={secondaryClass} onClick={()=>setScreen(to)}>Voltar</button>;
+  const back=(to:Screen)=><button data-nexo-skip="" type="button" className={secondaryClass} onClick={()=>setScreen(to)}>Voltar</button>;
 
   // 4. Where to keep the data (first step: no "Voltar").
   if(current==="where"||current==="move"){
@@ -247,7 +247,7 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
       <Title sub={moving?"Escolha o disco para onde o banco vai. Ele é copiado e conferido antes de qualquer troca.":"Escolha o disco deste computador onde os dados da rádio vão ficar. Já marcamos o melhor para você."}>{moving?"Mudar o banco de disco":"Onde salvar os dados"}</Title>
       {disks.length?<div role="radiogroup" aria-label="Discos" className="grid gap-3 sm:grid-cols-2">
         {disks.map(d=>{const selected=d.drive===chosen,isHere=moving&&d.drive===here;
-          return <button key={d.drive} type="button" role="radio" aria-checked={selected} disabled={busy||isHere}
+          return <button data-nexo-skip="" key={d.drive} type="button" role="radio" aria-checked={selected} disabled={busy||isHere}
             onClick={()=>moving?setMoveTo(d.drive):void act("choose",{drive:d.drive})}
             className={"flex items-center gap-4 rounded-2xl p-5 text-left "+(selected?"bg-[#0055ff] text-white":"bg-slate-100 text-slate-950 hover:bg-slate-200")+(isHere?" opacity-80":"")}>
             <HardDrive size={30}/>
@@ -261,7 +261,7 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
           </button>})}
       </div>:<p className="rounded-xl bg-amber-50 p-4 text-lg text-amber-950">Nenhum disco deste computador tem {formatGb(status.minFree)} livres. Libere espaço e volte aqui.</p>}
       {custom&&<p className="text-base">Você escolheu outra pasta no disco {letter(chosen)}.</p>}
-      {!moving&&<button type="button" className={linkClass} disabled={busy} onClick={()=>void act("database")}>Escolher outra pasta</button>}
+      {!moving&&<button data-nexo-skip="" type="button" className={linkClass} disabled={busy} onClick={()=>void act("database")}>Escolher outra pasta</button>}
       <div className="flex flex-wrap items-center gap-3">
         {moving&&back("backup")}
         <Primary blocked={reason} onClick={()=>moving?void act("move",{drive:chosen}).then(()=>setScreen(null)):setScreen("backup")}>{moving?`Mudar para o disco ${letter(chosen)||"…"}`:"Continuar"}</Primary>
@@ -275,8 +275,8 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
     <Title sub="Os dados continuam na nuvem, mas é importante ter uma cópia de segurança guardada antes de copiar tudo para este computador.">Você tem uma cópia de segurança recente da rádio?</Title>
     <div className="flex flex-wrap items-center gap-3">
       {status.state==="new"&&back("where")}
-      <Primary onClick={()=>{writeBackup(owner);setScreen("password")}}>Sim, tenho uma cópia</Primary>
-      <button type="button" className={linkClass} onClick={()=>setNotice("Faça a cópia de segurança da rádio antes de continuar. Quando tiver, volte aqui e responda “Sim”.")}>Ainda não tenho</button>
+      <Primary onClick={()=>{writeBackup(owner);setNotice("");setScreen("password")}}>Sim, tenho uma cópia</Primary>
+      <button data-nexo-skip="" type="button" className={linkClass} onClick={()=>setNotice("Faça a cópia de segurança da rádio antes de continuar. Quando tiver, volte aqui e responda “Sim”.")}>Ainda não tenho</button>
     </div>
   </div>,technical);
   if(current==="backup"||current==="password")return wrap(<div className="space-y-6">
@@ -289,7 +289,7 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
       {status.state==="new"&&back("where")}
       <Primary blocked={busyReason??passwordReason??serverReason} onClick={()=>void begin()}>Começar</Primary>
     </div>
-    {status.canMove&&<button type="button" className={linkClass} disabled={busy} onClick={()=>{setMoveTo("");setScreen("move")}}>Mudar o banco de disco</button>}
+    {status.canMove&&<button data-nexo-skip="" type="button" className={linkClass} disabled={busy} onClick={()=>{setMoveTo("");setScreen("move")}}>Mudar o banco de disco</button>}
     <p className="text-base text-slate-700">Ao começar, o House Mix prepara o banco, liga, copia os dados da rádio e confere tudo sozinho. A internet continua sendo usada até a mudança.</p>
   </div>,technical);
 
@@ -300,7 +300,7 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
     {p&&<p className="text-lg">{p.rows!=null?`${new Intl.NumberFormat("pt-BR").format(p.rows)} registros`:""}{p.files!=null?` · ${new Intl.NumberFormat("pt-BR").format(p.files)} arquivos`:""}{p.startedAt&&p.finishedAt?` · levou ${formatDuration(p.finishedAt-p.startedAt)}`:""}</p>}
     <div className="flex flex-wrap items-center gap-3">
       <Primary onClick={()=>setScreen("pick-time")}>Agendar mudança</Primary>
-      <button type="button" className={secondaryClass} onClick={()=>setScreen("later")}>Deixar para depois</button>
+      <button data-nexo-skip="" type="button" className={secondaryClass} onClick={()=>setScreen("later")}>Deixar para depois</button>
     </div>
   </div>,technical);
   if(current==="pick-time"){
@@ -309,11 +309,11 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
     return wrap(<div className="space-y-6">
       <Title sub="Escolha um horário fora do ao vivo. Nesse horário o House Mix vai pedir a senha local para fazer a mudança. Deixe o programa aberto.">Quando mudar?</Title>
       <div role="radiogroup" aria-label="Horário" className="grid gap-3 sm:grid-cols-3">
-        {options.map(o=><button key={o.label} type="button" role="radio" aria-checked={pickAt===o.at} onClick={()=>setPickAt(o.at)}
+        {options.map(o=><button data-nexo-skip="" key={o.label} type="button" role="radio" aria-checked={pickAt===o.at} onClick={()=>setPickAt(o.at)}
           className={"rounded-2xl p-5 text-left text-xl font-bold "+(pickAt===o.at?"bg-[#0055ff] text-white":"bg-slate-100 hover:bg-slate-200")}>{o.label}</button>)}
-        <label className="rounded-2xl bg-slate-100 p-5 text-xl font-bold">Outro horário
-          <input type="datetime-local" className="mt-2 block w-full rounded-lg bg-white p-2 text-base font-normal" value={pickAt?localInput(pickAt):""}
-            onChange={e=>setPickAt(e.target.value?new Date(e.target.value).getTime():null)}/></label>
+        <div className="rounded-2xl bg-slate-100 p-5"><span id="hm-offline-when" className="block text-xl font-bold">Outro horário</span>
+          <input type="datetime-local" aria-labelledby="hm-offline-when" className="mt-2 block h-12 w-full rounded-xl bg-white px-4 text-lg font-normal" value={pickAt?localInput(pickAt):""}
+            onChange={e=>setPickAt(e.target.value?new Date(e.target.value).getTime():null)}/></div>
       </div>
       <div className="flex flex-wrap items-center gap-3">
         {back("done")}
@@ -326,7 +326,7 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
       {schedule?`Mudança agendada para ${when(schedule.at)}`:"Tudo bem, fica para depois"}</Title>
     <div className="flex flex-wrap items-center gap-3">
       {schedule?<Primary onClick={()=>setScreen("change")}>Mudar agora</Primary>:<Primary onClick={()=>setScreen("pick-time")}>Agendar mudança</Primary>}
-      {schedule&&<button type="button" className={secondaryClass} disabled={busy} onClick={()=>void act("unschedule").then(()=>setScreen(verified?"done":null))}>Cancelar agendamento</button>}
+      {schedule&&<button data-nexo-skip="" type="button" className={secondaryClass} disabled={busy} onClick={()=>void act("unschedule").then(()=>setScreen(verified?"done":null))}>Cancelar agendamento</button>}
     </div>
   </div>,technical);
 

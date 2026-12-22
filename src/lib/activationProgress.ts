@@ -64,8 +64,8 @@ export const formatMb = (bytes = 0) => new Intl.NumberFormat("pt-BR", { maximumF
 export const formatGb = (bytes = 0) => new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(bytes / 1073741824) + " GB";
 
 const PHASE_TEXT: Record<string, string> = {
-  prepare: "Preparando o PostgreSQL", ready: "Banco preparado", programs: "Importando programação e roteiros", music: "Validando histórico musical",
-  verified: "Importação verificada", active: "Plano A autorizado", "move-check": "Conferindo o banco atual", "move-stop": "Parando o PostgreSQL local",
+  prepare: "Preparando o banco", ready: "Banco preparado", programs: "Importando programação e roteiros", music: "Validando histórico musical",
+  verified: "Importação verificada", active: "Modo sem internet autorizado", "move-check": "Conferindo o banco atual", "move-stop": "Parando o banco deste computador",
   "move-switch": "Atualizando a configuração", "move-start": "Reiniciando e validando o banco no novo local", "move-cleanup": "Apagando a pasta antiga",
   moved: "Banco movido", cancelled: "Operação cancelada", failed: "Etapa interrompida",
 };

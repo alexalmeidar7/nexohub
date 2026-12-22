@@ -1713,6 +1713,23 @@ select:not([data-nx-skip]) option:checked {
   color: #64748b !important;
 }
 
+/* "Usar o House Mix sem internet": flat fields with large text, kept out of the pill style above. */
+.nexo-scope [data-hm-offline] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"]) {
+  background: #f1f5f9 !important;
+  border: 0 !important;
+  border-radius: 0.75rem !important;
+  color: #0f172a !important;
+  font-size: 1.125rem !important;
+  padding: 0 1rem !important;
+  text-transform: none;
+}
+
+.nexo-scope [data-hm-offline] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"]):focus {
+  background: #ffffff !important;
+  outline: 2px solid #0055ff !important;
+  outline-offset: 0;
+}
+
 /* Small popup variant */
 .nexo-scope[data-nexo-variant="popup"] {
   background: #ffffff;

@@ -5,10 +5,10 @@ import {
 } from "@/lib/activationProgress";
 
 const REASONS: Record<string, string> = {
-  cancelled: "Cancelado. Nada foi apagado no Supabase.", space: "Espaço livre insuficiente no disco de destino.",
-  running: "O PostgreSQL local ainda estava em uso. Tente novamente.", integrity: "A conferência não bateu. O banco anterior foi mantido.",
+  cancelled: "Parado. Nada foi apagado.", space: "Espaço livre insuficiente no disco de destino.",
+  running: "O banco deste computador ainda estava em uso. Tente de novo.", integrity: "A conferência não bateu. O banco anterior foi mantido.",
 };
-const OPERATION_TITLE: Record<string, string> = { prepare: "Preparando o PostgreSQL", import: "Importando dados da emissora", activate: "Ativando o Plano A", move: "Movendo o banco local" };
+const OPERATION_TITLE: Record<string, string> = { prepare: "Preparando o banco", import: "Copiando os dados da rádio", activate: "Mudando para o modo sem internet", move: "Mudando o banco de disco" };
 
 /** One progress panel for every long Plan A operation. */
 export default function ActivationProgressPanel({ progress, cancellable, onCancel, failure }: {
@@ -50,24 +50,24 @@ export default function ActivationProgressPanel({ progress, cancellable, onCance
   }
   return <div role="status" aria-live="polite" className="space-y-2 rounded-xl bg-slate-50 p-4 text-slate-900">
     <div className="flex items-end justify-between gap-3">
-      <div><b>{title}</b>{waiting && <p className="flex items-center gap-1 text-xs text-amber-900"><Loader2 size={12} className="animate-spin" />Aguardando resposta…</p>}</div>
-      <span className="text-4xl font-bold tabular-nums leading-none text-blue-800">{percent}%</span>
+      <div><b className="text-lg">{title}</b>{waiting && <p className="flex items-center gap-1 text-base text-amber-900"><Loader2 size={16} className="animate-spin" />Aguardando resposta…</p>}</div>
+      <span className="text-5xl font-bold tabular-nums leading-none text-[#0055ff]">{percent}%</span>
     </div>
-    <div className="h-3 w-full overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-      <div className="h-full rounded-full bg-blue-700 transition-[width] duration-500" style={{ width: percent + "%" }} />
+    <div className="h-4 w-full overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+      <div className="h-full rounded-full bg-[#0055ff] transition-[width] duration-500" style={{ width: percent + "%" }} />
     </div>
-    <div className="flex flex-wrap justify-between gap-2 text-xs text-slate-700">
+    <div className="flex flex-wrap justify-between gap-2 text-base text-slate-700">
       <span>Decorrido {formatDuration(elapsed)}</span>
       <span>{remaining == null ? "Calculando o tempo restante…" : "Restante ≈ " + formatDuration(remaining)}</span>
     </div>
-    <p className="text-sm">{detail}</p>
-    <p className="text-xs text-slate-600">
+    <p className="text-lg">{detail}</p>
+    <p className="text-base text-slate-700">
       {progress.rows != null && <>{new Intl.NumberFormat("pt-BR").format(progress.rows)} registros lidos · </>}
       {formatMb(transferred(progress))} copiados{rates && rates.bytesPerSecond > 0 ? " · " + formatMb(rates.bytesPerSecond) + "/s" : ""}
     </p>
-    {cancellable && <div className="flex items-center justify-between gap-3 border-t border-slate-200 pt-2">
-      <p className="text-xs text-slate-600">Cancelar é seguro: nada é apagado ou alterado no Supabase.</p>
-      <button type="button" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold" onClick={onCancel}>Cancelar</button>
+    {cancellable && <div className="flex flex-wrap items-center gap-4 pt-2">
+      <button data-nexo-skip="" type="button" className="h-12 rounded-xl bg-slate-200 px-6 text-lg font-semibold text-slate-900 hover:bg-slate-300" onClick={onCancel}>Parar</button>
+      <p className="text-base text-slate-700">Parar é seguro: nada é apagado.</p>
     </div>}
   </div>;
 }
