@@ -7,7 +7,7 @@ import { DateInput } from "@/components/ui/date-input";
 import { useEffect, useMemo, useState } from "react";
 import jsPDF from "jspdf";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
+import { useReportsData } from "@/lib/reportsData";
 import {
   BarChart3, Gift, History, Truck, Siren, Tag, MonitorPlay, Search,
   CalendarDays, Clock3, RefreshCw, Loader2, AlertCircle, Package, Download,
@@ -66,10 +66,11 @@ function Status({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
 
 export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
   const { user } = useAuth();
+  const { client: supabase, local } = useReportsData();
   const userId = effectiveUserId || user?.id || "";
   // O relatório da conta principal também inclui cliques do usuário autenticado quando ele opera como subusuário.
   const [stationOperatorIds,setStationOperatorIds]=useState<string[]>([]);
-  useEffect(()=>{let active=true;setStationOperatorIds([]);if(userId&&user?.id===userId){void supabase.from("sub_users").select("auth_user_id").eq("parent_user_id",userId).then(({data,error})=>{if(active&&!error)setStationOperatorIds((data||[]).map(x=>x.auth_user_id).filter((id):id is string=>Boolean(id)));});}return()=>{active=false;};},[userId,user?.id]);
+  useEffect(()=>{let active=true;setStationOperatorIds([]);if(userId&&user?.id===userId&&!local){void supabase.from("sub_users").select("auth_user_id").eq("parent_user_id",userId).then(({data,error})=>{if(active&&!error)setStationOperatorIds((data||[]).map(x=>x.auth_user_id).filter((id):id is string=>Boolean(id)));});}return()=>{active=false;};},[userId,user?.id]);
   const reportUserIds = Array.from(new Set([effectiveUserId, user?.id,...stationOperatorIds].filter((id): id is string => Boolean(id))));
   const reportUserIdsKey = reportUserIds.join(",");
   const [active, setActive] = useState<ReportKey>("audiencia");
@@ -108,7 +109,7 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
   const load = async (manual = false) => {
     if (!userId) { setLoading(false); return; }
     if (manual) setRefreshing(true); else setLoading(true);
-    if(user?.id)await flushVmixInteractions(user.id,true).catch(()=>{});
+    if(user?.id&&!local)await flushVmixInteractions(user.id,true).catch(()=>{});
     const [p, d, b, c, v, logos, programRows, audienceHistory] = await Promise.all([
       supabase.from("sorteio_premios").select("*").eq("user_id", userId).order("created_at", { ascending: false }),
       supabase.from("sorteio_sorteios").select("*").eq("user_id", userId).order("data_sorteio", { ascending: false }),
@@ -119,10 +120,10 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
       supabase.from("programas").select("id, nome, horario_inicio, horario_fim, dias_semana").eq("user_id", userId),
       supabase.from("audiencia_historico").select("created_at, programa, audio, video").eq("user_id", userId).order("created_at", { ascending: false }).limit(5000),
     ]);
-    const localPrizes = readLocal("premios", userId);
-    const localDraws = readLocal("sorteios", userId);
-    const localBlitz = readLocal("blitz", userId);
-    const localPromos = readLocal("promocoes", userId);
+    const localPrizes = local ? [] : readLocal("premios", userId);
+    const localDraws = local ? [] : readLocal("sorteios", userId);
+    const localBlitz = local ? [] : readLocal("blitz", userId);
+    const localPromos = local ? [] : readLocal("promocoes", userId);
     // A consulta online bem-sucedida é autoritativa, inclusive quando retorna
     // uma lista vazia. Usar cache antigo nesse caso fazia itens excluídos
     // reaparecerem nos relatórios.
@@ -142,7 +143,7 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
   useEffect(() => { void load(); }, [userId, reportUserIdsKey]);
 
   useEffect(() => {
-    if (!reportUserIds.length) return;
+    if (!reportUserIds.length || local) return;
     let disposed = false;
     let refreshInFlight = false;
 
