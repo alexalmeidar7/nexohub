@@ -35,7 +35,7 @@ const operationalTabs=[
   ["scripts","Roteiros"],["clients","Clientes"],["blitz","Blitz"],["logos","Logos de Patrocinadores"],
   ["citations","Citações"],["promotions","Promoções"],["campaigns","Campanhas ADS"],
   ["broadcast","Broadcast"],["studio-images","Cenários por imagens"],["studio-web","Cenários Web"],["teleprompters","Teleprompter"],
-  ["promo-screen","Tela de Promoções"],["sorteios","Sorteios"],["audience","Audiência"],["social","Redes sociais"],
+  ["promo-screen","Tela de Promoções"],["sorteios","Sorteios"],["audience","Audiência"],["social","Redes sociais"],["site","Site"],["link-bio","Link Bio"],
   ["poll","Enquetes"],["battle","Batalha Musical"],["quiz","Quiz"],["interactivity","Interatividade"],
 ] as const;
 type OperationalTab=typeof operationalTabs[number][0];
@@ -264,6 +264,12 @@ export default function LocalHouseMixWorkspace(){
                     case "social": return <LocalOnlineOnlyModule title="Redes sociais"
                       reason="As contas do Instagram e do YouTube são conectadas por OAuth e as publicações agendadas são feitas pela nuvem, que guarda as credenciais. Sem internet e sem a nuvem não há como conectar contas, agendar nem publicar."
                       items={["Conectar ou desconectar contas","Agendar, acompanhar e cancelar publicações","Regras por programa e integração do WhatsApp"]}/>;
+                    case "site": return <LocalOnlineOnlyModule title="Site"
+                      reason="O site da rádio (notícias, categorias, banners e publicação) é publicado na internet pela nuvem, com as credenciais de hospedagem guardadas lá. Alterações feitas no Plano A não voltam para a nuvem e, portanto, nunca chegariam ao site publicado."
+                      items={["Notícias, categorias e banners","Prévia com clima e cotações","Publicar o site e consultar o histórico de publicações"]}/>;
+                    case "link-bio": return <LocalOnlineOnlyModule title="Link Bio"
+                      reason="A página pública do Link Bio é servida pela nuvem e lida diretamente dela. Edições feitas no Plano A não voltam para a nuvem e não apareceriam para quem acessa o link."
+                      items={["Logo, cores, botões e links","Imagens da página","Prévia dos dados públicos do player"]}/>;
                     case "promo-screen": return <DesktopPromoScreen request={request} owner={mode.config.sourceOwner} slug={mode.config.slug??""}/>;
                     default: return <LocalInteractivityPanel key={tab} bridge={request} primary={primary} kind={tab}/>;
                   }
