@@ -5,7 +5,8 @@ const discoveryErrors = new Set(["ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "
 const commercialDomains = new Set(["citations", "promotions", "campaigns", "ads-categories",
   "presenters", "clients", "agenda", "blitz", "promo-screen", "broadcast", "studio-web", "studio-images", "teleprompters",
   "vmix-connections", "vmix-buttons", "vmix-presets", "station-profile", "station-settings",
-  "ouvintes", "sorteio-premios", "sorteio-sorteios", "sorteio-premio-programas"]);
+  "ouvintes", "sorteio-premios", "sorteio-sorteios", "sorteio-premio-programas",
+  "audience-history"]);
 const commercialDomain = value => commercialDomains.has(value);
 const scriptId = value => typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 

@@ -32,3 +32,4 @@
 !schema/034_local_station_profile.sql
 !schema/035_local_station_settings.sql
 !schema/036_local_sorteios.sql
+!schema/037_local_audiencia.sql

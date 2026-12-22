@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {adsCategoriesId, promoScreenId, broadcastId, stationProfileRows, stationSettingsRows, commercialDomains, operationsDomains, vmixDomains, sorteioDomains, listenerRow, vmixVolatileFields, commercialDigest, commercialDisplay, commercialMediaFields, localCommercialHash, commercialUuid, campaignMediaReferences, campaignMediaHashes} from '../commercial-data.mjs';
+import {adsCategoriesId, promoScreenId, broadcastId, stationProfileRows, stationSettingsRows, commercialDomains, operationsDomains, vmixDomains, sorteioDomains, listenerRow, audienceDomains, audienceWindowMonths, vmixVolatileFields, commercialDigest, commercialDisplay, commercialMediaFields, localCommercialHash, commercialUuid, campaignMediaReferences, campaignMediaHashes} from '../commercial-data.mjs';
 import {appendCommercialRevision} from '../commercial-routes.mjs';
 
 export async function readCommercialSource(tx, owner) {
@@ -11,7 +11,7 @@ export async function readCommercialSource(tx, owner) {
     has_schema_privilege(to_regnamespace('nexo_tv_private'),'USAGE')
     AND has_table_privilege(to_regclass('nexo_tv_private.battle_votes_v24'),'SELECT'),false) AS present`;
   const [sceneTvs]=await tx`SELECT to_regclass('public.cenario_estudio_tvs') IS NOT NULL AS present`;
-  for(const [domain,table] of Object.entries({...commercialDomains,...operationsDomains,...vmixDomains,...sorteioDomains,ouvintes:"ouvintes","poll-history":"enquetes_agendadas","battle-history":"batalhas_agendadas","quiz-history":"quiz_agendados",teleprompters:"teleprompters",'studio-images':'cenario_estudio_grupos','studio-web':'cenario_estudio_web','blitz-history':'blitz_promocionais_historico'})) {
+  for(const [domain,table] of Object.entries({...commercialDomains,...operationsDomains,...vmixDomains,...sorteioDomains,...audienceDomains,ouvintes:"ouvintes","poll-history":"enquetes_agendadas","battle-history":"batalhas_agendadas","quiz-history":"quiz_agendados",teleprompters:"teleprompters",'studio-images':'cenario_estudio_grupos','studio-web':'cenario_estudio_web','blitz-history':'blitz_promocionais_historico'})) {
     const [present]=await tx`SELECT to_regclass(${`public.${table}`}) IS NOT NULL AS present`;
     if(!present.present)continue;
     const records=[];let after=null;
@@ -31,12 +31,12 @@ export async function readCommercialSource(tx, owner) {
         FROM nexo_tv_private.battle_votes_v24 v WHERE v.battle_id=t.id
       ))`:tx``;
       const rows=await tx`SELECT id,to_jsonb(t) ${participantData} AS record FROM public.${tx(table)} t WHERE user_id=${owner}
-        AND (${after}::uuid IS NULL OR id>${after}::uuid) ORDER BY id LIMIT 100`;
+        AND (${after}::uuid IS NULL OR id>${after}::uuid) ${domain==='audience-history'?tx`AND t.created_at>=now()-make_interval(months=>${audienceWindowMonths})`:tx``} ORDER BY id LIMIT 100`;
       for(const {id,record:full} of rows){
         if(!commercialUuid(id)||full.id!==id||full.user_id!==owner)throw Error('commercial_source_owner_mismatch');
         const record=domain==='ouvintes'?listenerRow(full):full;
         totalBytes+=Buffer.byteLength(JSON.stringify(record));
-        if(records.length>=(domain==='ouvintes'?20000:5000)||totalBytes>128*1024*1024)throw Error('commercial_import_capacity_exceeded');
+        if(records.length>=(domain==='ouvintes'||domain==='audience-history'?20000:5000)||totalBytes>128*1024*1024)throw Error('commercial_import_capacity_exceeded');
         records.push(record);
       }
       if(rows.length<100)break;

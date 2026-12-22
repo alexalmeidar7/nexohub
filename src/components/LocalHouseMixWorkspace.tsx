@@ -28,12 +28,13 @@ const ConfigTelaPromoPage=lazy(()=>import("./ConfigTelaPromoPage"));
 const PromocoesKiosk=lazy(()=>import("@/pages/Promocoes"));
 const VmixPage=lazy(()=>import("./VmixPage"));
 const SorteiosPage=lazy(()=>import("./SorteiosPage"));
+const LocalAudienceHistory=lazy(()=>import("./LocalAudienceHistory"));
 const operationalTabs=[
   ["music","Música no Ar"],["vmix","vMix"],["programs","Programas"],["presenters","Apresentadores"],["agenda","Agenda"],
   ["scripts","Roteiros"],["clients","Clientes"],["blitz","Blitz"],["logos","Logos de Patrocinadores"],
   ["citations","Citações"],["promotions","Promoções"],["campaigns","Campanhas ADS"],
   ["broadcast","Broadcast"],["studio-images","Cenários por imagens"],["studio-web","Cenários Web"],["teleprompters","Teleprompter"],
-  ["promo-screen","Tela de Promoções"],["sorteios","Sorteios"],
+  ["promo-screen","Tela de Promoções"],["sorteios","Sorteios"],["audience","Audiência"],
   ["poll","Enquetes"],["battle","Batalha Musical"],["quiz","Quiz"],["interactivity","Interatividade"],
 ] as const;
 type OperationalTab=typeof operationalTabs[number][0];
@@ -258,6 +259,7 @@ export default function LocalHouseMixWorkspace(){
                     case "sorteios": return <LocalSorteiosData request={request} ownerId={mode.config.sourceOwner}>
                       <SorteiosPage effectiveUserId={mode.config.sourceOwner}/>
                     </LocalSorteiosData>;
+                    case "audience": return <LocalAudienceHistory request={request}/>;
                     case "promo-screen": return <DesktopPromoScreen request={request} owner={mode.config.sourceOwner} slug={mode.config.slug??""}/>;
                     default: return <LocalInteractivityPanel key={tab} bridge={request} primary={primary} kind={tab}/>;
                   }

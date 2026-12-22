@@ -321,7 +321,8 @@ internal static class Program
             "033_local_vmix.sql",
             "034_local_station_profile.sql",
             "035_local_station_settings.sql",
-            "036_local_sorteios.sql"
+            "036_local_sorteios.sql",
+            "037_local_audiencia.sql"
         })
         {
             var path = Path.Combine(schemaDirectory, fileName);
