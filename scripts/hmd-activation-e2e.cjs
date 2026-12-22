@@ -94,7 +94,20 @@ const main = async () => {
   step("status inicial: banco novo, sem senha", s.state === "new" && s.password === false && s.activationAllowed === true && s.switchAllowed === false, { state: s.state, password: s.password, switchAllowed: s.switchAllowed });
   let p = await run(PASSWORD);
   step("senha nova + cópia completa (prepara o banco, liga, copia, confere)", p.phase === "verified", { phase: p.phase, reason: p.reason, rows: p.rows, files: p.files, ms: p.finishedAt - p.startedAt });
-  const afterCopy = await counts();
+  // The local API writes this computer's presence and daily-usage rows by itself once it is up. Wait for that,
+  // then for two identical full counts in a row, so the baseline does not race the API (every table still compared).
+  const settle = async () => {
+    for (let i = 0; i < 240 && !hostReady; i++) await new Promise(r => setTimeout(r, 500));
+    let prev = null;
+    for (let i = 0; i < 120; i++) {
+      const c = await counts();
+      if (hostReady && c.housemix_device_presence > 0 && c.housemix_usage_daily > 0 && JSON.stringify(c) === JSON.stringify(prev)) return c;
+      prev = c; await new Promise(r => setTimeout(r, 2000));
+    }
+    throw new Error("test setup: local API not ready or counts not stable after the copy");
+  };
+  const afterCopy = await settle();
+  out.baseline = { apiReady: hostReady, presence: afterCopy.housemix_device_presence, usageDaily: afterCopy.housemix_usage_daily };
   step("contagem do banco após a cópia", afterCopy.housemix_local_programs === 2 && afterCopy.local_operator_accounts === 1 && afterCopy.tenants === 1, { programas: afterCopy.housemix_local_programs, contas: afterCopy.local_operator_accounts, tenants: afterCopy.tenants, total: total(afterCopy) });
   await new Promise(r => setTimeout(r, 1500));
   s = await service.status(owner);
@@ -129,7 +142,19 @@ main().catch(e => step("erro inesperado", false, { error: String(e?.message ?? e
   if (fs.existsSync(path.join(dataDir, "postmaster.pid"))) try { execFileSync(pgctl, ["-D", dataDir, "-m", "fast", "-w", "stop"], { stdio: "ignore" }); } catch {}
   server.close();
   // Leave this computer as it was: the test's station folder is moved into the work folder (nothing deleted).
-  if (fs.existsSync(root)) fs.renameSync(root, path.join(work, "OfflineFirst-do-teste"));
+  // Across drives (work folder on another disk than LOCALAPPDATA) a rename is impossible: copy, compare every file, then remove the source.
+  if (fs.existsSync(root)) {
+    const dest = path.join(work, "OfflineFirst-do-teste");
+    try { fs.renameSync(root, dest); } catch (e) {
+      if (e.code !== "EXDEV") throw e;
+      fs.cpSync(root, dest, { recursive: true, errorOnExist: true, force: false });
+      const list = d => fs.readdirSync(d, { recursive: true }).map(String).sort();
+      const same = list(root).every(f => { const s = path.join(root, f), t = path.join(dest, f);
+        return fs.statSync(s).isDirectory() ? fs.statSync(t).isDirectory() : fs.readFileSync(s).equals(fs.readFileSync(t)); });
+      if (!same || list(root).join() !== list(dest).join()) throw new Error("copy of the test station folder differs: source kept");
+      fs.rmSync(root, { recursive: true });
+    }
+  }
   fs.writeFileSync(path.join(work, "log.txt"), logLines.join("\n"));
   fs.writeFileSync(path.join(work, "result.json"), JSON.stringify(out, null, 1));
   console.log(out.steps.every(s => s.ok) ? "E2E: TODOS PASSARAM" : "E2E: FALHOU");
