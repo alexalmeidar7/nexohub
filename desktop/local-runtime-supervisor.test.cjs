@@ -83,13 +83,28 @@ test("a failure repairs at once and starts again, without waiting for a timer", 
   assert.equal(h.supervisor.status(), "ready");
 });
 
-test("still not ready at 15 s: stops the attempt, repairs and starts again", async () => {
+test("PostgreSQL taking 40 s to start (or recover) is waited for: no repair, no stop, then ready", async () => {
   const h = harness();
   void h.supervisor.start();
-  await h.c.advance(15000); await flush();
+  await h.c.advance(2000); await flush();
+  assert.equal(h.supervisor.detail().message, "Ligando o banco…");
+  await h.c.advance(38000); await flush();
+  assert.equal(h.hosts[0].stopped, 0, "never stopped while it starts");
+  assert.equal(h.hosts.length, 1);
+  assert.ok(!h.phases().includes("repairing"));
+  h.hosts[0].succeed(); await flush();
+  assert.equal(h.supervisor.status(), "ready");
+});
+
+test("still stuck after 160 s (past the 90 s PostgreSQL wait): stops the attempt, repairs and starts again", async () => {
+  const h = harness();
+  void h.supervisor.start();
+  await h.c.advance(90000); await flush();
+  assert.equal(h.hosts[0].stopped, 0);
+  await h.c.advance(70000); await flush();
   assert.equal(h.hosts[0].stopped, 1);
   assert.equal(h.hosts.length, 2);
-  assert.ok(h.logs.includes("start still not ready after 15 s"));
+  assert.ok(h.logs.includes("start still not ready after 160 s"));
 });
 
 test("second failure after a repair: simple message, the cause, and a retry with backoff", async () => {

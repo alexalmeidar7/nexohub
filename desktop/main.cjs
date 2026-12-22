@@ -1458,7 +1458,7 @@ function localRuntimeRoot() {
 const localRuntimeRepair = () => createRuntimeRepair({ runtimeDir: path.dirname(path.dirname(resolveLocalApiHostPath())),
   root: localRuntimeRoot(), log: writeLocalServerLog });
 // One supervised local server: starts in the background, says "Ligando o banco…" after 2 s, repairs
-// itself at 15 s or at the first failure (never deleting or recreating the database) and retries.
+// itself at the first failure (or if still stuck after 160 s) (never deleting or recreating the database) and retries.
 const localRuntime = createLocalRuntimeSupervisor({
   startHost: hooks => startLocalApiHost({ executablePath: resolveLocalApiHostPath(), env: process.env, spawnProcess: spawn, ...hooks }),
   repair: report => localRuntimeRepair().repair(report),

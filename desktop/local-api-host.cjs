@@ -24,8 +24,8 @@ const failureCodes = new Set(["windows_required", "runtime_file_missing", "runti
   "credential_unavailable", "invalid_configuration", "database_not_provisioned", "host_startup_error",
   "postgres_start_failed", "schema_upgrade_failed", "port_in_use", "storage_unavailable"]);
 
-function startLocalApiHost({ executablePath, env = process.env, spawnProcess = spawn, startupTimeoutMs = 55000,
-  idleTimeoutMs = 30000, onStage = () => {}, onLog = () => {} }) {
+function startLocalApiHost({ executablePath, env = process.env, spawnProcess = spawn, startupTimeoutMs = 150000,
+  idleTimeoutMs = 100000, onStage = () => {}, onLog = () => {} }) {
   const setting = env.HOUSEMIX_LOCAL_API_ENABLED;
   const provisioned = process.platform === "win32" && setting === undefined && hasProvisionedDatabase(env);
   if (process.platform !== "win32" || (setting !== "true" && !provisioned)) {

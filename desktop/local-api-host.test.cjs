@@ -141,3 +141,36 @@ test("an unfinished schema upgrade fails at once with its real reason and no sec
   assert.ok(Date.now() - began < 1000, "no blind wait");
   assert.equal(failureMessage("schema_upgrade_failed"), "A atualização do banco não terminou.");
 });
+
+test("a host silent for 40 s while PostgreSQL starts or recovers is not given up on", async (t) => {
+  onWindows(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const child = fakeChild();
+  const host = startLocalApiHost({
+    executablePath: path.resolve("host.exe"), env: { HOUSEMIX_LOCAL_API_ENABLED: "true" }, spawnProcess: () => child
+  });
+  let outcome = "pending";
+  host.ready.then(() => { outcome = "ready"; }, error => { outcome = error.code; });
+  t.mock.timers.tick(40000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(outcome, "pending");
+  assert.equal(child.killed, false);
+  child.stdout.emit("data", Buffer.from("HOUSEMIX_LOCAL_API_READY\n"));
+  assert.equal(await host.ready, true);
+  t.mock.timers.reset();
+  await host.stop();
+});
+
+test("a host silent for longer than the 90 s PostgreSQL wait is reported as stuck", async (t) => {
+  onWindows(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const child = fakeChild();
+  const host = startLocalApiHost({
+    executablePath: path.resolve("host.exe"), env: { HOUSEMIX_LOCAL_API_ENABLED: "true" }, spawnProcess: () => child
+  });
+  t.mock.timers.tick(90000);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(10000);
+  await assert.rejects(host.ready, error => error.code === "health_check_timeout");
+  t.mock.timers.reset();
+});

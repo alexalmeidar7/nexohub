@@ -135,6 +135,7 @@ test("Começar: one confirmation, then prepare, start the server, copy and verif
     const db=path.join(root,"managed-postgres","data");fs.mkdirSync(db,{recursive:true});fs.writeFileSync(path.join(db,"PG_VERSION"),"17");
     fs.writeFileSync(path.join(root,"database-credential.bin"),"sealed")},
    worker:async(_exe,input,onProgress)=>{workerInputs.push(input);order.push("worker:"+input.action);
+    if(input.action==="password")return {exists:false};
     onProgress({phase:"source",step:1,steps:2});onProgress({phase:"verify",done:1,total:1});return {rows:10,files:1,fingerprint:"f"}}});
   await service.handle(null,"start",{owner,token:"t",password:"senha-de-laboratorio"});
   const done=(await service.status(owner)).progress;
@@ -142,11 +143,64 @@ test("Começar: one confirmation, then prepare, start the server, copy and verif
   assert.equal(done.operation,"start");
   assert.equal(dialogs.length,1,"a single confirmation for the whole chain");
   assert.match(dialogs[0],/nada é apagado na nuvem/);
-  assert.deepEqual(order,["provision:--managed","start","worker:import"]);
-  assert.equal(workerInputs[0].password,"senha-de-laboratorio");
+  assert.deepEqual(order,["provision:--managed","start","worker:password","worker:import"]);
+  assert.equal(workerInputs[1].password,"senha-de-laboratorio");
   assert.equal(stateOf(root).state,"prepared");
   assert.equal(fs.existsSync(path.join(root,"plan-a.bin")),false,"copying never switches the station");
  }finally{global.fetch=realFetch}
+});
+// A database that is already created (credential + cluster), with the server answering.
+function preparedStation(accounts){
+ const root=make(),runtime=make(),owner=crypto.randomUUID();
+ cloudTools(runtime);
+ const db=path.join(root,"managed-postgres","data");fs.mkdirSync(db,{recursive:true});fs.writeFileSync(path.join(db,"PG_VERSION"),"17");
+ fs.writeFileSync(path.join(root,"database-credential.bin"),"sealed");
+ const calls=[],userData=make();
+ const service=createActivation({root,runtime,app:{getPath:()=>userData},safeStorage:encryption(),paired:()=>false,
+  dialog:{showMessageBox:async()=>({response:1})},ready:()=>true,start:async()=>{},disks:async()=>[],free:()=>1e12,
+  worker:async(_exe,input)=>{calls.push(input.action);
+   if(input.action==="password"){const stored=accounts[owner];return stored===undefined?{exists:false}:input.password===undefined?{exists:true}:{exists:true,matches:input.password===stored}}
+   accounts[owner]??=input.password;return {rows:10,files:1,fingerprint:"f"}}});
+ return {root,owner,service,calls};
+}
+async function withHealthyServer(run){
+ const realFetch=global.fetch;
+ global.fetch=async()=>new Response(JSON.stringify({ok:true,service:"housemix-local-api"}),{headers:{"X-HouseMix-Local-Process":"1"}});
+ try{await run()}finally{global.fetch=realFetch}
+}
+test("banco pronto sem senha: a tela pede para criar a senha, e a primeira cópia a cria",{skip:process.platform!=="win32"&&"Windows paths"},async()=>{
+ await withHealthyServer(async()=>{
+  const accounts={},{owner,service,calls}=preparedStation(accounts);
+  assert.equal((await service.status(owner)).password,false,"no local password yet: create it (two fields)");
+  await service.handle(null,"start",{owner,token:"t",password:"senha-nova-local"});
+  assert.equal((await service.status(owner)).progress.phase,"verified");
+  assert.deepEqual(calls,["password","password","import"]);
+  assert.equal(accounts[owner],"senha-nova-local");
+  assert.equal((await service.status(owner)).password,true,"from now on it is typed once");
+ });
+});
+test("senha certa: confere antes de copiar e segue",{skip:process.platform!=="win32"&&"Windows paths"},async()=>{
+ await withHealthyServer(async()=>{
+  const accounts={},{owner,service,calls}=preparedStation(accounts);
+  accounts[owner]="senha-certa-local";
+  assert.equal((await service.status(owner)).password,true);
+  await service.handle(null,"start",{owner,token:"t",password:"senha-certa-local"});
+  assert.equal((await service.status(owner)).progress.phase,"verified");
+  assert.deepEqual(calls,["password","password","import"]);
+ });
+});
+test("senha errada: para antes de copiar e não muda nada",{skip:process.platform!=="win32"&&"Windows paths"},async()=>{
+ await withHealthyServer(async()=>{
+  const accounts={},{root,owner,service,calls}=preparedStation(accounts);
+  accounts[owner]="senha-certa-local";
+  const before=fs.readdirSync(root).sort();
+  await service.handle(null,"start",{owner,token:"t",password:"senha-errada-xx"});
+  const p=(await service.status(owner)).progress;
+  assert.equal(p.phase,"failed");assert.equal(p.reason,"password");
+  assert.deepEqual(calls,["password"],"only the check: nothing is imported");
+  assert.deepEqual(fs.readdirSync(root).sort(),before,"no file is created");
+  assert.equal(accounts[owner],"senha-certa-local");
+ });
 });
 test("Começar without the password or refused in the confirmation changes nothing",async()=>{
  const root=make(),runtime=make(),owner=crypto.randomUUID();

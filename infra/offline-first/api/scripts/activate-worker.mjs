@@ -1,5 +1,6 @@
 import postgres from "postgres";
 import {activate} from "../activate-station.mjs";
+import {verifyOperatorPassword} from "../local-operator-password.mjs";
 async function inventory(db){
   const counts={};
   await db.begin("isolation level repeatable read read only",async tx=>{
@@ -7,6 +8,17 @@ async function inventory(db){
     for(const {table_name} of tables)counts[table_name]=Number((await tx`SELECT count(*)::bigint AS n FROM public.${tx(table_name)}`)[0].n);
   });
   return counts;
+}
+// Read-only: does this computer already have the local password, and (when one is given) does it match?
+// The wizard asks to create the password only when none exists, and checks a typed one before copying anything.
+async function passwordState(db,{owner,password}){
+  if(typeof owner!=="string"||!owner)throw Error("identity");
+  const [account]=await db`SELECT password_verifier FROM local_operator_accounts
+    WHERE user_subject=${owner} AND role='owner' AND status='active' LIMIT 1`;
+  if(!account)return {exists:false};
+  if(typeof password!=="string")return {exists:true};
+  if(password.length<10||password.length>128)return {exists:true,matches:false};
+  return {exists:true,matches:await verifyOperatorPassword(password,account.password_verifier)};
 }
 const send=msg=>process.stdout.write(JSON.stringify(msg)+"\n");
 let db;
@@ -18,7 +30,7 @@ try{
   if(url.hostname!=="127.0.0.1"||url.port!=="55433"||url.pathname!=="/housemix_local")throw Error("database");
   db=postgres(url.href,{max:1,connect_timeout:6,onnotice:()=>{}});
   // Read-only row counts, compared before and after a database move.
-  const result=input.action==="inventory"?{counts:await inventory(db)}:await activate(db,input,progress=>send({progress}));
+  const result=input.action==="inventory"?{counts:await inventory(db)}:input.action==="password"?await passwordState(db,input):await activate(db,input,progress=>send({progress}));
   send({result});
 }catch(e){
   const safe=["identity","database","station","settings","existing","authority","principal","capacity","media","source","changed","count","quota","password","integrity","archive"];

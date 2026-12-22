@@ -1,7 +1,8 @@
 "use strict";
 // Keeps the station's local server running and tells the screen, in plain words, what is happening:
-// silent for the first 2 s, "Ligando o banco…" after that, an automatic repair at 15 s or at the first
-// failure, then a simple failure message with the real cause kept in the log. One host at a time.
+// silent for the first 2 s, "Ligando o banco…" after that, an automatic repair at the first failure (or if the
+// host is still stuck after 160 s: PostgreSQL itself is given up to 90 s to start or recover, and is never
+// stopped while it does), then a simple failure message with the real cause kept in the log. One host at a time.
 
 const messages = {
   port_in_use: "Outro programa está usando a porta do servidor local.",
@@ -20,7 +21,7 @@ const legacyStatus = phase => ({ slow: "starting", repairing: "retrying", failed
 
 function createLocalRuntimeSupervisor({ startHost, repair, log = () => {}, publish = () => {}, now = () => Date.now(),
   setTimer = setTimeout, clearTimer = clearTimeout, random = () => Math.floor(Math.random() * 1000),
-  slowAfterMs = 2000, repairAfterMs = 15000 }) {
+  slowAfterMs = 2000, repairAfterMs = 160000 }) {
   let host = null;
   let paused = false;
   let quitting = false;
@@ -55,7 +56,7 @@ function createLocalRuntimeSupervisor({ startHost, repair, log = () => {}, publi
     }
   }
 
-  // One start cycle: starts the host, repairs once (at 15 s or at the first failure) and tries again.
+  // One start cycle: starts the host, repairs once (at the first failure, or if still stuck after 160 s) and tries again.
   async function run({ repaired = false } = {}) {
     if (quitting || paused || host) return;
     const mine = ++attempt;
@@ -76,7 +77,7 @@ function createLocalRuntimeSupervisor({ startHost, repair, log = () => {}, publi
     let slow = setTimer(() => { if (host === current && detail.phase === "starting") set("slow", { message: "Ligando o banco…" }); }, slowAfterMs);
     let stuck = repaired ? null : setTimer(() => {
       if (host !== current || attempt !== mine) return;
-      log("start still not ready after 15 s");
+      log(`start still not ready after ${Math.round(repairAfterMs / 1000)} s`);
       void recover(current, "health_check_timeout");
     }, repairAfterMs);
     try {

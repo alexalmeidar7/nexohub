@@ -35,6 +35,33 @@ describe("Usar o House Mix sem internet",()=>{
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByText("Detalhes técnicos")).toBeNull();
   });
+  it("banco pronto sem senha: pede para criar a senha com dois campos",async()=>{
+    localStorage.setItem("hmd-plan-a-backup-confirmed:owner","1");
+    const {call}=setup({state:"prepared",api:true,password:false});
+    expect(await screen.findByText("Crie a senha local")).toBeTruthy();
+    expect(document.querySelectorAll("input[type=password]").length).toBe(2);
+    const inputs=document.querySelectorAll("input[type=password]");
+    fireEvent.change(inputs[0],{target:{value:"senha-nova-local"}});
+    fireEvent.change(inputs[1],{target:{value:"senha-diferente"}});
+    expect(screen.getByTestId("blocked-reason").textContent).toMatch(/mesma senha nos dois campos/);
+    fireEvent.change(inputs[1],{target:{value:"senha-nova-local"}});
+    fireEvent.click(screen.getByRole("button",{name:"Começar"}));
+    await waitFor(()=>expect(call).toHaveBeenCalledWith("start",expect.objectContaining({password:"senha-nova-local"})));
+  });
+  it("senha ainda não conferida: dois campos e a explicação",async()=>{
+    localStorage.setItem("hmd-plan-a-backup-confirmed:owner","1");
+    setup({state:"prepared",api:true,password:null});
+    expect(await screen.findByText("Senha local",{selector:"h3"})).toBeTruthy();
+    expect(screen.getByText(/digite a mesma nos dois campos/)).toBeTruthy();
+    expect(document.querySelectorAll("input[type=password]").length).toBe(2);
+  });
+  it("senha errada: diz que não confere e que nada mudou",async()=>{
+    setup({state:"prepared",api:true,password:true,progress:{operation:"start",phase:"failed",reason:"password",startedAt:1,finishedAt:2}});
+    expect(await screen.findByText("A senha local não confere")).toBeTruthy();
+    expect(screen.getByText(/Nada foi copiado nem alterado/)).toBeTruthy();
+    expect(screen.queryByText(/O que já foi copiado/)).toBeNull();
+    expect(screen.getByRole("button",{name:"Tentar de novo"})).toBeTruthy();
+  });
   it("fica fora do estilo em maiúsculas da página: tela e botões marcados, sem <label>",async()=>{
     setup({});
     expect(await screen.findByText("Onde salvar os dados")).toBeTruthy();
@@ -91,7 +118,7 @@ describe("Usar o House Mix sem internet",()=>{
   });
   it("banco já criado: pula a escolha do disco e pede a senha local",async()=>{
     localStorage.setItem("hmd-plan-a-backup-confirmed:owner","1");
-    setup({state:"prepared",api:true,canMove:true,database:"D:\\HouseMix\\HouseMix-Dados",chosenDrive:"D:"});
+    setup({state:"prepared",api:true,canMove:true,password:true,database:"D:\\HouseMix\\HouseMix-Dados",chosenDrive:"D:"});
     expect(await screen.findByText("Digite a senha local")).toBeTruthy();
     expect(screen.getByText(/O banco já existe neste computador, no disco D\./)).toBeTruthy();
     expect(screen.queryByText("Repita a senha")).toBeNull();
@@ -121,11 +148,13 @@ describe("Usar o House Mix sem internet",()=>{
     expect(await screen.findByText("Ligando o banco…")).toBeTruthy();
   });
   it("queda no meio da importação: explica, guarda o que foi copiado e oferece tentar de novo",async()=>{
-    setup({state:"prepared",api:true,progress:{operation:"start",phase:"failed",reason:"runtime",startedAt:1,finishedAt:2}});
+    // The first copy never committed, so there is no local password yet: it is created again with two fields.
+    setup({state:"prepared",api:true,password:false,progress:{operation:"start",phase:"failed",reason:"runtime",startedAt:1,finishedAt:2}});
     expect(await screen.findByText("A cópia não terminou")).toBeTruthy();
     expect(screen.getByText(/fica guardado e é conferido de novo/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button",{name:"Tentar de novo"}));
-    expect(await screen.findByText("Digite a senha local")).toBeTruthy();
+    expect(await screen.findByText("Crie a senha local")).toBeTruthy();
+    expect(document.querySelectorAll("input[type=password]").length).toBe(2);
   });
   it("final: Agendar mudança grava o horário; Deixar para depois não muda nada",async()=>{
     const {call}=setup({state:"prepared",api:true,progress:{operation:"start",phase:"verified",rows:10,files:2,startedAt:1,finishedAt:2}});

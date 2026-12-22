@@ -7,6 +7,7 @@ const {createDiskReader,suggestStorage,storageOn,usable,isCloudFolder,driveOf,MI
 const {moveDatabase}=require("./database-move.cjs");
 const run=promisify(execFile);
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const START_WAIT_MS=160000;
 function ensure(ok,code){if(!ok)throw Error(code)}
 function stateOf(root){
   const marker=path.join(root,"activation-path.json");
@@ -94,14 +95,24 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
   const scheduleFile=path.join(root,"plan-a-schedule.json");
   const readSchedule=owner=>{try{const v=JSON.parse(fs.readFileSync(scheduleFile,"utf8"));return v.owner===owner&&Number.isFinite(v.at)?v:null}catch{return null}};
   const selected={},progress={};
+  // Whether the local password already exists, read from the database itself (true/false); unknown until it answers.
+  const passwordKnown={},passwordAsked={};
   let busy=false,controller=null,cancellable=false;
   // Every long operation reports into one record the wizard turns into a progress panel.
   const begin=(owner,operation)=>{const at=now();progress[owner]={operation,phase:operation==="move"?"move-check":"source",startedAt:at,updatedAt:at};};
   const finish=(owner,value)=>{progress[owner]={...progress[owner],...value,finishedAt:now(),updatedAt:now()};};
+  // PostgreSQL may take up to 90 s to start or recover; the server is waited for as long as the supervisor waits (160 s).
   async function resume(){
     void start();
-    for(let i=0;i<90&&!(ready()&&await healthy());i++)await delay(1000);
+    const until=Date.now()+START_WAIT_MS;
+    while(!(ready()&&await healthy())&&Date.now()<until)await delay(1000);
     ensure(ready()&&await healthy(),"runtime");
+  }
+  async function passwordState(owner,password){
+    const result=await worker(exe,password===undefined?{action:"password",owner}:{action:"password",owner,password},()=>{},60000);
+    ensure(result&&typeof result.exists==="boolean","runtime");
+    passwordKnown[owner]=result.exists;
+    return result;
   }
   async function inventory(){
     const result=await worker(exe,{action:"inventory"},()=>{});
@@ -132,8 +143,13 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       if(suggestion&&!fs.existsSync(suggestion.database)&&!fs.existsSync(suggestion.media))
         selected[owner]={...selected[owner],database:suggestion.database,media:selected[owner]?.media||suggestion.media,suggested:true};
     }
+    // Asked once while the server answers (again after 30 s if the question failed), never during a long operation.
+    if(bound&&ok&&!busy&&passwordKnown[owner]===undefined&&!(now()-(passwordAsked[owner]??-Infinity)<30000)){
+      passwordAsked[owner]=now();
+      try{await passwordState(owner)}catch{}
+    }
     const where=selected[owner]?.database||s.database;
-    return {disks:fixed,recommended:suggestStorage(fixed,systemRoot)?.drive||driveOf(s.database)||null,chosenDrive:bound?driveOf(where):null,
+    return {password:s.state==="new"?false:s.state==="prepared"?passwordKnown[owner]??null:null,disks:fixed,recommended:suggestStorage(fixed,systemRoot)?.drive||driveOf(s.database)||null,chosenDrive:bound?driveOf(where):null,
       schedule:bound?readSchedule(owner):null,minFree:MIN_FREE_BYTES,canMove:bound&&s.state==="prepared"&&!active&&!paired(),cancellable:busy&&cancellable,
       state:!bound||paired()?"other":s.state,api:!!ok,lan:!!ok&&s.certificate&&await lanReady(root),certificate:s.certificate,
       suggested:!!selected[owner]?.suggested,database:bound?(selected[owner]?.database||s.database):"",media:bound?(selected[owner]?.media||s.media):"",
@@ -243,14 +259,15 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
         if(["new","resume"].includes(s.state)){update({phase:"prepare"});await prepareStation(owner,s,identityData,device);}
         update({phase:"start-runtime"});
         await resume();
+        // A wrong password stops here, before anything is downloaded or written.
+        const check=await passwordState(owner,args.password);
+        ensure(!check.exists||check.matches===true,"password");
       }
       if(action==="prepare"){
         ensure(["new","resume"].includes(s.state),"existing");
         begin(owner,"prepare");update({phase:"prepare"});
         const config=await prepareStation(owner,s,identityData,device);
-        void start();
-        for(let i=0;i<45&&!ready();i++)await delay(1000);
-        ensure(ready()&&await healthy(),"runtime");
+        await resume();
         finish(owner,{phase:"ready",database:config.database,media:config.media});return;
       }
       async function prepareStation(owner,s,identityData,device){
@@ -310,6 +327,7 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
         save(profileFile,{...secret,...result,deviceId:device.deviceId});
         finish(owner,{...result,...where,phase:"active"});
       }else finish(owner,{...result,...where,phase:"verified"});
+      passwordKnown[owner]=true;
     }catch(e){
       const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|cancelled|space|running)$/.test(e.message)?e.message:"runtime";
       // Choosing where to save is not an operation: the reason goes back to the screen, the last progress stays.

@@ -11,7 +11,9 @@ type Disk={drive:string;free:number;size:number;label:string};
 type Schedule={owner:string;at:number};
 export type ActivationStatus={state:"new"|"resume"|"prepared"|"partial"|"other";certificate:boolean;api:boolean;lan:boolean;busy:boolean;active:boolean;
   database:string;media:string;locked:boolean;progress?:Progress;activationAllowed?:boolean;disks?:Disk[];canMove?:boolean;cancellable?:boolean;
-  suggested?:boolean;recommended?:string|null;chosenDrive?:string|null;schedule?:Schedule|null;minFree?:number};
+  suggested?:boolean;recommended?:string|null;chosenDrive?:string|null;schedule?:Schedule|null;minFree?:number;
+  /** The local password already exists (true), does not exist yet (false), or is not known yet (null). */
+  password?:boolean|null};
 type Screen="where"|"move"|"backup"|"password"|"done"|"pick-time"|"later"|"change";
 
 const reasons:Record<string,string>={
@@ -19,7 +21,7 @@ const reasons:Record<string,string>={
   principal:"O computador principal da rádio mudou. Confira antes de continuar.",existing:"Já existe uma instalação ou pasta com esse nome. Nada foi apagado.",
   changed:"Os dados da rádio mudaram durante a cópia. Comece de novo para copiar a versão atual.",path:"Escolha uma pasta deste computador, fora do Google Drive e do OneDrive.",
   source:"A leitura dos dados da rádio falhou. Confira a internet e tente de novo.",quota:"O serviço pediu uma pausa nas leituras. Tente mais tarde.",
-  password:"Confira a senha local.",media:"Algumas músicas ou imagens precisam de revisão antes de continuar.",
+  password:"Nada foi copiado nem alterado. Digite a senha local de novo, a mesma criada na primeira cópia.",media:"Algumas músicas ou imagens precisam de revisão antes de continuar.",
   count:"A lista de dados veio incompleta. Tente de novo em alguns minutos.",archive:"A cópia guardada não confere. Ela foi mantida para revisão.",
   authority:"Outro computador já está no comando desta rádio. Não crie um segundo.",capacity:"A rádio tem mais dados do que esta cópia consegue levar de uma vez.",
   locked:"Esta rádio ainda não está liberada para usar sem internet.",runtime:"O banco deste computador não respondeu. Nada foi apagado.",
@@ -212,8 +214,8 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
   if(p&&(p.phase==="failed"||p.phase==="cancelled")&&dismissed!==p.finishedAt){
     return wrap(<div className="space-y-5">
       {serverBanner}
-      <Title sub={reasons[p.reason??""]??"Algo interrompeu a etapa. Nada foi apagado."}>{p.phase==="cancelled"?"A cópia foi interrompida":p.operation==="move"?"O banco não mudou de disco":"A cópia não terminou"}</Title>
-      <p className="text-base text-slate-700">{p.operation==="move"?"O banco continua no disco de antes.":"O que já foi copiado fica guardado e é conferido de novo quando você recomeçar."}</p>
+      <Title sub={reasons[p.reason??""]??"Algo interrompeu a etapa. Nada foi apagado."}>{p.reason==="password"?"A senha local não confere":p.phase==="cancelled"?"A cópia foi interrompida":p.operation==="move"?"O banco não mudou de disco":"A cópia não terminou"}</Title>
+      {p.reason!=="password"&&<p className="text-base text-slate-700">{p.operation==="move"?"O banco continua no disco de antes.":"O que já foi copiado fica guardado e é conferido de novo quando você recomeçar."}</p>}
       <Primary onClick={()=>{setDismissed(p.finishedAt);setScreen(p.operation==="move"?"move":"password")}}>Tentar de novo</Primary>
     </div>,technical);
   }
@@ -223,7 +225,9 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
   const due=!!schedule&&schedule.at<=Date.now();
   const current:Screen=screen??(due?"change":verified?"done":schedule?"later":dbExists?"backup":"where");
   const backupDone=readBackup(owner);
-  const passwordReason=password.length<10?"Digite a senha com pelo menos 10 caracteres.":current!=="change"&&status.state!=="prepared"&&password!==repeat?"Digite a mesma senha nos dois campos.":undefined;
+  // Only an existing password is typed once; a new one (or one not confirmed yet) is typed twice.
+  const typeOnce=status.state==="prepared"&&status.password===true;
+  const passwordReason=password.length<10?"Digite a senha com pelo menos 10 caracteres.":current!=="change"&&!typeOnce&&password!==repeat?"Digite a mesma senha nos dois campos.":undefined;
   const busyReason=busy?"Aguarde: outra etapa está em andamento.":undefined;
   const serverReason=serverDown?"O banco precisa ligar primeiro. Use “Corrigir agora”.":undefined;
   const passwordInputs=(two:boolean)=><div className="grid max-w-xl gap-4">
@@ -282,9 +286,10 @@ export default function StationActivation({owner,allowed,principal,email}:{owner
   if(current==="backup"||current==="password")return wrap(<div className="space-y-6">
     {serverBanner}
     <Title sub="Essa senha protege os dados da rádio guardados neste computador. Ela é pedida agora e de novo na hora da mudança. Não é a senha do seu login na internet: guarde-a em um lugar seguro.">
-      {status.state==="prepared"?"Digite a senha local":"Crie a senha local"}</Title>
+      {typeOnce?"Digite a senha local":status.state==="prepared"&&status.password==null?"Senha local":"Crie a senha local"}</Title>
     {status.state==="prepared"&&<p className="text-base text-slate-700">O banco já existe neste computador{driveOf(status.database)?`, no disco ${letter(driveOf(status.database))}`:""}. Se uma cópia anterior foi interrompida, ela continua de onde parou e é conferida.</p>}
-    {passwordInputs(status.state!=="prepared")}
+    {status.state==="prepared"&&status.password==null&&<p className="text-base text-slate-700">Se você já criou a senha local, digite a mesma nos dois campos.</p>}
+    {passwordInputs(!typeOnce)}
     <div className="flex flex-wrap items-center gap-3">
       {status.state==="new"&&back("where")}
       <Primary blocked={busyReason??passwordReason??serverReason} onClick={()=>void begin()}>Começar</Primary>

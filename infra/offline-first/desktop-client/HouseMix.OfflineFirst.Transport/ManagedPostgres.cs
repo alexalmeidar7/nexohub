@@ -74,17 +74,44 @@ public sealed class ManagedPostgres
         }
     }
 
+    /// <summary>How long a PostgreSQL that is starting or replaying its journal (after a power cut) is waited for.</summary>
+    public static readonly TimeSpan StartWait = TimeSpan.FromSeconds(90);
+
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
         RequireInitializedCluster();
         var running = await RunAsync("pg_ctl", ["-D", DataDirectory, "status"], TimeSpan.FromSeconds(5), cancellationToken);
-        if (running == 0) return;
-        if (running != 3) throw new InvalidOperationException("Managed PostgreSQL status is unavailable.");
+        if (running != 0 && running != 3) throw new InvalidOperationException("Managed PostgreSQL status is unavailable.");
         var port = Port.ToString(CultureInfo.InvariantCulture);
-        await RequireSuccessAsync("pg_ctl", [
-            "-D", DataDirectory, "-l", Path.Combine(_root, "postgres.log"), "-w", "-t", "20",
-            "-o", $"-h 127.0.0.1 -p {port}", "start"
-        ], TimeSpan.FromSeconds(25), cancellationToken);
+        if (running == 3)
+        {
+            var seconds = ((int)StartWait.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+            await RequireSuccessAsync("pg_ctl", [
+                "-D", DataDirectory, "-l", Path.Combine(_root, "postgres.log"), "-w", "-t", seconds,
+                "-o", $"-h 127.0.0.1 -p {port}", "start"
+            ], StartWait + TimeSpan.FromSeconds(5), cancellationToken);
+        }
+        // Running is not the same as ready: a server that is still starting or recovering refuses connections.
+        // Wait for it instead of failing (and never stop it: stopping would restart the recovery).
+        await WaitUntilAcceptingAsync(
+            async token => await RunAsync("pg_isready", ["-h", "127.0.0.1", "-p", port, "-t", "5"], TimeSpan.FromSeconds(10), token),
+            StartWait, TimeSpan.FromSeconds(1), cancellationToken);
+    }
+
+    /// <summary>Polls until <paramref name="probe"/> returns 0 (pg_isready: accepting connections), up to <paramref name="limit"/>.</summary>
+    internal static async Task WaitUntilAcceptingAsync(Func<CancellationToken, Task<int>> probe, TimeSpan limit, TimeSpan interval,
+        CancellationToken cancellationToken, Func<TimeSpan, CancellationToken, Task>? delay = null, Func<DateTime>? clock = null)
+    {
+        delay ??= Task.Delay;
+        clock ??= () => DateTime.UtcNow;
+        var until = clock() + limit;
+        while (true)
+        {
+            if (await probe(cancellationToken) == 0) return;
+            if (clock() >= until)
+                throw new InvalidOperationException("Managed PostgreSQL did not accept connections within 90 s.");
+            await delay(interval, cancellationToken);
+        }
     }
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
