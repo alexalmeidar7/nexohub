@@ -44,17 +44,21 @@ test("036 unions the draw domains into the checks and the import is idempotent",
       assert.equal(checks.length, 1, table);
       for (const domain of [...Object.keys(sorteioDomains), "ouvintes", "vmix-presets", "station-settings"]) assert.match(checks[0].def, new RegExp(`'${domain}'`), `${table} ${domain}`);
     }
-    // Applying it again, or after another module widened the check, keeps every domain.
-    // Inside a transaction that is rolled back, so tests running in parallel never see it.
+    // Another module may have widened the check first: the union keeps its domains too.
+    // Runs on temporary copies of the tables (same names), so parallel tests never wait on this DDL.
     const rollback = new Error("rollback");
     await db.begin(async tx => {
-      await tx.unsafe("ALTER TABLE housemix_commercial_records DROP CONSTRAINT housemix_commercial_records_domain_ext_check");
-      await tx.unsafe(`ALTER TABLE housemix_commercial_records ADD CONSTRAINT housemix_commercial_records_domain_v77_check CHECK (domain IN ('citations','modulo-futuro')) NOT VALID`);
+      for (const table of ["housemix_commercial_records", "housemix_commercial_imports"])
+        await tx.unsafe(`CREATE TEMP TABLE ${table} (domain text NOT NULL, CONSTRAINT ${table}_domain_v77_check CHECK (domain IN ('citations','modulo-futuro')))`);
       await tx.unsafe(SCHEMA_UPGRADES.find(item => item.name === "036_local_sorteios").sql);
-      const [merged] = await tx`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname='housemix_commercial_records_domain_ext_check'`;
-      assert.match(merged.def, /'modulo-futuro'/);
-      assert.match(merged.def, /'sorteio-sorteios'/);
-      assert.match(merged.def, /'presenters'/);
+      for (const table of ["housemix_commercial_records", "housemix_commercial_imports"]) {
+        const checks = await tx`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid=${table}::regclass AND contype='c'`;
+        assert.equal(checks.length, 1, table);
+        assert.match(checks[0].def, /'modulo-futuro'/);
+        assert.match(checks[0].def, /'sorteio-sorteios'/);
+        assert.match(checks[0].def, /'ouvintes'/);
+        assert.match(checks[0].def, /'vmix-presets'/);
+      }
       throw rollback;
     }).catch(problem => { if (problem !== rollback) throw problem; });
 
