@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { useSorteiosData, SorteioImage, sorteiosMirror } from "@/lib/sorteiosData";
 import { useAuth } from "@/hooks/useAuth";
 import { Loader2, Trash2, Pencil, Save, X, Search, Gift, Package, Dice5, Truck, Plus, Shuffle, Check, Radio, Clock, AlertTriangle, History, QrCode, Image as ImageIcon, Download, ShieldCheck, Users, Trophy } from "lucide-react";
 import { QRCodeCanvas } from "qrcode.react";
@@ -172,7 +173,7 @@ const generateId = (prefix = "id") => {
 };
 
 export function getStoredPremios(userId?: string | null): Premio[] {
-  if (!userId) return [];
+  if (!userId || !sorteiosMirror.enabled) return [];
   try {
     const raw = localStorage.getItem(getLocalStoragePremiosKey(userId));
     if (raw) {
@@ -184,14 +185,14 @@ export function getStoredPremios(userId?: string | null): Premio[] {
 }
 
 export function saveStoredPremios(userId: string | null | undefined, list: Premio[]): void {
-  if (!userId) return;
+  if (!userId || !sorteiosMirror.enabled) return;
   try {
     localStorage.setItem(getLocalStoragePremiosKey(userId), JSON.stringify(list));
   } catch {}
 }
 
 export function getStoredSorteios(userId?: string | null): Sorteio[] {
-  if (!userId) return [];
+  if (!userId || !sorteiosMirror.enabled) return [];
   try {
     const raw = localStorage.getItem(getLocalStorageSorteiosKey(userId));
     if (raw) {
@@ -203,14 +204,14 @@ export function getStoredSorteios(userId?: string | null): Sorteio[] {
 }
 
 export function saveStoredSorteios(userId: string | null | undefined, list: Sorteio[]): void {
-  if (!userId) return;
+  if (!userId || !sorteiosMirror.enabled) return;
   try {
     localStorage.setItem(getLocalStorageSorteiosKey(userId), JSON.stringify(list));
   } catch {}
 }
 
 export function getStoredLinks(userId?: string | null): PremioPrograma[] {
-  if (!userId) return [];
+  if (!userId || !sorteiosMirror.enabled) return [];
   try {
     const raw = localStorage.getItem(getLocalStorageLinksKey(userId));
     if (raw) {
@@ -222,7 +223,7 @@ export function getStoredLinks(userId?: string | null): PremioPrograma[] {
 }
 
 export function saveStoredLinks(userId: string | null | undefined, list: PremioPrograma[]): void {
-  if (!userId) return;
+  if (!userId || !sorteiosMirror.enabled) return;
   try {
     localStorage.setItem(getLocalStorageLinksKey(userId), JSON.stringify(list));
   } catch {}
@@ -234,6 +235,7 @@ type Tab = "premios" | "lista" | "sorteio" | "entrega";
 export default function SorteiosPage({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
   const { user } = useAuth();
   const targetUserId = effectiveUserId || user?.id;
+  const { client: supabase, local, request } = useSorteiosData();
   const { toast } = useToast();
   const [tab, setTab] = useState<Tab>("premios");
   const [loading, setLoading] = useState(true);
@@ -265,7 +267,7 @@ export default function SorteiosPage({ effectiveUserId }: { effectiveUserId?: st
     if (!targetUserId) return;
     if (showSkeleton) setLoading(true);
     try {
-      if (user?.id) {
+      if (user?.id && !local) {
         await supabase.rpc("expire_overdue_sorteios", { _user_id: user.id });
       }
     } catch {}
@@ -319,7 +321,7 @@ export default function SorteiosPage({ effectiveUserId }: { effectiveUserId?: st
     saveStoredSorteios(targetUserId, mergedSorteios);
 
     // Fallback and merge for Ouvintes
-    const localO = getStoredOuvintes(targetUserId);
+    const localO = local ? [] : getStoredOuvintes(targetUserId);
     const oMap = new Map<string, any>();
     (oData || []).forEach((x: any) => oMap.set(x.id, x));
     localO.forEach((x: any) => oMap.set(x.id, x));
@@ -459,6 +461,7 @@ export default function SorteiosPage({ effectiveUserId }: { effectiveUserId?: st
 
 /* ═════════════════════ PRÊMIOS ═════════════════════ */
 function PremiosTab({ premios, userId, onReload }: { premios: Premio[]; userId?: string; onReload: () => void }) {
+  const { client: supabase, local, request } = useSorteiosData();
   const { toast } = useToast();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({ nome: "", descricao: "", imagem_url: "", quantidade_estoque: "1", dias_validade: "7" });
@@ -542,6 +545,19 @@ function PremiosTab({ premios, userId, onReload }: { premios: Premio[]; userId?:
   const handleUpload = async (file: File) => {
     if (!userId) return;
     setUploading(true);
+    if (local && request) {
+      // Plano A: the image goes to the station's local media store (never to a remote bucket).
+      try {
+        const reference = await request("commercial-upload", { bytes: new Uint8Array(await file.arrayBuffer()), mime: file.type, domain: "promotions" });
+        if (typeof reference !== "string") throw new Error("Envio local não confirmado.");
+        setForm(f => ({ ...f, imagem_url: reference }));
+      } catch (err: any) {
+        toast({ title: "Não foi possível enviar a imagem", description: err?.message || "Tente novamente.", variant: "destructive" });
+      } finally {
+        setUploading(false);
+      }
+      return;
+    }
     const ext = file.name.split(".").pop();
     const path = `${userId}/sorteios/${Date.now()}.${ext}`;
 
@@ -635,7 +651,7 @@ function PremiosTab({ premios, userId, onReload }: { premios: Premio[]; userId?:
             <div className="flex items-center gap-4 flex-wrap">
               {form.imagem_url ? (
                 <div className="relative group w-16 h-16 rounded-2xl overflow-hidden border border-slate-200 shadow-xs bg-slate-50 flex-shrink-0">
-                  <img src={form.imagem_url} alt="Produto" className="w-full h-full object-cover" />
+                  <SorteioImage src={form.imagem_url as string} alt="Produto" className="w-full h-full object-cover" />
                   <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
                     <ImageIcon size={18} className="text-white" />
                   </div>
@@ -702,7 +718,7 @@ function PremiosTab({ premios, userId, onReload }: { premios: Premio[]; userId?:
             {premios.map(p => (
               <div key={p.id} className="flex items-center gap-4 bg-white rounded-2xl p-3.5 border border-slate-200/80 hover:border-slate-300 shadow-xs hover:shadow-sm transition-all">
                 {p.imagem_url ? (
-                  <img src={p.imagem_url} alt="" className="w-14 h-14 rounded-2xl object-cover border border-slate-200/80 shadow-xs shrink-0" />
+                  <SorteioImage src={p.imagem_url as string} alt="" className="w-14 h-14 rounded-2xl object-cover border border-slate-200/80 shadow-xs shrink-0" />
                 ) : (
                   <div className="w-14 h-14 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-center text-[#0055ff] shrink-0">
                     <Gift size={22} />
@@ -749,6 +765,7 @@ function PremiosTab({ premios, userId, onReload }: { premios: Premio[]; userId?:
 
 /* ═════════════════════ LISTA DE PRÊMIOS (drag & drop) ═════════════════════ */
 function ListaPremiosTab({ premios, programas, userId, onStockChanged }: { premios: Premio[]; programas: ProgramaLite[]; userId?: string; onStockChanged?: () => void }) {
+  const { client: supabase, local, request } = useSorteiosData();
   const { toast } = useToast();
   const [links, setLinks] = useState<PremioPrograma[]>([]);
   const [loadingLinks, setLoadingLinks] = useState(true);
@@ -1095,7 +1112,7 @@ function ListaPremiosTab({ premios, programas, userId, onStockChanged }: { premi
                             return (
                               <div key={l.id} className="flex items-center gap-2" style={{ background: CARD_BG, borderRadius: 12, padding: "8px 10px" }}>
                                 {pr.imagem_url ? (
-                                  <img src={pr.imagem_url} alt="" style={{ width: 32, height: 32, borderRadius: 8, objectFit: "cover" }} />
+                                  <SorteioImage src={pr.imagem_url as string} alt="" style={{ width: 32, height: 32, borderRadius: 8, objectFit: "cover" }} />
                                 ) : (
                                   <div style={{ width: 32, height: 32, borderRadius: 8, background: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>
                                     <Gift size={14} color={CYAN} />
@@ -1186,7 +1203,7 @@ function ListaPremiosTab({ premios, programas, userId, onStockChanged }: { premi
                   style={{ background: "#fff", borderRadius: 14, padding: 10, border: `1px solid ${CYAN}33`, cursor: semEstoque ? "not-allowed" : "grab", position: "relative", overflow: "hidden", opacity: semEstoque ? 0.55 : 1 }}
                 >
                   {p.imagem_url ? (
-                    <img src={p.imagem_url} alt="" style={{ width: 44, height: 44, borderRadius: 10, objectFit: "cover" }} />
+                    <SorteioImage src={p.imagem_url as string} alt="" style={{ width: 44, height: 44, borderRadius: 10, objectFit: "cover" }} />
                   ) : (
                     <div style={{ width: 44, height: 44, borderRadius: 10, background: CARD_BG, display: "flex", alignItems: "center", justifyContent: "center" }}>
                       <Gift size={18} color={CYAN} />
@@ -1298,6 +1315,7 @@ function ListaPremiosTab({ premios, programas, userId, onStockChanged }: { premi
 function SorteioTab({ premios, ouvintes, sorteios, programas, apresentadores, userId, onReload, onGoTo }: {
   premios: Premio[]; ouvintes: Ouvinte[]; sorteios: Sorteio[]; programas: ProgramaLite[]; apresentadores: Array<{ id: string; nome: string }>; userId?: string; onReload: () => void; onGoTo: (t: Tab) => void;
 }) {
+  const { client: supabase, local, request } = useSorteiosData();
   const { toast } = useToast();
   const [premioId, setPremioId] = useState<string>("");
   const [ganhador, setGanhador] = useState<Ouvinte | null>(null);
@@ -1621,7 +1639,7 @@ function SorteioTab({ premios, ouvintes, sorteios, programas, apresentadores, us
                     >
                       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
                         {premio!.imagem_url && (
-                          <img src={premio!.imagem_url} alt="" style={{ width: 32, height: 32, borderRadius: 8, objectFit: "cover" }} />
+                          <SorteioImage src={premio!.imagem_url as string} alt="" style={{ width: 32, height: 32, borderRadius: 8, objectFit: "cover" }} />
                         )}
                         <div style={{ fontSize: 12, fontWeight: 800, color: DARK, lineHeight: 1.2 }}>{premio!.nome}</div>
                         {sel && <Check size={16} color={CYAN} style={{ marginLeft: "auto", flex: "0 0 auto" }} />}
@@ -1847,6 +1865,7 @@ function SorteioTab({ premios, ouvintes, sorteios, programas, apresentadores, us
 
 /* ═════════════════════ ENTREGA ═════════════════════ */
 function EntregaTab({ sorteios, premios, userId, onReload }: { sorteios: Sorteio[]; premios: Premio[]; userId?: string; onReload: () => void }) {
+  const { client: supabase, local, request } = useSorteiosData();
   const { toast } = useToast();
   const [filter, setFilter] = useState<"pendentes" | "entregues" | "expirados" | "todos">("pendentes");
   const [search, setSearch] = useState("");
@@ -1866,6 +1885,7 @@ function EntregaTab({ sorteios, premios, userId, onReload }: { sorteios: Sorteio
         if (s.foto_entrega_url?.startsWith("data:") || s.foto_entrega_url?.startsWith("http")) {
           return [s.id, s.foto_entrega_url] as const;
         }
+        if (local) return [s.id, ""] as const; // delivery photos live in the cloud bucket
         const { data } = await supabase.storage.from("entregas").createSignedUrl(s.foto_entrega_url as string, 3600);
         return [s.id, data?.signedUrl || ""] as const;
       }));
@@ -1877,6 +1897,7 @@ function EntregaTab({ sorteios, premios, userId, onReload }: { sorteios: Sorteio
 
   // Atualiza a lista assim que o atendente salva a foto no celular
   useEffect(() => {
+    if (local) return;
     const ch = supabase
       .channel("sorteio-entregas-sync")
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "sorteio_sorteios" }, () => onReload())
@@ -1891,6 +1912,7 @@ function EntregaTab({ sorteios, premios, userId, onReload }: { sorteios: Sorteio
       return;
     }
     if (thumbs[s.id]) { setFotoUrl(thumbs[s.id]); return; }
+    if (local) { toast({ title: "Foto disponível apenas online", description: "A foto da entrega fica na nuvem e não está disponível no modo local." }); return; }
     const { data, error } = await supabase.storage.from("entregas").createSignedUrl(s.foto_entrega_url, 300);
     if (error || !data?.signedUrl) { toast({ title: "Erro", description: error?.message || "Foto indisponível", variant: "destructive" }); return; }
     setFotoUrl(data.signedUrl);
@@ -1908,6 +1930,7 @@ function EntregaTab({ sorteios, premios, userId, onReload }: { sorteios: Sorteio
         a.remove();
         return;
       }
+      if (local) throw new Error("A foto da entrega fica na nuvem e não está disponível no modo local.");
       const { data, error } = await supabase.storage.from("entregas").download(s.foto_entrega_url);
       if (error || !data) throw error || new Error("Foto indisponível");
       const ext = (s.foto_entrega_url.split(".").pop() || "jpg").split("?")[0];
@@ -2026,7 +2049,7 @@ function EntregaTab({ sorteios, premios, userId, onReload }: { sorteios: Sorteio
             return (
               <div key={s.id} className="flex items-center gap-4" style={{ background: "#fff", borderRadius: 16, padding: 14, border: `1px solid ${CYAN}33` }}>
                 {premio?.imagem_url ? (
-                  <img src={premio.imagem_url} alt="" style={{ width: 52, height: 52, borderRadius: 12, objectFit: "cover" }} />
+                  <SorteioImage src={premio.imagem_url as string} alt="" style={{ width: 52, height: 52, borderRadius: 12, objectFit: "cover" }} />
                 ) : (
                   <div style={{ width: 52, height: 52, borderRadius: 12, background: CARD_BG, display: "flex", alignItems: "center", justifyContent: "center" }}>
                     <Gift size={20} color={CYAN} />
@@ -2251,7 +2274,7 @@ function RelatorioEntregas({ sorteios, premios }: { sorteios: Sorteio[]; premios
                     {i + 1}
                   </div>
                   {r.premio?.imagem_url ? (
-                    <img src={r.premio.imagem_url} alt="" style={{ width: 32, height: 32, borderRadius: 8, objectFit: "cover" }} />
+                    <SorteioImage src={r.premio.imagem_url as string} alt="" style={{ width: 32, height: 32, borderRadius: 8, objectFit: "cover" }} />
                   ) : (
                     <div style={{ width: 32, height: 32, borderRadius: 8, background: CARD_BG, display: "flex", alignItems: "center", justifyContent: "center" }}>
                       <Gift size={14} color={CYAN} />

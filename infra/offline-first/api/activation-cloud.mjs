@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {commercialDomains,operationsDomains,vmixDomains,adsCategoriesId,promoScreenId,broadcastId,stationProfileRows,stationSettingsRows} from "./commercial-data.mjs";
+import {commercialDomains,operationsDomains,vmixDomains,sorteioDomains,listenerFields,listenerRow,adsCategoriesId,promoScreenId,broadcastId,stationProfileRows,stationSettingsRows} from "./commercial-data.mjs";
 
 const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 export const digest=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
@@ -50,7 +50,7 @@ export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fe
     return items;
   }
   async function snapshot(identity){
-    const domainTables={...commercialDomains,...operationsDomains,...vmixDomains,
+    const domainTables={...commercialDomains,...operationsDomains,...vmixDomains,...sorteioDomains,
       "poll-history":"enquetes_agendadas","battle-history":"batalhas_agendadas","quiz-history":"quiz_agendados",
       teleprompters:"teleprompters","studio-images":"cenario_estudio_grupos","studio-web":"cenario_estudio_web",
       "blitz-history":"blitz_promocionais_historico"};
@@ -66,6 +66,8 @@ export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fe
     for(const r of scripts){delete r.share_login;delete r.share_token;}
     const commercial={};
     for(const [key,table] of Object.entries(domainTables))commercial[key]=await read(table,5000);
+    // Listeners: only the fields the draws use are requested from the cloud.
+    commercial.ouvintes=(await read("ouvintes",20000,undefined,"id",listenerFields.join(","))).map(listenerRow);
     const groups=new Map(commercial["studio-images"].map(g=>[g.id,Object.assign(g,{tvs:[]})]));
     for(const tv of await read("cenario_estudio_tvs",10000)){
       if(!groups.has(tv.grupo_id))throw Error("integrity");

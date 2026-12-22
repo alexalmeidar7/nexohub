@@ -33,7 +33,7 @@ test("035 accepts the station settings and the import is idempotent", {skip: !ur
   try {
     await applySchemaUpgrades(db);
     assert.deepEqual(await applySchemaUpgrades(db), [], "second start applies nothing");
-    const [check] = await db`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname='housemix_commercial_records_domain_v14_check'`;
+    const [check] = await db`SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid='housemix_commercial_records'::regclass AND conname LIKE 'housemix_commercial_records_domain_%check'`;
     assert.match(check.def, /station-settings/);
     const tenant = randomUUID(), device = randomUUID();
     await db`INSERT INTO tenants (id, slug, display_name) VALUES (${tenant}, ${"s-" + tenant.slice(0, 8)}, 'Teste configurações')`;
