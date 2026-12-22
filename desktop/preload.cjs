@@ -45,6 +45,20 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     ipcRenderer.on("housemix:local-server-status", listener);
     return () => ipcRenderer.removeListener("housemix:local-server-status", listener);
   },
+  getLocalServerDetail: () => ipcRenderer.invoke("housemix:local-server-detail"),
+  onLocalServerDetail: callback => {
+    const listener = (_event, detail) => callback(detail);
+    ipcRenderer.on("housemix:local-server-detail", listener);
+    return () => ipcRenderer.removeListener("housemix:local-server-detail", listener);
+  },
+  repairLocalServer: () => ipcRenderer.invoke("housemix:local-server-repair"),
+  saveLocalServerDiagnostic: () => ipcRenderer.invoke("housemix:local-server-diagnostic"),
+  restartDesktop: () => ipcRenderer.invoke("housemix:restart-desktop"),
+  onPlanADue: callback => {
+    const listener = () => callback();
+    ipcRenderer.on("housemix:plan-a-due", listener);
+    return () => ipcRenderer.removeListener("housemix:plan-a-due", listener);
+  },
   getLocalServerProblem: () => ipcRenderer.invoke("housemix:local-server-problem"),
   onLocalServerProblem: callback => {
     const listener = (_event, problem) => callback(problem);

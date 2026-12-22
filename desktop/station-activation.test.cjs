@@ -113,3 +113,88 @@ test("move is offered only while Plan A is not active and runs through the wizar
   assert.equal((await service.status(owner)).canMove,false,"never while Plan A is active");
  }finally{global.fetch=realFetch}
 });
+function cloudTools(runtime){
+ const tools=path.join(runtime,"tools");fs.mkdirSync(tools,{recursive:true});
+ fs.writeFileSync(path.join(tools,"cloud.json"),"{}");
+ fs.writeFileSync(path.join(tools,"activation-cloud.cjs"),"exports.cloudReader=()=>({identify:async()=>({station:'s',name:'Rádio Teste',email:'titular@example.invalid'})});");
+ delete require.cache[path.join(tools,"activation-cloud.cjs")];
+}
+function encryption(){return {isEncryptionAvailable:()=>true,encryptString:t=>Buffer.from(t),decryptString:b=>Buffer.from(b).toString()}}
+test("Começar: one confirmation, then prepare, start the server, copy and verify by itself",{skip:process.platform!=="win32"&&"Windows paths"},async()=>{
+ const root=make(),runtime=make(),owner=crypto.randomUUID();
+ cloudTools(runtime);
+ const realFetch=global.fetch;
+ global.fetch=async()=>new Response(JSON.stringify({ok:true,service:"housemix-local-api"}),{headers:{"X-HouseMix-Local-Process":"1"}});
+ const dialogs=[],workerInputs=[],order=[];
+ let isReady=false;
+ try{
+  const service=createActivation({root,runtime,app:{getPath:()=>root},safeStorage:encryption(),paired:()=>false,
+   dialog:{showMessageBox:async(_w,box)=>{dialogs.push(box.detail);return {response:1}}},
+   ready:()=>isReady,start:async()=>{order.push("start");isReady=true},disks:async()=>[],free:()=>1e12,
+   provision:async args=>{order.push("provision:"+args[0]);
+    const db=path.join(root,"managed-postgres","data");fs.mkdirSync(db,{recursive:true});fs.writeFileSync(path.join(db,"PG_VERSION"),"17");
+    fs.writeFileSync(path.join(root,"database-credential.bin"),"sealed")},
+   worker:async(_exe,input,onProgress)=>{workerInputs.push(input);order.push("worker:"+input.action);
+    onProgress({phase:"source",step:1,steps:2});onProgress({phase:"verify",done:1,total:1});return {rows:10,files:1,fingerprint:"f"}}});
+  await service.handle(null,"start",{owner,token:"t",password:"senha-de-laboratorio"});
+  const done=(await service.status(owner)).progress;
+  assert.equal(done.phase,"verified",JSON.stringify(done));
+  assert.equal(done.operation,"start");
+  assert.equal(dialogs.length,1,"a single confirmation for the whole chain");
+  assert.match(dialogs[0],/nada é apagado na nuvem/);
+  assert.deepEqual(order,["provision:--managed","start","worker:import"]);
+  assert.equal(workerInputs[0].password,"senha-de-laboratorio");
+  assert.equal(stateOf(root).state,"prepared");
+  assert.equal(fs.existsSync(path.join(root,"plan-a.bin")),false,"copying never switches the station");
+ }finally{global.fetch=realFetch}
+});
+test("Começar without the password or refused in the confirmation changes nothing",async()=>{
+ const root=make(),runtime=make(),owner=crypto.randomUUID();
+ cloudTools(runtime);
+ let provisioned=false;
+ const service=createActivation({root,runtime,app:{getPath:()=>root},safeStorage:encryption(),paired:()=>false,ready:()=>false,disks:async()=>[],
+   dialog:{showMessageBox:async()=>({response:0})},provision:async()=>{provisioned=true}});
+ await service.handle(null,"start",{owner,token:"t",password:"senha-de-laboratorio"});
+ assert.equal(provisioned,false);
+ assert.equal(fs.existsSync(path.join(root,"activation-path.json")),false);
+});
+test("disk cards never offer cloud drives or full disks; a click picks the default folders",{skip:process.platform!=="win32"&&"Windows paths"},async()=>{
+ const root=make(),owner=crypto.randomUUID();
+ const disks=async()=>[{drive:"C:",free:60e9,size:2e11,label:"Sistema",fileSystem:"NTFS"},{drive:"F:",free:1e9,size:5e11,label:"Cheio",fileSystem:"NTFS"},
+  {drive:"G:",free:9e11,size:1e12,label:"Google Drive",fileSystem:"FAT32"},{drive:"Y:",free:4e11,size:1e12,label:"Dados",fileSystem:"NTFS"}];
+ const service=createActivation({root,runtime:root,app:{getPath:()=>root},paired:()=>false,ready:()=>false,disks,systemRoot:"C:\\Windows"});
+ const first=await service.status(owner);
+ assert.deepEqual(first.disks.map(d=>d.drive),["C:","Y:"]);
+ assert.equal(first.recommended,"Y:");
+ assert.equal(first.chosenDrive,"Y:");
+ await assert.rejects(service.handle(null,"choose",{owner,drive:"G:"}),/space/);
+ await assert.rejects(service.handle(null,"choose",{owner,drive:"F:"}),/space/);
+ await service.handle(null,"choose",{owner,drive:"C:"});
+ const onSystem=await service.status(owner);
+ assert.equal(onSystem.chosenDrive,"C:");
+ assert.equal(onSystem.database,root);
+ await service.handle(null,"choose",{owner,drive:"Y:"});
+ assert.equal((await service.status(owner)).database,"Y:\\HouseMix\\HouseMix-Dados");
+ assert.equal((await service.status(owner)).progress,undefined,"a refused choice is not shown as a failed copy");
+});
+test("Escolher outra pasta refuses Google Drive and OneDrive folders",{skip:process.platform!=="win32"&&"Windows paths"},async()=>{
+ const root=make(),owner=crypto.randomUUID(),cloud=path.join(make(),"Meu Drive");
+ fs.mkdirSync(cloud);
+ const dialog={showOpenDialog:async()=>({canceled:false,filePaths:[fs.realpathSync.native(cloud)]})};
+ const service=createActivation({root,runtime:root,app:{getPath:()=>root},dialog,paired:()=>false,ready:()=>false,disks:async()=>[],free:()=>1e12});
+ await assert.rejects(service.handle(null,"database",{owner}),/path/);
+ assert.equal(fs.existsSync(path.join(cloud,"HouseMix-Dados")),false);
+});
+test("a scheduled change is only a reminder: stored, read back and cancelled",async()=>{
+ const root=make(),owner=crypto.randomUUID();
+ let clock=1_000_000;
+ fs.writeFileSync(path.join(root,"activation-path.json"),JSON.stringify({owner,database:root,media:root}));
+ const service=createActivation({root,runtime:root,app:{getPath:()=>root},paired:()=>false,ready:()=>false,disks:async()=>[],now:()=>clock});
+ await assert.rejects(service.handle(null,"schedule",{owner,at:clock-1}),/schedule/);
+ await assert.rejects(service.handle(null,"schedule",{owner:crypto.randomUUID(),at:clock+3600e3}),/identity/);
+ await service.handle(null,"schedule",{owner,at:clock+3600e3});
+ assert.equal((await service.status(owner)).schedule.at,clock+3600e3);
+ assert.equal(fs.existsSync(path.join(root,"plan-a.bin")),false);
+ await service.handle(null,"unschedule",{owner});
+ assert.equal((await service.status(owner)).schedule,null);
+});

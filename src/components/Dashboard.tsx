@@ -569,6 +569,8 @@ export default function Dashboard({ onLogout, defaultPage }: DashboardProps) {
   useEffect(() => {
     (window as any).setCurrentPageGlobal = setCurrentPage;
   }, [setCurrentPage]);
+  // Scheduled change to the offline mode: the reminder opens Settings, where the confirmation is.
+  useEffect(() => window.houseMixDesktop?.onPlanADue?.(() => setCurrentPage("configuracoes")), [setCurrentPage]);
   const [expandedMenus, setExpandedMenus] = useState<Set<string>>(new Set());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);

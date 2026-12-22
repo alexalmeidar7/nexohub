@@ -3,7 +3,7 @@ const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypt
 const {spawn,execFile}=require("node:child_process"),{promisify}=require("node:util");
 const {getDesktopDeviceIdentity}=require("./device-identity.cjs");
 const lock=require("./plan-a-activation-lock.cjs");
-const {createDiskReader,suggestStorage}=require("./local-disks.cjs");
+const {createDiskReader,suggestStorage,storageOn,usable,isCloudFolder,driveOf,MIN_FREE_BYTES}=require("./local-disks.cjs");
 const {moveDatabase}=require("./database-move.cjs");
 const run=promisify(execFile);
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -86,9 +86,13 @@ function executeWorker(exe,input,onProgress,idleMs=WORKER_IDLE_MS,args=["--activ
 }
 const freeBytes=folder=>{const info=fs.statfsSync(path.parse(folder).root);return info.bavail*info.bsize};
 function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=async()=>{},paired,allowed=lock.planAActivationAllowedFor,
-  worker=executeWorker,disks=createDiskReader(),free=freeBytes,systemRoot=process.env.SystemRoot,now=Date.now}){
+  worker=executeWorker,disks=createDiskReader(),free=freeBytes,systemRoot=process.env.SystemRoot,now=Date.now,provision}){
   const exe=path.join(runtime,"provisioner","HouseMix.OfflineFirst.Provisioner.exe");
   const tools=path.join(runtime,"tools"),profileFile=path.join(root,"plan-a.bin");
+  // A change scheduled by the operator: only a reminder; the switch itself still asks for the
+  // password and the native confirmation at that time.
+  const scheduleFile=path.join(root,"plan-a-schedule.json");
+  const readSchedule=owner=>{try{const v=JSON.parse(fs.readFileSync(scheduleFile,"utf8"));return v.owner===owner&&Number.isFinite(v.at)?v:null}catch{return null}};
   const selected={},progress={};
   let busy=false,controller=null,cancellable=false;
   // Every long operation reports into one record the wizard turns into a progress panel.
@@ -121,14 +125,16 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
     const s=stateOf(root),bound=!s.config||s.config.owner===owner;
     const active=bound&&fs.existsSync(profileFile);
     const ok=s.state==="prepared"&&ready()&&await healthy();
-    const fixed=bound?await disks():[];
+    const fixed=bound?(await disks()).filter(usable):[];
     // New installations default to the fixed disk with the most free space.
-    if(bound&&s.state==="new"&&!selected[owner]?.database){
+    if(bound&&s.state==="new"&&!selected[owner]?.database&&!selected[owner]?.chosen){
       const suggestion=suggestStorage(fixed,systemRoot);
       if(suggestion&&!fs.existsSync(suggestion.database)&&!fs.existsSync(suggestion.media))
         selected[owner]={...selected[owner],database:suggestion.database,media:selected[owner]?.media||suggestion.media,suggested:true};
     }
-    return {disks:fixed,canMove:bound&&s.state==="prepared"&&!active&&!paired(),cancellable:busy&&cancellable,
+    const where=selected[owner]?.database||s.database;
+    return {disks:fixed,recommended:suggestStorage(fixed,systemRoot)?.drive||driveOf(s.database)||null,chosenDrive:bound?driveOf(where):null,
+      schedule:bound?readSchedule(owner):null,minFree:MIN_FREE_BYTES,canMove:bound&&s.state==="prepared"&&!active&&!paired(),cancellable:busy&&cancellable,
       state:!bound||paired()?"other":s.state,api:!!ok,lan:!!ok&&s.certificate&&await lanReady(root),certificate:s.certificate,
       suggested:!!selected[owner]?.suggested,database:bound?(selected[owner]?.database||s.database):"",media:bound?(selected[owner]?.media||s.media):"",
       locked:!!s.config,active,busy,progress:progress[owner],activationAllowed:allowed(email)};
@@ -139,18 +145,37 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
     if(action==="status")return status(owner,args?.email);
     // Cancelling only stops local work: the cloud is read, never written.
     if(action==="cancel"){if(busy&&cancellable)controller?.abort();return;}
+    if(action==="schedule"||action==="unschedule"){
+      ensure(stateOf(root).config?.owner===owner,"identity");
+      if(action==="unschedule"){fs.rmSync(scheduleFile,{force:true});return;}
+      const at=Number(args?.at);
+      ensure(Number.isFinite(at)&&at>now()&&at<now()+30*864e5,"schedule");
+      fs.writeFileSync(scheduleFile+".tmp",JSON.stringify({owner,at}));fs.renameSync(scheduleFile+".tmp",scheduleFile);
+      return;
+    }
     ensure(!busy&&!paired()&&!fs.existsSync(profileFile),"busy");
     busy=true;controller=new AbortController();cancellable=false;
     try{
       const s=stateOf(root),device=identity();
       ensure(!s.config||s.config.owner===owner&&s.config.deviceId===device.deviceId,"existing");
       ensure(s.state!=="partial","partial");
+      if(action==="choose"){
+        // One click on a disk card: the default folders on that disk.
+        ensure(!s.config&&s.state==="new","existing");
+        const disk=(await disks()).find(d=>d.drive===args?.drive);
+        ensure(disk&&usable(disk),"space");
+        const where=storageOn(disk.drive,systemRoot,root);
+        ensure(where.database===root||!fs.existsSync(where.database)&&!fs.existsSync(where.media),"existing");
+        selected[owner]=where.database===root?{suggested:false,chosen:disk.drive}:{database:where.database,media:where.media,suggested:true};
+        return;
+      }
       if(["database","media"].includes(action)){
         ensure(!s.config&&(action==="media"||s.state==="new"),"existing");
         const choice=await dialog.showOpenDialog(win,{title:action==="database"?"Pasta do PostgreSQL":"Pasta das mídias",properties:["openDirectory","createDirectory"]});
         if(choice.canceled)return;
         const folder=choice.filePaths[0];
-        ensure(/^[a-z]:\\/i.test(folder)&&fs.realpathSync.native(folder).toLowerCase()===folder.toLowerCase(),"path");
+        ensure(/^[a-z]:\\/i.test(folder)&&fs.realpathSync.native(folder).toLowerCase()===folder.toLowerCase()&&!isCloudFolder(folder),"path");
+        ensure(free(folder)>=MIN_FREE_BYTES,"space");
         const dir=path.join(folder,action==="database"?"HouseMix-Dados":"HouseMix-Midias");
         ensure(!fs.existsSync(dir),"existing");
         selected[owner]={...selected[owner],[action]:dir,suggested:false};
@@ -158,17 +183,26 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       }
       if(action==="move"){
         ensure(s.state==="prepared"&&ready()&&await healthy(),"runtime");
-        const choice=await dialog.showOpenDialog(win,{title:"Nova pasta do banco local",properties:["openDirectory","createDirectory"]});
-        if(choice.canceled)return;
-        const folder=choice.filePaths[0];
-        ensure(/^[a-z]:\\/i.test(folder)&&fs.realpathSync.native(folder).toLowerCase()===folder.toLowerCase(),"path");
-        const destination=path.join(folder,"HouseMix-Dados");
+        let destination;
+        if(args?.drive){
+          // A disk card: the default folder on that disk, same checks as a picked folder.
+          const disk=(await disks()).find(d=>d.drive===args.drive);
+          ensure(disk&&usable(disk)&&disk.drive!==driveOf(s.database),"space");
+          destination=path.join(disk.drive+"\\","HouseMix","HouseMix-Dados");
+        }else{
+          const choice=await dialog.showOpenDialog(win,{title:"Nova pasta do banco local",properties:["openDirectory","createDirectory"]});
+          if(choice.canceled)return;
+          const folder=choice.filePaths[0];
+          ensure(/^[a-z]:\\/i.test(folder)&&fs.realpathSync.native(folder).toLowerCase()===folder.toLowerCase()&&!isCloudFolder(folder),"path");
+          destination=path.join(folder,"HouseMix-Dados");
+        }
         ensure(!fs.existsSync(destination),"existing");
         const confirmation=await dialog.showMessageBox(win,{type:"question",defaultId:0,cancelId:0,
           message:"Mover o banco local para "+destination+"?",
           detail:"O PostgreSQL local fica parado durante a cópia. A pasta atual só é apagada depois que a cópia for conferida arquivo por arquivo e o banco abrir no novo local com as mesmas contagens. Nada é alterado no Supabase.",
           buttons:["Cancelar","Mover banco"]});
         if(confirmation.response!==1)return;
+        if(args?.drive)fs.mkdirSync(path.dirname(destination),{recursive:true});
         begin(owner,"move");
         cancellable=true;
         const update=msg=>{if(msg.phase==="move-switch")cancellable=false;progress[owner]={...progress[owner],...msg,updatedAt:now()}};
@@ -180,7 +214,7 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
         }
         return;
       }
-      ensure(["prepare","import","activate","lan"].includes(action),"identity");
+      ensure(["prepare","import","activate","lan","start"].includes(action),"identity");
       const {cloudReader}=require(path.join(tools,"activation-cloud.cjs"));
       const cloud={...JSON.parse(fs.readFileSync(path.join(tools,"cloud.json"),"utf8")),owner,deviceId:device.deviceId,accessToken:args.token};
       const identityData=await cloudReader(cloud).identify();
@@ -196,13 +230,30 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
         message:identityData.name+" • "+device.deviceName,
         detail:{prepare:"Preparar o PostgreSQL neste computador? A operação continuará online.",
           import:"Importar a cópia local com a conta autenticada? O Supabase continuará ativo.",
+          start:"Copiar os dados da rádio para este computador? O House Mix continua usando a internet até a mudança, e nada é apagado na nuvem.",
           activate:before?.recovered?"O Plano A já está registrado. Recuperar o perfil protegido neste computador sem repetir a importação?":"Confirmar o Plano A neste computador após nova conferência? Reinicie o HMD fora do horário ao vivo para abrir o ambiente local. Evite lançamentos simultâneos na nuvem.",
           lan:"Autorizar o pareamento na rede privada? Reinicie o HMD após preparar o certificado."}[action],
-        buttons:["Cancelar",action==="activate"?(before?.recovered?"Recuperar perfil":"Ativar Plano A"):"Continuar"]});
+        buttons:["Cancelar",action==="activate"?(before?.recovered?"Recuperar perfil":"Ativar Plano A"):action==="start"?"Começar":"Continuar"]});
       if(confirmation.response!==1)return;
       ensure(safeStorage.isEncryptionAvailable(),"runtime");
+      // "Começar": one confirmation, then prepare (when needed), start the server, import and verify.
+      if(action==="start"){
+        ensure(typeof args.password==="string"&&args.password.length>=10&&args.password.length<=128,"password");
+        begin(owner,"start");
+        if(["new","resume"].includes(s.state)){update({phase:"prepare"});await prepareStation(owner,s,identityData,device);}
+        update({phase:"start-runtime"});
+        await resume();
+      }
       if(action==="prepare"){
         ensure(["new","resume"].includes(s.state),"existing");
+        begin(owner,"prepare");update({phase:"prepare"});
+        const config=await prepareStation(owner,s,identityData,device);
+        void start();
+        for(let i=0;i<45&&!ready();i++)await delay(1000);
+        ensure(ready()&&await healthy(),"runtime");
+        finish(owner,{phase:"ready",database:config.database,media:config.media});return;
+      }
+      async function prepareStation(owner,s,identityData,device){
         const {suggested:_suggested,...chosen}=selected[owner]||{};
         const config=s.config||{owner,station:identityData.station,deviceId:device.deviceId,database:s.database,media:s.media,...chosen};
         fs.mkdirSync(root,{recursive:true});
@@ -210,21 +261,18 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
           for(const key of ["database","media"])if(selected[owner]?.[key])fs.mkdirSync(selected[owner][key],{recursive:!!selected[owner].suggested});
           fs.writeFileSync(path.join(root,"activation-path.json"),JSON.stringify(config),{flag:"wx",flush:true});
         }
-        begin(owner,"prepare");update({phase:"prepare"});
-        await run(exe,["--managed",identityData.name],{windowsHide:true,timeout:300000});
-        void start();
-        for(let i=0;i<45&&!ready();i++)await delay(1000);
-        ensure(ready()&&await healthy(),"runtime");
-        finish(owner,{phase:"ready",database:config.database,media:config.media});return;
+        await (provision?provision(["--managed",identityData.name]):run(exe,["--managed",identityData.name],{windowsHide:true,timeout:300000}));
+        return config;
       }
-      ensure(s.state==="prepared"&&ready()&&await healthy(),"runtime");
+      const current=stateOf(root);
+      ensure(current.state==="prepared"&&ready()&&await healthy(),"runtime");
       if(action==="lan"){
-        ensure(!s.certificate,"existing");
+        ensure(!current.certificate,"existing");
         await run(exe,["--prepare-station-lan"],{windowsHide:true,timeout:30000});
         return;
       }
       ensure(typeof args.password==="string"&&args.password.length>=10&&args.password.length<=128,"password");
-      if(!s.config){
+      if(!current.config){
         if(selected[owner]?.media)fs.mkdirSync(selected[owner].media);
         fs.writeFileSync(path.join(root,"activation-path.json"),JSON.stringify({owner,deviceId:device.deviceId,station:identityData.station,database:s.database,media:selected[owner]?.media||s.media}),{flag:"wx",flush:true});
       }
@@ -252,8 +300,9 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
           tenant,slug,fingerprint,archiveId,rows,bytes,mediaBytes,files});
       }
       const receipt=fs.existsSync(intentFile)?unseal(intentFile):undefined;
-      begin(owner,action);cancellable=true;
-      const result=await worker(exe,{...cloud,action,label:device.deviceName,station:identityData.station,media:stateOf(root).media,
+      if(action!=="start")begin(owner,action);
+      cancellable=true;
+      const result=await worker(exe,{...cloud,action:action==="start"?"import":action,label:device.deviceName,station:identityData.station,media:stateOf(root).media,
         deviceKey:secret.deviceKey,password:args.password,fingerprint:before?.fingerprint,receipt},update,WORKER_IDLE_MS,undefined,controller.signal);
       cancellable=false;
       const where={database:stateOf(root).database,media:stateOf(root).media};
@@ -263,6 +312,8 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       }else finish(owner,{...result,...where,phase:"verified"});
     }catch(e){
       const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|cancelled|space|running)$/.test(e.message)?e.message:"runtime";
+      // Choosing where to save is not an operation: the reason goes back to the screen, the last progress stays.
+      if(["choose","database","media"].includes(action))throw Error(reason);
       progress[owner]={...progress[owner],phase:reason==="cancelled"?"cancelled":"failed",reason,finishedAt:now(),updatedAt:now()};
     }finally{busy=false;cancellable=false;controller=null}
   }

@@ -13,6 +13,31 @@ const RANGES: Record<string, Record<string, [number, number]>> = {
     "move-switch": [0.92, 0.94], "move-start": [0.94, 0.98], "move-cleanup": [0.98, 1], moved: [1, 1] },
 };
 RANGES.activate = { ...RANGES.import, active: [1, 1] };
+// "Começar": prepare (new computer only), start the server, copy and verify, as one operation.
+RANGES.start = { prepare: [0, 0.12], "start-runtime": [0.12, 0.16], source: [0.16, 0.55], media: [0.55, 0.76],
+  programs: [0.76, 0.82], music: [0.82, 0.85], verify: [0.85, 1], verified: [1, 1] };
+
+/** The four steps the operator sees during "Começar", in plain words. */
+export const START_STEPS = ["Preparar o banco", "Ligar o banco", "Copiar os dados da rádio", "Conferir a cópia"] as const;
+const START_STEP: Record<string, number> = { prepare: 0, "start-runtime": 1, source: 2, media: 2, programs: 2, music: 2, verify: 3, verified: 4 };
+/** Index of the current step (0..3), or 4 when everything is done. */
+export const startStep = (p?: OperationProgress) => (p ? START_STEP[p.phase] ?? 0 : 0);
+
+/** One plain sentence for what is happening now (no technical names). */
+export function simpleLine(p: OperationProgress): string {
+  const count = (done?: number, total?: number) => total ? ` (${n(done ?? 0)} de ${n(total)})` : "";
+  switch (p.phase) {
+    case "prepare": return "Preparando o banco neste computador";
+    case "start-runtime": return "Ligando o banco";
+    case "source": return "Copiando os dados da rádio" + count(p.step, p.steps);
+    case "media": return "Copiando músicas e imagens" + count(p.done, p.total);
+    case "programs": return "Copiando a programação e os roteiros";
+    case "music": return "Conferindo o histórico de músicas";
+    case "verify": return "Conferindo a cópia" + count(p.done, p.total);
+    case "verified": return "Tudo copiado e conferido";
+    default: return "";
+  }
+}
 
 const fraction = (done?: number, total?: number) => total && total > 0 ? Math.min(1, Math.max(0, (done ?? 0) / total)) : 0;
 

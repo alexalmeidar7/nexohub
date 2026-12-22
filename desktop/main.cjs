@@ -7,6 +7,8 @@ const { spawn, execFile } = require("node:child_process");
 const { createWindowOptions, isAllowedExternalUrl, resolveRendererRequestPath } = require("./runtime.cjs");
 const { startLocalApiHost, hasProvisionedDatabase, failureMessage } = require("./local-api-host.cjs");
 const { createLocalServerLog } = require("./local-server-log.cjs");
+const { createLocalRuntimeSupervisor } = require("./local-runtime-supervisor.cjs");
+const { createRuntimeRepair } = require("./local-runtime-repair.cjs");
 const { createWorkstationPairing, workstationEnvironment } = require("./workstation-pairing.cjs");
 const { createLocalProgramApi } = require("./local-program-api.cjs");
 const { createLocalMusicApi } = require("./local-music-api.cjs");
@@ -60,19 +62,15 @@ protocol.registerSchemesAsPrivileged([{
 }]);
 
 let mainWindow;
-let localApiHost;
-let localServerStatus = "inactive";
 // Why the last start failed (plain words for the screen); the exact reason is in the log file.
 let localServerProblem = null;
 let localServerLog = null;
 const writeLocalServerLog = line => {
   try {
-    localServerLog ??= createLocalServerLog(path.join(process.env.LOCALAPPDATA || app.getPath("userData"), "HouseMix", "OfflineFirst", "logs"));
+    localServerLog ??= createLocalServerLog(path.join(localRuntimeRoot(), "logs"));
     localServerLog.write(line);
   } catch {}
 };
-let localApiRestart;
-let localApiFailures = 0;
 let weatherReplica;
 const nativeDownloads = { requests: 0, bytes: 0, cacheHits: 0, joinedRequests: 0, errors: 0 };
 const nativeSupabaseImages = { supabaseImageRequests: 0, supabaseImageBytes: 0 };
@@ -550,11 +548,32 @@ function configureDesktopIpc() {
   });
   ipcMain.handle("housemix:local-server-status", event => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
-    return localServerStatus;
+    return localRuntime.status();
   });
   ipcMain.handle("housemix:local-server-problem", event => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
     return localServerProblem;
+  });
+  ipcMain.handle("housemix:local-server-detail", event => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+    return localRuntime.detail();
+  });
+  ipcMain.handle("housemix:local-server-repair", event => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+    if (activation?.isBusy()) throw new Error("activation_busy");
+    return localRuntime.repairNow();
+  });
+  ipcMain.handle("housemix:local-server-diagnostic", event => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+    return saveLocalServerDiagnostic();
+  });
+  // After the offline mode is confirmed: the operator restarts House Mix to open it.
+  ipcMain.handle("housemix:restart-desktop", event => {
+    if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
+    if (activation?.isBusy()) throw new Error("activation_busy");
+    app.relaunch();
+    app.quit();
+    return true;
   });
   ipcMain.handle("housemix:smart-cut", (event, request) => {
     if (!isTrustedDesktopRenderer(event)) throw new Error("untrusted_renderer");
@@ -1169,11 +1188,9 @@ async function installDownloadedUpdate() {
     saveVmixUpdateRestore(app.getPath("userData"), latestUpdateStatus.version, open);
   } catch {}
   try {
-    if (localApiHost && !isQuitting) {
+    if (localRuntime.active() && !isQuitting) {
       isQuitting = true;
-      const host = localApiHost;
-      localApiHost = null;
-      await host.stop().catch(() => {});
+      await localRuntime.quit().catch(() => {});
     }
     // NSIS: silent install AND restart House Mix automatically afterwards.
     desktopAutoUpdater.quitAndInstall(true, true);
@@ -1435,64 +1452,76 @@ function resolveLocalApiHostPath() {
   return path.join(__dirname, "runtime", "local-api-host", "HouseMix.OfflineFirst.Host.exe");
 }
 
+function localRuntimeRoot() {
+  return path.join(process.env.LOCALAPPDATA || app.getPath("userData"), "HouseMix", "OfflineFirst");
+}
+const localRuntimeRepair = () => createRuntimeRepair({ runtimeDir: path.dirname(path.dirname(resolveLocalApiHostPath())),
+  root: localRuntimeRoot(), log: writeLocalServerLog });
+// One supervised local server: starts in the background, says "Ligando o banco…" after 2 s, repairs
+// itself at 15 s or at the first failure (never deleting or recreating the database) and retries.
+const localRuntime = createLocalRuntimeSupervisor({
+  startHost: hooks => startLocalApiHost({ executablePath: resolveLocalApiHostPath(), env: process.env, spawnProcess: spawn, ...hooks }),
+  repair: report => localRuntimeRepair().repair(report),
+  log: writeLocalServerLog,
+  publish: publishLocalServerStatus,
+  random: () => crypto.randomInt(1000),
+});
 // Paused while the local database is moved: no automatic restart in between.
-let localRuntimePaused = false;
-async function stopLocalRuntime() {
-  localRuntimePaused = true;
-  clearTimeout(localApiRestart);
-  const host = localApiHost;
-  localApiHost = null;
-  await host?.stop();
-  publishLocalServerStatus("stopped");
-}
-function resumeLocalRuntime() {
-  localRuntimePaused = false;
-  return startLocalRuntime();
+const stopLocalRuntime = () => localRuntime.stop();
+const resumeLocalRuntime = () => localRuntime.resume();
+const startLocalRuntime = () => localRuntime.start();
+
+function publishLocalServerStatus(status, detail) {
+  if (detail?.phase === "failed") localServerProblem = { code: detail.code, message: detail.message, cause: detail.cause, at: detail.at };
+  else if (detail?.phase === "ready" || detail?.phase === "inactive") localServerProblem = null;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send("housemix:local-server-status", status);
+  mainWindow.webContents.send("housemix:local-server-detail", detail);
+  mainWindow.webContents.send("housemix:local-server-problem", localServerProblem);
 }
 
-async function startLocalRuntime() {
-  if (isQuitting || localApiHost || localRuntimePaused) return;
-  let host;
+// "Enviar diagnóstico": a text file the operator can hand to support. Nothing leaves the computer by
+// itself; secrets were removed when each line was logged and are removed again here.
+async function saveLocalServerDiagnostic() {
+  const { sanitizeLogLine } = require("./local-api-host.cjs");
+  let found = null;
   try {
-    host = startLocalApiHost({ executablePath: resolveLocalApiHostPath(), env: process.env, spawnProcess: spawn,
-      onStage: (name, ms) => writeLocalServerLog(`stage ${name} ${ms}ms`) });
-    if (!host.configured) return;
-    localApiHost = host;
-    publishLocalServerStatus("starting");
-    await host.ready;
-    writeLocalServerLog(`ready ${Object.entries(host.stages()).map(([name, ms]) => `${name}=${ms}ms`).join(" ")}`);
-    localServerProblem = null;
-    publishLocalServerProblem();
-    publishLocalServerStatus("ready");
-    const started = Date.now();
-    await host.exited;
-    if (Date.now() - started > 120_000) localApiFailures = 0;
-  } catch (error) {
-    const code = error?.code ?? "host_startup_error";
-    writeLocalServerLog(`start failed code=${code} after ${error?.elapsedMs ?? "?"}ms${error?.reason ? ` reason=${error.reason}` : ""}`);
-    for (const line of (error?.diagnostics ?? []).slice(-15)) writeLocalServerLog(`host ${line}`);
-    localServerProblem = { code, message: "O banco deste computador não ligou.", cause: failureMessage(code), at: Date.now() };
-    publishLocalServerProblem();
-    console.warn(`House Mix local API unavailable (${code})`);
-    await host?.stop().catch(() => {});
-  } finally {
-    if (host && localApiHost === host) localApiHost = null;
-  }
-  if (!isQuitting && !localRuntimePaused) {
-    publishLocalServerStatus("retrying");
-    localApiFailures = Math.min(localApiFailures + 1, 6);
-    localApiRestart = setTimeout(() => void startLocalRuntime(), 1000 * 2 ** localApiFailures + crypto.randomInt(1000));
-    localApiRestart.unref();
-  }
+    const d = await localRuntimeRepair().diagnose();
+    found = { oldServerProcesses: d.stale.length, portOwner: d.portOwner && { name: d.portOwner.name, houseMix: d.portOwner.ours }, postgres: d.postgres };
+  } catch {}
+  try { localServerLog ??= createLocalServerLog(path.join(localRuntimeRoot(), "logs")); } catch {}
+  const report = ["House Mix — diagnóstico do servidor local", `Versão: ${app.getVersion()}`, `Gerado em: ${new Date().toISOString()}`,
+    `Windows: ${require("node:os").release()}`, `Situação: ${JSON.stringify(localRuntime.detail())}`, `Verificação: ${JSON.stringify(found)}`,
+    "", "Registro recente:", ...(localServerLog?.tail(300) ?? [])].map(sanitizeLogLine).join("\r\n");
+  const file = path.join(app.getPath("documents"), `HouseMix-diagnostico-${new Date().toISOString().replace(/[:.]/g, "-")}.txt`);
+  fs.writeFileSync(file, report, "utf8");
+  shell.showItemInFolder(file);
+  return { saved: true, file };
 }
 
-function publishLocalServerProblem() {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("housemix:local-server-problem", localServerProblem);
-}
-
-function publishLocalServerStatus(status) {
-  localServerStatus = status;
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("housemix:local-server-status", status);
+// Scheduled change to the offline mode: at the chosen time the operator is asked to confirm it on the
+// screen (password and the usual confirmation). Nothing switches by itself.
+let planAReminder = null, planASnoozedUntil = 0;
+function watchPlanASchedule() {
+  clearInterval(planAReminder);
+  planAReminder = setInterval(async () => {
+    try {
+      const file = path.join(localRuntimeRoot(), "plan-a-schedule.json");
+      if (!fs.existsSync(file) || !mainWindow || mainWindow.isDestroyed() || activation?.isBusy()) return;
+      const { at } = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (!Number.isFinite(at) || Date.now() < at || Date.now() < planASnoozedUntil) return;
+      planASnoozedUntil = Date.now() + 3600_000;
+      const choice = await dialog.showMessageBox(mainWindow, { type: "question", title: "House Mix Desktop",
+        message: "Está na hora da mudança agendada", detail: "Confirme com a senha local para passar a usar o House Mix sem internet.",
+        buttons: ["Abrir agora", "Lembrar em 1 hora"], defaultId: 0, cancelId: 1 });
+      if (choice.response === 0 && !mainWindow.isDestroyed()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+        mainWindow.webContents.send("housemix:plan-a-due");
+      }
+    } catch {}
+  }, 30_000);
+  planAReminder.unref?.();
 }
 
 function startWeatherReplica() {
@@ -1517,10 +1546,12 @@ app.whenReady().then(async () => {
       workstationPairing = createWorkstationPairing({ filename: path.join(app.getPath("userData"), "workstation-pairing.enc"), encryption: safeStorage });
       const profile = await workstationPairing.load();
       if (profile?.status === "paired") { pairedWorkstation = profile; localWorkspace = true; }
+      // The station's database starts first, in the background: no question or window waits for it.
+      if (!isProgramsHomologation && !pairedWorkstation) void startLocalRuntime();
       if(!isProgramsHomologation&&!pairedWorkstation){
         activation=createActivation({app,dialog,safeStorage,runtime:path.join(process.resourcesPath,"runtime"),
           root:path.join(process.env.LOCALAPPDATA,"HouseMix","OfflineFirst"),
-          ready:()=>localServerStatus==="ready",start:resumeLocalRuntime,stop:stopLocalRuntime,paired:()=>!!pairedWorkstation});
+          ready:()=>localRuntime.status()==="ready",start:resumeLocalRuntime,stop:stopLocalRuntime,paired:()=>!!pairedWorkstation});
         const saved=activation.load();
         if(saved){
           const choice=await dialog.showMessageBox({type:"question",title:"House Mix Desktop",
@@ -1563,6 +1594,7 @@ app.whenReady().then(async () => {
     startWeatherReplica();
     if (!isLocutor) ndiBridge = startNdiBridge({ executablePath: path.join(app.isPackaged ? process.resourcesPath : __dirname, "runtime", "ndi-bridge", "NexoHubBridge.exe") });
     createMainWindow();
+    if (activation) watchPlanASchedule();
     const startupOAuthCallback = process.argv.find((arg) => arg.startsWith("housemix://desktop/oauth-callback"));
     if (startupOAuthCallback) forwardPlayerOAuthCallback(startupOAuthCallback);
     scheduleDesktopUpdates();
@@ -1589,18 +1621,16 @@ app.on("before-quit", (event) => {
     return;
   }
   weatherReplica?.stop();
-  clearTimeout(localApiRestart);
+  clearInterval(planAReminder);
   ndiBridge?.stop();
   localMusicSources?.close();
   localRoteiroSources?.close();
   if (updateInstallTimer) clearTimeout(updateInstallTimer);
   if (updateCheckTimer) clearInterval(updateCheckTimer);
-  if (isQuitting || !localApiHost) return;
+  if (isQuitting || !localRuntime.active()) return;
   event.preventDefault();
   isQuitting = true;
-  const host = localApiHost;
-  localApiHost = null;
-  void host.stop().finally(() => app.quit());
+  void localRuntime.quit().finally(() => app.quit());
 });
 
 app.on("window-all-closed", () => {

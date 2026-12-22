@@ -88,3 +88,16 @@ test("disks: fixed drives with free space, and new installs suggest the one with
   await read();
   assert.equal(calls, 1, "cached and deduplicated");
 });
+
+test("cloud-synced and full disks are not offered for the station database", () => {
+  const { parseDisks: parse, usable, isCloudFolder } = require("./local-disks.cjs");
+  const list = parse(JSON.stringify([
+    { DeviceID: "D:", FreeSpace: 4e11, Size: 1e12, VolumeName: "Dados", FileSystem: "NTFS" },
+    { DeviceID: "G:", FreeSpace: 9e11, Size: 1e12, VolumeName: "Google Drive", FileSystem: "FAT32" },
+    { DeviceID: "H:", FreeSpace: 1e9, Size: 1e12, VolumeName: "", FileSystem: "NTFS" },
+  ]));
+  assert.deepEqual(list.filter(usable).map(d => d.drive), ["D:"]);
+  assert.equal(isCloudFolder("C:\\Users\\a\\OneDrive - Rádio\\x"), true);
+  assert.equal(isCloudFolder("G:\\Meu Drive"), true);
+  assert.equal(isCloudFolder("D:\\HouseMix"), false);
+});
