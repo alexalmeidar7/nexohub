@@ -315,6 +315,8 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       if(fromPackage)ensure(["start","activate"].includes(action),"identity");
       if(confirmation.response!==1)return;
       ensure(safeStorage.isEncryptionAvailable(),"runtime");
+      // The same package loaded here before (closed before "Abrir no modo local"): the load simply continues.
+      let again=false;
       if(packageStart&&s.state!=="new"){
         // A local database already prepared on this computer. With the station's data: nothing is replaced.
         // Without it (only prepared, or interrupted): its folders are set aside under another name, never deleted.
@@ -325,8 +327,14 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
           const data=["tenant_memberships","local_operator_accounts","local_devices","housemix_local_authority",
             "housemix_imported_program_sources","housemix_imported_presenters","housemix_music_source_rows","housemix_station_media"]
             .some(table=>(counts[table]??0)>0);
-          ensure(!data,"package-existing");
+          if(data){
+            let mark=null;try{mark=JSON.parse(fs.readFileSync(path.join(root,"package-loaded.json"),"utf8"))}catch{}
+            again=!!mark&&mark.owner===owner&&mark.station===pkg.identity.station&&mark.backupAt===pkg.identity.backupAt;
+            ensure(again,"package-existing");
+          }
         }
+      }
+      if(packageStart&&s.state!=="new"&&!again){
         await stop();
         // A PostgreSQL left running by an older House Mix (closed by force) still holds the folder: stopped normally.
         const data=path.join(s.database,"managed-postgres","data");
@@ -420,6 +428,8 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
         save(profileFile,{...secret,...result,deviceId:device.deviceId});
         finish(owner,{...result,...where,phase:"active"});
       }else finish(owner,{...result,...where,phase:"verified"});
+      if(packageStart)fs.writeFileSync(path.join(root,"package-loaded.json"),
+        JSON.stringify({owner,station:pkg.identity.station,backupAt:pkg.identity.backupAt}));
       passwordKnown[owner]=true;
     }catch(e){
       const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|database|worker|incomplete|programs|cancelled|space|running|package|package-key|package-format|package-existing)$/.test(e.message)?e.message:"worker";
