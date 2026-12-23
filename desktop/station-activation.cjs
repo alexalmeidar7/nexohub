@@ -215,12 +215,18 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       fs.writeFileSync(scheduleFile+".tmp",JSON.stringify({owner,at}));fs.renameSync(scheduleFile+".tmp",scheduleFile);
       return;
     }
-    ensure(!busy&&!paired()&&!fs.existsSync(profileFile),"busy");
+    // Loading a package: a computer that already opens in local mode has the station's data (said on screen).
+    const packageStart=fromPackage&&action==="start";
+    ensure(!busy&&!paired()&&(packageStart||!fs.existsSync(profileFile)),"busy");
     busy=true;controller=new AbortController();cancellable=false;
     try{
-      const s=stateOf(root),device=identity();
-      ensure(!s.config||s.config.owner===owner&&s.config.deviceId===device.deviceId,"existing");
-      ensure(s.state!=="partial","partial");
+      if(packageStart)ensure(!fs.existsSync(profileFile),"package-existing");
+      let s=stateOf(root);const device=identity();
+      // An older local database (1.0.112 to 1.0.117) is checked below for the package; nothing is refused here.
+      if(!packageStart){
+        ensure(!s.config||s.config.owner===owner&&s.config.deviceId===device.deviceId,"existing");
+        ensure(s.state!=="partial","partial");
+      }
       if(action==="choose"){
         // One click on a disk card: the default folders on that disk.
         ensure(!s.config&&s.state==="new","existing");
@@ -287,7 +293,7 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
         cloud={...JSON.parse(fs.readFileSync(path.join(tools,"cloud.json"),"utf8")),owner,deviceId:device.deviceId,accessToken:args.token};
         identityData=await cloudReader(cloud).identify();
       }
-      ensure(!s.config||s.config.station===identityData.station,"station");
+      if(!packageStart)ensure(!s.config||s.config.station===identityData.station,"station");
       const update=msg=>{progress[owner]={...progress[owner],...msg,updatedAt:now()}};
       const before=progress[owner];
       if(action==="activate"){
@@ -309,6 +315,32 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       if(fromPackage)ensure(["start","activate"].includes(action),"identity");
       if(confirmation.response!==1)return;
       ensure(safeStorage.isEncryptionAvailable(),"runtime");
+      if(packageStart&&s.state!=="new"){
+        // A local database already prepared on this computer. With the station's data: nothing is replaced.
+        // Without it (only prepared, or interrupted): its folders are set aside under another name, never deleted.
+        begin(owner,"start");update({phase:"prepare"});
+        if(s.state==="prepared"){
+          await resume();
+          const counts=await inventory();
+          const data=["tenant_memberships","local_operator_accounts","local_devices","housemix_local_authority",
+            "housemix_imported_program_sources","housemix_imported_presenters","housemix_music_source_rows","housemix_station_media"]
+            .some(table=>(counts[table]??0)>0);
+          ensure(!data,"package-existing");
+        }
+        await stop();
+        const stamp=new Date(now()).toISOString().replace(/\D/g,"").slice(0,14);
+        const folders=[...new Set([root,s.database,s.media].filter(f=>f&&fs.existsSync(f)&&!f.startsWith(root+path.sep)))];
+        for(const folder of folders){
+          const aside=folder+".anterior-"+stamp;
+          ensure(!fs.existsSync(aside),"existing");
+          let moved=false;
+          for(let i=0;i<30&&!moved;i++){try{fs.renameSync(folder,aside);moved=true}catch{await delay(1000)}}
+          ensure(moved,"running");
+          log(`package: older local folder set aside ${folder} -> ${aside}`);
+        }
+        s=stateOf(root);
+        ensure(s.state==="new","existing");
+      }
       // "Começar": one confirmation, then prepare (when needed), start the server, import and verify.
       if(action==="start"){
         ensure(typeof args.password==="string"&&args.password.length>=10&&args.password.length<=128,"password");
@@ -386,7 +418,7 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       }else finish(owner,{...result,...where,phase:"verified"});
       passwordKnown[owner]=true;
     }catch(e){
-      const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|database|worker|incomplete|programs|cancelled|space|running|package|package-key|package-format)$/.test(e.message)?e.message:"worker";
+      const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|database|worker|incomplete|programs|cancelled|space|running|package|package-key|package-format|package-existing)$/.test(e.message)?e.message:"worker";
       // The real cause goes to the local server log (and so to "Enviar diagnóstico"), never to the screen.
       log(`activation ${action} failed reason=${reason}${e.exitCode!=null?` exit=${e.exitCode}`:""}`);
       for(const line of e.diagnostics??[])log(`activation cause ${line}`);
