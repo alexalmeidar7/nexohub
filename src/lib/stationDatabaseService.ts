@@ -35,6 +35,19 @@ function getStorageKey(key: string): string {
 }
 
 /**
+ * Local mode: the station's programs and presenters from the local database, kept in memory only
+ * (never written to localStorage) so the Home widgets read them like the cached cloud data.
+ */
+export function setLocalStationDatabase(userId: string, data: Pick<StationDatabaseData, "programas" | "apresentadores"> | null) {
+  if (!data) { memoryCache.delete(userId); return; }
+  memoryCache.set(userId, {
+    userId, slug: userId, channels: [], prerolls: [], empresa: null, shopProducts: [], musicData: null,
+    musicStartTime: null, currentProgram: null, currentPresenter: null, lastUpdated: Date.now(), ...data,
+  });
+  window.dispatchEvent(new Event("apresentadores-updated"));
+}
+
+/**
  * Returns instantaneous cached database data for a user or station slug.
  */
 export function getStationDatabaseSync(userIdOrEmailOrSlug?: string | null): StationDatabaseData | null {

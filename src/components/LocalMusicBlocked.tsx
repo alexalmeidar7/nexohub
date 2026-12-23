@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from "react";
+import { localErrorText } from "@/lib/localErrorText";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 type Bridge=NonNullable<NonNullable<Window["houseMixDesktop"]>["localMusic"]>;
@@ -31,7 +32,7 @@ export default function LocalMusicBlocked({call,writer}:{call:Bridge;writer:bool
   }
   return <section className="border rounded-md p-4 space-y-3">
     <div className="flex gap-2 items-center"><h2 className="font-semibold">BLOQUEADAS</h2><Button variant="outline" disabled={!!edit} onClick={()=>setRefresh(v=>v+1)}>Atualizar</Button></div>
-    {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+    {error&&<p role="alert" className="text-sm text-destructive">{localErrorText(error)}</p>}
     {writer&&<form className="flex gap-2" onSubmit={e=>{e.preventDefault();if(term.trim()&&!edit)void save({term,active:true,expected_version:0,operation_id:crypto.randomUUID()});}}>
       <Input aria-label="Palavra bloqueada" value={term.toLocaleUpperCase("pt-BR")} onChange={e=>setTerm(e.target.value)} maxLength={500} disabled={!!edit} placeholder="Artista ou música" />
       <Button type="submit" disabled={!term.trim()||!!edit}>Adicionar</Button>

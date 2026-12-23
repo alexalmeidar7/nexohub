@@ -1,4 +1,5 @@
 import { useEffect,useRef,useState } from "react";
+import { localErrorText } from "@/lib/localErrorText";
 import LocalMusicCatalog from "./LocalMusicCatalog";
 import LocalMusicBlocked from "./LocalMusicBlocked";
 import { Button } from "@/components/ui/button";
@@ -86,8 +87,8 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
   }
   return <main className="mx-auto max-w-4xl p-6 space-y-5">
     <h1 className="text-xl font-semibold">{operational?"Música no Ar":"Música no Ar — homologação local"}</h1>
-    <p className="text-sm text-muted-foreground">{operational?"PostgreSQL local • Realtime da emissora":"Ambiente isolado • PostgreSQL local • Rede externa bloqueada"}</p>
-    {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+    {!operational&&<p className="text-sm text-muted-foreground">Ambiente isolado • PostgreSQL local • Rede externa bloqueada</p>}
+    {error&&<p role="alert" className="text-sm text-destructive">{localErrorText(error)}</p>}
     {!login&&stationSession?<div className="space-y-3">
       {busy||!error?<p role="status" className="text-sm text-muted-foreground">Abrindo a Música no Ar…</p>:
         <Button type="button" onClick={()=>void signIn(true)}>Tentar de novo</Button>}
@@ -96,9 +97,9 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
       <Input aria-label="Senha local" type="password" value={password} onChange={e=>setPassword(e.target.value)} required />
       <Button type="submit" disabled={!config||busy}>Entrar</Button>
     </form>:<>
-      <div className="flex gap-3 items-center flex-wrap"><span>{status?.connected?"Realtime conectado":"Aguardando conexão local"}</span>
-      <span>Fila: {status?.pending??"—"}</span><Button variant="outline" onClick={()=>void signOut()}>Sair</Button></div>
-      {status?.blocked&&<p role="alert">Fila preservada. Revisão necessária: {status.error}</p>}
+      <div className="flex gap-3 items-center flex-wrap"><span>{status?.connected?(operational?"Conectado":"Realtime conectado"):"Aguardando conexão local"}</span>
+      {!operational&&<span>Fila: {status?.pending??"—"}</span>}<Button variant="outline" onClick={()=>void signOut()}>Sair</Button></div>
+      {status?.blocked&&<p role="alert">Fila preservada. Revisão necessária: {localErrorText(String(status.error??""))}</p>}
       {login.writer&&<div className="flex gap-2 items-center flex-wrap">
         <Button variant="outline" disabled={reader} onClick={()=>void choose()}>Selecionar arquivo de automação</Button>
         <span>{source||"Nenhum arquivo"}</span><Button disabled={!source} onClick={()=>setReader(v=>!v)}>{reader?"Parar leitura":"Iniciar leitura"}</Button>

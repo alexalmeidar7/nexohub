@@ -34,6 +34,62 @@ import { isAgendaEventNow, isAgendaEventPast } from "@/lib/agendaEventTime";
 import { prefetchPage, prefetchGroup, startIdlePrefetch } from "@/lib/prefetchPages";
 
 
+
+// Upcoming agenda (yesterday's still running, today and the next two days), from agenda rows and programs.
+// The same rules for the cloud rows and for the local database rows.
+function buildUpcomingAgenda(uniqueRows: any[], recurringRows: any[], programRows: any[]) {
+  const today = new Date();
+  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const programs = new Map((programRows || []).map((p: any) => [p.id, p]));
+        const dayNames = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
+  return Array.from({ length: 4 }, (_, index) => {
+          const dayOffset = index - 1;
+          const eventDate = new Date(todayStart);
+          eventDate.setDate(eventDate.getDate() + dayOffset);
+          const dateKey = format(eventDate, "yyyy-MM-dd");
+          const dow = eventDate.getDay();
+          const recurringMatches = (evt: any) => {
+            const start = evt.data ? new Date(evt.data + "T12:00:00") : null;
+            if (!start || dateKey < evt.data || (evt.periodo_inicio && dateKey < evt.periodo_inicio) || (evt.periodo_fim && dateKey > evt.periodo_fim)) return false;
+            if (Array.isArray(evt.excecoes) && evt.excecoes.some((exception: { data?: string; acao?: string }) => exception.data === dateKey && exception.acao === "skip")) return false;
+            const program: any = programs.get(evt.programa_id);
+            const days = evt.dias_semana || program?.dias_semana;
+            if (Array.isArray(days) && days.length) {
+              const normalized = days.map((d: unknown) => String(d).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+              return normalized.some((d: string) => d === String(dow) || d.includes(dayNames[dow]));
+            }
+            if (evt.recorrencia === "semanal") return start.getDay() === dow;
+            if (evt.recorrencia === "mensal") return start.getDate() === eventDate.getDate();
+            if (evt.recorrencia === "programa_semanal" || evt.recorrencia?.startsWith("programa_semanal:") || evt.recorrencia?.startsWith("dias:")) {
+              let activeDays = [1, 2, 3, 4, 5];
+              if (Array.isArray(evt.dias_semana) && evt.dias_semana.length) activeDays = evt.dias_semana.map(Number);
+              else if (evt.recorrencia.startsWith("programa_semanal:")) activeDays = evt.recorrencia.slice(17).split(",").map(Number);
+              else if (evt.recorrencia.startsWith("dias:")) activeDays = evt.recorrencia.slice(5).split(",").map(Number);
+              return activeDays.includes(dow);
+            }
+            return false;
+          };
+          const dayEvents = [
+            ...(uniqueRows || []).filter((evt: any) => evt.data === dateKey),
+            ...(recurringRows || []).filter(recurringMatches),
+          ].filter((evt: any) => evt.status !== "concluido" && evt.status !== "cancelado");
+          return dayEvents.map((evt: any) => {
+            const program: any = programs.get(evt.programa_id);
+            const title = String(evt.descricao || evt.titulo || program?.nome || evt.tipo_evento || "Evento").trim();
+            const startTime = evt.horario_gravacao || program?.horario_inicio || "";
+            const endTime = evt.horario_gravacao_fim || program?.horario_fim || "";
+            const time = startTime
+              ? `${String(startTime).slice(0, 5)}${endTime ? `–${String(endTime).slice(0, 5)}` : ""}`
+              : "Dia inteiro";
+            const start = String(startTime);
+            const end = String(endTime);
+            if (dayOffset === -1 && !isAgendaEventNow(dateKey, start, end, today)) return null;
+            if (isAgendaEventPast(dateKey, start, end, today)) return null;
+            return { id: String(evt.id), title, date: `${dayOffset === 0 ? "Hoje" : dayOffset === 1 ? "Amanhã" : format(eventDate, "EEEE", { locale: ptBR })} · ${format(eventDate, "dd/MM")}`, time, dateKey, startTime: start, endTime: end, sortTime: startTime || "99:99", dayOffset };
+          }).filter(Boolean) as Array<{ id: string; title: string; date: string; time: string; dateKey: string; startTime: string; endTime: string; sortTime: string; dayOffset: number }>;
+        }).flat().sort((a, b) => a.dayOffset - b.dayOffset || a.sortTime.localeCompare(b.sortTime));
+}
+
 interface HouseMixHeaderProps {
   currentPage: string;
   onNavigate: (page: any) => void;
@@ -56,6 +112,10 @@ interface HouseMixHeaderProps {
   onMinimize?: () => void;
   canMinimize?: boolean;
   showBots?: boolean;
+  /** Local mode only: the station's agenda and programs from the local database (no cloud query). */
+  localAgenda?: { eventos: any[]; programas: any[] } | null;
+  /** Local mode only: vMix opens inside this window instead of a new one. */
+  onOpenVmix?: () => void;
 }
 
 export default function HouseMixHeader({
@@ -75,6 +135,8 @@ export default function HouseMixHeader({
   onMinimize,
   canMinimize = false,
   showBots = true,
+  localAgenda,
+  onOpenVmix,
 }: HouseMixHeaderProps) {
   // Dropdown states
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
@@ -130,7 +192,20 @@ export default function HouseMixHeader({
   }, []);
 
   // Load agenda items for today and the next two days, including recurring events.
+  // Local mode: the same upcoming list, from the local database rows.
   useEffect(() => {
+    if (localAgenda === undefined) return;
+    const eventos = localAgenda?.eventos ?? [];
+    setUpcomingAgendaItems(buildUpcomingAgenda(
+      eventos.filter((evt: any) => !evt.recorrencia || evt.recorrencia === "unico"),
+      eventos.filter((evt: any) => evt.recorrencia && evt.recorrencia !== "unico"),
+      localAgenda?.programas ?? [],
+    ));
+    setActiveAgendaItem(0);
+  }, [localAgenda, agendaTodayKey]);
+
+  useEffect(() => {
+    if (localAgenda !== undefined) return;
     if (!user) {
       setUpcomingAgendaItems([]);
       return;
@@ -164,54 +239,7 @@ export default function HouseMixHeader({
           supabase.from("programas").select("id,nome,horario_inicio,horario_fim,dias_semana").eq("user_id", targetUserId),
         ]);
         if (cancelled) return;
-        const programs = new Map((programsRes.data || []).map((p: any) => [p.id, p]));
-        const dayNames = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
-        const items = Array.from({ length: 4 }, (_, index) => {
-          const dayOffset = index - 1;
-          const eventDate = new Date(todayStart);
-          eventDate.setDate(eventDate.getDate() + dayOffset);
-          const dateKey = format(eventDate, "yyyy-MM-dd");
-          const dow = eventDate.getDay();
-          const recurringMatches = (evt: any) => {
-            const start = evt.data ? new Date(evt.data + "T12:00:00") : null;
-            if (!start || dateKey < evt.data || (evt.periodo_inicio && dateKey < evt.periodo_inicio) || (evt.periodo_fim && dateKey > evt.periodo_fim)) return false;
-            if (Array.isArray(evt.excecoes) && evt.excecoes.some((exception: { data?: string; acao?: string }) => exception.data === dateKey && exception.acao === "skip")) return false;
-            const program: any = programs.get(evt.programa_id);
-            const days = evt.dias_semana || program?.dias_semana;
-            if (Array.isArray(days) && days.length) {
-              const normalized = days.map((d: unknown) => String(d).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
-              return normalized.some((d: string) => d === String(dow) || d.includes(dayNames[dow]));
-            }
-            if (evt.recorrencia === "semanal") return start.getDay() === dow;
-            if (evt.recorrencia === "mensal") return start.getDate() === eventDate.getDate();
-            if (evt.recorrencia === "programa_semanal" || evt.recorrencia?.startsWith("programa_semanal:") || evt.recorrencia?.startsWith("dias:")) {
-              let activeDays = [1, 2, 3, 4, 5];
-              if (Array.isArray(evt.dias_semana) && evt.dias_semana.length) activeDays = evt.dias_semana.map(Number);
-              else if (evt.recorrencia.startsWith("programa_semanal:")) activeDays = evt.recorrencia.slice(17).split(",").map(Number);
-              else if (evt.recorrencia.startsWith("dias:")) activeDays = evt.recorrencia.slice(5).split(",").map(Number);
-              return activeDays.includes(dow);
-            }
-            return false;
-          };
-          const dayEvents = [
-            ...(uniqueRes.data || []).filter((evt: any) => evt.data === dateKey),
-            ...(recurringRes.data || []).filter(recurringMatches),
-          ].filter((evt: any) => evt.status !== "concluido" && evt.status !== "cancelado");
-          return dayEvents.map((evt: any) => {
-            const program: any = programs.get(evt.programa_id);
-            const title = String(evt.descricao || evt.titulo || program?.nome || evt.tipo_evento || "Evento").trim();
-            const startTime = evt.horario_gravacao || program?.horario_inicio || "";
-            const endTime = evt.horario_gravacao_fim || program?.horario_fim || "";
-            const time = startTime
-              ? `${String(startTime).slice(0, 5)}${endTime ? `–${String(endTime).slice(0, 5)}` : ""}`
-              : "Dia inteiro";
-            const start = String(startTime);
-            const end = String(endTime);
-            if (dayOffset === -1 && !isAgendaEventNow(dateKey, start, end, today)) return null;
-            if (isAgendaEventPast(dateKey, start, end, today)) return null;
-            return { id: String(evt.id), title, date: `${dayOffset === 0 ? "Hoje" : dayOffset === 1 ? "Amanhã" : format(eventDate, "EEEE", { locale: ptBR })} · ${format(eventDate, "dd/MM")}`, time, dateKey, startTime: start, endTime: end, sortTime: startTime || "99:99", dayOffset };
-          }).filter(Boolean) as Array<{ id: string; title: string; date: string; time: string; dateKey: string; startTime: string; endTime: string; sortTime: string; dayOffset: number }>;
-        }).flat().sort((a, b) => a.dayOffset - b.dayOffset || a.sortTime.localeCompare(b.sortTime));
+        const items = buildUpcomingAgenda(uniqueRes.data || [], recurringRes.data || [], programsRes.data || []);
         if (!cancelled) {
           setUpcomingAgendaItems(items);
           setActiveAgendaItem(0);
@@ -228,7 +256,7 @@ export default function HouseMixHeader({
       cancelled = true;
       void supabase.removeChannel(channel);
     };
-  }, [user?.id, agendaTodayKey]);
+  }, [user?.id, agendaTodayKey, localAgenda]);
 
   useEffect(() => {
     if (visibleAgendaItems.length < 2) {
@@ -432,7 +460,8 @@ export default function HouseMixHeader({
     } else if (action === "tp") {
       window.open("/tp-externo", "_blank");
     } else if (action === "vmix") {
-      window.open("/vmix-control/automation", "_blank");
+      if (onOpenVmix) onOpenVmix();
+      else window.open("/vmix-control/automation", "_blank");
     }
   };
 

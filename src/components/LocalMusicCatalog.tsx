@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from "react";
+import { localErrorText } from "@/lib/localErrorText";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {prepareLocalCuriosityImport,createLocalCuriosityImport} from "@/lib/localCuriosityImport";
@@ -82,7 +83,7 @@ export default function LocalMusicCatalog({call,writer}:{call:Bridge;writer:bool
     </div>
     {importStatus&&<p role="status" className="text-sm">{importStatus}</p>}
     {importPending&&<Button disabled={importing} onClick={()=>void runImport()}>{importing?"Importando…":"Iniciar ou retomar importação"}</Button>}
-    {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+    {error&&<p role="alert" className="text-sm text-destructive">{localErrorText(error)}</p>}
     {edit&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();void save();}}>
       <Input aria-label="Artista" placeholder="Artista" maxLength={500} required disabled={saving||uncertain||edit.expected_version>0} value={edit.artista} onChange={e=>setEdit({...edit,artista:e.target.value})}/>
       <Input aria-label="Música" placeholder="Música" maxLength={500} required disabled={saving||uncertain||edit.expected_version>0} value={edit.musica} onChange={e=>setEdit({...edit,musica:e.target.value})}/>
