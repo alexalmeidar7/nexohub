@@ -79,6 +79,18 @@ const getFriendlyAuthMessage = (message: string) => {
   return "Não foi possível autenticar. Verifique seus dados e tente novamente.";
 };
 
+// The single local login: only these words reach the screen, never the technical reason.
+const localLoginMessage = (value: unknown) => {
+  const message = getErrorMessage(value);
+  if (message.includes("local-login-locked")) return "Muitas tentativas com a senha errada. Aguarde 5 minutos e tente de novo.";
+  if (message.includes("local-login")) return "E-mail ou senha local incorretos.";
+  if (message.includes("package-key")) return "A chave do pacote não confere.";
+  if (message.includes("package")) return "Escolha o pacote desta rádio.";
+  if (message.includes("password")) return "A nova senha precisa ter de 10 a 128 caracteres.";
+  if (message.includes("runtime")) return "O banco local ainda está iniciando. Aguarde alguns segundos e tente de novo.";
+  return "Não foi possível entrar. Tente de novo.";
+};
+
 const FONT_FAMILY = "'Montserrat', sans-serif";
 
 const labelStyle: React.CSSProperties = {
@@ -109,8 +121,24 @@ const inputStyle: React.CSSProperties = {
 // Dark field with white text: the card is dark, so the typed and autofilled text must be light.
 const darkInputStyle: React.CSSProperties = { ...inputStyle, background: "#0E1A33", color: "#FFFFFF", caretColor: "#FFFFFF" };
 
-export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (authId: string) => Promise<void> } = {}) {
+export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocutorLogin?: (authId: string) => Promise<void>; onLocalSignIn?: () => void } = {}) {
   const desktop = onLocutorLogin ? undefined : window.houseMixDesktop;
+  // This computer already has the station's local database: "Entrar" uses the local password, not the cloud.
+  const [localAccount, setLocalAccount] = useState<{ keyCheck: boolean } | null>(null);
+  const [localChecked, setLocalChecked] = useState(!desktop?.localAccount);
+  useEffect(() => {
+    if (!desktop?.localAccount) return;
+    let active = true;
+    void desktop.localAccount("status").then(info => {
+      if (!active) return;
+      if (info?.available) {
+        setLocalAccount({ keyCheck: info.keyCheck === true });
+        if (info.email) setEmail(info.email);
+      }
+    }).catch(() => {}).finally(() => { if (active) setLocalChecked(true); });
+    return () => { active = false; };
+  }, [desktop]);
+  const local = Boolean(localAccount);
   const fieldStyle = onLocutorLogin ? inputStyle : darkInputStyle;
   const fieldClass = onLocutorLogin ? "login-input" : "login-input login-input-dark";
   // Only when the login fails for lack of a reachable server on a computer that can still be paired.
@@ -124,9 +152,9 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
   const [serverMissing, setServerMissing] = useState(false);
   // Desktop only: one light check of the login server when this screen opens. If it does not answer
   // (paused, offline, 5xx), "Entrar sem internet" is offered right away, before any password is typed.
-  const offlineEntry = Boolean(desktop?.stationActivation);
+  const offlineEntry = Boolean(desktop?.stationActivation) && localChecked && !onLocalSignIn;
   useEffect(() => {
-    if (!offlineEntry) return;
+    if (!offlineEntry || local) return;
     const base = String(import.meta.env.VITE_SUPABASE_URL ?? "").replace(/\/$/, "");
     const key = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "");
     if (!base) { setServerMissing(true); return; }
@@ -135,7 +163,7 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
       .then(r => { if (active && !r.ok) setServerMissing(true); })
       .catch(() => { if (active) setServerMissing(true); });
     return () => { active = false; };
-  }, [offlineEntry]);
+  }, [offlineEntry, local]);
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState(() => {
     try {
@@ -214,12 +242,65 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
 
   const handleForgot = handleForgotSubmit;
 
+  const handleLocalSubmit = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      // The password goes as typed (no trim), the same string the package load saved.
+      const result = await desktop!.localAccount!("sign-in", { email: email.trim(), password: pass, remember: keepConnected });
+      setPass("");
+      if (result?.relaunching) { setError(""); return; }
+      onLocalSignIn?.();
+    } catch (err) {
+      setError(localLoginMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // "Esqueci a senha local": the package key, then a new local password; the data stays as it is.
+  const [localForgot, setLocalForgot] = useState(false);
+  const [resetKey, setResetKey] = useState("");
+  const [resetPass, setResetPass] = useState("");
+  const [resetPass2, setResetPass2] = useState("");
+  const [resetFile, setResetFile] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState("");
+  const [resetDone, setResetDone] = useState(false);
+  const chooseResetPackage = async () => {
+    setResetError("");
+    try {
+      const chosen = await desktop!.localAccount!("package-choose") as { file?: string } | null;
+      if (chosen?.file) setResetFile(chosen.file);
+    } catch (err) { setResetError(localLoginMessage(err)); }
+  };
+  const handleLocalReset = async () => {
+    if (resetBusy) return;
+    if (!resetKey.trim()) { setResetError("Digite a chave do pacote."); return; }
+    if (resetPass.length < 10 || resetPass.length > 128) { setResetError("A nova senha precisa ter de 10 a 128 caracteres."); return; }
+    if (resetPass !== resetPass2) { setResetError("As duas senhas não são iguais."); return; }
+    if (!localAccount?.keyCheck && !resetFile) { setResetError("Escolha o pacote desta rádio."); return; }
+    setResetBusy(true);
+    setResetError("");
+    try {
+      await desktop!.localAccount!("reset-password", { key: resetKey, password: resetPass });
+      setResetDone(true);
+      setLocalAccount({ keyCheck: true });
+      setResetKey(""); setResetPass(""); setResetPass2("");
+    } catch (err) {
+      setResetError(localLoginMessage(err));
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
   const handleSubmit = async () => {
     if (!email.trim() || !pass.trim()) {
       setError("Preencha email e senha.");
       return;
     }
     if (loading) return;
+    if (local) { await handleLocalSubmit(); return; }
     setLoading(true);
     setError("");
     setServerMissing(false);
@@ -342,7 +423,7 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
             </div>
 
             <div>
-              <label style={labelStyle}>Senha</label>
+              <label style={labelStyle}>{local ? "Senha local" : "Senha"}</label>
               <div className="relative">
               <input
                 type={showPassword ? "text" : "password"}
@@ -379,7 +460,7 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
               </p>
             )}
 
-            {!onLocutorLogin && <label className="flex items-center gap-2 cursor-pointer select-none py-0.5">
+            {!onLocutorLogin && !local && <label className="flex items-center gap-2 cursor-pointer select-none py-0.5">
               <input type="checkbox" checked={rememberLogin} disabled={loading} className="w-3.5 h-3.5 rounded accent-[#0055ff] cursor-pointer" onChange={e => {
                 const checked = e.target.checked;
                 setRememberLogin(checked);
@@ -391,7 +472,7 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
               }} />
               <span style={{ fontFamily: FONT_FAMILY, fontSize: 11, fontWeight: 500, color: "#B9C7DD" }}>Lembrar e-mail e senha</span>
             </label>}
-            {!credentialStore && rememberLogin && <p className="text-xs text-slate-400">Permita salvar a senha no gerenciador do navegador.</p>}
+            {!credentialStore && rememberLogin && !local && <p className="text-xs text-slate-400">Permita salvar a senha no gerenciador do navegador.</p>}
             {/* Mantenha-me conectado */}
             {!onLocutorLogin && <label
               htmlFor="keep-connected"
@@ -424,7 +505,7 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
             <div className="flex justify-between items-center pt-3">
               {!onLocutorLogin && <button
                 type="button"
-                onClick={() => { setShowForgot(!showForgot); setError(""); }}
+                onClick={() => { if (local) { setLocalForgot(v => !v); setResetDone(false); setResetError(""); } else setShowForgot(!showForgot); setError(""); }}
                 style={{
                   fontFamily: FONT_FAMILY,
                   fontSize: 11,
@@ -435,7 +516,7 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
                 }}
                 className="hover:text-[#0055ff] transition-colors cursor-pointer"
               >
-                Esqueci a senha
+                {local ? "Esqueci a senha local" : "Esqueci a senha"}
               </button>}
 
               <button
@@ -473,11 +554,36 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
           </div>
         </div>
 
-        {serverMissing && offlineEntry && desktop && <section className="mt-3 rounded-xl p-3" style={{ background: "#080F20", border: "1px solid #172B4B" }} role="region" aria-label="Entrar sem internet">
+        {local && localForgot && <section className="mt-3 rounded-xl p-4 space-y-3" style={{ fontFamily: FONT_FAMILY, background: "#080F20", border: "1px solid #172B4B" }} role="region" aria-label="Esqueci a senha local">
+          {resetDone ? <>
+            <p className="text-sm text-[#D8E2F4]">Senha local trocada. Entre com a nova senha.</p>
+            <button type="button" className="text-xs font-bold uppercase text-[#9AAAC4]" onClick={() => setLocalForgot(false)}>Fechar</button>
+          </> : <>
+            <p className="text-xs text-[#B9C7DD]">Digite a chave do pacote desta rádio e crie outra senha local. Os dados não são apagados nem carregados de novo.</p>
+            {!localAccount?.keyCheck && <div className="flex items-center gap-2">
+              <button type="button" disabled={resetBusy} className="text-xs font-bold uppercase text-[#7FB2FF] underline" onClick={() => void chooseResetPackage()}>Escolher o pacote</button>
+              <span className="text-xs text-[#B9C7DD] truncate">{resetFile}</span>
+            </div>}
+            <div><label style={labelStyle}>Chave do pacote</label>
+              <input aria-label="Chave do pacote" autoComplete="off" value={resetKey} disabled={resetBusy} onChange={e => setResetKey(e.target.value)} className={fieldClass} style={fieldStyle} /></div>
+            <div><label style={labelStyle}>Nova senha local</label>
+              <input aria-label="Nova senha local" type="password" autoComplete="new-password" value={resetPass} disabled={resetBusy} onChange={e => setResetPass(e.target.value)} className={fieldClass} style={fieldStyle} /></div>
+            <div><label style={labelStyle}>Repita a nova senha</label>
+              <input aria-label="Repita a nova senha" type="password" autoComplete="new-password" value={resetPass2} disabled={resetBusy} onChange={e => setResetPass2(e.target.value)} onKeyDown={e => { if (e.key === "Enter") void handleLocalReset(); }} className={fieldClass} style={fieldStyle} /></div>
+            {resetError && <p className="text-center font-bold text-xs py-1 px-3 rounded-full bg-rose-50 border border-rose-200 text-rose-600">{resetError}</p>}
+            <div className="flex justify-between items-center">
+              <button type="button" className="text-xs font-bold uppercase text-[#9AAAC4]" onClick={() => setLocalForgot(false)}>Fechar</button>
+              <button type="button" disabled={resetBusy} onClick={() => void handleLocalReset()} className="px-5 h-10 rounded-[10px] text-white text-xs font-extrabold uppercase inline-flex items-center gap-2 disabled:opacity-50" style={{ background: "linear-gradient(90deg, #0875FF, #0052D9)" }}>
+                {resetBusy ? <Loader2 className="animate-spin" size={14} /> : "Trocar a senha"}
+              </button>
+            </div>
+          </>}
+        </section>}
+        {serverMissing && offlineEntry && !local && desktop && <section className="mt-3 rounded-xl p-3" style={{ background: "#080F20", border: "1px solid #172B4B" }} role="region" aria-label="Entrar sem internet">
           <p className="text-sm text-[#D8E2F4]">O servidor do House Mix não está respondendo.</p>
           <OfflineEntry desktop={desktop} />
         </section>}
-        {serverMissing && pairable && desktop && <section className="mt-3 rounded-xl bg-white p-3 text-sm text-slate-800" role="alert">
+        {serverMissing && pairable && !local && desktop && <section className="mt-3 rounded-xl bg-white p-3 text-sm text-slate-800" role="alert">
           <p>Este computador não encontrou o servidor local da emissora. Se ele é um computador secundário ainda não pareado, faça o pareamento para ter acesso.</p>
           {!pairingOpen && <button type="button" className="mt-2 font-semibold text-blue-700 underline" onClick={() => setPairingOpen(true)}>Parear este computador</button>}
           {pairingOpen && <PairWorkstation desktop={desktop} title="Parear este computador" defaultOpen />}

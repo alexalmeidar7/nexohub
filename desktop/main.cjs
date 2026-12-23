@@ -22,6 +22,32 @@ const { startNdiBridge } = require("./ndi-bridge.cjs");
 const { fetchVmixApi, createVmixRunner } = require("./vmix-api.cjs");
 const vmixRunner = createVmixRunner();
 let drainingVmix = false;
+// The station's local session (remembered token only, never the password), kept encrypted by Windows (DPAPI).
+let localSession = null, localSessionRemember = true;
+const localSessionFile = () => path.join(app.getPath("userData"), "local-session.bin");
+function writeLocalSession(session, once, remove) {
+  try {
+    if (remove || !session || (!localSessionRemember && !once)) { fs.rmSync(localSessionFile(), { force: true }); return; }
+    fs.writeFileSync(localSessionFile(), safeStorage.encryptString(JSON.stringify({ resume: session.resume, email: session.email, ...(once ? { once: true } : {}) })));
+  } catch {}
+}
+function readLocalSession() {
+  try {
+    const value = JSON.parse(safeStorage.decryptString(fs.readFileSync(localSessionFile())));
+    return typeof value?.resume === "string" ? value : null;
+  } catch { return null; }
+}
+function clearLocalSession() {
+  localSession = null;
+  try { fs.rmSync(localSessionFile(), { force: true }); } catch {}
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("housemix:local-account-changed", { signedIn: false });
+}
+function ensureLocalSession() { if (!localSession?.resume) throw new Error("local_sign_in_required"); }
+async function stationModuleSession(api) {
+  ensureLocalSession();
+  try { return await api.session({ resume: localSession.resume }); }
+  catch (error) { if (error.message === "invalid_local_session") clearLocalSession(); throw error; }
+}
 const { generateLocalText } = require("./local-free-ai.cjs");
 const { transcribeLocalAudio } = require("./local-whisper.cjs");
 const { appendTranscription, listTranscriptions } = require("./local-transcription-store.cjs");
@@ -458,6 +484,31 @@ function configureDesktopIpc() {
   const requireSetupRenderer = event => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
   };
+  // One local login for the whole app: the login screen (or the package load) signs in once; Música no Ar,
+  // Programas, vMix and the rest get their sessions from it, without asking again.
+  ipcMain.handle("housemix:local-account", async(event,operation,args)=>{
+    requireSetupRenderer(event);
+    if(!activation||event.sender!==mainWindow?.webContents)throw Error("local_account_unavailable");
+    if(operation==="status"){
+      const info=await activation.handle(mainWindow,"local-account");
+      return {available:info.available,keyCheck:info.keyCheck,signedIn:!!localSession,email:localSession?.email??info.email??null,local:localWorkspace};
+    }
+    if(operation==="sign-in"){
+      localSessionRemember=args?.remember!==false;
+      await activation.handle(mainWindow,"local-login",{email:args?.email,password:args?.password});
+      // From the online screen: the local workspace opens with this session (kept once if not remembered).
+      if(!localWorkspace){if(!localSessionRemember)writeLocalSession(localSession,true);setTimeout(()=>{app.relaunch();app.exit(0);},500);return {ok:true,relaunching:true};}
+      return {ok:true};
+    }
+    if(operation==="sign-out"){clearLocalSession();return {ok:true};}
+    if(operation==="package-choose")return activation.handle(mainWindow,"package-choose");
+    if(operation==="reset-password"){
+      const result=await activation.handle(mainWindow,"reset-password",{key:args?.key,password:args?.password});
+      clearLocalSession();
+      return result;
+    }
+    throw Error("invalid_local_account_operation");
+  });
   ipcMain.handle("housemix:station-activation", async(event,action,args)=>{
     assertStationActivationRequest(action,args);
     // The emergency package opens the final switch to every station; the service still asks the person to confirm.
@@ -767,7 +818,7 @@ function configureDesktopIpc() {
       const previous = programSessions.get(event.sender);
       programSessions.delete(event.sender);
       if (previous) void api.logout(previous).catch(() => {});
-      const result = await api.session(value);
+      const result = value?.station === true ? await stationModuleSession(api) : await api.session(value);
       if (typeof result.token !== "string") throw new Error("invalid_local_session");
       if (localWorkspace) {
         try {
@@ -1032,7 +1083,14 @@ function configureDesktopIpc() {
       const entry = { runtime, cleanup };
       musicRuntimes.set(sender, entry);
       sender.once("destroyed", destroyed);
-      try { return await runtime.login(value); }
+      try {
+        if (value?.station === true) {
+          ensureLocalSession();
+          try { return await runtime.login({ resume: localSession.resume }); }
+          catch (error) { if (error.message === "invalid_local_session") clearLocalSession(); throw error; }
+        }
+        return await runtime.login(value);
+      }
       catch (error) {
         if (musicRuntimes.get(sender) === entry) musicRuntimes.delete(sender);
         await cleanup();throw error;
@@ -1562,15 +1620,13 @@ app.whenReady().then(async () => {
         activation=createActivation({app,dialog,safeStorage,runtime:path.join(process.resourcesPath,"runtime"),
           root:path.join(process.env.LOCALAPPDATA,"HouseMix","OfflineFirst"),
           ready:()=>localRuntime.status()==="ready",start:resumeLocalRuntime,stop:stopLocalRuntime,paired:()=>!!pairedWorkstation,
-          log:writeLocalServerLog});
+          log:writeLocalServerLog,onLocalSession:session=>{localSession=session;writeLocalSession(session,false);}});
         const saved=activation.load();
-        if(saved){
-          const choice=await dialog.showMessageBox({type:"question",title:"House Mix Desktop",
-            message:"Abrir o House Mix no modo local?",
-            detail:"O modo local funciona sem internet. Tudo o que for alterado fica registrado neste computador para enviar à nuvem depois.",
-            buttons:["Modo local","Ambiente online"],defaultId:0,cancelId:0});
-          if(choice.response===0){primarySession=saved;localWorkspace=true}
-        }
+        const remembered=saved?readLocalSession():null;
+        // This computer has the station's local database: it opens on the normal login screen, which uses the
+        // local password; a remembered session ("Mantenha-me conectado") opens already signed in.
+        if(saved){primarySession=saved;localWorkspace=true;
+          if(remembered){localSession=remembered;if(remembered.once)writeLocalSession(remembered,false,true);}}
       }
     }
     if (isProgramsHomologation) {

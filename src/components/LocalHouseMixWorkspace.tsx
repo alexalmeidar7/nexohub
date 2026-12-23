@@ -12,6 +12,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import {LocalVmixData} from "@/lib/vmixData";
 import {LocalSorteiosData} from "@/lib/sorteiosData";
 import LocalOnlineOnlyModule from "./LocalOnlineOnlyModule";
+import LoginScreen from "./LoginScreen";
 import {LocalReportsData} from "@/lib/reportsData";
 const ProgramaForm=lazy(()=>import("./ProgramaForm"));
 const AgendaPage=lazy(()=>import("./AgendaPage"));
@@ -205,6 +206,19 @@ export default function LocalHouseMixWorkspace(){
     return()=>window.removeEventListener("housemix:local-programs-login",onLogin);
   },[]);
   const owner=mode.kind==="local"?mode.config.owner:null;
+  // One login for the whole local House Mix: until it is done, only the normal login screen shows.
+  // null = this computer has no single local login (a paired workstation): the modules keep their own.
+  const [account,setAccount]=useState<"checking"|"signed-in"|"signed-out"|null>(desktop?.localAccount?"checking":null);
+  const refreshAccount=useCallback(()=>{
+    if(!desktop?.localAccount){setAccount(null);return;}
+    void desktop.localAccount("status").then(info=>setAccount(info?.signedIn?"signed-in":info?.available?"signed-out":null))
+      .catch(()=>setAccount(null));
+  },[desktop]);
+  useEffect(()=>{
+    refreshAccount();
+    return desktop?.onLocalAccountChanged?.(status=>{if(!status.signedIn)setAccount("signed-out");});
+  },[desktop,refreshAccount]);
+  const stationSession=account==="signed-in";
   useEffect(()=>{
     if(!owner)return;
     const bridge=window.houseMixDesktop?.localPrograms;
@@ -215,6 +229,8 @@ export default function LocalHouseMixWorkspace(){
     }).catch(()=>{if(active)setProgramState("blocked");});
     return()=>{active=false;};
   },[owner]);
+  if(account==="checking")return <div className="min-h-screen" style={{backgroundColor:"#080d18"}}/>;
+  if(account==="signed-out")return <LoginScreen onLocalSignIn={refreshAccount}/>;
   if(mode.kind!=="local")return <main className="p-6"><h1 className="font-semibold">House Mix — acesso local</h1><p role="status">{mode.kind==="pending"?"Verificando configuração…":mode.kind==="blocked"?mode.reason:"Servidor local não habilitado."}</p>
     {desktop && mode.kind!=="pending" && <PairWorkstation desktop={desktop}/>}
     {pairingRecovery}</main>;
@@ -229,7 +245,7 @@ export default function LocalHouseMixWorkspace(){
     <p className="px-6 py-2 text-sm text-muted-foreground">Somente módulos migrados estão disponíveis neste modo. Sessões locais independentes; demais módulos ainda não homologados.</p>
     {programState==="blocked"&&<p className="px-6 text-sm">Programas não está provisionado para esta emissora.</p>}
     <div className="flex-1 overflow-y-auto">
-      <div hidden={tab!=="music"}><LocalMusicPanel operational expectedOwner={mode.config.sourceOwner} autoStart/></div>
+      <div hidden={tab!=="music"}><LocalMusicPanel operational expectedOwner={mode.config.sourceOwner} autoStart stationSession={stationSession}/></div>
       {/* Always mounted, like the online Dashboard: scheduled vMix buttons and presets keep running on other tabs. */}
       {programState==="ready"&&request&&<div hidden={tab!=="vmix"} className="p-6">
         <Suspense fallback={<p role="status">Carregando vMix local…</p>}>
@@ -238,7 +254,7 @@ export default function LocalHouseMixWorkspace(){
       </div>}
       {programState==="ready"&&request&&<div hidden={tab==="music"||tab==="vmix"} className="p-6">
         <Suspense fallback={<p role="status">Carregando módulo local…</p>}>
-          <ProgramaForm effectiveUserId={mode.config.sourceOwner} desktopRequest={request}
+          <ProgramaForm effectiveUserId={mode.config.sourceOwner} desktopRequest={request} stationSession={stationSession}
             showLocalScripts={tab==="scripts"} showLocalCommercial={tab==="citations"||tab==="promotions"?tab:undefined}
             showLocalInteractivity={tab==="interactivity"} renderLocalModule={
               tab==="music"||tab==="programs"||tab==="scripts"||tab==="citations"||tab==="promotions"||tab==="interactivity"

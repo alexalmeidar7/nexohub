@@ -66,7 +66,17 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     get serverHostname() { return origin?.hostname; },
     localWriterAllowed,
     async session(credentials) {
-      const { email, password } = credentials ?? {};
+      const { email, password, resume } = credentials ?? {};
+      // The station session from the single House Mix login: a new module session, no e-mail or password asked again.
+      if (typeof resume === "string") {
+        if (!resume.length || resume.length > 256) throw new Error("invalid_local_session");
+        const { device } = await request("/v1/me");
+        if (device?.tenant_id !== owner.toLowerCase() || !["primary_server", "workstation"].includes(device.device_role)) {
+          throw new Error("local_programs_device_scope_mismatch");
+        }
+        const logged = await request("/v1/operators/resume", { method: "POST", token: resume, body: {} });
+        return { ...logged, deviceRole: device.device_role, ...(domain==="music"?{deviceLabel:device.label}:{}) };
+      }
       if (typeof email !== "string" || typeof password !== "string" || email.length > 254 || password.length > 256) {
         throw new Error("invalid_local_credentials");
       }

@@ -12,14 +12,15 @@ type Snapshot=LocalMusicSnapshot&{history:{id:string;start_ms:string;artista:str
 type Status={connected:boolean;pending:number|null;blocked:boolean;error:string|null};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 
-export default function LocalMusicHomologation({operational=false,expectedOwner,autoStart=false}:{operational?:boolean;expectedOwner?:string|null;autoStart?:boolean}={}){
+// stationSession: the House Mix login already signed in; this panel opens with that session and never asks again.
+export default function LocalMusicHomologation({operational=false,expectedOwner,autoStart=false,stationSession=false}:{operational?:boolean;expectedOwner?:string|null;autoStart?:boolean;stationSession?:boolean}={}){
   const desktop=window.houseMixDesktop;
   const [config,setConfig]=useState<Config|null>(null),[email,setEmail]=useState(""),[password,setPassword]=useState("");
   const [login,setLogin]=useState<Login|null>(null),[snapshot,setSnapshot]=useState<Snapshot|null>(null);
   const [status,setStatus]=useState<Status|null>(null),[source,setSource]=useState(""),[error,setError]=useState("");
   const [busy,setBusy]=useState(false),[reader,setReader]=useState(false);
   const [xml,setXml]=useState<{path:string;ok:boolean}|null>(null);
-  const active=useRef(false);
+  const active=useRef(false),stationTried=useRef(false);
   useEffect(()=>{
     let mounted=true;active.current=true;
     void desktop?.localMusic?.("status").then(value=>{if(mounted){if(value){const next=value as Config;if(operational&&(!next.operational||next.sourceOwner!==expectedOwner))setError("Emissora local não autorizada.");else setConfig(next);}else setError("Piloto local de Música desativado");}}).catch(e=>{if(mounted)setError(message(e));});
@@ -55,13 +56,17 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
     else clearLocalMusicProjection(expectedOwner);
   },[operational,expectedOwner,login,snapshot]);
   useEffect(()=>()=>{if(operational&&expectedOwner)clearLocalMusicProjection(expectedOwner);},[operational,expectedOwner]);
-  async function signIn(){
+  async function signIn(station=false){
     if(!desktop?.localMusic||busy)return;
     setBusy(true);setError("");
-    try{const result=await desktop.localMusic("login",{email,password}) as Login;
+    try{const result=await desktop.localMusic("login",station?{station:true}:{email,password}) as Login;
       if(active.current)setLogin(result);else await desktop.localMusic("logout");
-    }catch(e){setError(message(e));}finally{setBusy(false);setPassword("");}
+    }catch(e){setError(station?"Não foi possível abrir a Música no Ar. Tente de novo.":message(e));}finally{setBusy(false);setPassword("");}
   }
+  useEffect(()=>{
+    if(!stationSession||!config||login||stationTried.current)return;
+    stationTried.current=true;void signIn(true);
+  },[stationSession,config,login]);
   async function choose(){
     if(!config||!desktop?.pickLocalMusicSource)return;
     try{const value=await desktop.pickLocalMusicSource(config.sourceOwner);if(value?.configured)setSource(value.name);}
@@ -75,7 +80,10 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
     <h1 className="text-xl font-semibold">{operational?"Música no Ar":"Música no Ar — homologação local"}</h1>
     <p className="text-sm text-muted-foreground">{operational?"PostgreSQL local • Realtime da emissora":"Ambiente isolado • PostgreSQL local • Rede externa bloqueada"}</p>
     {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
-    {!login?<form className="space-y-3 max-w-sm" onSubmit={e=>{e.preventDefault();void signIn();}}>
+    {!login&&stationSession?<div className="space-y-3">
+      {busy||!error?<p role="status" className="text-sm text-muted-foreground">Abrindo a Música no Ar…</p>:
+        <Button type="button" onClick={()=>void signIn(true)}>Tentar de novo</Button>}
+    </div>:!login?<form className="space-y-3 max-w-sm" onSubmit={e=>{e.preventDefault();void signIn();}}>
       <Input aria-label="E-mail local" type="email" value={email} onChange={e=>setEmail(e.target.value)} required />
       <Input aria-label="Senha local" type="password" value={password} onChange={e=>setPassword(e.target.value)} required />
       <Button type="submit" disabled={!config||busy}>Entrar</Button>

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { hashOperatorPassword, verifyOperatorPassword, normalizeOperatorEmail } from "./local-operator-password.mjs";
+import { operatorLogin } from "./operator-login.mjs";
 
 const digest = (s) => crypto.createHash("sha256").update(s, "utf8").digest();
 const SESSION_HOURS = 12;
@@ -48,55 +49,15 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
   });
 
   app.post("/v1/operators/login", authenticateDevice, async (req, res) => {
-    const { email: rawEmail, password } = req.body || {};
-    let email;
-    try { email = normalizeOperatorEmail(rawEmail); }
-    catch { return res.status(400).json({ error: "invalid_credentials" }); }
-    if (typeof password !== "string" || password.length > 256) {
-      return res.status(400).json({ error: "invalid_credentials" });
-    }
+    const { email, password, remember } = req.body || {};
     try {
-      const result = await db.begin(async (tx) => {
-        const rows = await tx`
-          SELECT user_subject, email, role, status, password_verifier,
-                 failed_attempts, locked_until
-          FROM local_operator_accounts
-          WHERE tenant_id = ${req.device.tenant_id} AND email = ${email}
-          FOR UPDATE
-        `;
-        if (!rows.length) return null;
-        const row = rows[0];
-        if (row.status !== "active" || (row.locked_until && new Date(row.locked_until) > new Date())) {
-          return null;
-        }
-        const valid = await verifyOperatorPassword(password, row.password_verifier);
-        if (!valid) {
-          await tx`
-            UPDATE local_operator_accounts
-            SET failed_attempts = failed_attempts + 1,
-                locked_until = CASE WHEN failed_attempts + 1 >= 5 THEN now() + interval '5 minutes' ELSE NULL END
-            WHERE tenant_id = ${req.device.tenant_id} AND user_subject = ${row.user_subject}
-          `;
-          return null;
-        }
-        const token = crypto.randomBytes(32).toString("base64url");
-        await tx`
-          UPDATE local_operator_accounts
-          SET failed_attempts = 0, locked_until = NULL, last_login_at = now()
-          WHERE tenant_id = ${req.device.tenant_id} AND user_subject = ${row.user_subject}
-        `;
-        await tx`
-          INSERT INTO local_operator_sessions
-            (tenant_id, session_hash, user_subject, device_id, expires_at)
-          VALUES
-            (${req.device.tenant_id}, ${digest(token)}, ${row.user_subject}, ${req.device.id},
-             now() + (${SESSION_HOURS} * interval '1 hour'))
-        `;
-        return { token, user: publicUser(row) };
-      });
-      if (!result) return res.status(401).json({ error: "invalid_credentials" });
+      const result = await operatorLogin(db, { tenantId: req.device.tenant_id, deviceId: req.device.id, email, password, remember: remember === true });
       res.set("Cache-Control", "no-store");
-      return res.json({ authenticated: true, local: true, ...result });
+      // The reason (never the password) goes back to the desktop for its log; the screen shows one message.
+      if (result.locked) return res.status(429).json({ error: "local_login_locked", reason: result.reason });
+      if (!result.ok) return res.status(401).json({ error: "invalid_credentials", reason: result.reason });
+      const { ok: _ok, ...body } = result;
+      return res.json({ authenticated: true, local: true, ...body });
     } catch {
       return res.status(503).json({ error: "local_auth_unavailable" });
     }
@@ -120,6 +81,30 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
     if(rows[0]&&req.path)req.operatorVerified=true;
     return rows[0] || null;
   };
+
+  // A new 12-hour session from the remembered token (same account, same device), without the password.
+  app.post("/v1/operators/resume", authenticateDevice, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const result = await db.begin(async (tx) => {
+        const account = await resolveSession(req, tx);
+        if (!account) return null;
+        const token = crypto.randomBytes(32).toString("base64url");
+        await tx`
+          INSERT INTO local_operator_sessions
+            (tenant_id, session_hash, user_subject, device_id, expires_at)
+          VALUES
+            (${req.device.tenant_id}, ${digest(token)}, ${account.user_subject}, ${req.device.id},
+             now() + (${SESSION_HOURS} * interval '1 hour'))
+        `;
+        return { token, user: publicUser(account) };
+      });
+      if (!result) return res.status(401).json({ error: "invalid_local_session" });
+      return res.json({ authenticated: true, local: true, ...result });
+    } catch {
+      return res.status(503).json({ error: "local_auth_unavailable" });
+    }
+  });
 
   app.get("/v1/operators/session", authenticateDevice, async (req, res) => {
     res.set("Cache-Control", "no-store");

@@ -109,7 +109,8 @@ function executeWorker(exe,input,onProgress,idleMs=WORKER_IDLE_MS,args=["--activ
 }
 const freeBytes=folder=>{const info=fs.statfsSync(path.parse(folder).root);return info.bavail*info.bsize};
 function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=async()=>{},paired,allowed=lock.planAActivationAllowedFor,switchReleased=lock.finalSwitchReleased,
-  worker=executeWorker,disks=createDiskReader(),free=freeBytes,systemRoot=process.env.SystemRoot,now=Date.now,provision,log=()=>{}}){
+  worker=executeWorker,disks=createDiskReader(),free=freeBytes,systemRoot=process.env.SystemRoot,now=Date.now,provision,log=()=>{},
+  onLocalSession=()=>{}}){
   const exe=path.join(runtime,"provisioner","HouseMix.OfflineFirst.Provisioner.exe");
   const tools=path.join(runtime,"tools"),profileFile=path.join(root,"plan-a.bin");
   // A change scheduled by the operator: only a reminder; the switch itself still asks for the
@@ -181,7 +182,72 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       // Copying the data here is open to every station; the final switch only where it was released.
       activationAllowed:true,switchAllowed:switchReleased()&&allowed(email)};
   }
+  // The package key is checked later ("Esqueci a senha local") against this hash; the key itself is never stored.
+  const keyCheckFile=path.join(root,"package-key-check.json");
+  const accountFile=path.join(root,"local-account.json");
+  // The station e-mail shown already filled on the login screen (not secret: it is the station's login).
+  async function stationEmail(owner){
+    try{const v=JSON.parse(fs.readFileSync(accountFile,"utf8"));if(v.owner===owner&&typeof v.email==="string")return v.email}catch{}
+    if(!(ready()&&await healthy()))return null;
+    try{
+      const r=await worker(exe,{action:"local-email",owner},()=>{},30000);
+      if(typeof r?.email==="string"){fs.writeFileSync(accountFile,JSON.stringify({owner,email:r.email}));return r.email}
+    }catch(e){log(`local account email unavailable ${e.message}`)}
+    return null;
+  }
+  const normalizeKey=key=>String(key??"").toUpperCase().replace(/[^A-Z0-9]/g,"");
+  const keyHash=(key,salt)=>crypto.scryptSync(normalizeKey(key),Buffer.from(salt,"hex"),32).toString("hex");
+  function saveKeyCheck(owner,key){
+    const salt=crypto.randomBytes(16).toString("hex");
+    fs.writeFileSync(keyCheckFile,JSON.stringify({owner,salt,hash:keyHash(key,salt)}));
+  }
+  // One local login (House Mix login screen, or right after the package load). Only the reason is logged.
+  async function localLogin(email,password){
+    const s=stateOf(root),owner=s.config?.owner;
+    ensure(owner&&fs.existsSync(profileFile)&&ready()&&await healthy(),"runtime");
+    ensure(typeof email==="string"&&typeof password==="string"&&password.length<=256,"local-login");
+    const result=await worker(exe,{action:"local-login",owner,email,password},()=>{},60000);
+    if(!result?.ok){
+      log(`local login failed reason=${String(result?.reason??"unknown").replace(/[^a-z_]/g,"")}`);
+      throw Error(result?.locked?"local-login-locked":"local-login");
+    }
+    log("local login ok");
+    try{fs.writeFileSync(accountFile,JSON.stringify({owner,email:result.email}))}catch{}
+    onLocalSession({resume:result.resume,email:result.email});
+    return {ok:true,email:result.email};
+  }
   async function handle(win,action,args){
+    if(action==="local-login"){ensure(!busy,"busy");return localLogin(args?.email,args?.password);}
+    if(action==="local-account"){
+      const s=stateOf(root);
+      const available=!!s.config?.owner&&fs.existsSync(profileFile);
+      return {available,keyCheck:fs.existsSync(keyCheckFile),email:available?await stationEmail(s.config.owner):null};
+    }
+    if(action==="reset-password"){
+      // "Esqueci a senha local": the package key proves who is asking; only the local password changes.
+      ensure(!busy,"busy");
+      const s=stateOf(root),owner=s.config?.owner;
+      ensure(owner&&fs.existsSync(profileFile),"identity");
+      ensure(typeof args?.password==="string"&&args.password.length>=10&&args.password.length<=128,"password");
+      let check=null;try{check=JSON.parse(fs.readFileSync(keyCheckFile,"utf8"))}catch{}
+      if(check){
+        const ok=check.owner===owner&&crypto.timingSafeEqual(Buffer.from(keyHash(args.key,check.salt),"hex"),Buffer.from(check.hash,"hex"));
+        if(!ok){log("local password reset refused reason=package_key");throw Error("package-key");}
+      }else{
+        // Loaded by 1.0.118 (no key check saved yet): the package file itself checks the key.
+        ensure(pkg?.path,"package");
+        const {readPackageIdentity}=require(path.join(tools,"emergency-package.cjs"));
+        let id;
+        try{id=await readPackageIdentity(pkg.path,String(args?.key??""))}
+        catch(e){log("local password reset refused reason=package_key");throw Error(/^package(-key|-format)?$/.test(e.message)?e.message:"package")}
+        ensure(id.owner===owner,"package");
+        saveKeyCheck(owner,args.key);
+      }
+      ensure(ready()&&await healthy(),"runtime");
+      await worker(exe,{action:"reset-password",owner,password:args.password},()=>{},60000);
+      log("local password reset ok");
+      return {ok:true};
+    }
     // Before any identity: choose the package file, then check its key (who it belongs to, the backup date).
     if(action==="package-choose"){
       ensure(!busy,"busy");
@@ -428,11 +494,18 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
         save(profileFile,{...secret,...result,deviceId:device.deviceId});
         finish(owner,{...result,...where,phase:"active"});
       }else finish(owner,{...result,...where,phase:"verified"});
-      if(packageStart)fs.writeFileSync(path.join(root,"package-loaded.json"),
-        JSON.stringify({owner,station:pkg.identity.station,backupAt:pkg.identity.backupAt}));
+      if(packageStart){
+        fs.writeFileSync(path.join(root,"package-loaded.json"),
+          JSON.stringify({owner,station:pkg.identity.station,backupAt:pkg.identity.backupAt}));
+        saveKeyCheck(owner,pkg.key);
+      }
+      // Opened in local mode from the package: signed in right away with the password just created.
+      if(fromPackage&&action==="activate"){
+        try{await localLogin(pkg.identity.email,args.password)}catch(e){log(`local login after package failed ${e.message}`)}
+      }
       passwordKnown[owner]=true;
     }catch(e){
-      const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|database|worker|incomplete|programs|cancelled|space|running|package|package-key|package-format|package-existing)$/.test(e.message)?e.message:"worker";
+      const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|database|worker|incomplete|programs|cancelled|space|running|package|package-key|package-format|package-existing|local-login|local-login-locked)$/.test(e.message)?e.message:"worker";
       // The real cause goes to the local server log (and so to "Enviar diagnóstico"), never to the screen.
       log(`activation ${action} failed reason=${reason}${e.exitCode!=null?` exit=${e.exitCode}`:""}`);
       for(const line of e.diagnostics??[])log(`activation cause ${line}`);

@@ -118,6 +118,13 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
   getAppVersion: () => ipcRenderer.invoke("housemix:app-version"),
   getDeviceIdentity: () => ipcRenderer.invoke("housemix:device-identity"),
   stationActivation: (action,args) => ipcRenderer.invoke("housemix:station-activation",action,args),
+  localAccount: (operation,args) => ipcRenderer.invoke("housemix:local-account",operation,args),
+  onLocalAccountChanged: (callback) => {
+    if (typeof callback !== "function") return () => {};
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on("housemix:local-account-changed", listener);
+    return () => ipcRenderer.removeListener("housemix:local-account-changed", listener);
+  },
   getLanRole: (stationId) => ipcRenderer.invoke("housemix:lan-role-get", stationId),
   setLanRole: (stationId, role) => ipcRenderer.invoke("housemix:lan-role-set", stationId, role),
   onLanRoleChanged: (callback) => {

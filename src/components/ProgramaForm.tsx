@@ -4,7 +4,7 @@ import LocalInteractivityPanel from "./LocalInteractivityPanel";
 import TestemunhaisPage from "./TestemunhaisPage";
 import PromocoesPage from "./PromocoesPage";
 import LocalOperatorManagement from "./LocalOperatorManagement";
-import { createContext, useContext, useState, useEffect, useMemo, useRef } from "react";
+import { createContext, useContext, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import type { LocalProgramsRequest } from "@/hooks/useLocalCommercial";
 import type { ImgHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
@@ -653,7 +653,7 @@ function GradeBody({ gradeSlots, diasSemana, diaAtual, currentTimeStr, getProgra
 
 export const BrowserProgramMedia = createContext<LocalProgramsRequest | undefined>(undefined);
 
-export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLocalCommercial, showLocalInteractivity, browserRequest, desktopRequest, renderLocalModule, onLocalProgramOptions }: {
+export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLocalCommercial, showLocalInteractivity, browserRequest, desktopRequest, renderLocalModule, onLocalProgramOptions, stationSession = false }: {
   effectiveUserId?: string | null;
   showLocalScripts?: boolean;
   showLocalCommercial?: "citations" | "promotions";
@@ -662,6 +662,8 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
   desktopRequest?: LocalProgramsRequest;
   renderLocalModule?: (programs:Programa[],primary:boolean)=>React.ReactNode;
   onLocalProgramOptions?: (options:{id:string;nome:string;estudio?:string;horario_inicio?:string}[]) => void;
+  /** The House Mix login already signed in: Programas opens with that session and never asks again. */
+  stationSession?: boolean;
 } = {}) {
   const { user, session } = useAuth();
   const { toast } = useToast();
@@ -670,6 +672,28 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
     browserRequest ? {owner:effectiveUserId!} : localPrograms ? undefined : null);
   const [localLogin, setLocalLogin] = useState(Boolean(browserRequest));
   const [localError, setLocalError] = useState("");
+  const stationTried = useRef(false);
+  const [stationBusy, setStationBusy] = useState(false);
+  const stationSignIn = useCallback(async () => {
+    if (!localPrograms) return;
+    setStationBusy(true);
+    try {
+      await localPrograms("login", { station: true });
+      setLocalError("");
+      setLocalLogin(true);
+      // The always-mounted local vMix screen loaded before this session existed: it reloads once now.
+      window.dispatchEvent(new Event("housemix:local-programs-login"));
+    } catch {
+      setLocalError("Não foi possível abrir os Programas. Tente de novo.");
+    } finally {
+      setStationBusy(false);
+    }
+  }, [localPrograms]);
+  useEffect(() => {
+    if (!stationSession || !localMode || localLogin || stationTried.current) return;
+    stationTried.current = true;
+    void stationSignIn();
+  }, [stationSession, localMode, localLogin, stationSignIn]);
   const localRows = useRef(new Map<string, { id: string; version: number; data: Record<string, any> }>());
   const localCursor = useRef(BigInt(0));
   const editVersion = useRef<number>();
@@ -1933,6 +1957,9 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
   };
 
   if (localMode === undefined) return <p role="status">{localError || "Verificando servidor local de Programas…"}</p>;
+  if (localMode && !localLogin && stationSession) return stationBusy || !localError
+    ? <p role="status">Abrindo os Programas…</p>
+    : <div className="space-y-3"><p role="alert">{localError}</p><Button type="button" onClick={() => void stationSignIn()}>Tentar de novo</Button></div>;
   if (localMode && !localLogin) return (
     <form className="space-y-3" onSubmit={async (event) => {
       event.preventDefault();
@@ -1959,12 +1986,12 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
 
   return (
     <div className="animate-fade-in space-y-8 w-full max-w-none mx-0" style={{ fontFamily: "'Montserrat', sans-serif" }}>
-      {desktopRequest && localMode && <Button variant="outline" type="button" onClick={()=>{
+      {desktopRequest && localMode && !stationSession && <Button variant="outline" type="button" onClick={()=>{
         setLocalLogin(false);
         setLocalError("");
         void desktopRequest("logout").catch(()=>setLocalError("A sessão local foi encerrada neste Desktop. A API local não confirmou o encerramento."));
       }}>Sair da sessão operacional</Button>}
-      {localMode && localError && <p role="alert">{localError} {!browserRequest&&<Button onClick={() => { void localPrograms?.("logout").catch(() => {}); setLocalLogin(false); }}>Entrar novamente</Button>}</p>}
+      {localMode && localError && <p role="alert">{localError} {!browserRequest&&<Button onClick={() => { void localPrograms?.("logout").catch(() => {}); setLocalLogin(false); stationTried.current = false; }}>Entrar novamente</Button>}</p>}
       {localMode && localPrograms && renderLocalModule ? renderLocalModule(programas,localMode.primaryConnection === true) :
         localMode && localPrograms && showLocalInteractivity ? <LocalInteractivityPanel bridge={localPrograms} primary={localMode.primaryConnection === true} /> :
         localMode && localPrograms && showLocalCommercial === "citations" ? <TestemunhaisPage effectiveUserId={effectiveUserId} localRequest={localPrograms} localProgramOptions={programas} /> : localMode && localPrograms && showLocalCommercial === "promotions" ? <PromocoesPage effectiveUserId={effectiveUserId} localRequest={localPrograms} /> : localMode && localPrograms && showLocalScripts ? <LocalScripts request={localPrograms} /> : <>
