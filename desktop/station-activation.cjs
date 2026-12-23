@@ -204,7 +204,10 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
   // One local login (House Mix login screen, or right after the package load). Only the reason is logged.
   async function localLogin(email,password){
     const s=stateOf(root),owner=s.config?.owner;
-    ensure(owner&&fs.existsSync(profileFile)&&ready()&&await healthy(),"runtime");
+    ensure(owner&&fs.existsSync(profileFile),"runtime");
+    // Opened a moment ago: the local database may still be starting. The login waits for it.
+    for(const until=Date.now()+90000;!(ready()&&await healthy())&&Date.now()<until;)await delay(1000);
+    ensure(ready()&&await healthy(),"runtime");
     ensure(typeof email==="string"&&typeof password==="string"&&password.length<=256,"local-login");
     const result=await worker(exe,{action:"local-login",owner,email,password},()=>{},60000);
     if(!result?.ok){

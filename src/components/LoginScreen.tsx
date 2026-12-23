@@ -128,15 +128,18 @@ export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocut
   const [localChecked, setLocalChecked] = useState(!desktop?.localAccount);
   useEffect(() => {
     if (!desktop?.localAccount) return;
-    let active = true;
-    void desktop.localAccount("status").then(info => {
+    let active = true, timer: ReturnType<typeof setTimeout> | undefined;
+    // The station e-mail comes from the local database, which may still be starting: asked again a few times.
+    const check = (left: number) => void desktop.localAccount!("status").then(info => {
       if (!active) return;
       if (info?.available) {
         setLocalAccount({ keyCheck: info.keyCheck === true });
         if (info.email) setEmail(info.email);
+        else if (left > 0) timer = setTimeout(() => check(left - 1), 3000);
       }
     }).catch(() => {}).finally(() => { if (active) setLocalChecked(true); });
-    return () => { active = false; };
+    check(20);
+    return () => { active = false; if (timer) clearTimeout(timer); };
   }, [desktop]);
   const local = Boolean(localAccount);
   const fieldStyle = onLocutorLogin ? inputStyle : darkInputStyle;
