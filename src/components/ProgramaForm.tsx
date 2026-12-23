@@ -1942,6 +1942,8 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
         await localPrograms!("login", { email: fields.get("email"), password: fields.get("password") });
         setLocalError("");
         setLocalLogin(true);
+        // The always-mounted local vMix screen loaded before this session existed: it reloads once now.
+        window.dispatchEvent(new Event("housemix:local-programs-login"));
       } catch {
         setLocalError("Falha ao entrar no servidor local de Programas.");
       } finally {

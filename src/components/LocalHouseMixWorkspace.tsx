@@ -197,6 +197,13 @@ export default function LocalHouseMixWorkspace(){
     return ()=>{live=false;unsubscribe?.();};
   },[desktop]);
   const [programState,setProgramState]=useState<"checking"|"ready"|"blocked">("checking");
+  // vMix mounts before the Programas login; it is mounted again once that session exists.
+  const [programLogins,setProgramLogins]=useState(0);
+  useEffect(()=>{
+    const onLogin=()=>setProgramLogins(n=>n+1);
+    window.addEventListener("housemix:local-programs-login",onLogin);
+    return()=>window.removeEventListener("housemix:local-programs-login",onLogin);
+  },[]);
   const owner=mode.kind==="local"?mode.config.owner:null;
   useEffect(()=>{
     if(!owner)return;
@@ -226,7 +233,7 @@ export default function LocalHouseMixWorkspace(){
       {/* Always mounted, like the online Dashboard: scheduled vMix buttons and presets keep running on other tabs. */}
       {programState==="ready"&&request&&<div hidden={tab!=="vmix"} className="p-6">
         <Suspense fallback={<p role="status">Carregando vMix local…</p>}>
-          <LocalVmixData request={request} ownerId={mode.config.sourceOwner}><VmixPage forcedConnected automationMode/></LocalVmixData>
+          <LocalVmixData key={programLogins} request={request} ownerId={mode.config.sourceOwner}><VmixPage forcedConnected automationMode/></LocalVmixData>
         </Suspense>
       </div>}
       {programState==="ready"&&request&&<div hidden={tab==="music"||tab==="vmix"} className="p-6">
