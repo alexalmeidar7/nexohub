@@ -11,6 +11,7 @@ type Login={owner:string;role:string;writer:boolean};
 type Snapshot=LocalMusicSnapshot&{history:{id:string;start_ms:string;artista:string;musica:string}[]};
 type Status={connected:boolean;pending:number|null;blocked:boolean;error:string|null};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
+const STATION_RETRIES=20;
 
 // stationSession: the House Mix login already signed in; this panel opens with that session and never asks again.
 export default function LocalMusicHomologation({operational=false,expectedOwner,autoStart=false,stationSession=false}:{operational?:boolean;expectedOwner?:string|null;autoStart?:boolean;stationSession?:boolean}={}){
@@ -59,8 +60,15 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
   async function signIn(station=false){
     if(!desktop?.localMusic||busy)return;
     setBusy(true);setError("");
-    try{const result=await desktop.localMusic("login",station?{station:true}:{email,password}) as Login;
-      if(active.current)setLogin(result);else await desktop.localMusic("logout");
+    try{
+      // The station's database may still be starting when the window opens: a few quiet retries first.
+      let result:Login|undefined;
+      for(let attempt=0;;attempt++){
+        try{result=await desktop.localMusic("login",station?{station:true}:{email,password}) as Login;break;}
+        catch(e){if(!station||attempt>=STATION_RETRIES||/local_sign_in_required|invalid_local_session/.test(message(e))||!active.current)throw e;
+          await new Promise(r=>setTimeout(r,3000));}
+      }
+      if(active.current)setLogin(result!);else await desktop.localMusic("logout");
     }catch(e){setError(station?"Não foi possível abrir a Música no Ar. Tente de novo.":message(e));}finally{setBusy(false);setPassword("");}
   }
   useEffect(()=>{

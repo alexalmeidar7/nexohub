@@ -46,7 +46,11 @@ function ensureLocalSession() { if (!localSession?.resume) throw new Error("loca
 async function stationModuleSession(api) {
   ensureLocalSession();
   try { return await api.session({ resume: localSession.resume }); }
-  catch (error) { if (error.message === "invalid_local_session") clearLocalSession(); throw error; }
+  catch (error) { logStationModule("programs", error); if (error.message === "invalid_local_session") clearLocalSession(); throw error; }
+}
+// The real reason a module could not open with the station session (never a token or a password).
+function logStationModule(module, error) {
+  try { writeLocalServerLog(`station session ${module} failed reason=${String(error?.code ?? error?.message ?? "unknown").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60)}`); } catch {}
 }
 const { generateLocalText } = require("./local-free-ai.cjs");
 const { transcribeLocalAudio } = require("./local-whisper.cjs");
@@ -1087,7 +1091,7 @@ function configureDesktopIpc() {
         if (value?.station === true) {
           ensureLocalSession();
           try { return await runtime.login({ resume: localSession.resume }); }
-          catch (error) { if (error.message === "invalid_local_session") clearLocalSession(); throw error; }
+          catch (error) { logStationModule("music", error); if (error.message === "invalid_local_session") clearLocalSession(); throw error; }
         }
         return await runtime.login(value);
       }

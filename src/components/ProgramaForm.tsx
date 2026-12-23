@@ -678,7 +678,14 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
     if (!localPrograms) return;
     setStationBusy(true);
     try {
-      await localPrograms("login", { station: true });
+      // The station's database may still be starting when the window opens: a few quiet retries first.
+      for (let attempt = 0; ; attempt++) {
+        try { await localPrograms("login", { station: true }); break; }
+        catch (error) {
+          if (attempt >= 20 || /local_sign_in_required|invalid_local_session/.test(String((error as Error)?.message ?? error))) throw error;
+          await new Promise(r => setTimeout(r, 3000));
+        }
+      }
       setLocalError("");
       setLocalLogin(true);
       // The always-mounted local vMix screen loaded before this session existed: it reloads once now.
