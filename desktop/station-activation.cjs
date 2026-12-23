@@ -328,6 +328,10 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
           ensure(!data,"package-existing");
         }
         await stop();
+        // A PostgreSQL left running by an older House Mix (closed by force) still holds the folder: stopped normally.
+        const data=path.join(s.database,"managed-postgres","data");
+        if(fs.existsSync(path.join(data,"postmaster.pid")))
+          await run(path.join(runtime,"postgres","bin","pg_ctl.exe"),["stop","-D",data,"-m","fast","-w","-t","60"],{windowsHide:true,timeout:90000}).catch(()=>{});
         const stamp=new Date(now()).toISOString().replace(/\D/g,"").slice(0,14);
         const folders=[...new Set([root,s.database,s.media].filter(f=>f&&fs.existsSync(f)&&!f.startsWith(root+path.sep)))];
         for(const folder of folders){
