@@ -15,5 +15,7 @@ writeFileSync(tools+"/cloud.json",JSON.stringify({origin,apiKey}));
 const base={platform:"node",bundle:true,target:"node22"};
 const esm={...base,format:"esm",banner:{js:"import {createRequire} from 'node:module'; const require=createRequire(import.meta.url);"}};
 await build({...base,entryPoints:["infra/offline-first/api/activation-cloud.mjs"],format:"cjs",outfile:tools+"/activation-cloud.cjs"});
+// Emergency package: the desktop only reads who the package belongs to (key check); the worker opens the rest.
+await build({...base,entryPoints:["infra/offline-first/api/emergency-package.mjs"],format:"cjs",outfile:tools+"/emergency-package.cjs"});
 await build({...esm,entryPoints:["infra/offline-first/api/scripts/activate-worker.mjs"],define:{"import.meta.url":'""'},outfile:tools+"/activate-station.mjs"});
 await build({...esm,entryPoints:["infra/offline-first/api/server.mjs"],outfile:root+"/runtime/api/server.mjs"});

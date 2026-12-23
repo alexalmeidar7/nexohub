@@ -34,13 +34,13 @@ test("o IPC de ativação do main.cjs aplica a trava antes de qualquer outra eta
   const end = source.indexOf("ipcMain.handle(", start + 1);
   const handler = source.slice(start, end);
   const body = handler.slice(handler.indexOf("{") + 1).trim();
-  assert.match(body, /^assertStationActivationRequest\(action\);/, "a trava deve ser a primeira instrução do handler");
+  assert.match(body, /^assertStationActivationRequest\(action(,args)?\);/, "a trava deve ser a primeira instrução do handler");
   assert.doesNotMatch(handler, /getVersion\s*\(/, "a trava não pode depender de app.getVersion()");
   assert.match(source, /require\("\.\/plan-a-activation-lock\.cjs"\)/);
   assert.doesNotMatch(source, /action\s*===\s*"activate"[^\n]*getVersion/);
   // A conferência por conta usa o e-mail confirmado pelo token, dentro da ativação.
   const activation = fs.readFileSync(path.join(__dirname, "station-activation.cjs"), "utf8");
-  assert.match(activation, /ensure\(allowed\(identityData\.email\),"locked"\)/);
+  assert.match(activation, /ensure\(fromPackage\|\|allowed\(identityData\.email\),"locked"\)/);
 });
 
 test("1.0.116: a mudança final (ativar e agendar) fica travada para todas as rádios, com o texto combinado", () => {
@@ -53,4 +53,12 @@ test("1.0.116: a mudança final (ativar e agendar) fica travada para todas as r�
   const source = fs.readFileSync(path.join(__dirname, "main.cjs"), "utf8");
   const reminder = source.slice(source.indexOf("function watchPlanASchedule()"));
   assert.match(reminder.slice(0, 300), /if \(!finalSwitchReleased\(\)\) return;/, "sem lembrete de mudança enquanto travada");
+});
+
+test("1.0.118: só o pacote de emergência libera a mudança final; agendar continua travado", () => {
+  const { assertStationActivationRequest } = require("./plan-a-activation-lock.cjs");
+  assert.doesNotThrow(() => assertStationActivationRequest("activate", { package: true }));
+  assert.throws(() => assertStationActivationRequest("activate", { package: "true" }));
+  assert.throws(() => assertStationActivationRequest("activate", {}));
+  assert.throws(() => assertStationActivationRequest("schedule", { package: true }));
 });

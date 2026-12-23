@@ -8,8 +8,8 @@ import { activationReasons } from "@/components/StationActivation";
 const root = path.resolve(__dirname, "../..");
 const desktop = fs.readFileSync(path.join(root, "desktop/station-activation.cjs"), "utf8");
 const worker = fs.readFileSync(path.join(root, "infra/offline-first/api/scripts/activate-worker.mjs"), "utf8");
-const kept = /const reason=\/\^\(([a-z|]+)\)\$\//.exec(desktop)?.[1].split("|") ?? [];
-const passed = /const safe=\[([^\]]+)\]/.exec(worker)?.[1].match(/"([a-z]+)"/g)?.map(code => code.slice(1, -1)) ?? [];
+const kept = /const reason=\/\^\(([a-z|-]+)\)\$\//.exec(desktop)?.[1].split("|") ?? [];
+const passed = /const safe=\[([^\]]+)\]/.exec(worker)?.[1].match(/"([a-z-]+)"/g)?.map(code => code.slice(1, -1)) ?? [];
 
 describe("activation error messages", () => {
   it("finds both code lists", () => {

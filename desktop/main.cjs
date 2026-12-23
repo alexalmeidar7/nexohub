@@ -459,10 +459,18 @@ function configureDesktopIpc() {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
   };
   ipcMain.handle("housemix:station-activation", async(event,action,args)=>{
-    assertStationActivationRequest(action);
+    assertStationActivationRequest(action,args);
+    // The emergency package opens the final switch to every station; the service still asks the person to confirm.
+    const fromPackage=args?.package===true;
     requireSetupRenderer(event);
     if(!activation||event.sender!==mainWindow?.webContents||localWorkspace)throw Error("activation_unavailable");
-    return activation.handle(mainWindow,action,args);
+    const result=await activation.handle(mainWindow,action,args);
+    // Opened in local mode: restart into the local workspace (it asks once more which environment to open).
+    if(fromPackage&&action==="activate"&&(await activation.status(args.owner))?.active){
+      setTimeout(()=>{app.relaunch();app.exit(0);},800);
+      return {relaunching:true};
+    }
+    return result;
   });
   ipcMain.handle("housemix:can-pair-workstation", (event, recovery) => {
     requireSetupRenderer(event);
@@ -1558,9 +1566,9 @@ app.whenReady().then(async () => {
         const saved=activation.load();
         if(saved){
           const choice=await dialog.showMessageBox({type:"question",title:"House Mix Desktop",
-            message:"Abrir o Plano A neste computador?",
-            detail:"Use o ambiente online apenas para consulta durante a homologação. As alterações locais não são enviadas automaticamente à nuvem.",
-            buttons:["Plano A local","Ambiente online"],defaultId:0,cancelId:0});
+            message:"Abrir o House Mix no modo local?",
+            detail:"O modo local funciona sem internet. Tudo o que for alterado fica registrado neste computador para enviar à nuvem depois.",
+            buttons:["Modo local","Ambiente online"],defaultId:0,cancelId:0});
           if(choice.response===0){primarySession=saved;localWorkspace=true}
         }
       }

@@ -26,7 +26,8 @@ async function verifyArchive(root,key,id){
   check(hash(data).toString("hex")===id,"archive");
   return data;
 }
-export async function collectObjects(snapshot,input,report,store,request=fetch){
+// Storage links the activation would download, as url -> "public" | "authenticated".
+export function storageLinks(snapshot,input){
   const links=new Map();
   const prefix=input.origin+"/storage/v1/object/";
   function scan(v,depth=0){
@@ -51,6 +52,13 @@ export async function collectObjects(snapshot,input,report,store,request=fetch){
     links.set(input.origin+"/storage/v1/object/"+mode+"/"+match[2],mode);
   }
   scan(snapshot);
+  return links;
+}
+// skip (emergency package only): objects that are not in the package (absent from the backup or over the
+// local limit). They are not downloaded and answer 404, so the field keeps its original link.
+export async function collectObjects(snapshot,input,report,store,request=fetch,skip=new Set()){
+  const links=storageLinks(snapshot,input);
+  for(const url of skip)links.delete(url);
   check(links.size<=500,"capacity");
   const cache=new Map(),manifest=[];
   let mediaBytes=0;
@@ -73,6 +81,7 @@ export async function collectObjects(snapshot,input,report,store,request=fetch){
     report({phase:"media",done:manifest.length,total:links.size,mediaBytes});
   }
   return {manifest,fetchObject:async url=>{
+    if(skip.has(String(url)))return new Response(null,{status:404});
     const hit=cache.get(String(url));check(hit,"media");
     return new Response(hit.bytes,{headers:hit.headers});
   }};
@@ -88,7 +97,9 @@ function requireStationData(snapshot,owner,station){
   // A complete read with no active program: the station has no schedule yet.
   check(snapshot.program.programs.some(p=>p.user_id===owner&&p.ativo===true),"programs");
 }
-export async function activate(db,input,report,reader=cloudReader({...input,report})){
+// options (emergency package only, never from the renderer): skip = objects left out of the package;
+// allowDeferredMedia = those fields keep their link and the copy still completes (count in the result).
+export async function activate(db,input,report,reader=cloudReader({...input,report}),request=fetch,options={}){
   const {password,deviceKey,owner,station,action,media,deviceId}=input;
   const identity=await reader.identify();
   check(identity.station===station&&owner===identity.owner&&identity.deviceId===deviceId,"identity");
@@ -137,7 +148,7 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
   requireStationData(snapshot,owner,station);
   check(["import","activate"].includes(action));
   await mkdir(folder,{recursive:true});
-  const objects=await collectObjects(snapshot,input,report,b=>archive(folder,key,b));
+  const objects=await collectObjects(snapshot,input,report,b=>archive(folder,key,b),request,options.skip);
   const fingerprint=digest([digest(snapshot),objects.manifest]);
   if(action==="activate")check(input.fingerprint===fingerprint,"changed");
   const archiveId=await archive(folder,key,Buffer.from(JSON.stringify({snapshot,manifest:objects.manifest})));
@@ -147,6 +158,8 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
   const source={readStation:()=>program,readMusicSource:()=>music};
   const verifier=await hashOperatorPassword(password);
   const result=await db.begin("isolation level serializable",async tx=>{
+    // The copy itself is not a local change: the change journal (038) records only what happens after it.
+    await tx`SELECT set_config('housemix.journal','off',true)`;
     const [locked]=await tx`SELECT id FROM tenants WHERE id=${t} AND status='active' FOR UPDATE`;
     check(locked,"existing");
     const [authority]=await tx`SELECT plan,frozen,epoch FROM housemix_local_authority WHERE tenant_id=${t}`;
@@ -171,7 +184,7 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
     const programs=await importStationPrograms({source,target,binding,apply:true,incremental:!fresh,
       storage:{origin:input.origin,maxBytes:256*1024*1024,maxRequests:500,fetchObject:objects.fetchObject,
         credentials:{accessToken:input.accessToken,apiKey:input.apiKey}}});
-    check(!programs.missingPresenterLinks&&!programs.scriptConflicts&&!programs.storage?.deferred&&
+    check(!programs.missingPresenterLinks&&!programs.scriptConflicts&&(!programs.storage?.deferred||options.allowDeferredMedia===true)&&
       !Object.entries(programs.commercialResult??{}).some(([k,v])=>/conflict/i.test(k)&&v>0),"media");
     report({phase:"music"});
     await importStationMusic({source,target,binding,apply:true,incremental:!fresh});
@@ -195,7 +208,7 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
     check(last.station===station&&last.owner===owner&&last.deviceId===deviceId,"principal");
     if(action==="activate"&&!authority)
       await tx`INSERT INTO housemix_local_authority(tenant_id,plan,epoch) VALUES(${t},'A',1)`;
-    return {fingerprint,archiveId,tenant:t,slug:tenant.slug,rows:snapshot.rows,bytes:snapshot.bytes,
+    return {fingerprint,archiveId,tenant:t,slug:tenant.slug,rows:snapshot.rows,bytes:snapshot.bytes,deferredMedia:programs.storage?.deferred??0,
       mediaBytes:[...verified.values()].reduce((n,size)=>n+size,0),files:verified.size};
   });
   return result;

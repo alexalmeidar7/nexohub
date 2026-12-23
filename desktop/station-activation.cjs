@@ -117,6 +117,8 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
   const scheduleFile=path.join(root,"plan-a-schedule.json");
   const readSchedule=owner=>{try{const v=JSON.parse(fs.readFileSync(scheduleFile,"utf8"));return v.owner===owner&&Number.isFinite(v.at)?v:null}catch{return null}};
   const selected={},progress={};
+  // Emergency package chosen on this screen (no cloud): path, key and who it belongs to. Kept in memory only.
+  let pkg=null;
   // Whether the local password already exists, read from the database itself (true/false); unknown until it answers.
   const passwordKnown={},passwordAsked={};
   let busy=false,controller=null,cancellable=false;
@@ -180,7 +182,26 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       activationAllowed:true,switchAllowed:switchReleased()&&allowed(email)};
   }
   async function handle(win,action,args){
+    // Before any identity: choose the package file, then check its key (who it belongs to, the backup date).
+    if(action==="package-choose"){
+      ensure(!busy,"busy");
+      const choice=await dialog.showOpenDialog(win,{title:"Pacote da rádio",properties:["openFile"],filters:[{name:"Pacote do House Mix",extensions:["hmpkg"]}]});
+      if(choice.canceled)return null;
+      pkg={path:choice.filePaths[0]};
+      return {file:path.basename(pkg.path)};
+    }
+    if(action==="package-unlock"){
+      ensure(pkg?.path&&!busy,"package");
+      const {readPackageIdentity}=require(path.join(tools,"emergency-package.cjs"));
+      let id;
+      try{id=await readPackageIdentity(pkg.path,String(args?.key??""))}
+      catch(e){throw Error(/^package(-key|-format)?$/.test(e.message)?e.message:"package")}
+      pkg={path:pkg.path,key:String(args.key),identity:id};
+      return {owner:id.owner,name:id.name,backupAt:id.backupAt,counts:id.counts};
+    }
     const owner=args?.owner;
+    const fromPackage=args?.package===true;
+    if(fromPackage)ensure(pkg?.identity?.owner===owner,"package");
     ensure(typeof owner==="string"&&/^[0-9a-f-]{36}$/.test(owner),"identity");
     if(action==="status")return status(owner,args?.email);
     // Cancelling only stops local work: the cloud is read, never written.
@@ -256,25 +277,36 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
         return;
       }
       ensure(["prepare","import","activate","lan","start"].includes(action),"identity");
-      const {cloudReader}=require(path.join(tools,"activation-cloud.cjs"));
-      const cloud={...JSON.parse(fs.readFileSync(path.join(tools,"cloud.json"),"utf8")),owner,deviceId:device.deviceId,accessToken:args.token};
-      const identityData=await cloudReader(cloud).identify();
+      // From the package nothing is asked to the cloud: the identity is the package's, on this computer.
+      let cloud,identityData;
+      if(fromPackage){
+        cloud={owner,deviceId:device.deviceId,package:{path:pkg.path,key:pkg.key}};
+        identityData={owner,deviceId:device.deviceId,station:pkg.identity.station,name:pkg.identity.name,email:pkg.identity.email};
+      }else{
+        const {cloudReader}=require(path.join(tools,"activation-cloud.cjs"));
+        cloud={...JSON.parse(fs.readFileSync(path.join(tools,"cloud.json"),"utf8")),owner,deviceId:device.deviceId,accessToken:args.token};
+        identityData=await cloudReader(cloud).identify();
+      }
       ensure(!s.config||s.config.station===identityData.station,"station");
       const update=msg=>{progress[owner]={...progress[owner],...msg,updatedAt:now()}};
       const before=progress[owner];
       if(action==="activate"){
         // The allow list is checked against the e-mail confirmed by the cloud token.
-        ensure(allowed(identityData.email),"locked");
+        // The final switch is open to every station through its emergency package; the person confirms it below.
+        ensure(fromPackage||allowed(identityData.email),"locked");
         ensure(before?.phase==="verified","review");
       }
+      const backupDate=fromPackage?new Date(pkg.identity.backupAt).toLocaleString("pt-BR"):"";
       const confirmation=await dialog.showMessageBox(win,{type:"question",defaultId:0,cancelId:0,
         message:identityData.name+" • "+device.deviceName,
-        detail:{prepare:"Preparar o PostgreSQL neste computador? A operação continuará online.",
+        detail:fromPackage?{start:"Carregar neste computador os dados da rádio do backup de "+backupDate+"? Nada é enviado à internet e nada é apagado.",
+          activate:"Abrir o House Mix no modo local neste computador? Tudo o que for alterado fica registrado aqui para enviar à nuvem depois."}[action]:{prepare:"Preparar o PostgreSQL neste computador? A operação continuará online.",
           import:"Importar a cópia local com a conta autenticada? O Supabase continuará ativo.",
           start:"Copiar os dados da rádio para este computador? O House Mix continua usando a internet até a mudança, e nada é apagado na nuvem.",
           activate:before?.recovered?"O Plano A já está registrado. Recuperar o perfil protegido neste computador sem repetir a importação?":"Confirmar o Plano A neste computador após nova conferência? Reinicie o HMD fora do horário ao vivo para abrir o ambiente local. Evite lançamentos simultâneos na nuvem.",
           lan:"Autorizar o pareamento na rede privada? Reinicie o HMD após preparar o certificado."}[action],
-        buttons:["Cancelar",action==="activate"?(before?.recovered?"Recuperar perfil":"Ativar Plano A"):action==="start"?"Começar":"Continuar"]});
+        buttons:["Cancelar",fromPackage?(action==="activate"?"Abrir no modo local":"Carregar"):action==="activate"?(before?.recovered?"Recuperar perfil":"Ativar Plano A"):action==="start"?"Começar":"Continuar"]});
+      if(fromPackage)ensure(["start","activate"].includes(action),"identity");
       if(confirmation.response!==1)return;
       ensure(safeStorage.isEncryptionAvailable(),"runtime");
       // "Começar": one confirmation, then prepare (when needed), start the server, import and verify.
@@ -354,7 +386,7 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       }else finish(owner,{...result,...where,phase:"verified"});
       passwordKnown[owner]=true;
     }catch(e){
-      const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|database|worker|incomplete|programs|cancelled|space|running)$/.test(e.message)?e.message:"worker";
+      const reason=/^(locked|review|station|identity|source|integrity|media|existing|path|archive|authority|partial|changed|principal|count|quota|settings|password|capacity|runtime|database|worker|incomplete|programs|cancelled|space|running|package|package-key|package-format)$/.test(e.message)?e.message:"worker";
       // The real cause goes to the local server log (and so to "Enviar diagnóstico"), never to the screen.
       log(`activation ${action} failed reason=${reason}${e.exitCode!=null?` exit=${e.exitCode}`:""}`);
       for(const line of e.diagnostics??[])log(`activation cause ${line}`);

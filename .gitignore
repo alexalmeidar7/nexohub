@@ -58,3 +58,7 @@ dist-locutor/
 /node-compile-cache/
 /node-jiti/
 /system-commandline-sentinel-files/
+
+# Pacotes de emergência das rádios (dados reais): nunca no Git
+*.hmpkg
+CHAVES-NAO-ENVIAR.txt

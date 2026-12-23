@@ -1,6 +1,7 @@
 import postgres from "postgres";
 import {activate} from "../activate-station.mjs";
 import {verifyOperatorPassword} from "../local-operator-password.mjs";
+import {activateFromPackage} from "../emergency-activate.mjs";
 async function inventory(db){
   const counts={};
   await db.begin("isolation level repeatable read read only",async tx=>{
@@ -30,10 +31,10 @@ try{
   if(url.hostname!=="127.0.0.1"||url.port!=="55433"||url.pathname!=="/housemix_local")throw Error("database");
   db=postgres(url.href,{max:1,connect_timeout:6,onnotice:()=>{}});
   // Read-only row counts, compared before and after a database move.
-  const result=input.action==="inventory"?{counts:await inventory(db)}:input.action==="password"?await passwordState(db,input):await activate(db,input,progress=>send({progress}));
+  const result=input.action==="inventory"?{counts:await inventory(db)}:input.action==="password"?await passwordState(db,input):input.package?await activateFromPackage(db,input,progress=>send({progress})):await activate(db,input,progress=>send({progress}));
   send({result});
 }catch(e){
-  const safe=["identity","database","station","settings","existing","authority","principal","capacity","media","source","changed","count","quota","password","integrity","incomplete","programs","archive"];
+  const safe=["identity","database","station","settings","existing","authority","principal","capacity","media","source","changed","count","quota","password","integrity","incomplete","programs","archive","package","package-key","package-format"];
   // The local PostgreSQL refused or did not answer: say so, instead of a generic "review".
   const local=["ECONNREFUSED","ECONNRESET","ETIMEDOUT","CONNECT_TIMEOUT","CONNECTION_CLOSED","CONNECTION_ENDED","28P01","28000","3D000","57P03"].includes(e?.code);
   send({error:safe.includes(e?.message)?e.message:local?"database":"review"});process.exitCode=1;

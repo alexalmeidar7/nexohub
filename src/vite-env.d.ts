@@ -76,7 +76,7 @@ interface Window {
     onPlayerOAuthCallback: (callback: (url: string) => void) => () => void;
     getAppVersion: () => Promise<string>;
     getDeviceIdentity?: () => Promise<{ deviceId: string; deviceName: string }>;
-    stationActivation?: (action:string,args:{owner:string;email?:string;token?:string;password?:string}) => Promise<unknown>;
+    stationActivation?: (action:string,args:{owner?:string;email?:string;token?:string;password?:string;package?:boolean;key?:string}) => Promise<unknown>;
     getLanRole?: (stationId: string) => Promise<{selected:"principal"|"secondary"; effective:"cloud"|"lan"; lanActive:boolean; transport:string; message:string}>;
     setLanRole?: (stationId:string, role:"principal"|"secondary") => Promise<{selected:"principal"|"secondary"; effective:"cloud"|"lan"; lanActive:boolean; transport:string; message:string}>;
     onLanRoleChanged?: (callback:(status:{stationId:string;selected:"principal"|"secondary";effective:"cloud"|"lan";lanActive:boolean;transport:string;message:string})=>void)=>()=>void;

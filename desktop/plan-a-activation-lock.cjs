@@ -29,7 +29,10 @@ const finalSwitchReleased = () => PLAN_A_ACTIVATION_ENABLED || PLAN_A_ALLOWED_OW
 
 // First check in the IPC handler, before the identity is known: "activate" is
 // refused outright when no owner can ever be allowed.
-function assertStationActivationRequest(action) {
+// 1.0.118: the emergency package (Supabase unavailable) opens the final switch to every station;
+// the activation service still asks the person to confirm it in a native dialog.
+function assertStationActivationRequest(action, args) {
+  if (action === "activate" && args?.package === true) return;
   if ((action === "activate" || action === "schedule") && !finalSwitchReleased()) throw new Error(DISABLED_MESSAGE);
 }
 

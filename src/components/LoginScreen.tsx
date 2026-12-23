@@ -1,5 +1,6 @@
 import { BACKUP_SESSION_KEY, KEEP_CONNECTED_KEY, dashboardAuthStorage } from "@/integrations/supabase/sessionStorage";
 import { useEffect, useState } from "react";
+import OfflineEntry from "./OfflineEntry";
 import { ArrowRight, Loader2, CheckCircle, X, Eye, EyeOff } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import HouseMixBrandLogo from "@/components/HouseMixBrandLogo";
@@ -121,6 +122,20 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
     return () => { active = false; };
   }, [desktop]);
   const [serverMissing, setServerMissing] = useState(false);
+  // Desktop only: one light check of the login server when this screen opens. If it does not answer
+  // (paused, offline, 5xx), "Entrar sem internet" is offered right away, before any password is typed.
+  const offlineEntry = Boolean(desktop?.stationActivation);
+  useEffect(() => {
+    if (!offlineEntry) return;
+    const base = String(import.meta.env.VITE_SUPABASE_URL ?? "").replace(/\/$/, "");
+    const key = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "");
+    if (!base) { setServerMissing(true); return; }
+    let active = true;
+    fetch(base + "/auth/v1/health", { headers: { apikey: key }, signal: AbortSignal.timeout(8000) })
+      .then(r => { if (active && !r.ok) setServerMissing(true); })
+      .catch(() => { if (active) setServerMissing(true); });
+    return () => { active = false; };
+  }, [offlineEntry]);
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState(() => {
     try {
@@ -231,6 +246,8 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
           code: (error as any).code,
           message: error.message,
         });
+        const status = Number((error as { status?: number }).status ?? 0);
+        if (!status || status >= 500 || (error as { name?: string }).name === "AuthRetryableFetchError") setServerMissing(true);
         setError(getFriendlyAuthMessage(error.message));
         return;
       }
@@ -456,6 +473,10 @@ export default function LoginScreen({ onLocutorLogin }: { onLocutorLogin?: (auth
           </div>
         </div>
 
+        {serverMissing && offlineEntry && desktop && <section className="mt-3 rounded-xl p-3" style={{ background: "#080F20", border: "1px solid #172B4B" }} role="region" aria-label="Entrar sem internet">
+          <p className="text-sm text-[#D8E2F4]">O servidor do House Mix não está respondendo.</p>
+          <OfflineEntry desktop={desktop} />
+        </section>}
         {serverMissing && pairable && desktop && <section className="mt-3 rounded-xl bg-white p-3 text-sm text-slate-800" role="alert">
           <p>Este computador não encontrou o servidor local da emissora. Se ele é um computador secundário ainda não pareado, faça o pareamento para ter acesso.</p>
           {!pairingOpen && <button type="button" className="mt-2 font-semibold text-blue-700 underline" onClick={() => setPairingOpen(true)}>Parear este computador</button>}

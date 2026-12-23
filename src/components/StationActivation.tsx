@@ -18,6 +18,7 @@ type Screen="where"|"move"|"backup"|"password"|"done"|"pick-time"|"later"|"chang
 
 /** One message for every error code the activation can return (checked by a test). */
 export const activationReasons:Record<string,string>={
+  "package-key":"A chave do pacote não confere. Digite a chave entregue com o pacote desta rádio.","package-format":"Este arquivo não é um pacote do House Mix ou está incompleto. Copie o pacote de novo.",package:"Não foi possível abrir o pacote desta rádio. Nada foi copiado nem apagado.",
   identity:"Entre de novo com a conta titular da rádio e tente outra vez.",station:"Não foi possível confirmar a rádio desta conta.",
   principal:"O computador principal da rádio mudou. Confira antes de continuar.",existing:"Já existe uma instalação ou pasta com esse nome. Nada foi apagado.",
   changed:"Os dados da rádio mudaram durante a cópia. Comece de novo para copiar a versão atual.",path:"Escolha uma pasta deste computador, fora do Google Drive e do OneDrive.",
