@@ -17,25 +17,46 @@ function renderLocalMusicXml(snapshot,now=Date.now()){
   if(!validReplicaXml("musica.xml",xml))throw Error("invalid_music_xml_contract");
   return xml;
 }
+// approvedTarget: one musica.xml path, or a function giving the current list of paths (the station's
+// online folders, radiofm and radiofm991, once known). Every path gets the same file.
 function createLocalMusicXmlSink(directory,scope,approvedTarget){
   if(typeof scope!=="string"||!/^[a-f0-9]{64}$/.test(scope))throw Error("invalid_music_xml_scope");
-  const filename=approvedTarget??path.join(directory,scope,"vmix","musica.xml");
-  if(!path.isAbsolute(filename)||path.basename(filename)!=="musica.xml")throw Error("invalid_music_xml_target");
-  let latest=-1n,queue=Promise.resolve();
-  return {filename,
+  const check=filename=>{
+    if(typeof filename!=="string"||!path.isAbsolute(filename)||path.basename(filename)!=="musica.xml")throw Error("invalid_music_xml_target");
+    return filename;
+  };
+  const fixed=typeof approvedTarget==="function"?null:check(approvedTarget??path.join(directory,scope,"vmix","musica.xml"));
+  const targets=()=>{
+    if(fixed)return [fixed];
+    const list=approvedTarget();
+    if(!Array.isArray(list)||!list.length)throw Error("invalid_music_xml_target");
+    return [...new Set(list.map(check))];
+  };
+  let latest=-1n,last=null,queue=Promise.resolve();
+  const sink={
+    get filename(){return targets()[0];},
     publish(snapshot){
       if(!snapshot||!/^\d{1,19}$/.test(snapshot.cursor??""))return Promise.reject(Error("invalid_music_xml_cursor"));
       const cursor=BigInt(snapshot.cursor);
       const work=queue.catch(()=>{}).then(async()=>{
-        if(cursor<latest)return {path:filename,changed:false};
+        const files=targets();
+        if(cursor<latest)return {path:files[0],changed:false};
         const xml=renderLocalMusicXml(snapshot);
-        await fs.mkdir(path.dirname(filename),{recursive:true});
-        const result=await writeXmlIfChanged(filename,xml);
-        latest=cursor;
-        return result;
+        let first;
+        for(const filename of files){
+          await fs.mkdir(path.dirname(filename),{recursive:true});
+          const result=await writeXmlIfChanged(filename,xml);
+          first??=result;
+        }
+        latest=cursor;last=snapshot;
+        return first;
       });
       queue=work;
       return work;
-    }};
+    },
+    // The folders changed: the song on air goes to the new folders right away.
+    refresh(){return last?sink.publish(last):Promise.resolve(null);},
+  };
+  return sink;
 }
 module.exports={renderLocalMusicXml,createLocalMusicXmlSink};

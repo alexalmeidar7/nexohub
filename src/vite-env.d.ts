@@ -43,11 +43,11 @@ interface Window {
     restartDesktop?: () => Promise<boolean>;
     onPlanADue?: (callback: () => void) => () => void;
     onLocalServerProblem?: (callback: (problem: HouseMixLocalServerProblem | null) => void) => () => void;
-    localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush" | "catalog" | "save-curiosity" | "save-blocked" | "import-curiosities" | "distribution-status", value?: unknown) => Promise<unknown>;
+    localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush" | "catalog" | "save-curiosity" | "save-blocked" | "import-curiosities" | "distribution-status" | "last", value?: unknown) => Promise<unknown>;
     onLocalMusic?: (callback: (snapshot: unknown) => void) => () => void;
     onLocalMusicXmlStatus?: (callback: (status: {path:string;ok:boolean}) => void) => () => void;
     onLocalMusicStatus?: (callback: (status: unknown) => void) => () => void;
-    localPrograms?: (operation: "status" | "login" | "logout" | "list" | "write" | "watch" | "unwatch" | "media" | "invite-workstation" | "database-status" | "operator-list" | "operator-revoke" | "operator-session" | "interactivity" | "interactivity-history" | "script-list" | "script-get" | "script-save" | "script-watch" | "script-unwatch" | "script-publish" | "commercial-list" | "commercial-save" | "commercial-upload" | "commercial-watch" | "commercial-unwatch" | "commercial-report" | "blitz-history" | "agenda-script" | "script-ticker" | "studio-xml" | "studio-scene" | "teleprompter" | "telemetry", value?: unknown) => Promise<unknown>;
+    localPrograms?: (operation: "status" | "login" | "logout" | "list" | "write" | "watch" | "unwatch" | "media" | "invite-workstation" | "database-status" | "operator-list" | "operator-revoke" | "operator-session" | "interactivity" | "interactivity-history" | "script-list" | "script-get" | "script-save" | "script-watch" | "script-unwatch" | "script-publish" | "commercial-list" | "commercial-save" | "commercial-upload" | "commercial-watch" | "commercial-unwatch" | "commercial-report" | "blitz-history" | "agenda-script" | "script-ticker" | "studio-xml" | "studio-scene" | "teleprompter" | "telemetry" | "xml-targets", value?: unknown) => Promise<unknown>;
     onLocalPrograms?: (callback: (snapshot: unknown) => void) => () => void;
     onLocalCommercial?: (callback: (snapshot: { cursor: string } | null) => void) => () => void;
     onLocalScripts?: (callback: (snapshot: { cursor: string } | null) => void) => () => void;
@@ -79,6 +79,9 @@ interface Window {
     stationActivation?: (action:string,args:{owner?:string;email?:string;token?:string;password?:string;package?:boolean;key?:string}) => Promise<unknown>;
     localAccount?: (operation:"status"|"sign-in"|"sign-out"|"package-choose"|"reset-password",args?:{email?:string;password?:string;remember?:boolean;key?:string}) => Promise<{available?:boolean;keyCheck?:boolean;signedIn?:boolean;email?:string|null;local?:boolean;ok?:boolean;relaunching?:boolean;chosen?:boolean;identity?:{station?:string;email?:string}}>;
     onLocalAccountChanged?: (callback:(status:{signedIn:boolean})=>void) => () => void;
+    openLocalVmixControl?: () => Promise<boolean>;
+    vmixClaim?: (key:string, release?:boolean) => Promise<boolean>;
+    vmixExecutorReady?: (ready:boolean) => Promise<boolean>;
     getLanRole?: (stationId: string) => Promise<{selected:"principal"|"secondary"; effective:"cloud"|"lan"; lanActive:boolean; transport:string; message:string}>;
     setLanRole?: (stationId:string, role:"principal"|"secondary") => Promise<{selected:"principal"|"secondary"; effective:"cloud"|"lan"; lanActive:boolean; transport:string; message:string}>;
     onLanRoleChanged?: (callback:(status:{stationId:string;selected:"principal"|"secondary";effective:"cloud"|"lan";lanActive:boolean;transport:string;message:string})=>void)=>()=>void;

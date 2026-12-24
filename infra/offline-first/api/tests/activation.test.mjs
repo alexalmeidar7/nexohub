@@ -81,6 +81,8 @@ try{
        assert.equal(logged.deviceRole,"primary_server");
        const verified=await client.binding(logged.token);
        assert.equal(verified.slug,result.slug);assert.equal(verified.sourceOwner,owner);
+       // The station name lets the HMD find the XML folders the station already uses online.
+       assert.equal(typeof verified.name,"string");assert.ok(verified.name.trim());
        await client.logout(logged.token);
        console.log("PASS packaged API, isolated device and local login",n);
      }finally{if(child.exitCode===null){const closed=new Promise(r=>child.once("exit",r));child.kill();await closed}}

@@ -122,6 +122,11 @@ else if(isAuthorityAdmin){
   void import("./components/AuthorityAdminPanel").then(({default:Panel})=>root.render(<main className="max-w-4xl mx-auto p-6 space-y-4"><h1 className="text-xl font-semibold">Nexo • Reserva por emissora</h1><Panel/></main>))
     .catch(()=>root.render(<p>Não foi possível abrir a administração do modo reserva.</p>));
 }
+else if (isLocalWorkspace && window.location.pathname.startsWith("/vmix-control")) {
+  void Promise.all([import("./components/LocalVmixControlWindow"),import("react-router-dom")])
+    .then(([{default:Window},{MemoryRouter}])=>root.render(<MemoryRouter><Window/></MemoryRouter>))
+    .catch(()=>root.render(<p>Não foi possível abrir o vMix Control.</p>));
+}
 else if (isLocalWorkspace) {
   void Promise.all([import("./components/LocalHouseMixWorkspace"),import("react-router-dom")])
     .then(([{default:Workspace},{MemoryRouter}])=>root.render(<MemoryRouter><Workspace/></MemoryRouter>))

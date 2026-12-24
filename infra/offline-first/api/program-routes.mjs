@@ -118,7 +118,7 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
   registerCommercialRoutes(route,db,active,wakeCommercial,commercialChanges?.wait);
 
   route("get", "/v1/programs/binding", async (_req, res, tenant) => {
-    const [binding] = await db`SELECT p.source_owner_id AS "sourceOwner",p.source_station_id AS "sourceStation",t.slug
+    const [binding] = await db`SELECT p.source_owner_id AS "sourceOwner",p.source_station_id AS "sourceStation",t.slug,t.display_name AS name
       FROM housemix_station_imports p JOIN tenants t ON t.id=p.tenant_id
       JOIN housemix_music_imports m ON m.tenant_id=p.tenant_id AND m.source_station_id=p.source_station_id AND m.source_owner_id=p.source_owner_id
       WHERE p.tenant_id=${tenant} AND t.status='active'`;

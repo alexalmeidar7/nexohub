@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import Hls from "hls.js";
 import { supabase } from "@/integrations/supabase/client";
 import { useVmixData } from "@/lib/vmixData";
+import { claimVmixAutomation, releaseVmixAutomation, setVmixExecutorReady } from "@/lib/vmixAutomationClaim";
 import { readMusicData, MUSIC_DATA_EVENT } from "@/lib/musicStorageKeys";
 import { getZonedNow } from "@/lib/onAirResolver";
 import { getApresentadores } from "@/components/ApresentadorForm";
@@ -2028,6 +2029,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
       const timeKey = `${hh}:${mm}`;
 
       const currentMinuteKey = `${hh}${mm}`;
+      const dayKey = `${brasiliaDate.getFullYear()}-${brasiliaDate.getMonth() + 1}-${brasiliaDate.getDate()}`;
       for (const k of schedulerExecutedRef.current) {
         if (!k.startsWith(currentMinuteKey + "_")) schedulerExecutedRef.current.delete(k);
       }
@@ -2054,6 +2056,8 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
 
         const cmds = preset.commands as any[];
         if (!Array.isArray(cmds) || cmds.length === 0) continue;
+        // One vMix executor: the other screen, or the same minute already fired, does not repeat it.
+        if (!(await claimVmixAutomation(`${dayKey}_${execKey}`))) continue;
         console.log(`[local-scheduler] Executing preset for "${(prog as any).nome}" at ${timeKey}`);
         addLog(`[Agendador] Preset "${(prog as any).nome}"`, "pending", `Disparado às ${timeKey}`, "scheduler");
         await runCommandsUnified(cmds, `Preset agendado: ${(prog as any).nome}`);
@@ -2074,6 +2078,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
 
         const cmds = btn.commands as any[];
         if (!Array.isArray(cmds) || cmds.length === 0) continue;
+        if (!(await claimVmixAutomation(`${dayKey}_${execKey}`))) continue;
         console.log(`[local-scheduler] Executing button "${btn.nome}" at ${timeKey}`);
         addLog(`[Agendador] Botão "${btn.nome}"`, "pending", `Disparado às ${timeKey}`, "scheduler");
         for (const cmd of cmds) {
@@ -2087,7 +2092,8 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
       }
     };
 
-    void refreshSchedulerData();
+    // In the vMix Control window, the automation moves here once its schedule is loaded.
+    void refreshSchedulerData().then(() => { if (!stopped) setVmixExecutorReady(true); });
     void checkSchedule();
     // Configuration is refreshed once per minute; the clock/scheduler itself
     // still checks every 30 seconds without querying Postgres on each tick.
@@ -2095,6 +2101,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     const scheduleId = window.setInterval(() => { void checkSchedule(); }, 30000);
     return () => {
       stopped = true;
+      setVmixExecutorReady(false);
       window.clearInterval(refreshId);
       window.clearInterval(scheduleId);
     };
@@ -3434,11 +3441,15 @@ function useAgendaPodcastTriggers({
         const executionId = `agenda-live:${evento.id}:${button.id}`;
         if (streamingFiredRef.current.has(executionId)) continue;
         streamingFiredRef.current.add(executionId);
-        saveIdSet(streamingFiredKey, streamingFiredRef.current);
-        void runCommandsUnified(button.commands as any[], `Agenda AO VIVO: ${button.nome}`);
-        toast({
-          title: "Ação LIVE disparada pela Agenda",
-          description: `${button.nome} — ${evento.data} às ${(evento.horario_gravacao || "--:--").slice(0, 5)}`,
+        void claimVmixAutomation(executionId).then((allowed) => {
+          // Not this screen's turn: it may still fire here later if this screen takes over the vMix.
+          if (!allowed) { streamingFiredRef.current.delete(executionId); return; }
+          saveIdSet(streamingFiredKey, streamingFiredRef.current);
+          void runCommandsUnified(button.commands as any[], `Agenda AO VIVO: ${button.nome}`);
+          toast({
+            title: "Ação LIVE disparada pela Agenda",
+            description: `${button.nome} — ${evento.data} às ${(evento.horario_gravacao || "--:--").slice(0, 5)}`,
+          });
         });
       }
     }
@@ -3760,7 +3771,9 @@ function SwitcherUI({
           }
           if (averageDb >= threshold && !audioThresholdLatchRef.current[key]) {
             audioThresholdLatchRef.current[key] = true;
-            void runCommandsUnified([{ fn: "Cut", input: String(monitorCommand.thresholdActionInput) }], `Gatilho de áudio: ${button.nome || monitoredInput}`, true);
+            const cut = [{ fn: "Cut", input: String(monitorCommand.thresholdActionInput) }];
+            const triggerLabel = `Gatilho de áudio: ${button.nome || monitoredInput}`;
+            void claimVmixAutomation(`audio:${key}:${Date.now()}`).then((allowed) => { if (allowed) void runCommandsUnified(cut, triggerLabel, true); });
           }
         }
       } catch {
@@ -3977,6 +3990,14 @@ function SwitcherUI({
     if (lastAutoPresetKeyRef.current === executionKey) return;
     lastAutoPresetKeyRef.current = executionKey;
     void (async () => {
+      const claimKey = `noar:${executionKey}`;
+      if (!(await claimVmixAutomation(claimKey))) {
+        // Fired by the other screen, or not this screen's turn: look again in 15 s.
+        window.setTimeout(() => {
+          if (lastAutoPresetKeyRef.current === executionKey) lastAutoPresetKeyRef.current = null;
+        }, 15000);
+        return;
+      }
       try {
         const { data: presetData, error } = await (db.from("preset_commands" as any) as any)
           .select("commands")
@@ -3991,11 +4012,13 @@ function SwitcherUI({
         if (presenterName) commands.push({ fn: "SetText", input: "TITULO APRESENTADOR", value: presenterName, label: "Apresentador Automático" });
         const sent = await runCommandsUnified(commands, `Preset NO AR: ${activeProgram.nome}`, true);
         if (!sent) {
+          releaseVmixAutomation(claimKey);
           window.setTimeout(() => {
             if (lastAutoPresetKeyRef.current === executionKey) lastAutoPresetKeyRef.current = null;
           }, 5000);
         }
       } catch (error) {
+        releaseVmixAutomation(claimKey);
         window.setTimeout(() => {
           if (lastAutoPresetKeyRef.current === executionKey) lastAutoPresetKeyRef.current = null;
         }, 5000);

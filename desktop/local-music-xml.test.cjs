@@ -27,3 +27,16 @@ test("isolated XML sink is atomic, rejects old cursor and skips identical disk w
   assert.equal((await sink.publish(b)).changed,false);
   assert((await readFile(sink.filename,"utf8")).includes("<musica_atual>Second</musica_atual>"));
 });
+test("operational sink writes the same musica.xml in every station folder and follows new folders",async t=>{
+  const directory=await mkdtemp(join(tmpdir(),"hm-local-music-xml-"));t.after(()=>rm(directory,{recursive:true,force:true}));
+  let folders=[join(directory,"radio-local","xmls","musica.xml")];
+  const sink=createLocalMusicXmlSink(directory,"e".repeat(64),()=>folders);
+  await sink.publish({cursor:"5",state:{playable:true,musica:"Song",artista:"Artist"}});
+  assert((await readFile(folders[0],"utf8")).includes("<musica_atual>Song</musica_atual>"));
+  folders=[join(directory,"stationfm","xmls","musica.xml"),join(directory,"stationfm991","xmls","musica.xml")];
+  assert.equal(sink.filename,folders[0]);
+  await sink.refresh();
+  for(const file of folders)assert((await readFile(file,"utf8")).includes("<artista_atual>Artist</artista_atual>"));
+  folders=["relative/musica.xml"];
+  await assert.rejects(sink.publish({cursor:"6",state:{playable:true,musica:"X",artista:"Y"}}),/invalid_music_xml_target/);
+});

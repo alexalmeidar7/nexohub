@@ -119,6 +119,10 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
   getDeviceIdentity: () => ipcRenderer.invoke("housemix:device-identity"),
   stationActivation: (action,args) => ipcRenderer.invoke("housemix:station-activation",action,args),
   localAccount: (operation,args) => ipcRenderer.invoke("housemix:local-account",operation,args),
+  // Local mode: one vMix Control window, outside the House Mix, and one vMix executor at a time.
+  openLocalVmixControl: () => ipcRenderer.invoke("housemix:open-vmix-control"),
+  vmixClaim: (key, release) => ipcRenderer.invoke("housemix:vmix-claim", key, release === true),
+  vmixExecutorReady: (ready) => ipcRenderer.invoke("housemix:vmix-executor", ready === true),
   onLocalAccountChanged: (callback) => {
     if (typeof callback !== "function") return () => {};
     const listener = (_event, status) => callback(status);

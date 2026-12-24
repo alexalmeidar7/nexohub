@@ -14,10 +14,15 @@ type VmixControlProps = {
   forcedConnected?: boolean;
   cleanLayout?: boolean;
   automationMode?: boolean;
+  /** Local House Mix only: the station's single local login; no cloud session or query. */
+  localAccount?: { email: string };
 };
 
-export default function VmixControl({ forcedConnected = false, cleanLayout = false, automationMode = false }: VmixControlProps) {
-  const { user, loading, signOut } = useAuth();
+export default function VmixControl({ forcedConnected = false, cleanLayout = false, automationMode = false, localAccount }: VmixControlProps) {
+  const auth = useAuth();
+  const user = localAccount ? ({ id: "local", email: localAccount.email, user_metadata: {} } as unknown as typeof auth.user) : auth.user;
+  const loading = localAccount ? false : auth.loading;
+  const signOut = auth.signOut;
   const navigate = useNavigate();
   const buttonPreviewMode = new URLSearchParams(window.location.search).get("buttonPreview");
   const isButtonDevicePreview = ["mobile", "tablet", "desktop"].includes(buttonPreviewMode || "");
@@ -64,7 +69,7 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
 
 
   useEffect(() => {
-    if (!user || !automationMode || isButtonDevicePreview) { setBridgeDeviceStatus({ connected: false }); return; }
+    if (!user || !automationMode || isButtonDevicePreview || localAccount) { setBridgeDeviceStatus({ connected: false }); return; }
     let cancelled = false;
     const refreshBridgeStatus = async () => {
       const { data, error } = await supabase.functions.invoke("vmix-bridge-status");
@@ -74,7 +79,7 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
     void refreshBridgeStatus();
     const interval = window.setInterval(() => void refreshBridgeStatus(), 15000);
     return () => { cancelled = true; window.clearInterval(interval); };
-  }, [user?.id, automationMode, isButtonDevicePreview]);
+  }, [user?.id, automationMode, isButtonDevicePreview, localAccount]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setHeaderTime(new Date()), 1000);

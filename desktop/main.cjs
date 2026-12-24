@@ -57,7 +57,8 @@ const { transcribeLocalAudio } = require("./local-whisper.cjs");
 const { appendTranscription, listTranscriptions } = require("./local-transcription-store.cjs");
 const { writeXmlIfChanged } = require("./local-xml-write.cjs");
 const {startStudioFeeds}=require("./studio-feed-publisher.cjs");
-const {findXmlMirror}=require("./xml-mirror.cjs");
+const {acceptXmlTargets}=require("./local-xml-targets.cjs");
+const {createVmixExecutor}=require("./vmix-executor.cjs");
 const TRANSPARENT_PNG="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==";
 const { readStationRole, writeStationRole } = require("./lan-role-preference.cjs");
 const { getDesktopDeviceIdentity } = require("./device-identity.cjs");
@@ -475,6 +476,56 @@ async function initializeLocalAssetFolders() {
 
 function configureDesktopIpc() {
   const localEnv = primarySession ? {...process.env,...sessionEnv(primarySession)} : workstationEnvironment(pairedWorkstation, process.env);
+  // Local mode writes the station's XML in the same folders the vMix reads online (radiofm and
+  // radiofm991). The renderer reports them once it knows the station name; until then, and on
+  // computers without that name, the station's own local folder is used, as before.
+  let localStationName = null, localXmlTargets = null;
+  const localXmlRefresh = new Set();
+  const stationXmlFolders = () => {
+    const slug = safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG);
+    return localXmlTargets ?? (slug ? [slug] : []);
+  };
+  const vmixExecutor = createVmixExecutor({
+    windowAlive: id => BrowserWindow.getAllWindows().some(win => !win.isDestroyed() && win.webContents.id === id && isVmixControlWindow(win)),
+    mainId: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents.id : null),
+  });
+  ipcMain.handle("housemix:vmix-executor", (event, ready) => {
+    if (!isTrustedDesktopRenderer(event)) throw new Error("untrusted_renderer");
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || !isVmixControlWindow(win)) return false;
+    const id = event.sender.id;
+    vmixExecutor.ready(id, ready === true);
+    if (ready === true) event.sender.once("destroyed", () => vmixExecutor.closed(id));
+    return true;
+  });
+  // Online keeps its behaviour; only the local House Mix coordinates its two vMix screens.
+  ipcMain.handle("housemix:vmix-claim", (event, key, release) => {
+    if (!isTrustedDesktopRenderer(event)) throw new Error("untrusted_renderer");
+    if (!localWorkspace) return true;
+    return vmixExecutor.claim(event.sender.id, key, release === true);
+  });
+  ipcMain.handle("housemix:open-vmix-control", (event) => {
+    if (!isTrustedDesktopRenderer(event) || !localWorkspace) throw new Error("untrusted_renderer");
+    const existing = (openingVmixControl && !openingVmixControl.isDestroyed() ? openingVmixControl : null) ??
+      BrowserWindow.getAllWindows().find(isVmixControlWindow);
+    if (existing) {
+      if (existing.isMinimized()) existing.restore();
+      existing.show(); existing.setAlwaysOnTop(true, "floating"); existing.focus();
+      return true;
+    }
+    openRestoredVmixControl();
+    return true;
+  });
+  // The song on air also reaches the vMix Control window, which has no music login of its own.
+  let lastLocalMusic = null;
+  const forwardLocalMusic = payload => {
+    lastLocalMusic = payload;
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (isVmixControlWindow(win)) try { win.webContents.send("housemix:local-music-update", payload); } catch {}
+    }
+  };
+  const isStationXmlFolder = folder => localWorkspace && safeAccountSlug(folder) !== null &&
+    (safeAccountSlug(folder) === safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG) || stationXmlFolders().includes(safeAccountSlug(folder)));
   let provisioning = false;
   const provisioner = path.join(path.dirname(path.dirname(resolveLocalApiHostPath())),
     "provisioner", "HouseMix.OfflineFirst.Provisioner.exe");
@@ -829,6 +880,7 @@ function configureDesktopIpc() {
           const binding = await api.binding(result.token);
           if (binding.sourceOwner !== localEnv.HOUSEMIX_MUSIC_SOURCE_OWNER_ID?.toLowerCase() ||
               binding.slug !== safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG)) throw new Error("local_workspace_station_mismatch");
+          if (typeof binding.name === "string" && binding.name.trim()) localStationName = binding.name;
         } catch (error) { await api.logout(result.token).catch(() => {}); throw error; }
       }
       if (event.sender.isDestroyed() || programLoginAttempts.get(event.sender) !== attempt) {
@@ -841,12 +893,8 @@ function configureDesktopIpc() {
         const sender=event.sender,token=result.token;
         const slug=safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG);
         const active=()=>!sender.isDestroyed()&&programSessions.get(sender)===token;
-        // Same two folders as the renderer's writeBoth (positivafm and positivafm991).
-        let mirror;
-        const folders=async()=>{
-          if(mirror===undefined)mirror=await findXmlMirror(getLocalAssetsRoot(),slug).catch(()=>null);
-          return mirror?[slug,mirror]:[slug];
-        };
+        // The station's online folders (radiofm and radiofm991) once known.
+        const folders=async()=>stationXmlFolders();
         const publisher=startStudioFeeds({
           active,
           onError:(filename,error)=>console.warn("Local studio feed",filename,error.message),
@@ -892,7 +940,9 @@ function configureDesktopIpc() {
             }
           },
         });
-        const cleanup=()=>{sender.removeListener("destroyed",cleanup);publisher.stop();};
+        const rewrite=()=>publisher.refresh(true);
+        localXmlRefresh.add(rewrite);
+        const cleanup=()=>{sender.removeListener("destroyed",cleanup);localXmlRefresh.delete(rewrite);publisher.stop();};
         studioFeeds.set(sender,{stop:cleanup,refresh:publisher.refresh});
         sender.once("destroyed",cleanup);
       }
@@ -900,6 +950,19 @@ function configureDesktopIpc() {
     }
     const token = programSessions.get(event.sender);
     if (!token) throw new Error("invalid_local_session");
+    if (operation === "xml-targets") {
+      // Without a value: the station name, so the renderer computes the online folders as online does.
+      if (!localWorkspace) throw new Error("invalid_local_programs_operation");
+      if (value === undefined) return { name: localStationName };
+      const accepted = acceptXmlTargets(localStationName, value);
+      if (!accepted) throw new Error("invalid_local_xml_targets");
+      if (JSON.stringify(accepted) !== JSON.stringify(localXmlTargets)) {
+        localXmlTargets = accepted;
+        console.log("Local XML folders:", accepted.join(", "));
+        for (const refresh of localXmlRefresh) { try { refresh(); } catch {} }
+      }
+      return accepted;
+    }
     if (operation === "operator-session" || operation === "interactivity") {
       const result = await (operation === "operator-session" ? api.operatorSession(token) : api.interactivity(token, value));
       if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
@@ -987,12 +1050,16 @@ function configureDesktopIpc() {
       const station = safeAccountSlug(slug);
       if (!station || (localWorkspace && station !== safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG)) ||
           typeof xml !== "string" || Buffer.byteLength(xml) > 1024 * 1024) throw new Error("invalid_script_publication");
-      await ensureAccountLocalAssetFolders(station);
-      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
       const filename = "roteiro.xml";
-      const target = xmlFilePath(station, filename);
-      await writeXmlIfChanged(target, xml);
-      if (await fs.promises.readFile(target, "utf8") !== xml) throw new Error("script_publication_superseded");
+      const folders = localWorkspace ? stationXmlFolders() : [station];
+      if (!localWorkspace) await ensureAccountLocalAssetFolders(station);
+      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
+      for (const folder of folders) {
+        const target = xmlFilePath(folder, filename);
+        await fs.promises.mkdir(path.dirname(target), { recursive: true });
+        await writeXmlIfChanged(target, xml);
+        if (await fs.promises.readFile(target, "utf8") !== xml) throw new Error("script_publication_superseded");
+      }
       void weatherReplica?.publish(station, xml, filename).catch(() => {});
       return true;
     }
@@ -1071,16 +1138,22 @@ function configureDesktopIpc() {
       if (previous) throw new Error("local_music_login_already_active");
       const send = (channel, payload) => { if (!sender.isDestroyed()) sender.send(channel, payload); };
       const directory = path.join(app.getPath("userData"), "local-music");
-      const sink = createLocalMusicXmlSink(directory, api.scope, operationalMusic ? xmlFilePath(slug,"musica.xml") : undefined);
+      const sink = createLocalMusicXmlSink(directory, api.scope, operationalMusic
+        ? (localWorkspace ? () => stationXmlFolders().map(folder => xmlFilePath(folder, "musica.xml")) : xmlFilePath(slug, "musica.xml"))
+        : undefined);
+      const rewriteMusic = () => { void sink.refresh().then(result => { if (result) send("housemix:local-music-xml-status", {path:result.path,ok:true}); }, () => {}); };
+      if (operationalMusic && localWorkspace) localXmlRefresh.add(rewriteMusic);
       const runtime = createLocalMusicRuntime({ api, directory,
         encryption: safeStorage, expectedBinding: operationalMusic ? {sourceOwner,slug} : null, onSnapshot: payload => {
           send("housemix:local-music-update", payload);
+          if (localWorkspace) forwardLocalMusic(payload);
           if (sink && payload) void sink.publish(payload).then(result => send("housemix:local-music-xml-status", {path:result.path,ok:true}),
             () => send("housemix:local-music-xml-status", {path:sink.filename,ok:false}));
         },
         onStatus: payload => send("housemix:local-music-status", payload) });
       const cleanup = async () => {
         sender.removeListener("destroyed", destroyed);
+        localXmlRefresh.delete(rewriteMusic);
         await runtime.close();
       };
       const destroyed = () => { musicRuntimes.delete(sender); void cleanup(); };
@@ -1100,6 +1173,7 @@ function configureDesktopIpc() {
         await cleanup();throw error;
       }
     }
+    if (operation === "last" && localWorkspace) return lastLocalMusic;
     if (!previous) throw new Error("invalid_local_session");
     if (operation === "list") return previous.runtime.read();
     if (operation === "distribution-status") return previous.runtime.distributionStatus();
@@ -1150,23 +1224,34 @@ function configureDesktopIpc() {
         !event.senderFrame.url.startsWith("housemix://desktop/")) throw Error("vmix_batch_unavailable");
     return vmixRunner.run(base, paths, username, password);
   });
-  ipcMain.handle("housemix:xml-path", (_event, slug, filename) => xmlFilePath(slug, filename));
+  ipcMain.handle("housemix:xml-path", (_event, slug, filename) => xmlFilePath(
+    localWorkspace && safeAccountSlug(slug) === safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG) ? stationXmlFolders()[0] : slug, filename));
   ipcMain.handle("housemix:xml-save", async (event, slug, filename, content) => {
-    if (operationalMusic && safeAccountSlug(slug) === safeAccountSlug(process.env.HOUSEMIX_MUSIC_STATION_SLUG) && String(filename).toLowerCase() === "musica.xml") throw new Error("local_music_xml_authority");
+    if (operationalMusic && String(filename).toLowerCase() === "musica.xml" &&
+        (safeAccountSlug(slug) === safeAccountSlug(process.env.HOUSEMIX_MUSIC_STATION_SLUG) || isStationXmlFolder(slug))) throw new Error("local_music_xml_authority");
     if (typeof content !== "string" || content.length > 5_000_000 || !content.trim().startsWith("<")) {
       throw new Error("Invalid XML content");
     }
     await ensureAccountLocalAssetFolders(slug);
-    const target = xmlFilePath(slug, filename);
-    // Only changed XML bytes reach the disk and the local-write indicator.
-    const result = await writeXmlIfChanged(target, await pngOnlyXml(content, slug), {
-      emit(activity) {
-        try {
-          if (!event.sender.isDestroyed()) event.sender.send("housemix:local-activity", activity);
-        } catch { /* status UI is never allowed to interrupt a save */ }
-      },
-    });
-    return result.path;
+    // Local mode: the station's file goes to the folders the vMix reads online (radiofm and radiofm991).
+    const local = localWorkspace && safeAccountSlug(slug) === safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG);
+    const folders = local ? stationXmlFolders() : [slug];
+    const xml = await pngOnlyXml(content, slug);
+    let first;
+    for (const folder of folders) {
+      const target = xmlFilePath(folder, filename);
+      if (local) await fs.promises.mkdir(path.dirname(target), { recursive: true });
+      // Only changed XML bytes reach the disk and the local-write indicator.
+      const result = await writeXmlIfChanged(target, xml, {
+        emit(activity) {
+          try {
+            if (!event.sender.isDestroyed()) event.sender.send("housemix:local-activity", activity);
+          } catch { /* status UI is never allowed to interrupt a save */ }
+        },
+      });
+      first ??= result;
+    }
+    return first.path;
   });
   ipcMain.handle("housemix:xml-read", async (_event, slug, filename) => {
     const target = xmlFilePath(slug, filename);
@@ -1327,13 +1412,18 @@ function superviseDesktopRenderer(win, initialUrl) {
   });
 }
 
+// The vMix Control window being opened, before its address is loaded (one window only).
+let openingVmixControl = null;
 function openRestoredVmixControl() {
+  if (openingVmixControl && !openingVmixControl.isDestroyed()) return;
   if (BrowserWindow.getAllWindows().some(isVmixControlWindow)) return;
   const options = createWindowOptions(path.join(__dirname, "preload.cjs"));
   const win = new BrowserWindow({
     ...options, width: 1280, height: 800, minWidth: 800, minHeight: 550,
     backgroundColor: "#111111",
   });
+  openingVmixControl = win;
+  win.on("closed", () => { if (openingVmixControl === win) openingVmixControl = null; });
   auxiliaryWindows.add(win);
   // The vMix Control should remain above HMD on the restored desktop.
   win.setAlwaysOnTop(true, "floating");
@@ -1347,7 +1437,9 @@ function openRestoredVmixControl() {
     if (isAllowedExternalUrl(url)) void shell.openExternal(url);
   });
   win.once("ready-to-show", () => { win.show(); win.focus(); });
-  const entry = "housemix://desktop/vmix-control/automation?resumeVmix=1";
+  // Local mode: same VmixControl screen, fed by the station's database and the single local login.
+  const entry = localWorkspace ? "housemix://desktop/vmix-control/automation?app=local-workspace" :
+    "housemix://desktop/vmix-control/automation?resumeVmix=1";
   superviseDesktopRenderer(win, entry);
   void win.loadURL(entry).catch(() => {});
 }

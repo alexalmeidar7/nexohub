@@ -2,6 +2,7 @@ import {useCallback,useEffect,useMemo,useState,Suspense,lazy} from "react";
 import type {CommercialRow,LocalProgramsRequest} from "@/hooks/useLocalCommercial";
 import type {LocalMusicSnapshot} from "@/lib/localMusicProjection";
 import {readLocalMusicProjection,LOCAL_MUSIC_PROJECTION_EVENT} from "@/lib/localMusicProjection";
+import {desktopStationSlug,xmlMirror} from "@/lib/desktopStationSlug";
 import type {TpClient} from "./tp/tp-local";
 import type {ComponentProps,ReactNode} from "react";
 import {registerAddTemplate} from "./CenariosPage";
@@ -88,7 +89,7 @@ function ServerReturnNotice(){
   </section>;
 }
 
-function createDesktopRequest(desktop:NonNullable<Window["houseMixDesktop"]>) {
+export function createDesktopRequest(desktop:NonNullable<Window["houseMixDesktop"]>) {
   const bridge=desktop.localPrograms;
   if(!bridge)return undefined;
   const call:LocalProgramsRequest=(operation,value)=>bridge(operation,value);
@@ -287,6 +288,20 @@ export default function LocalHouseMixWorkspace(){
     send();
     return()=>window.removeEventListener(LOCAL_MUSIC_PROJECTION_EVENT,onProjection);
   },[sourceOwner,page]);
+  // XML: the folders the vMix reads online (radiofm and radiofm991), from the station name and the
+  // same rule as online; the desktop checks them against that name before writing there.
+  useEffect(()=>{
+    if(!request||!sourceOwner||!programLogins)return;
+    let live=true;
+    void (async()=>{
+      const info=await request("xml-targets") as {name?:string|null}|null;
+      if(!live||!info?.name)return;
+      const slug=await desktopStationSlug(sourceOwner,info.name);
+      const mirror=xmlMirror(slug);
+      if(live)await request("xml-targets",mirror&&mirror!==slug?[slug,mirror]:[slug]);
+    })().catch(()=>{});
+    return()=>{live=false;};
+  },[request,sourceOwner,programLogins]);
   // Home: programs and presenters from the local database feed the same on-air widgets as online.
   const [homePrograms,setHomePrograms]=useState<Record<string,unknown>[]>([]);
   useEffect(()=>{
@@ -325,7 +340,7 @@ export default function LocalHouseMixWorkspace(){
     <div className="relative z-50">
       <HouseMixHeader currentPage={page} onNavigate={navigate} onLogout={signOut} userEmail={email}
         stationId={mode.config.sourceOwner} allowedPages={null} showBots={false} localAgenda={localAgenda}
-        onOpenVmix={()=>navigate("vmix")}
+        onOpenVmix={()=>void desktop?.openLocalVmixControl?.()}
         pageTitle={page!=="dashboard"?pageTitles[page]:undefined} onGoBack={goHome}/>
     </div>
     <div className="flex-1 flex flex-col min-w-0 h-full overflow-y-auto relative z-20"/>
@@ -338,11 +353,13 @@ export default function LocalHouseMixWorkspace(){
     </HouseMixWindow>
 
     {/* vMix: always mounted, like the online Dashboard: scheduled buttons and presets keep running. */}
-    {programsReady&&<HouseMixWindow title="HOUSE MIX – VMIX" wide isOpen={page==="vmix"} onClose={goHome} onMinimize={goHome}>
-      <Suspense fallback={<ModulePageSkeleton variant="form"/>}>
+    {/* vMix Control opens in its own window, as online. This hidden copy runs the vMix only while that
+        window is closed (the desktop gives the automation to one screen at a time). */}
+    {programsReady&&<div hidden aria-hidden>
+      <Suspense fallback={null}>
         <LocalVmixData key={programLogins} request={request} ownerId={mode.config.sourceOwner}><VmixPage forcedConnected automationMode/></LocalVmixData>
       </Suspense>
-    </HouseMixWindow>}
+    </div>}
 
     {/* One Programas session for every module that uses it (always mounted, opened in its own window). */}
     {programsReady&&<HouseMixWindow title={local?.title??"HOUSE MIX – CADASTRO DE PROGRAMAS"} wide={local?.wide} isOpen={Boolean(local)} onClose={goHome} onMinimize={goHome}>

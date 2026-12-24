@@ -44,12 +44,15 @@ async function publishStudioFeed(feed,{fetchXml,materialize,persist,active,previ
 function startStudioFeeds({fetchXml,materialize,persist,exists,active,blank,onError=()=>{}}){
   let stopped=false,running=false,queued=false,timer;
   const state=feeds.map(feed=>({feed,due:0,failures:0,previous:undefined}));
+  // Items to write again even if unchanged (the station's XML folders changed).
+  const rewrite=new Set();
   const isActive=()=>!stopped&&active();
   async function run(){
     if(!isActive()||running)return;
     running=true;
     for(const item of state){
       if(item.due>Date.now()||!isActive())continue;
+      if(rewrite.delete(item))item.previous=undefined;
       try{
         item.previous=await publishStudioFeed(item.feed,{fetchXml,materialize,persist,exists,blank,active:isActive,previous:item.previous});
         item.failures=0;
@@ -69,7 +72,8 @@ function startStudioFeeds({fetchXml,materialize,persist,exists,active,blank,onEr
   void run();
   return {
     stop(){stopped=true;clearTimeout(timer);},
-    refresh(){
+    refresh(all=false){
+      if(all)for(const item of state)rewrite.add(item);
       if(running){queued=true;return;}
       for(const item of state)item.due=0;
       clearTimeout(timer);

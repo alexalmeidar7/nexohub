@@ -3,7 +3,7 @@ const {test}=require("node:test");
 const path=require("node:path");
 const fs=require("node:fs/promises");
 const os=require("node:os");
-const {publishStudioFeed,feeds,BLANK_LOGO_URL}=require("./studio-feed-publisher.cjs");
+const {publishStudioFeed,startStudioFeeds,feeds,BLANK_LOGO_URL}=require("./studio-feed-publisher.cjs");
 const {writeXmlIfChanged}=require("./local-xml-write.cjs");
 
 test("every studio feed materializes images on disk before replacing the vMix files",async t=>{
@@ -64,4 +64,20 @@ test("the blank sponsor image becomes a local transparent PNG instead of a cloud
   assert.ok(!xml.includes(BLANK_LOGO_URL));
   assert.match(xml,/<logo_url>file:\/\/.+transparente\.png<\/logo_url>/);
   assert.equal(written,xml);
+});
+
+test("refresh(true) writes every feed again, even unchanged, so new station folders get the files",async()=>{
+  const persisted=[];
+  const xmlFor=kind=>{const feed=feeds.find(f=>f.kind===kind);return "<"+feed.root+"><a>1</a></"+feed.root+">";};
+  let active=true;
+  const publisher=startStudioFeeds({active:()=>active,fetchXml:async kind=>xmlFor(kind),materialize:async()=>{throw Error("none");},
+    exists:async()=>true,persist:async filename=>{persisted.push(filename);}});
+  const settle=()=>new Promise(r=>setTimeout(r,50));
+  await settle();
+  assert.equal(persisted.length,feeds.length);
+  publisher.refresh();await settle();
+  assert.equal(persisted.length,feeds.length);
+  publisher.refresh(true);await settle();
+  assert.equal(persisted.length,2*feeds.length);
+  active=false;publisher.stop();
 });
