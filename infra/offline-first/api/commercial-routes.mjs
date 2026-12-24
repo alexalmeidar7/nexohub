@@ -1,7 +1,7 @@
 import { createHash,randomUUID } from 'node:crypto';
 import {
   adsCategoriesId, promoScreenId, broadcastId, commercialDomain, commercialUuid, commercialPatch, commercialMediaFields,presenterImages,
-  localCommercialHash, commercialImageType, commercialMediaLimit, campaignMediaHashes, campaignMediaType,
+  localCommercialHash, interactionScreens, commercialImageType, commercialMediaLimit, campaignMediaHashes, campaignMediaType,
 } from './commercial-data.mjs';
 
 const writers = new Set(['owner','admin']);
@@ -187,12 +187,12 @@ export function registerCommercialRoutes(route, db, active, onCommitted, waitFor
         return {rows:rows.slice(0,25),next:rows.length>25?rows[24].id:null,conflicts:0,sourceCount:0,canWrite:canWrite(req.device,account)};
       }
       const [receipt] = await tx`SELECT source_count FROM housemix_commercial_imports WHERE tenant_id=${tenant} AND domain=${domain}`;
-      if (!receipt) return null;
+      if (!receipt && !Object.hasOwn(interactionScreens,domain)) return null;
       const [conflicts] = await tx`SELECT count(*)::int AS count FROM housemix_commercial_sources WHERE tenant_id=${tenant} AND domain=${domain} AND applied_version IS NULL`;
       const pageSize=['agenda','blitz','clients'].includes(domain)?50:25;
       const rows = await tx`SELECT id,version,data FROM housemix_commercial_records
         WHERE tenant_id=${tenant} AND domain=${domain} AND NOT inactive AND id>${after ?? '00000000-0000-0000-0000-000000000000'}::uuid ORDER BY id LIMIT ${pageSize+1}`;
-      return {rows:rows.slice(0,pageSize),next:rows.length>pageSize?rows[pageSize-1].id:null,conflicts:conflicts.count,sourceCount:receipt.source_count,
+      return {rows:rows.slice(0,pageSize),next:rows.length>pageSize?rows[pageSize-1].id:null,conflicts:conflicts.count,sourceCount:receipt?.source_count??0,
         canWrite:canWrite(req.device,account)};
     });
     if (!result) return res.status(409).json({error:'commercial_import_required'});
@@ -249,7 +249,7 @@ export function registerCommercialRoutes(route, db, active, onCommitted, waitFor
     const id = rawId.toLowerCase();
     const patch = inactive === true ? (input == null ? {} : null) : inactive === false ? commercialPatch(domain,input) : null;
     if (!commercialDomain(domain)||!commercialUuid(id)||!commercialUuid(operationId)||!Number.isSafeInteger(expectedVersion)||expectedVersion<0||expectedVersion>=2147483647||!patch||
-        (domain==='ads-categories'&&(id!==adsCategoriesId||inactive))||(domain==='presenters'&&inactive)||(domain==='promo-screen'&&(id!==promoScreenId||inactive))||
+        (domain==='ads-categories'&&(id!==adsCategoriesId||inactive))||(domain==='promo-screen'&&(id!==promoScreenId||inactive))||
         (domain==='broadcast'&&(id!==broadcastId||inactive))) return res.status(400).json({error:'invalid_commercial_operation'});
     const tpText=domain==='teleprompters'&&!inactive&&Object.hasOwn(patch,'texto_atual');
     const mayWrite=actor=>canWrite(req.device,actor)||(tpText&&req.device.device_role!=='standby_server'&&actor?.role==='operator');
@@ -262,7 +262,7 @@ export function registerCommercialRoutes(route, db, active, onCommitted, waitFor
       const [receipt] = domain==='presenters'
         ? await tx`SELECT 1 FROM housemix_station_imports WHERE tenant_id=${tenant}`
         : await tx`SELECT 1 FROM housemix_commercial_imports WHERE tenant_id=${tenant} AND domain=${domain}`;
-      if (!receipt) return {status:409,error:'commercial_import_required'};
+      if (!receipt && !Object.hasOwn(interactionScreens,domain)) return {status:409,error:'commercial_import_required'};
       const [previous] = await tx`SELECT version,inactive,data,sequence::text,
         (domain=${domain} AND id=${id} AND request=${tx.json(request)} AND device_id=${req.device.id} AND operator_subject=${session.user_subject}) AS matches
         FROM housemix_commercial_revisions WHERE tenant_id=${tenant} AND operation_id=${operationId}`;

@@ -420,7 +420,7 @@ export default function TestemunhaisPage({ effectiveUserId, localRequest, localP
   return (
     <div className="nexo-scope space-y-6 w-full max-w-none mx-0" style={{ fontFamily: FONT }}>
       <div id="module-header-title" style={{ display: "none" }}>ADS — Citações</div>
-      {localRequest && <div className="text-sm" role="status">{local.error || (local.connected ? "Banco local • atualizações por eventos" : "Banco local • verificando conexão de eventos")} {local.conflicts > 0 && ` • ${local.conflicts} conflitos de importação preservados`} {local.error && <button type="button" className="underline" onClick={local.refresh}>Tentar novamente</button>}</div>}
+      {localRequest && local.error && <div className="text-sm" role="status">{local.error} {local.error && <button type="button" className="underline" onClick={local.refresh}>Tentar novamente</button>}</div>}
       {localRequest && local.unconfirmed && <p role="alert">Gravação sem confirmação. Repita a mesma operação antes de editar outro cadastro.</p>}
 
       <style>{`

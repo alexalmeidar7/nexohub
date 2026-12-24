@@ -572,38 +572,6 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
     }
   };
 
-  const [converting,setConverting]=useState(false);
-  const convertLegacyArtwork=async()=>{
-    if(!localRequest?.mediaBlob||!local.canWrite||converting||savingId||editingIds.size)return;
-    setConverting(true);
-    let converted=0,unavailable=0;
-    const controller=new AbortController();
-    try{
-      for(const row of local.rows){
-        const tvs=Array.isArray(row.data.tvs)?row.data.tvs as TV[]:[];
-        const reference=tvs.find(tv=>tv.posicao===0)?.imagem_url;
-        if(!reference)continue;
-        const hash=/^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(reference)?.[1];
-        if(!hash){unavailable++;continue;}
-        let art:string;
-        try{
-          const blob=await localRequest.mediaBlob(hash,controller.signal);
-          if(blob.type==="image/png")continue;
-          const png=await prepareStudioPng(new File([blob],"cenario", {type:blob.type}));
-          const uploaded=await localRequest("commercial-upload",{domain:"studio-images",
-            bytes:new Uint8Array(await png.arrayBuffer()),mime:png.type});
-          if(typeof uploaded!=="string")throw Error("Envio local não confirmado.");
-          art=uploaded;
-        }catch{unavailable++;continue;}
-        await local.commit(row.id,row.version,{nome:row.data.nome,rows:row.data.rows,cols:row.data.cols,
-          programa_ids:row.data.programa_ids??[],art});
-        converted++;
-      }
-      toast.success(`${converted} arte(s) convertida(s). ${unavailable} indisponível(is).`);
-    }catch(error){toast.error(`Lote interrompido após ${converted} conversão(ões). ${String(error)}`);}
-    finally{controller.abort();setConverting(false);}
-  };
-
   const toggleProgramaInGrupo = (grupoId: string, programaId: string) => {
     setGrupos((prev) =>
       prev.map((g) => {
@@ -668,20 +636,6 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
   return (
     <div className="space-y-6">
       {local.error && <p role="alert">{local.error}</p>}
-      {localRequest?.mediaBlob && <Button type="button" variant="outline"
-        disabled={converting||!local.canWrite||Boolean(savingId)||editingIds.size>0}
-        onClick={()=>void convertLegacyArtwork()}>
-        {converting?"Convertendo artes...":"Converter artes legadas em PNG"}
-      </Button>}
-      {localRequest?.studioImagesXml && <Button variant="outline" onClick={async()=>{
-        try{
-          const data=await localRequest.studioImagesXml!();
-          const url=URL.createObjectURL(data);
-          const link=document.createElement("a");
-          link.href=url;link.download="cenarios-estudio.xml";link.click();
-          setTimeout(()=>URL.revokeObjectURL(url),1000);
-        }catch(error){toast.error(String(error));}
-      }}>Baixar XML local</Button>}
       {/* Compact creative-library overview: primary action stays visible. */}
       <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-white p-5 sm:p-6" aria-label="Biblioteca de cenários">
         <div className="flex min-w-0 items-center gap-3.5">

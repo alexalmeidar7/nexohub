@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { localMediaReference, localStation } from "./localSupabase";
 
 const LIMIT = 20 * 1024 * 1024;
 const MAX_PIXELS = 40_000_000;
@@ -10,7 +11,7 @@ export const isPngRoteiroUrl = (raw: string) => {
   try { const url=new URL(raw.trim());return /^https?:$/.test(url.protocol) && !url.search && !url.hash && /\.png$/i.test(url.pathname) && !url.username && !url.password; } catch { return false; }
 };
 export const hasPngSignature = (bytes: Uint8Array) => bytes.length >= 8 && [137,80,78,71,13,10,26,10].every((v,i)=>bytes[i]===v);
-export const isPreparedRoteiroImage = (url: string, owner: string) => !url.trim() || (isPngRoteiroUrl(url) && completed.get(keyFor(url, owner)) === url.trim());
+export const isPreparedRoteiroImage = (url: string, owner: string) => !url.trim() || Boolean(localMediaReference(url)) || (isPngRoteiroUrl(url) && completed.get(keyFor(url, owner)) === url.trim());
 
 async function responseBlob(response: Response): Promise<Blob> {
   if (!response.ok || !response.body || Number(response.headers.get("content-length")) > LIMIT) throw new Error("Imagem indisponível ou muito grande");
@@ -88,6 +89,7 @@ async function publishPng(png:Blob,owner:string):Promise<string>{
   const bucket=supabase.storage.from("empresa-assets");
   const {error}=await bucket.upload(path,png,{contentType:"image/png",upsert:false});
   const url=bucket.getPublicUrl(path).data.publicUrl;
+  if(localStation()){if(error||!localMediaReference(url))throw new Error(error?.message||"Imagem não salva neste computador");return url;}
   if(!isPngRoteiroUrl(url))throw new Error("URL PNG indisponível");
   for(let attempt=0;attempt<2;attempt++){
     try{
@@ -103,6 +105,8 @@ async function publishPng(png:Blob,owner:string):Promise<string>{
 export function prepareRoteiroImage(raw:string,owner:string,slug:string):Promise<string>{
   const url=raw.trim();
   if(!url)return Promise.resolve("");
+  // Local mode: an image already stored by the station; the vMix file gets it as PNG.
+  const stored=localMediaReference(url);if(stored)return Promise.resolve(stored);
   if(!/^https?:\/\//i.test(url)||!owner)return Promise.reject(new Error("URL de imagem inválida"));
   const key=keyFor(url,owner);
   const previous=completed.get(key);if(previous)return Promise.resolve(previous);

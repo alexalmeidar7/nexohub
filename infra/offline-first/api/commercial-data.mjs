@@ -41,7 +41,23 @@ export function stationSettingsRows(row, owner) {
   const data = Object.fromEntries(stationSettingsFields.filter(field => row[field] !== undefined).map(field => [field, row[field]]));
   return [{ ...data, id: stationSettingsId, user_id: owner }];
 }
-export const commercialDomain = value => typeof value === 'string' && (['station-profile','station-settings','ouvintes','ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value)||Object.hasOwn(sorteioDomains,value)||Object.hasOwn(audienceDomains,value));
+// Poll, battle and quiz as the online House Mix screens store them (same columns); enquete.xml, batalha.xml,
+// quiz.xml and geral.xml are rendered from these rows.
+export const interactionScreens = Object.freeze({
+  'poll-history':['pergunta','resposta1','resposta2','resposta3','resposta4','resposta_correta','data_enquete','horario_inicio','horario_fim'],
+  'battle-history':['artista1_nome','artista1_musica','artista1_porcentagem','artista1_imagem','artista2_nome','artista2_musica',
+    'artista2_porcentagem','artista2_imagem','data_batalha','horario_inicio','horario_fim'],
+  'quiz-history':['pergunta','resposta1','resposta2','resposta3','resposta4','resposta_correta','data_quiz','horario_inicio','horario_fim',
+    'explicacao','imagem_resposta'],
+});
+function interactionPatch(domain, input) {
+  const entries = Object.entries(input);
+  if (!entries.length || entries.some(([key, value]) => !interactionScreens[domain].includes(key) || !(
+    /^data_/.test(key) ? day(value) : /^horario_/.test(key) ? clock(value) :
+    /porcentagem$|^resposta_correta$/.test(key) ? value === null || Number.isFinite(value) : value === null || boundedText(value, 4000)))) return null;
+  return input;
+}
+export const commercialDomain = value => typeof value === 'string' && (Object.hasOwn(interactionScreens,value) || ['station-profile','station-settings','ouvintes','ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value)||Object.hasOwn(sorteioDomains,value)||Object.hasOwn(audienceDomains,value));
 export const presenterImages=['foto','background_url'];
 export const commercialMediaFields = ['imagem_url', 'banner_l_url'];
 export const localCommercialHash = value => typeof value === 'string' ? /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(value)?.[1] : undefined;
@@ -193,6 +209,7 @@ export function vmixPatch(domain,input){
 
 export function commercialPatch(domain, input) {
   if (!commercialDomain(domain) || !input || typeof input !== 'object' || Array.isArray(input)) return null;
+  if (Object.hasOwn(interactionScreens,domain)) return interactionPatch(domain,input);
   if (domain === 'station-profile') return null; // read-only in Plan A: imported from the cloud
   if (domain === 'station-settings') return stationSettingsPatch(input);
   if (domain === 'ouvintes') return null; // read-only in Plan A: imported without sensitive fields

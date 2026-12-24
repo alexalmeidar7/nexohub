@@ -1489,19 +1489,6 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
     borderRadius: 999,
   };
 
-  async function downloadLocalXml() {
-    try {
-      const blob=await localRequest?.broadcastXml?.();
-      if (!blob) throw Error("XML local indisponível.");
-      const url=URL.createObjectURL(blob);
-      const link=document.createElement("a");
-      link.href=url;
-      link.download="broadcast.xml";
-      link.click();
-      setTimeout(()=>URL.revokeObjectURL(url),1000);
-    } catch (error) {toast.error(String(error));}
-  }
-
   const cardStyle: React.CSSProperties = {
     backgroundColor: "#ffffff",
     border: `1px solid ${NAVY_BORDER}`,
@@ -1629,11 +1616,7 @@ export default function BroadcastPage({ effectiveUserId,localRequest }: { effect
       className="px-3 pt-3 pb-4 h-full min-h-0"
       style={{ fontFamily: "'Manrope', sans-serif", backgroundColor: "transparent" }}
     >
-      {localRequest && <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" onClick={downloadLocalXml}>Baixar XML local</Button>
-        {catalogue.loading && <span role="status">Carregando Broadcast local...</span>}
-        {catalogue.error && <span role="alert">{catalogue.error}</span>}
-      </div>}
+      {localRequest && catalogue.error && <p role="alert">{catalogue.error}</p>}
       <div className="w-full max-w-none mx-0 h-full min-h-0 flex flex-col gap-4">
         {/* Header handled by Dashboard Portal */}
         <div id="module-header-title" style={{ display: "none" }}>

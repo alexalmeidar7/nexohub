@@ -4,16 +4,44 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const writers = new Set(["owner", "admin"]);
 const limits = { title: 160, program: 160, studio: 120, text: 8000 };
 
+// The full script as the online screen stores it (same columns: blocks, headlines, participants, images).
+export const scriptColumns = new Set(["programa_nome", "programa_id", "estudio", "titulo", "subtitulo", "tipo_programa", "data_programa",
+  "horario", "conteudo_html", "participantes", "status", "tickertitulos", "agendado_para_envio", "enviado_agendamento", "xml_pushed_at",
+  "configuracoes", "created_at", "updated_at"]);
+const rawLimit = 900 * 1024;
+function rawScript(value) {
+  return value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).every(key => scriptColumns.has(key)) &&
+    Buffer.byteLength(JSON.stringify(value)) <= rawLimit && !JSON.stringify(value).includes("\\u0000") ? value : null;
+}
+// Imported scripts keep the original cloud row; its images are the station's own copies.
+export function fullScript({ id, version, data, source, links }) {
+  let base = source ?? {};
+  if (Array.isArray(links) && links.length && source) {
+    let text = JSON.stringify(source);
+    for (const { source: url, sha256 } of [...links].sort((a, b) => String(b.source).length - String(a.source).length)) {
+      if (typeof url !== "string" || !url || !/^[a-f0-9]{64}$/.test(sha256 ?? "")) continue;
+      for (const encoded of [JSON.stringify(url).slice(1, -1), JSON.stringify(JSON.stringify(url).slice(1, -1)).slice(1, -1)])
+        text = text.split(encoded).join("/__housemix_program_media/" + sha256);
+    }
+    base = JSON.parse(text);
+  }
+  const row = data.raw ? { ...base, ...data.raw } : { ...base, programa_nome: base.programa_nome ?? data.program,
+    estudio: base.estudio ?? data.studio, titulo: base.titulo ?? data.title, data_programa: base.data_programa ?? data.airDate,
+    horario: base.horario ?? data.airTime, conteudo_html: base.conteudo_html ?? data.text };
+  return { id, version, inactive: data.inactive === true, row };
+}
+
 export function scriptData(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const { airDate, airTime, inactive } = input;
-  if (Object.keys(input).some(key => !Object.hasOwn(limits, key) && !["airDate", "airTime", "inactive"].includes(key)) ||
+  if (Object.keys(input).some(key => !Object.hasOwn(limits, key) && !["airDate", "airTime", "inactive", "raw"].includes(key)) ||
       typeof airDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(airDate) ||
       typeof airTime !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(airTime) ||
       typeof inactive !== "boolean") return null;
   const day = new Date(airDate);
   if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== airDate) return null;
-  const result = { airDate, airTime, inactive };
+  if (input.raw !== undefined && !rawScript(input.raw)) return null;
+  const result = { airDate, airTime, inactive, ...(input.raw === undefined ? {} : { raw: input.raw }) };
   for (const [key, max] of Object.entries(limits)) {
     const value = input[key];
     if (typeof value !== "string" || value.length > max || !value.trim() ||
@@ -80,13 +108,14 @@ export function registerScriptRoutes(route, db, active, onCommitted) {
        (airDate!==undefined&&(typeof airDate!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(airDate))))
       return res.status(400).json({error:"invalid_script_filter"});
     const rows = await db`
-      SELECT s.id, s.version, (r.data - 'text') || coalesce((
+      SELECT s.id, s.version, (r.data - 'text' - 'raw') || CASE WHEN jsonb_typeof(r.data->'raw'->'tickertitulos')='string'
+        THEN jsonb_build_object('tickerTitles',r.data->'raw'->>'tickertitulos') ELSE coalesce((
         SELECT jsonb_build_object('tickerTitles',origin.source_record->>'tickertitulos')
         FROM housemix_local_script_sources origin
         WHERE origin.tenant_id=s.tenant_id AND origin.script_id=s.id AND origin.applied_version<=s.version
           AND jsonb_typeof(origin.source_record->'tickertitulos')='string'
         ORDER BY origin.applied_version DESC LIMIT 1
-      ),'{}'::jsonb) AS data
+      ),'{}'::jsonb) END AS data
       FROM housemix_local_scripts s JOIN housemix_local_script_revisions r
         ON (r.tenant_id, r.script_id, r.version) = (s.tenant_id, s.id, s.version)
       WHERE s.tenant_id = ${tenant} AND s.id > ${after ?? "00000000-0000-0000-0000-000000000000"}::uuid
@@ -102,6 +131,22 @@ export function registerScriptRoutes(route, db, active, onCommitted) {
       next: !ticker && rows.length > 50 ? rows[49].id : null,
       canWrite: req.device.device_role === "primary_server" && writers.has(account.role),
     });
+  });
+
+  // Every column, 10 at a time: read by the original script screen.
+  route("get", "/v1/programs/scripts-full", async (req, res, tenant, account) => {
+    const { after } = req.query;
+    if (after !== undefined && (typeof after !== "string" || !uuid.test(after))) return res.status(400).json({ error: "invalid_script_cursor" });
+    const rows = await db`
+      SELECT s.id, s.version, r.data, origin.source_record AS source, origin.media_references AS links
+      FROM housemix_local_scripts s JOIN housemix_local_script_revisions r
+        ON (r.tenant_id, r.script_id, r.version) = (s.tenant_id, s.id, s.version)
+      LEFT JOIN LATERAL (SELECT source_record, media_references FROM housemix_local_script_sources o
+        WHERE o.tenant_id = s.tenant_id AND o.script_id = s.id AND o.applied_version <= s.version
+        ORDER BY o.applied_version DESC LIMIT 1) origin ON true
+      WHERE s.tenant_id = ${tenant} AND s.id > ${after ?? "00000000-0000-0000-0000-000000000000"}::uuid ORDER BY s.id LIMIT 11`;
+    return res.json({ rows: rows.slice(0, 10).map(fullScript), next: rows.length > 10 ? rows[9].id : null,
+      canWrite: req.device.device_role === "primary_server" && writers.has(account.role) });
   });
 
   route("get", "/v1/programs/scripts/:id", async (req, res, tenant) => {

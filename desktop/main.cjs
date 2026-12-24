@@ -434,6 +434,28 @@ async function pngOnlyXml(content, slug) {
   return content.replace(/[^\s<>"']*\.webp(?:[?#][^\s<>"']*)?/gi, "");
 }
 
+// Local mode: the station's own images (local database) become PNG files the vMix can open.
+async function localMediaFilesXml(content, slug) {
+  const pattern = /(?:housemix:\/\/desktop)?\/__housemix_program_media\/([a-f0-9]{64})(?:\?[^\s<>"']*)?/g;
+  const files = new Map();
+  for (const [, hash] of content.matchAll(pattern)) {
+    if (files.has(hash)) continue;
+    let file = "";
+    try {
+      const target = path.join(accountAssetsRoot(slug), "imagens", "diversas", "studio-local", hash + ".png");
+      if (!fs.existsSync(target)) {
+        const image = await localMediaReader(hash);
+        if (!image.mime.startsWith("image/")) throw new Error("not_an_image");
+        await fs.promises.mkdir(path.dirname(target), { recursive: true });
+        await writePng(target, image.bytes, image.mime);
+      }
+      file = pathToFileURL(target).href;
+    } catch (error) { console.warn("Local XML image", hash.slice(0, 8), error.message); }
+    files.set(hash, file);
+  }
+  return content.replace(pattern, (_reference, hash) => files.get(hash));
+}
+
 async function ensureAccountLocalAssetFolders(accountSlug) {
   const root = accountAssetsRoot(accountSlug);
   const oldGeneral = path.join(root, "imagens", "geral");
@@ -1032,7 +1054,7 @@ function configureDesktopIpc() {
       const result = await (operation === "commercial-list" ? api.commercialList(token, value) :
         operation === "commercial-save" ? api.commercialSave(token, value) : api.commercialUpload(token, value));
       if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
-      if(operation==="commercial-save"&&["broadcast","studio-images","clients","agenda","presenters"].includes(value?.domain))
+      if(operation==="commercial-save"&&["broadcast","studio-images","clients","agenda","presenters","poll-history","battle-history","quiz-history"].includes(value?.domain))
         studioFeeds.get(event.sender)?.refresh();
       return result;
     }
@@ -1070,8 +1092,8 @@ function configureDesktopIpc() {
       void weatherReplica?.publish(station, xml, filename).catch(() => {});
       return true;
     }
-    if (["script-list", "script-get", "script-save"].includes(operation)) {
-      const result = await (operation === "script-list" ? api.scripts(token, value) :
+    if (["script-list", "script-full", "script-get", "script-save"].includes(operation)) {
+      const result = await (operation === "script-list" ? api.scripts(token, value) : operation === "script-full" ? api.scriptsFull(token) :
         operation === "script-get" ? api.script(token, value) : api.saveScript(token, value));
       if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
       return result;
@@ -1246,7 +1268,7 @@ function configureDesktopIpc() {
     // Local mode: the station's file goes to the folders the vMix reads online (radiofm and radiofm991).
     const local = localWorkspace && safeAccountSlug(slug) === safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG);
     const folders = local ? stationXmlFolders() : [slug];
-    const xml = await pngOnlyXml(content, slug);
+    const xml = await pngOnlyXml(localWorkspace && localMediaReader ? await localMediaFilesXml(content, slug) : content, slug);
     let first;
     for (const folder of folders) {
       const target = xmlFilePath(folder, filename);

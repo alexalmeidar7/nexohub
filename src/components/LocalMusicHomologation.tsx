@@ -15,7 +15,7 @@ const message=(error:unknown)=>error instanceof Error?error.message:String(error
 const STATION_RETRIES=20;
 
 // stationSession: the House Mix login already signed in; this panel opens with that session and never asks again.
-export default function LocalMusicHomologation({operational=false,expectedOwner,autoStart=false,stationSession=false}:{operational?:boolean;expectedOwner?:string|null;autoStart?:boolean;stationSession?:boolean}={}){
+export default function LocalMusicHomologation({operational=false,expectedOwner,autoStart=false,stationSession=false,onReady}:{onReady?:()=>void;operational?:boolean;expectedOwner?:string|null;autoStart?:boolean;stationSession?:boolean}={}){
   const desktop=window.houseMixDesktop;
   const [config,setConfig]=useState<Config|null>(null),[email,setEmail]=useState(""),[password,setPassword]=useState("");
   const [login,setLogin]=useState<Login|null>(null),[snapshot,setSnapshot]=useState<Snapshot|null>(null);
@@ -33,10 +33,16 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
   },[desktop,operational,expectedOwner]);
   useEffect(()=>{
     if(!config||!login?.writer||!desktop)return;
-    let mounted=true;
-    void desktop.getLocalMusicSource?.(config.sourceOwner).then(value=>{if(mounted&&value?.configured){setSource(value.name);if(autoStart)setReader(true);}}).catch(e=>{if(mounted)setError(message(e));});
-    return()=>{mounted=false;};
-  },[config,login,desktop,autoStart]);
+    let mounted=true,timer:ReturnType<typeof setTimeout>|undefined;
+    const check=()=>void desktop.getLocalMusicSource?.(config.sourceOwner).then(value=>{
+      if(!mounted)return;
+      if(value?.configured){setSource(value.name);if(autoStart)setReader(true);}
+      // The file is chosen in the Música no Ar screen: start reading as soon as it is.
+      else if(autoStart)timer=setTimeout(check,3000);
+    }).catch(e=>{if(mounted)setError(message(e));});
+    check();onReady?.();
+    return()=>{mounted=false;clearTimeout(timer);};
+  },[config,login,desktop,autoStart,onReady]);
   useEffect(()=>{
     if(!config||!login?.writer||!reader||!desktop?.readLocalMusicSource||!desktop.localMusic)return;
     const storageKey=(operational?"housemix:music-operational:observation:":"housemix:music-homologation:observation:")+config.owner+":"+config.sourceOwner;

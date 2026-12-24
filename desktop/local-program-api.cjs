@@ -6,7 +6,7 @@ const commercialDomains = new Set(["citations", "promotions", "campaigns", "ads-
   "presenters", "clients", "agenda", "blitz", "promo-screen", "broadcast", "studio-web", "studio-images", "teleprompters",
   "vmix-connections", "vmix-buttons", "vmix-presets", "station-profile", "station-settings",
   "ouvintes", "sorteio-premios", "sorteio-sorteios", "sorteio-premio-programas",
-  "audience-history"]);
+  "audience-history", "poll-history", "battle-history", "quiz-history"]);
 const commercialDomain = value => commercialDomains.has(value);
 const scriptId = value => typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 
@@ -190,6 +190,20 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     studioScene(token,id) {
       if(domain!=="programs"||!scriptId(id))throw Error("invalid_studio_scene");
       return request("/v1/programs/commercial/studio-web/"+id,{token});
+    },
+    // Every script with all its columns (blocks, headlines, participants), for the original script screen.
+    async scriptsFull(token) {
+      if (domain !== "programs") throw new Error("invalid_local_domain");
+      const rows = [];
+      let after, page;
+      do {
+        page = await request("/v1/programs/scripts-full" + (after ? `?after=${after}` : ""), { token, timeoutMs: 15000 });
+        if (!Array.isArray(page.rows) || rows.length + page.rows.length > 5000 ||
+            (page.next != null && (!scriptId(page.next) || page.next === after))) throw new Error("invalid_script_page");
+        rows.push(...page.rows);
+        after = page.next;
+      } while (after);
+      return { rows, canWrite: page.canWrite };
     },
     script(token, id) {
       if (domain !== "programs" || !scriptId(id)) throw new Error("invalid_script_id");

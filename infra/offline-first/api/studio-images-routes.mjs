@@ -32,7 +32,7 @@ export function registerStudioImagesRoutes(route,db,canPublish) {
         JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(g.data->'tvs')='array'
           THEN g.data->'tvs' ELSE '[]'::jsonb END) AS tv(value)
           ON tv.value->>'posicao'='0'
-        JOIN housemix_station_media m ON m.tenant_id=g.tenant_id AND m.mime='image/png'
+        JOIN housemix_station_media m ON m.tenant_id=g.tenant_id AND m.mime LIKE 'image/%'
           AND tv.value->>'imagem_url'='/__housemix_program_media/' || m.sha256
         WHERE g.tenant_id=${tenant} AND g.domain='studio-images' AND NOT g.inactive
         ORDER BY g.data->>'created_at' ASC NULLS LAST,g.id`;

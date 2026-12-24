@@ -1,3 +1,4 @@
+import { localStation } from "@/lib/localSupabase";
 import {useLocalCommercial,type LocalProgramsRequest} from "@/hooks/useLocalCommercial";
 import { DateInput } from "@/components/ui/date-input";
 import { useEffect, useMemo, useState, useRef } from "react";
@@ -822,7 +823,7 @@ export default function BlitzPage({ effectiveUserId,localRequest }: { effectiveU
           <h1 style={{ fontSize: 22, fontWeight: 900, color: DARK, letterSpacing: -0.5 }}>Blitz Promocionais</h1>
           <p style={{ fontSize: 12, color: "#64748B" }}>Cadastro e relatório de ações promocionais de rua</p>
         </div>
-        {localRequest&&<button type="button" style={{...ghostBtn,marginLeft:"auto"}} aria-expanded={showHistorico}
+        {localRequest&&!localStation()&&<button type="button" style={{...ghostBtn,marginLeft:"auto"}} aria-expanded={showHistorico}
           onClick={()=>setShowHistorico(!showHistorico)}>
           <History size={16}/> Histórico
         </button>}

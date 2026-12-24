@@ -8,7 +8,9 @@ import type { LocalProgramsRequest, CommercialDomain, CommercialRow } from "@/ho
  */
 type Result<T = unknown> = { data: T; error: { message: string } | null; count?: number | null };
 type Row = Record<string, unknown> & { id: string };
-type Filter = { column: string; op: "eq" | "neq" | "in" | "is" | "gte" | "gt" | "lte" | "lt"; value: unknown };
+type Filter = { column: string; op: "eq" | "neq" | "in" | "is" | "gte" | "gt" | "lte" | "lt" | "like" | "ilike"; value: unknown; not?: boolean };
+/** One versioned record of a store with its own operations (e.g. the scripts). */
+export type LocalRecord = { id: string; version: number; inactive: boolean; data: Record<string, unknown> };
 export type LocalTable = {
   domain?: CommercialDomain;
   /** Fields kept only in the archived source or never edited locally. */
@@ -19,6 +21,15 @@ export type LocalTable = {
   ignoreWrites?: boolean;
   /** One record per station (e.g. user_settings): every insert/upsert writes this id. */
   singletonId?: string;
+  /** What is stored for a change (whole record, or only the columns kept locally). */
+  prepare?: (current: Record<string, unknown>, patch: Record<string, unknown>) => Record<string, unknown>;
+  /** A store with its own list and save operations. */
+  records?: {
+    list: () => Promise<LocalRecord[]>;
+    save: (change: { id: string; expectedVersion: number; inactive: boolean; current: Record<string, unknown>; patch: Record<string, unknown> }) => Promise<LocalRecord>;
+  };
+  /** Rows kept only on this computer (localStorage). */
+  browser?: boolean;
 };
 export type LocalTables = Record<string, LocalTable>;
 
@@ -39,10 +50,19 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
     writing = job.catch(() => undefined);
     return job;
   };
+  const browserKey = (table: string) => `housemix:local-table:${owner}:${table}`;
+  const browserRows = (table: string): Row[] => {
+    try { const rows = JSON.parse(localStorage.getItem(browserKey(table)) || "[]"); return Array.isArray(rows) ? rows : []; } catch { return []; }
+  };
   async function list(table: string): Promise<Row[]> {
     const spec = tables[table];
     if (!spec) throw new Error(`local_table_unavailable:${table}`);
     if (spec.rows) return (await spec.rows()).map(row => ({ user_id: owner, ...row }));
+    if (spec.browser) return browserRows(table).map(row => ({ ...row, user_id: owner }));
+    if (spec.records) return (await spec.records.list()).flatMap(record => {
+      versions.set(table + ":" + record.id, record.version);
+      return record.inactive ? [] : [{ ...record.data, id: record.id, user_id: owner } as Row];
+    });
     if (!spec.domain) return [];
     const page = await request("commercial-list", spec.domain) as { rows: CommercialRow[] };
     if (!Array.isArray(page?.rows)) throw new Error("invalid_commercial_page");
@@ -51,9 +71,27 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
       return { ...row.data, id: row.id, user_id: owner } as Row;
     });
   }
-  async function save(table: string, id: string, data: Record<string, unknown> | null, inactive = false) {
+  async function save(table: string, id: string, data: Record<string, unknown> | null, inactive = false, current: Record<string, unknown> = {}) {
     const spec = tables[table];
+    if (spec?.browser) {
+      const rows = browserRows(table), known = rows.find(row => row.id === id);
+      const next = { created_at: new Date().toISOString(), ...known, ...data, id } as Row;
+      localStorage.setItem(browserKey(table), JSON.stringify(inactive ? rows.filter(row => row.id !== id) :
+        known ? rows.map(row => row.id === id ? next : row) : [...rows, next].slice(-500)));
+      return { ...next, user_id: owner } as Row;
+    }
+    if (spec?.records) {
+      const { user_id: _owner, id: _id, ...rest } = current;
+      const saved = await spec.records.save({ id, expectedVersion: versions.get(table + ":" + id) ?? 0, inactive, current: rest, patch: data ?? {} });
+      versions.set(table + ":" + id, saved.version);
+      return { ...saved.data, id, user_id: owner } as Row;
+    }
     if (!spec?.domain) throw new Error(`local_table_read_only:${table}`);
+    if (data && spec.prepare) {
+      data = spec.prepare(current, data);
+      // Nothing of this change is kept in the local database (e.g. a music setting of the cloud).
+      if (!Object.keys(data).length) return { ...current, id, user_id: owner } as Row;
+    }
     const key = spec.domain + ":" + id;
     const expectedVersion = versions.get(key) ?? 0;
     const result = await request("commercial-save", { domain: spec.domain, id, expectedVersion, operationId: uuid(), inactive, data }) as CommercialRow;
@@ -62,6 +100,7 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
     return { ...result.data, id, user_id: owner } as Row;
   }
   function editable(table: string, input: Record<string, unknown>) {
+    if (tables[table]?.records) { const { id: _id, user_id: _owner, ...rest } = input; return Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined)); }
     const blocked = new Set([...IDENTITY, ...(tables[table]?.readOnly ?? [])]);
     return Object.fromEntries(Object.entries(input).filter(([key, value]) => !blocked.has(key) && value !== undefined));
   }
@@ -88,13 +127,20 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
     gt(column: string, value: unknown) { this.filters.push({ column, op: "gt", value }); return this; }
     lte(column: string, value: unknown) { this.filters.push({ column, op: "lte", value }); return this; }
     lt(column: string, value: unknown) { this.filters.push({ column, op: "lt", value }); return this; }
+    like(column: string, value: string) { this.filters.push({ column, op: "like", value }); return this; }
+    ilike(column: string, value: string) { this.filters.push({ column, op: "ilike", value }); return this; }
+    not(column: string, op: Filter["op"], value: unknown) { this.filters.push({ column, op, value, not: true }); return this; }
     order(column: string, options?: { ascending?: boolean }) { this.sort.push({ column, ascending: options?.ascending !== false }); return this; }
     limit(count: number) { this.max = count; return this; }
     maybeSingle() { this.one = "maybe"; return this; }
     single() { this.one = "single"; return this; }
     private match(row: Row) {
-      return this.filters.every(({ column, op, value }) => {
+      return this.filters.every(({ not, ...filter }) => this.test(row, filter) !== Boolean(not));
+    }
+    private test(row: Row, { column, op, value }: Filter) {
         const field = row[column];
+        if (op === "like" || op === "ilike") return field != null && new RegExp("^" + String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+          .replace(/%/g, "[\\s\\S]*").replace(/_/g, "[\\s\\S]") + "$", op === "ilike" ? "i" : "").test(String(field));
         if (op === "eq") return String(field) === String(value);
         if (op === "neq") return String(field) !== String(value);
         if (op === "in") return Array.isArray(value) && value.map(String).includes(String(field));
@@ -102,7 +148,6 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
         if (field == null) return false;
         const order = String(field).localeCompare(String(value), "en", { numeric: true });
         return op === "gte" ? order >= 0 : op === "gt" ? order > 0 : op === "lte" ? order <= 0 : order < 0;
-      });
     }
     private shape(rows: Row[]): Result {
       if (this.one) {
@@ -121,7 +166,7 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
     private async execute(spec: LocalTable): Promise<Result> {
       // A write that changes nothing keeps the current version (no new revision).
       const write = async (row: Row | undefined, id: string, patch: Record<string, unknown>) =>
-        row && Object.entries(patch).every(([key, value]) => same(row[key], value)) ? row : save(this.table, id, patch);
+        row && Object.entries(patch).every(([key, value]) => same(row[key], value)) ? row : save(this.table, id, patch, false, row ?? {});
       const current = (await list(this.table)).filter(row => this.match(row));
       if (this.action === "select") {
         const rows = [...current];
@@ -143,7 +188,7 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
         if (Object.keys(patch).length) for (const row of current) written.push(await write(row, row.id, patch));
         else written.push(...current);
       } else {
-        for (const row of current) { await save(this.table, row.id, null, true); written.push(row); }
+        for (const row of current) { await save(this.table, row.id, null, true, row); written.push(row); }
       }
       return this.returning ? this.shape(written) : { data: null, error: null };
     }

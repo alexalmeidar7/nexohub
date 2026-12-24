@@ -506,6 +506,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Local mode: the House Mix screens see the station that signed in on this computer (no cloud session). */
+export function LocalStationAuth({ owner, email, slug, children }: { owner: string; email: string; slug: string; children: React.ReactNode }) {
+  const [value] = useState<AuthContextType>(() => ({
+    user: { id: owner, email, user_metadata: { slug }, app_metadata: {}, aud: "local", created_at: "" } as User,
+    session: null, loading: false, role: "user", signOut: async () => {},
+  }));
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
 export function useAuth() {
   return useContext(AuthContext);
 }

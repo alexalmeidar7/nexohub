@@ -2002,8 +2002,8 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
       {localMode && localPrograms && renderLocalModule ? renderLocalModule(programas,localMode.primaryConnection === true) :
         localMode && localPrograms && showLocalInteractivity ? <LocalInteractivityPanel bridge={localPrograms} primary={localMode.primaryConnection === true} /> :
         localMode && localPrograms && showLocalCommercial === "citations" ? <TestemunhaisPage effectiveUserId={effectiveUserId} localRequest={localPrograms} localProgramOptions={programas} /> : localMode && localPrograms && showLocalCommercial === "promotions" ? <PromocoesPage effectiveUserId={effectiveUserId} localRequest={localPrograms} /> : localMode && localPrograms && showLocalScripts ? <LocalScripts request={localPrograms} /> : <>
-      {localMode?.primaryConnection && localPrograms && <WorkstationInvite request={() => localPrograms("invite-workstation")} />}
-      {localMode?.primaryConnection && localPrograms && <LocalOperatorManagement request={localPrograms} />}
+      {!stationSession && localMode?.primaryConnection && localPrograms && <WorkstationInvite request={() => localPrograms("invite-workstation")} />}
+      {!stationSession && localMode?.primaryConnection && localPrograms && <LocalOperatorManagement request={localPrograms} />}
       <Dialog open={!!pendingInactivation} onOpenChange={open => { if (!open) setPendingInactivation(null); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>Inativar programa</DialogTitle></DialogHeader>

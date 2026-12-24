@@ -4,6 +4,7 @@ import type { LocalScriptOpening } from "./LocalScripts";
 import { DateInput } from "@/components/ui/date-input";
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
 import { CalendarIcon, CalendarDays, Plus, Trash2, MapPin, Users, User, Instagram, Pencil, X, AlertTriangle, History, Star, Video, Bell, AlignLeft, Briefcase, Link as LinkIcon, List, Clock, Eye, Radio, Repeat, ScrollText, Loader2 } from "lucide-react";
+import { localStation } from "@/lib/localSupabase";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { format, isSameDay, addMinutes } from "date-fns";
@@ -2185,7 +2186,7 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
     try {
       const tituloRoteiro = (formDescricao || prog.nome).trim().slice(0, 200);
       const dataPrograma = format(formData, "yyyy-MM-dd");
-      if(localRequest){
+      if(localRequest&&!localStation()){
         if(!localRequest.findAgendaScript)throw Error("Roteiros locais indisponíveis.");
         const existing=await localRequest.findAgendaScript(prog.nome,dataPrograma);
         setScriptOpening(existing?{id:existing}:{data:{

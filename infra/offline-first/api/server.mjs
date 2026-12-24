@@ -70,7 +70,9 @@ if (process.env.HOUSEMIX_HMO_BROWSER_ORIGIN) {
 const changeWaiters = new Map();
 let waitersCount = 0;
 app.disable("x-powered-by");
-app.use(express.json({ limit: "64kb", strict: true }));
+// A full script carries its blocks and texts; every other body keeps the 64 kB limit.
+const smallJson = express.json({ limit: "64kb", strict: true }), scriptJson = express.json({ limit: "1mb", strict: true });
+app.use((req, res, next) => (/^\/v1\/programs\/scripts\/[^/]+$/.test(req.path) ? scriptJson : smallJson)(req, res, next));
 app.use(telemetry.middleware);
 
 const hash = (value) => crypto.createHash("sha256").update(value, "utf8").digest();

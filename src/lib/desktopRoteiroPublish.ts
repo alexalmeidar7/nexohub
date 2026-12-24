@@ -2,8 +2,11 @@ import { localizeXmlImageUrls } from "./desktopLocalXml";
 import { saveDesktopXml } from "./desktopPromotionBanners";
 import { localXmlSlug } from "./desktopLocalOnAir";
 import { findClientAccountById } from "./clientAuthAccounts";
+import { localStation } from "./localSupabase";
 
 export function resolveDesktopRoteiroSlug(ownerId: string) {
+  const local = localStation();
+  if (local?.owner === ownerId) return local.slug;
   return findClientAccountById(ownerId)?.slug || localXmlSlug(ownerId);
 }
 

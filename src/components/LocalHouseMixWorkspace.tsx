@@ -18,15 +18,25 @@ import ModulePageSkeleton from "./skeletons/ModulePageSkeleton";
 import {useLocalCommercial} from "@/hooks/useLocalCommercial";
 import {setLocalStationDatabase} from "@/lib/stationDatabaseService";
 import LoginScreen from "./LoginScreen";
+import {supabase} from "@/integrations/supabase/client";
+import {LocalStationAuth} from "@/hooks/useAuth";
+import {installLocalSupabase} from "@/lib/localSupabase";
+import {STATION_SETTINGS_ID} from "@/lib/vmixData";
+import {writeMusicData} from "@/lib/musicStorageKeys";
+import {getTrackCoverSync} from "@/lib/musicCoverResolver";
 import {LocalReportsData} from "@/lib/reportsData";
 const ProgramaForm=lazy(()=>import("./ProgramaForm"));
 const AgendaPage=lazy(()=>import("./AgendaPage"));
 const ClientesPage=lazy(()=>import("./ClientesPage"));
 const BlitzPage=lazy(()=>import("./BlitzPage"));
 const PlayerAdsPage=lazy(()=>import("./PlayerAdsPage"));
-const LocalPresenterCatalog=lazy(()=>import("./LocalPresenterCatalog"));
+const ApresentadorForm=lazy(()=>import("./ApresentadorForm"));
+const RoteiroPrograma=lazy(()=>import("./RoteiroPrograma"));
+const EnquetePage=lazy(()=>import("./EnquetePage"));
+const BatalhaMusicalPage=lazy(()=>import("./BatalhaMusicalPage"));
+const QuizPage=lazy(()=>import("./QuizPage"));
+const MusicaNoAr=lazy(()=>import("./MusicaNoAr"));
 const LogosPatrocinadoresPage=lazy(()=>import("./LogosPatrocinadoresPage"));
-const LocalInteractivityPanel=lazy(()=>import("./LocalInteractivityPanel"));
 const BroadcastPage=lazy(()=>import("./BroadcastPage"));
 const CenariosEstudioPage=lazy(()=>import("./CenariosEstudioPage"));
 const CenariosPage=lazy(()=>import("./CenariosPage"));
@@ -43,7 +53,7 @@ const FloatingMiniPlayer=lazy(()=>import("./FloatingMiniPlayer"));
 const FloatingOnAirPresenter=lazy(()=>import("./FloatingOnAirPresenter"));
 // The online House Mix pages (same keys and window titles as the online Dashboard) and the local module behind each.
 type LocalModule="programs"|"presenters"|"agenda"|"scripts"|"clients"|"blitz"|"logos"|"citations"|"promotions"|"campaigns"|
-  "broadcast"|"studio-images"|"studio-web"|"teleprompters"|"promo-screen"|"sorteios"|"audience"|"reports"|"poll"|"battle"|"quiz"|"interactivity";
+  "broadcast"|"studio-images"|"studio-web"|"teleprompters"|"promo-screen"|"sorteios"|"audience"|"reports"|"poll"|"battle"|"quiz";
 const localPages:Record<string,{title:string;module:LocalModule;wide?:boolean}>={
   programas:{title:"HOUSE MIX – CADASTRO DE PROGRAMAS",module:"programs"},
   apresentadores:{title:"HOUSE MIX – CADASTRO DE PARTICIPANTES",module:"presenters"},
@@ -212,22 +222,6 @@ function DesktopPromoScreen({request,owner,slug}:{request:LocalProgramsRequest;o
       </div>}/>;
 }
 
-function StudioFeedPath({slug,filename}:{slug:string;filename:"broadcast.xml"|"cenarios-estudio.xml"}){
-  const [path,setPath]=useState("");
-  useEffect(()=>{
-    let live=true;
-    void window.houseMixDesktop?.getXmlPath(slug,filename).then(value=>{if(live)setPath(value);}).catch(()=>{});
-    return ()=>{live=false;};
-  },[slug,filename]);
-  if(!path)return null;
-  return <div className="flex items-center gap-2">
-    <label className="min-w-0 flex-1 text-sm">Arquivo local do vMix
-      <input readOnly value={path} className="block w-full rounded border bg-background px-2 py-1 font-mono"/>
-    </label>
-    <Button type="button" variant="outline" onClick={()=>void navigator.clipboard.writeText(path)}>Copiar caminho</Button>
-  </div>;
-}
-
 // Deliberately separate from AuthProvider: no fake Supabase User or Session. The same House Mix shell as
 // online (header, background, windows), fed by the station's local database after the single local login.
 export default function LocalHouseMixWorkspace(){
@@ -250,6 +244,11 @@ export default function LocalHouseMixWorkspace(){
     window.addEventListener("housemix:local-programs-login",onLogin);
     return()=>window.removeEventListener("housemix:local-programs-login",onLogin);
   },[]);
+  const [musicReady,setMusicReady]=useState(false);
+  const onMusicReady=useCallback(()=>setMusicReady(true),[]);
+  const stationOwner=mode.kind==="local"?mode.config.sourceOwner:null,stationSlug=mode.kind==="local"?mode.config.slug??"":"";
+  useMemo(()=>{if(request&&stationOwner)installLocalSupabase(supabase as unknown as Parameters<typeof installLocalSupabase>[0],request,{owner:stationOwner,slug:stationSlug},STATION_SETTINGS_ID);},
+    [request,stationOwner,stationSlug]);
   const owner=mode.kind==="local"?mode.config.owner:null;
   const sourceOwner=mode.kind==="local"?mode.config.sourceOwner:null;
   // One login for the whole local House Mix: until it is done, only the normal login screen shows.
@@ -281,6 +280,8 @@ export default function LocalHouseMixWorkspace(){
     if(!sourceOwner)return;
     const send=()=>{
       const track=readLocalMusicProjection(sourceOwner);
+      // The vMix page prefers this stored song: kept the same as the local one.
+      if(track)writeMusicData(sourceOwner,{titulo:track.titulo,artista:track.artista,capa:getTrackCoverSync(track.titulo,track.artista)||"",duracao:0});
       if(track)window.dispatchEvent(new CustomEvent("player:music",{detail:{currentMusic:{titulo:track.titulo,artista:track.artista,capa:""}}}));
     };
     const onProjection=(event:Event)=>{if((event as CustomEvent).detail?.owner===sourceOwner)send();};
@@ -345,11 +346,15 @@ export default function LocalHouseMixWorkspace(){
     </div>
     <div className="flex-1 flex flex-col min-w-0 h-full overflow-y-auto relative z-20"/>
 
-    {/* Música no Ar: always mounted (reads the automation file and writes musica.xml). */}
+    {/* Reads the automation file, keeps the plays in the local database and writes musica.xml (no screen of its own). */}
+    <div hidden aria-hidden><LocalMusicPanel operational expectedOwner={mode.config.sourceOwner} autoStart stationSession={stationSession} onReady={onMusicReady}/></div>
+    {/* Música no Ar: the online screen, always mounted as online. */}
     <HouseMixWindow title="HOUSE MIX – MÚSICA NO AR" isOpen={page==="musica"} onClose={goHome} onMinimize={goHome}>
-      <div className="text-slate-900">
-        <LocalMusicPanel operational expectedOwner={mode.config.sourceOwner} autoStart stationSession={stationSession}/>
-      </div>
+      {musicReady&&<div className="text-slate-900"><Suspense fallback={<ModulePageSkeleton variant="form"/>}>
+        <LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>
+          <MusicaNoAr effectiveUserId={mode.config.sourceOwner} autoStartReader/>
+        </LocalStationAuth>
+      </Suspense></div>}
     </HouseMixWindow>
 
     {/* vMix: always mounted, like the online Dashboard: scheduled buttons and presets keep running. */}
@@ -365,22 +370,26 @@ export default function LocalHouseMixWorkspace(){
     {programsReady&&<HouseMixWindow title={local?.title??"HOUSE MIX – CADASTRO DE PROGRAMAS"} wide={local?.wide} isOpen={Boolean(local)} onClose={goHome} onMinimize={goHome}>
       <div className="text-slate-900"><Suspense fallback={<ModulePageSkeleton variant="form"/>}>
         <ProgramaForm effectiveUserId={mode.config.sourceOwner} desktopRequest={request} stationSession={stationSession}
-          showLocalScripts={module==="scripts"} showLocalCommercial={module==="citations"||module==="promotions"?module:undefined}
-          showLocalInteractivity={module==="interactivity"} renderLocalModule={
-            !module||module==="programs"||module==="scripts"||module==="citations"||module==="promotions"||module==="interactivity"
-              ? undefined : (programs,primary)=>{
+          showLocalCommercial={module==="citations"||module==="promotions"?module:undefined}
+          renderLocalModule={
+            !module||module==="programs"||module==="citations"||module==="promotions"
+              ? undefined : programs=>{
                 const scoped={effectiveUserId:mode.config.sourceOwner,localRequest:request};
+                const online={effectiveUserId:mode.config.sourceOwner};
+                const original=(screen:ReactNode)=><LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>{screen}</LocalStationAuth>;
                 switch(module){
-                  case "presenters": return <LocalPresenterCatalog request={request}/>;
-                  case "agenda": return <AgendaPage {...scoped}/>;
+                  // The online House Mix screens, unchanged: only the database behind them is the local one.
+                  case "presenters": return original(<ApresentadorForm {...online}/>);
+                  case "scripts": return original(<RoteiroPrograma {...online}/>);
+                  case "poll": return original(<EnquetePage {...online}/>);
+                  case "battle": return original(<BatalhaMusicalPage {...online}/>);
+                  case "quiz": return original(<QuizPage {...online}/>);
+                  case "agenda": return original(<AgendaPage {...scoped}/>);
                   case "clients": return <ClientesPage {...scoped}/>;
                   case "blitz": return <BlitzPage {...scoped}/>;
                   case "logos": return <LogosPatrocinadoresPage {...scoped} localPrograms={programs}/>;
                   case "campaigns": return <PlayerAdsPage userId={mode.config.sourceOwner} localRequest={request} localPrograms={programs}/>;
-                  case "broadcast": return <>
-                    {primary&&mode.config.slug&&<StudioFeedPath slug={mode.config.slug} filename="broadcast.xml"/>}
-                    <BroadcastPage {...scoped}/>
-                  </>;
+                  case "broadcast": return <BroadcastPage {...scoped}/>;
                   // Same "cenários" page as online: Cenário Interativo needs the server; Cenários Estúdio has
                   // the image and web sub-tabs, each fed by its local module.
                   case "studio-images": return <CenariosPage renderTab={(tab,subTab)=>tab==="interativo"?<ServerReturnNotice/>:
@@ -388,10 +397,7 @@ export default function LocalHouseMixWorkspace(){
                       {preview&&<Button type="button" variant="outline" onClick={()=>setPreview(undefined)}>Voltar aos cenários</Button>}
                       <CenariosEstudioWebPage {...scoped} localPrograms={programs} previewId={preview}
                         stationSlug={mode.config.slug} observeMusic={observeMusic} onLocalPreview={setPreview}/>
-                    </>:<>
-                      {primary&&mode.config.slug&&<StudioFeedPath slug={mode.config.slug} filename="cenarios-estudio.xml"/>}
-                      <CenariosEstudioPage {...scoped}/>
-                    </>}</LocalStudioSubTab>}/>;
+                    </>:<CenariosEstudioPage {...scoped}/>}</LocalStudioSubTab>}/>;
                   case "teleprompters": return <DesktopTeleprompter request={request}/>;
                   case "sorteios": return <LocalSorteiosData request={request} ownerId={mode.config.sourceOwner}>
                     <SorteiosPage effectiveUserId={mode.config.sourceOwner}/>
@@ -401,7 +407,7 @@ export default function LocalHouseMixWorkspace(){
                     <RelatoriosPage effectiveUserId={mode.config.sourceOwner}/>
                   </LocalReportsData>;
                   case "promo-screen": return <DesktopPromoScreen request={request} owner={mode.config.sourceOwner} slug={mode.config.slug??""}/>;
-                  default: return <LocalInteractivityPanel key={module} bridge={request} primary={primary} kind={module as "poll"|"battle"|"quiz"}/>;
+                  default: return null;
                 }
               }}/>
       </Suspense></div>

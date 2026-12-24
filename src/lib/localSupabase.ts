@@ -1,0 +1,129 @@
+import type { LocalProgramsRequest } from "@/hooks/useLocalCommercial";
+import { createLocalTableClient, type LocalRecord, type LocalTables } from "./localTableClient";
+
+/**
+ * Local mode: the House Mix screens keep their own code and layout. Only the database client behind them
+ * changes, to the station's local database. Tables with no local equivalent keep answering "unavailable".
+ */
+const MEDIA = /^(?:housemix:\/\/desktop)?(\/__housemix_program_media\/[a-f0-9]{64})(?:\?.*)?$/;
+/** A station image stored in the local database, without the "?t=" some screens add; null for anything else. */
+export const localMediaReference = (value: unknown) => typeof value === "string" ? MEDIA.exec(value.trim())?.[1] ?? null : null;
+
+type Row = Record<string, unknown>;
+const text = (value: unknown, max: number) => String(value ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "").slice(0, max).trim();
+const plain = (html: unknown) => {
+  const parsed = new DOMParser().parseFromString(String(html ?? "").replace(/<\/(?:p|h[1-6]|li|section|div)>|<br\s*\/?>/gi, "$&\n"), "text/html");
+  return parsed.body.textContent ?? "";
+};
+const SCRIPT_COLUMNS = ["programa_nome", "programa_id", "estudio", "titulo", "subtitulo", "tipo_programa", "data_programa", "horario",
+  "conteudo_html", "participantes", "status", "tickertitulos", "agendado_para_envio", "enviado_agendamento", "xml_pushed_at",
+  "configuracoes", "created_at", "updated_at"];
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+
+/** What the ticker, the agenda and geral.xml read, taken from the complete script. */
+export function scriptSummary(row: Row, inactive = false) {
+  const airTime = String(row.horario ?? "").slice(0, 5), airDate = String(row.data_programa ?? "").slice(0, 10);
+  const raw = Object.fromEntries(SCRIPT_COLUMNS.filter(key => row[key] !== undefined).map(key => [key, row[key]]));
+  const program = text(row.programa_nome, 160) || "Programa";
+  return {
+    title: text(row.titulo, 160) || program, program, studio: text(row.estudio, 120) || "Estúdio",
+    airDate: /^\d{4}-\d{2}-\d{2}$/.test(airDate) ? airDate : today(), airTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(airTime) ? airTime : "00:00",
+    text: text(plain(row.conteudo_html), 8000) || program, inactive, raw,
+  };
+}
+
+const PRESENTER_FIELDS = ["nome", "cargo", "categoria", "instagram", "whatsapp"];
+/** The presenter store takes the whole record; the screens may send a single field. */
+export function presenterRecord(current: Row, patch: Row) {
+  const next = { ...current, ...patch };
+  const image = (field: string) => {
+    if (!(field in patch)) return {};
+    const value = localMediaReference(next[field]);
+    // An image that is still the old cloud address was not in the backup: keep the record as it is.
+    return value ? { [field]: value } : next[field] ? {} : { [field]: null };
+  };
+  return { ...Object.fromEntries(PRESENTER_FIELDS.map(field => [field, text(next[field], 480)])), ativo: next.ativo !== false,
+    ...image("foto"), ...image("background_url") };
+}
+
+const AGENDA_FIELDS = ["data", "periodo_inicio", "periodo_fim", "horario_gravacao", "horario_gravacao_fim", "local", "descricao", "recorrencia",
+  "prioridade", "status", "tipo_evento", "youtube_titulo", "youtube_descricao", "edicao_notas", "programa_id", "youtube_url", "artes_urls",
+  "excecoes", "edicao_concluida", "participantes"];
+const SETTINGS_FIELDS = ["vmix_shortcuts", "vmix_input_mapping", "vmix_url", "vmix_user", "vmix_pass", "weather_city", "weather_lat", "weather_lon"];
+const only = (fields: string[]) => (_current: Row, patch: Row) => Object.fromEntries(Object.entries(patch).filter(([key]) => fields.includes(key)));
+
+export function stationTables(request: LocalProgramsRequest, settingsId: string): LocalTables {
+  const programs = async () => {
+    const snapshot = await request("list") as { programs?: { id: string; data?: Row }[] };
+    if (!Array.isArray(snapshot?.programs)) throw new Error("invalid_local_programs");
+    return snapshot.programs.filter(row => !row.data?.deleted_at).map(row => ({ ...(row.data ?? {}), id: row.id }));
+  };
+  // Kept on this computer: personal lists of the script screen that never went to the vMix.
+  const here = { browser: true };
+  return {
+    apresentadores: { domain: "presenters", prepare: presenterRecord },
+    programas: { rows: programs, ignoreWrites: true },
+    enquetes_agendadas: { domain: "poll-history", readOnly: ["_historyCounts"] },
+    batalhas_agendadas: { domain: "battle-history", readOnly: ["_historyCounts"] },
+    quiz_agendados: { domain: "quiz-history", readOnly: ["_historyCounts"] },
+    agenda_eventos: { domain: "agenda", prepare: only(AGENDA_FIELDS) },
+    user_settings: { domain: "station-settings", singletonId: settingsId, prepare: only(SETTINGS_FIELDS) },
+    roteiros: { records: {
+      list: async () => {
+        const page = await request("script-full") as { rows: { id: string; version: number; inactive: boolean; row: Row }[] };
+        if (!Array.isArray(page?.rows)) throw new Error("invalid_script_page");
+        return page.rows.map(({ id, version, inactive, row }) => ({ id, version, inactive, data: row }));
+      },
+      save: async ({ id, expectedVersion, inactive, current, patch }) => {
+        const now = new Date().toISOString();
+        const row = { created_at: now, ...current, updated_at: now, ...patch };
+        const saved = await request("script-save", { id, expectedVersion, operationId: crypto.randomUUID(), data: scriptSummary(row, inactive) }) as { id: string; version: number };
+        return { id: saved.id, version: saved.version, inactive, data: row } as LocalRecord;
+      },
+    } },
+    sub_users: { rows: () => [], ignoreWrites: true },
+    musicas_tocadas: { rows: () => [], ignoreWrites: true },
+    xml_upload_history: here, prompt_templates: here, programa_automacoes: here, custom_news_sites: here,
+    selected_news: here, selected_cotacoes: here, escalada_news: here,
+    news_cache: { rows: () => [], ignoreWrites: true },
+  };
+}
+
+type Client = { from: unknown; storage: { from: unknown }; functions: { invoke: unknown } };
+type Station = { owner: string; slug: string };
+let station: Station | null = null;
+/** The station of this computer in local mode (null online). */
+export const localStation = () => station;
+
+export function installLocalSupabase(client: Client, request: LocalProgramsRequest, target: Station, settingsId: string) {
+  const tables = stationTables(request, settingsId);
+  const local = createLocalTableClient(request, target.owner, tables);
+  const cloudFrom = client.from as (this: unknown, table: string) => unknown;
+  const cloudInvoke = client.functions.invoke as (this: unknown, name: string, options?: unknown) => Promise<unknown>;
+  station = target;
+  client.from = (table: string) => table in tables ? local.from(table) : cloudFrom.call(client, table);
+  const uploads = new Map<string, string>();
+  const bucket = (name: string) => ({
+    upload: async (path: string, body: Blob | ArrayBuffer | Uint8Array, options?: { contentType?: string }) => {
+      try {
+        const blob = body instanceof Blob ? body : new Blob([body as BlobPart], { type: options?.contentType });
+        const mime = (blob.type || options?.contentType || "").split(";")[0];
+        // XML files are written straight to the vMix folder; only images are stored.
+        if (!mime.startsWith("image/")) return { data: { path }, error: null };
+        const reference = await request("commercial-upload", { domain: "promotions", bytes: new Uint8Array(await blob.arrayBuffer()), mime });
+        if (!localMediaReference(reference)) throw new Error("Envio local não confirmado.");
+        uploads.set(name + "/" + path, String(reference));
+        return { data: { path }, error: null };
+      } catch (problem) { return { data: null, error: { message: problem instanceof Error ? problem.message : String(problem) } }; }
+    },
+    getPublicUrl: (path: string) => ({ data: { publicUrl: uploads.get(name + "/" + path) ?? "" } }),
+    list: async () => ({ data: [], error: null }),
+    remove: async () => ({ data: [], error: null }),
+    download: async () => ({ data: null, error: { message: "Arquivo indisponível neste computador." } }),
+  });
+  // The storage getter of supabase-js builds a new object on every read: replaced on this client only.
+  Object.defineProperty(client, "storage", { configurable: true, value: { from: bucket } });
+  // The local server already renders these XML files from the saved rows.
+  client.functions.invoke = async (name: string, options?: unknown) => /^serve-xml-(?:enquete|batalha|quiz)$/.test(name)
+    ? { data: { ok: true }, error: null } : cloudInvoke.call(client.functions, name, options);
+}

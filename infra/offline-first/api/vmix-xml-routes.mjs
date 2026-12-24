@@ -77,12 +77,13 @@ const loaders = {
       LEFT JOIN housemix_local_script_sources o ON o.tenant_id=s.tenant_id AND o.script_id=s.id AND o.applied_version<=s.version
       WHERE s.tenant_id=${tenant} AND coalesce(r.data->>'inactive','false')='false'
         AND lower(coalesce(r.data->>'studio','')) LIKE '%fm%'
+        AND r.data->'raw'->>'agendado_para_envio' IS NULL
       ORDER BY r.created_at DESC,s.id LIMIT 10`;
     return rows.map(row => ({
       id: row.id, programa_nome: row.data.program ?? "", estudio: row.data.studio ?? "",
       data_programa: row.data.airDate ?? "", horario: row.data.airTime ?? "",
-      subtitulo: row.source_record?.subtitulo ?? "", participantes: row.source_record?.participantes ?? null,
-      updated_at: new Date(row.created_at).toISOString(), xml_pushed_at: row.source_record?.xml_pushed_at ?? "",
+      subtitulo: (row.data.raw ?? row.source_record)?.subtitulo ?? "", participantes: (row.data.raw ?? row.source_record)?.participantes ?? null,
+      updated_at: row.data.raw?.updated_at ?? new Date(row.created_at).toISOString(), xml_pushed_at: (row.data.raw ?? row.source_record)?.xml_pushed_at ?? "",
     }));
   },
 };
