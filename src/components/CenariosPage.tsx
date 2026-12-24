@@ -1,4 +1,4 @@
-import { Suspense, useState } from "react";
+import { Suspense, useState, type ReactNode } from "react";
 import { MonitorPlay, Tv, Plus, Image as ImageIcon, Globe } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import ModulePageSkeleton from "./skeletons/ModulePageSkeleton";
@@ -32,7 +32,11 @@ export function registerChangeSubTab(callback: (tab: SubTab) => void) {
   onChangeSubTab = callback;
 }
 
-export default function CenariosPage({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
+export default function CenariosPage({ effectiveUserId, renderTab }: {
+  effectiveUserId?: string | null;
+  /** Local mode only: supplies the content of each tab; online passes nothing and keeps its own pages. */
+  renderTab?: (tab: Tab, subTab: SubTab) => ReactNode;
+} = {}) {
   const [tab, setTab] = useState<Tab>("interativo");
   const [subTab, setSubTab] = useState<SubTab>("imagens");
 
@@ -131,7 +135,7 @@ export default function CenariosPage({ effectiveUserId }: { effectiveUserId?: st
       <Suspense
         fallback={<ModulePageSkeleton />}
       >
-        {tab === "interativo" ? <CenarioInterativoPage effectiveUserId={effectiveUserId} /> : <CenariosEstudioPage subTab={subTab} effectiveUserId={effectiveUserId} />}
+        {renderTab ? renderTab(tab, subTab) : tab === "interativo" ? <CenarioInterativoPage effectiveUserId={effectiveUserId} /> : <CenariosEstudioPage subTab={subTab} effectiveUserId={effectiveUserId} />}
       </Suspense>
     </div>
   );

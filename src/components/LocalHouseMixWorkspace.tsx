@@ -3,7 +3,8 @@ import type {CommercialRow,LocalProgramsRequest} from "@/hooks/useLocalCommercia
 import type {LocalMusicSnapshot} from "@/lib/localMusicProjection";
 import {readLocalMusicProjection,LOCAL_MUSIC_PROJECTION_EVENT} from "@/lib/localMusicProjection";
 import type {TpClient} from "./tp/tp-local";
-import type {ComponentProps} from "react";
+import type {ComponentProps,ReactNode} from "react";
+import {registerAddTemplate} from "./CenariosPage";
 import {Button} from "@/components/ui/button";
 import {useDesktopMusicMode} from "@/hooks/useDesktopMusicMode";
 import LocalMusicPanel from "./LocalMusicHomologation";
@@ -27,6 +28,7 @@ const LogosPatrocinadoresPage=lazy(()=>import("./LogosPatrocinadoresPage"));
 const LocalInteractivityPanel=lazy(()=>import("./LocalInteractivityPanel"));
 const BroadcastPage=lazy(()=>import("./BroadcastPage"));
 const CenariosEstudioPage=lazy(()=>import("./CenariosEstudioPage"));
+const CenariosPage=lazy(()=>import("./CenariosPage"));
 const CenariosEstudioWebPage=lazy(()=>import("./CenariosEstudioWebPage"));
 const TeleprompterPage=lazy(()=>import("./TeleprompterPage"));
 const LocalTpWorkspace=lazy(()=>import("./tp/LocalTpWorkspace"));
@@ -75,6 +77,11 @@ const pageTitles:Record<string,string>={programas:"Cadastro de Programas",aprese
   tp:"Ferramentas — TP",configtelapromo:"Comercial — Config Tela Promo",sorteios:"Sorteios",relatorios:"Relatórios",enquete:"vMix — Enquete",
   batalha:"vMix — Batalha Musical",quiz:"vMix — Quiz",musica:"Música no Ar",vmix:"vMix — Controle de Transmissão"};
 
+// "Novo Template" on the web sub-tab creates a web scene, as the online CenariosEstudioTabs does.
+function LocalStudioSubTab({web,children}:{web:boolean;children:ReactNode}){
+  useEffect(()=>{if(web)registerAddTemplate(()=>window.dispatchEvent(new Event("housemix-new-web-scene")));},[web]);
+  return <>{children}</>;
+}
 function ServerReturnNotice(){
   return <section role="status" className="mx-auto max-w-xl rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-700">
     Disponível quando o servidor voltar.
@@ -357,15 +364,17 @@ export default function LocalHouseMixWorkspace(){
                     {primary&&mode.config.slug&&<StudioFeedPath slug={mode.config.slug} filename="broadcast.xml"/>}
                     <BroadcastPage {...scoped}/>
                   </>;
-                  case "studio-images": return <>
-                    {primary&&mode.config.slug&&<StudioFeedPath slug={mode.config.slug} filename="cenarios-estudio.xml"/>}
-                    <CenariosEstudioPage {...scoped}/>
-                  </>;
-                  case "studio-web": return <>
-                    {preview&&<Button type="button" variant="outline" onClick={()=>setPreview(undefined)}>Voltar aos cenários</Button>}
-                    <CenariosEstudioWebPage {...scoped} localPrograms={programs} previewId={preview}
-                      stationSlug={mode.config.slug} observeMusic={observeMusic} onLocalPreview={setPreview}/>
-                  </>;
+                  // Same "cenários" page as online: Cenário Interativo needs the server; Cenários Estúdio has
+                  // the image and web sub-tabs, each fed by its local module.
+                  case "studio-images": return <CenariosPage renderTab={(tab,subTab)=>tab==="interativo"?<ServerReturnNotice/>:
+                    <LocalStudioSubTab web={subTab==="web"}>{subTab==="web"?<>
+                      {preview&&<Button type="button" variant="outline" onClick={()=>setPreview(undefined)}>Voltar aos cenários</Button>}
+                      <CenariosEstudioWebPage {...scoped} localPrograms={programs} previewId={preview}
+                        stationSlug={mode.config.slug} observeMusic={observeMusic} onLocalPreview={setPreview}/>
+                    </>:<>
+                      {primary&&mode.config.slug&&<StudioFeedPath slug={mode.config.slug} filename="cenarios-estudio.xml"/>}
+                      <CenariosEstudioPage {...scoped}/>
+                    </>}</LocalStudioSubTab>}/>;
                   case "teleprompters": return <DesktopTeleprompter request={request}/>;
                   case "sorteios": return <LocalSorteiosData request={request} ownerId={mode.config.sourceOwner}>
                     <SorteiosPage effectiveUserId={mode.config.sourceOwner}/>
