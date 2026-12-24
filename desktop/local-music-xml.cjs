@@ -3,7 +3,7 @@ const path=require("node:path");
 const {writeXmlIfChanged}=require("./local-xml-write.cjs");
 const {validReplicaXml}=require("./xml-replica-policy.cjs");
 const esc=value=>String(value??"").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");
-function renderLocalMusicXml(snapshot,now=Date.now()){
+function renderLocalMusicXml(snapshot,now=Date.now(),art=null){
   const state=snapshot?.state;
   if(state&&typeof state.playable!=="boolean")throw Error("invalid_music_xml_state");
   const playable=state?.playable===true;
@@ -15,11 +15,15 @@ function renderLocalMusicXml(snapshot,now=Date.now()){
   const xml='<?xml version="1.0" encoding="UTF-8"?>\n<items>\n  <dados>\n'+
     Object.entries(fields).map(([key,value])=>"    <"+key+">"+esc(value)+"</"+key+">").join("\n")+"\n  </dados>\n</items>";
   if(!validReplicaXml("musica.xml",xml))throw Error("invalid_music_xml_contract");
-  return xml;
+  if(!playable||!art)return xml;
+  // Album cover and artist photo: only PNG files already saved on this computer.
+  const file=value=>typeof value==="string"&&/^file:\/\/\/[^\s<>"']+\.png$/i.test(value)?value:"";
+  return xml.replace("<musica_capa></musica_capa>",()=>"<musica_capa>"+esc(file(art.cover))+"</musica_capa>")
+    .replace("<deezer_artist_img></deezer_artist_img>",()=>"<deezer_artist_img>"+esc(file(art.artist))+"</deezer_artist_img>");
 }
 // approvedTarget: one musica.xml path, or a function giving the current list of paths (the station's
 // online folders, radiofm and radiofm991, once known). Every path gets the same file.
-function createLocalMusicXmlSink(directory,scope,approvedTarget){
+function createLocalMusicXmlSink(directory,scope,approvedTarget,artwork){
   if(typeof scope!=="string"||!/^[a-f0-9]{64}$/.test(scope))throw Error("invalid_music_xml_scope");
   const check=filename=>{
     if(typeof filename!=="string"||!path.isAbsolute(filename)||path.basename(filename)!=="musica.xml")throw Error("invalid_music_xml_target");
@@ -41,7 +45,8 @@ function createLocalMusicXmlSink(directory,scope,approvedTarget){
       const work=queue.catch(()=>{}).then(async()=>{
         const files=targets();
         if(cursor<latest)return {path:files[0],changed:false};
-        const xml=renderLocalMusicXml(snapshot);
+        const state=snapshot.state;
+        const xml=renderLocalMusicXml(snapshot,Date.now(),artwork&&state?.playable?artwork(state.musica,state.artista):null);
         let first;
         for(const filename of files){
           await fs.mkdir(path.dirname(filename),{recursive:true});
@@ -55,7 +60,8 @@ function createLocalMusicXmlSink(directory,scope,approvedTarget){
       return work;
     },
     // The folders changed: the song on air goes to the new folders right away.
-    refresh(){return last?sink.publish(last):Promise.resolve(null);},
+    // Waits for a song still being written, so its cover is never attached to the previous one.
+    refresh(){return queue.catch(()=>{}).then(()=>last?sink.publish(last):null);},
   };
   return sink;
 }

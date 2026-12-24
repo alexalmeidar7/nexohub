@@ -19,6 +19,7 @@ const { createWeatherReplica, weatherReplicaConfig } = require("./weather-replic
 const { createTickerFeed } = require("./ticker-feed.cjs");
 const { createImageDownloadCoordinator } = require("./image-download-coordinator.cjs");
 const { startNdiBridge } = require("./ndi-bridge.cjs");
+const { localModeRequestAllowed, localMediaHash, createLocalMediaReader, createTrackArtwork } = require("./local-mode-media.cjs");
 const { fetchVmixApi, createVmixRunner } = require("./vmix-api.cjs");
 const vmixRunner = createVmixRunner();
 let drainingVmix = false;
@@ -108,6 +109,8 @@ const nativeSupabaseImages = { supabaseImageRequests: 0, supabaseImageBytes: 0 }
 const nativeVmixImages = { vmixImageRequests: 0, vmixImageBytes: 0 };
 const weatherConsumption = { weatherReads: 0, weatherHits: 0, weatherEnqueued: 0 };
 let ndiBridge;
+// Local mode: reads one image of the station from its own database (photos, logos), for the renderer protocol.
+let localMediaReader = null;
 let isQuitting = false;
 let desktopAutoUpdater = null;
 let updateCheckInFlight = false;
@@ -829,6 +832,10 @@ function configureDesktopIpc() {
   });
   ipcMain.handle("housemix:assets-init", (_event, slug) => ensureAccountLocalAssetFolders(slug));
   const programSessions = new WeakMap();
+  if (localWorkspace) localMediaReader = createLocalMediaReader({
+    session: () => (mainWindow && !mainWindow.isDestroyed() ? programSessions.get(mainWindow.webContents) : undefined),
+    read: (token, sha) => createLocalProgramApi(localEnv).media(token, sha),
+  });
   const studioFeeds = new WeakMap();
   const programLoginAttempts = new WeakMap();
   const programWatches = new WeakMap();
@@ -1140,7 +1147,10 @@ function configureDesktopIpc() {
       const directory = path.join(app.getPath("userData"), "local-music");
       const sink = createLocalMusicXmlSink(directory, api.scope, operationalMusic
         ? (localWorkspace ? () => stationXmlFolders().map(folder => xmlFilePath(folder, "musica.xml")) : xmlFilePath(slug, "musica.xml"))
-        : undefined);
+        : undefined, operationalMusic && localWorkspace ? createTrackArtwork({
+          cacheImage: (url, hint) => { const folder = stationXmlFolders()[0]; return folder ? cacheImageFileUrl(url, hint, folder) : null; },
+          onReady: () => { void sink.refresh().catch(() => {}); },
+        }) : undefined);
       const rewriteMusic = () => { void sink.refresh().then(result => { if (result) send("housemix:local-music-xml-status", {path:result.path,ok:true}); }, () => {}); };
       if (operationalMusic && localWorkspace) localXmlRefresh.add(rewriteMusic);
       const runtime = createLocalMusicRuntime({ api, directory,
@@ -1510,6 +1520,11 @@ async function registerRendererProtocol() {
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405 });
     }
+    const media = localWorkspace && localMediaReader ? localMediaHash(request.url) : null;
+    if (media) return localMediaReader(media).then(
+      image => new Response(image.bytes, { headers: { "Content-Type": image.mime, "Cache-Control": "private, max-age=86400" } }),
+      () => new Response("Not found", { status: 404 }),
+    );
 
     const filePath = resolveRendererRequestPath(
       request.url,
@@ -1738,12 +1753,14 @@ app.whenReady().then(async () => {
       // Candidate workspace deliberately does not mount cloud AuthProvider or
       // start remote image/weather/update jobs. Native local API still starts.
       if (app.isPackaged) configureDesktopStartup();
+      // Only the NDI helper of this computer and the public album art search; never the paused cloud.
       session.defaultSession.webRequest.onBeforeRequest(
-        (request, respond) => respond({ cancel: /^(?:https?|wss?):/i.test(request.url) }),
+        (request, respond) => respond({ cancel: !localModeRequestAllowed(request.url) }),
       );
       configureDesktopIpc();
       await registerRendererProtocol();
       if (!pairedWorkstation) void startLocalRuntime();
+      if (!isLocutor) ndiBridge = startNdiBridge({ executablePath: path.join(app.isPackaged ? process.resourcesPath : __dirname, "runtime", "ndi-bridge", "NexoHubBridge.exe") });
       createMainWindow();
       return;
     }

@@ -133,7 +133,9 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
     if(cloudMusic)return;
     const update=()=>{
       const track=localMusic?readLocalMusicProjection(stationUid):null;
-      setState(prev=>({...prev,currentMusic:track,displayArt:null}));
+      // Local mode: the song comes only from the station; its cover, from the public album art search.
+      const art=track?getTrackCoverSync(track.titulo,track.artista)||null:null;
+      setState(prev=>({...prev,currentMusic:track,displayArt:art}));
     };
     const onProjection=(event:Event)=>{if((event as CustomEvent).detail?.owner===stationUid)update();};
     const onPlayback=(event:Event)=>{
@@ -353,7 +355,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
 
   // Auto-resolve real cover when title exists but cover is missing
   useEffect(() => {
-    if(!cloudMusic)return;
+    if(!cloudMusic&&!localMusic)return;
     const t = state.currentMusic?.titulo;
     const a = state.currentMusic?.artista;
     if (t && t.toLowerCase() !== "sem título" && t !== "Aguardando leitura..." && !state.displayArt && !state.currentMusic?.capa) {
@@ -365,14 +367,14 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
             displayArt: coverUrl,
             currentMusic: prev.currentMusic ? { ...prev.currentMusic, capa: coverUrl } : null,
           }));
-          for (const target of candidateUids) {
+          if (cloudMusic) for (const target of candidateUids) {
             writeMusicData(target, { ...state.currentMusic, capa: coverUrl });
           }
         }
       }).catch(() => {});
       return () => { active = false; };
     }
-  }, [state.currentMusic?.titulo, state.currentMusic?.artista, state.displayArt, state.currentMusic?.capa, candidateUids,cloudMusic]);
+  }, [state.currentMusic?.titulo, state.currentMusic?.artista, state.displayArt, state.currentMusic?.capa, candidateUids,cloudMusic,localMusic]);
 
   // Track info resolution for smooth entrance / exit animation
   const targetTitulo = (state.currentMusic?.titulo || state.activeChannel?.nome || "").trim();
