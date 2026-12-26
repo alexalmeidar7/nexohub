@@ -12,7 +12,6 @@ type Login={owner:string;role:string;writer:boolean};
 type Snapshot=LocalMusicSnapshot&{history:{id:string;start_ms:string;artista:string;musica:string}[]};
 type Status={connected:boolean;pending:number|null;blocked:boolean;error:string|null};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
-const STATION_RETRIES=20;
 
 // stationSession: the House Mix login already signed in; this panel opens with that session and never asks again.
 export default function LocalMusicHomologation({operational=false,expectedOwner,autoStart=false,stationSession=false,onReady}:{onReady?:()=>void;operational?:boolean;expectedOwner?:string|null;autoStart?:boolean;stationSession?:boolean}={}){
@@ -23,11 +22,14 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
   const [busy,setBusy]=useState(false),[reader,setReader]=useState(false);
   const [xml,setXml]=useState<{path:string;ok:boolean}|null>(null);
   const active=useRef(false),stationTried=useRef(false);
+  const [stationTry,setStationTry]=useState(0);
   useEffect(()=>{
     let mounted=true;active.current=true;
     void desktop?.localMusic?.("status").then(value=>{if(mounted){if(value){const next=value as Config;if(operational&&(!next.operational||next.sourceOwner!==expectedOwner))setError("Emissora local não autorizada.");else setConfig(next);}else setError("Piloto local de Música desativado");}}).catch(e=>{if(mounted)setError(message(e));});
     const off=desktop?.onLocalMusic?.(value=>{if(mounted)setSnapshot(value as Snapshot|null);});
-    const offStatus=desktop?.onLocalMusicStatus?.(value=>{if(mounted){const s=value as Status|null;setStatus(s);if(s?.error==="invalid_local_session"){setReader(false);setLogin(null);setSnapshot(null);void desktop.localMusic?.("logout").catch(()=>{});}}});
+    const offStatus=desktop?.onLocalMusicStatus?.(value=>{if(mounted){const s=value as Status|null;setStatus(s);if(s?.error==="invalid_local_session"){setReader(false);setLogin(null);setSnapshot(null);
+      // The station signs in again by itself: the song and its XML never wait for someone to reopen the program.
+      void desktop.localMusic?.("logout").catch(()=>{}).then(()=>{if(mounted){stationTried.current=false;setStationTry(n=>n+1);}});}}});
     const offXml=desktop?.onLocalMusicXmlStatus?.(value=>{if(mounted)setXml(value);});
     return()=>{mounted=false;active.current=false;off?.();offStatus?.();offXml?.();void desktop?.localMusic?.("logout").catch(()=>{});};
   },[desktop,operational,expectedOwner]);
@@ -72,8 +74,8 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
       let result:Login|undefined;
       for(let attempt=0;;attempt++){
         try{result=await desktop.localMusic("login",station?{station:true}:{email,password}) as Login;break;}
-        catch(e){if(!station||attempt>=STATION_RETRIES||/local_sign_in_required|invalid_local_session/.test(message(e))||!active.current)throw e;
-          await new Promise(r=>setTimeout(r,3000));}
+        catch(e){if(!station||/local_sign_in_required|invalid_local_session/.test(message(e))||!active.current)throw e;
+          await new Promise(r=>setTimeout(r,attempt<20?3000:15000));}
       }
       if(active.current)setLogin(result!);else await desktop.localMusic("logout");
     }catch(e){setError(station?"Não foi possível abrir a Música no Ar. Tente de novo.":message(e));}finally{setBusy(false);setPassword("");}
@@ -81,7 +83,7 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
   useEffect(()=>{
     if(!stationSession||!config||login||stationTried.current)return;
     stationTried.current=true;void signIn(true);
-  },[stationSession,config,login]);
+  },[stationSession,config,login,stationTry]);
   async function choose(){
     if(!config||!desktop?.pickLocalMusicSource)return;
     try{const value=await desktop.pickLocalMusicSource(config.sourceOwner);if(value?.configured)setSource(value.name);}

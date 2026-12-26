@@ -50,6 +50,15 @@ export const interactionScreens = Object.freeze({
   'quiz-history':['pergunta','resposta1','resposta2','resposta3','resposta4','resposta_correta','data_quiz','horario_inicio','horario_fim',
     'explicacao','imagem_resposta'],
 });
+// Configurações da Empresa: the same empresa_config columns the original screen saves.
+const companyFields = ['nome','cnpj','logo','background_url','endereco','telefone_comercial','telefone_participacao','cliente_desde','executiva_venda',
+  'site','instagram','facebook','youtube','instagram_subs','facebook_subs','youtube_subs','video_stream_api_url','timezone','audio_sources'];
+function companyPatch(input) {
+  const entries = Object.entries(input);
+  return entries.length && entries.every(([key, value]) => companyFields.includes(key) && (value === null ||
+    (key === 'audio_sources' ? typeof value === 'object' && !Array.isArray(value) && Buffer.byteLength(JSON.stringify(value)) <= 16000 :
+      key.endsWith('_subs') ? Number.isSafeInteger(value) : boundedText(value, 4000)))) ? input : null;
+}
 function interactionPatch(domain, input) {
   const entries = Object.entries(input);
   if (!entries.length || entries.some(([key, value]) => !interactionScreens[domain].includes(key) || !(
@@ -210,7 +219,7 @@ export function vmixPatch(domain,input){
 export function commercialPatch(domain, input) {
   if (!commercialDomain(domain) || !input || typeof input !== 'object' || Array.isArray(input)) return null;
   if (Object.hasOwn(interactionScreens,domain)) return interactionPatch(domain,input);
-  if (domain === 'station-profile') return null; // read-only in Plan A: imported from the cloud
+  if (domain === 'station-profile') return companyPatch(input);
   if (domain === 'station-settings') return stationSettingsPatch(input);
   if (domain === 'ouvintes') return null; // read-only in Plan A: imported without sensitive fields
   if (Object.hasOwn(sorteioDomains,domain)) return sorteioPatch(domain,input);

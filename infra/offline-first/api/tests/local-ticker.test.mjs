@@ -11,13 +11,14 @@ const company = {id: randomUUID(), user_id: owner, nome: " Rádio Teste ", ativo
   facebook: "", youtube: null, site: "radio.example.invalid", telefone_participacao: "(00) 90000-0000",
   timezone: "America/Sao_Paulo", api_key_privada: "never-leaves-the-cloud", logo: "https://cdn.example.invalid/logo.png"};
 
-test("station profile keeps only the ticker's public fields and is read-only", () => {
+test("station profile keeps only the ticker's public fields and accepts only company columns", () => {
   assert.equal(commercialDomain("station-profile"), true);
   const [row] = stationProfileRows(company, owner);
   assert.deepEqual(row, {id: stationProfileId, user_id: owner, nome: "Rádio Teste", instagram: "https://instagram.com/radio",
     site: "radio.example.invalid", telefone_participacao: "(00) 90000-0000", timezone: "America/Sao_Paulo"});
   assert.deepEqual(stationProfileRows(null, owner), []);
-  assert.equal(commercialPatch("station-profile", {instagram: "@x"}), null);
+  assert.deepEqual(commercialPatch("station-profile", {instagram: "@x"}), {instagram: "@x"});
+  assert.equal(commercialPatch("station-profile", {api_key_privada: "x"}), null);
 });
 
 const url = process.env.DATABASE_URL;

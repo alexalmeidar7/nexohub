@@ -31,6 +31,7 @@ const ClientesPage=lazy(()=>import("./ClientesPage"));
 const BlitzPage=lazy(()=>import("./BlitzPage"));
 const PlayerAdsPage=lazy(()=>import("./PlayerAdsPage"));
 const ApresentadorForm=lazy(()=>import("./ApresentadorForm"));
+const ConfiguracoesPage=lazy(()=>import("./ConfiguracoesPage"));
 const RoteiroPrograma=lazy(()=>import("./RoteiroPrograma"));
 const EnquetePage=lazy(()=>import("./EnquetePage"));
 const BatalhaMusicalPage=lazy(()=>import("./BatalhaMusicalPage"));
@@ -413,6 +414,13 @@ export default function LocalHouseMixWorkspace(){
       </Suspense></div>
     </HouseMixWindow>}
 
-    {serverPages[page]&&<HouseMixWindow title={serverPages[page]} isOpen onClose={goHome} onMinimize={goHome}><ServerReturnNotice/></HouseMixWindow>}
+    {page==="configuracoes"&&<HouseMixWindow title={serverPages[page]} isOpen onClose={goHome} onMinimize={goHome}>
+      <Suspense fallback={<ModulePageSkeleton variant="form"/>}>
+        <LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>
+          <ConfiguracoesPage section="empresa" isSuperAdmin={false} effectiveUserId={mode.config.sourceOwner}/>
+        </LocalStationAuth>
+      </Suspense>
+    </HouseMixWindow>}
+    {serverPages[page]&&page!=="configuracoes"&&<HouseMixWindow title={serverPages[page]} isOpen onClose={goHome} onMinimize={goHome}><ServerReturnNotice/></HouseMixWindow>}
   </div>;
 }

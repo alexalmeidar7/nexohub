@@ -863,7 +863,41 @@ function configureDesktopIpc() {
   const programWatches = new WeakMap();
   const scriptWatches = new WeakMap();
   const commercialWatches = new WeakMap();
+  // Local mode never stops because a session ended (computer asleep, long broadcast): the station signs in
+  // again with its remembered login, its live updates are reopened and the request is repeated once.
+  const stationLogins = new WeakMap();
+  const sessionEnded = error => /^(?:invalid_local_session|local_session_closed)$/.test(error?.message ?? "");
+  const renewStation = event => {
+    const sender = event.sender;
+    if (!stationLogins.has(sender)) {
+      const watching = [[programWatches, "watch"], [scriptWatches, "script-watch"], [commercialWatches, "commercial-watch"]]
+        .filter(([map]) => map.has(sender)).map(([, operation]) => operation);
+      const work = (async () => {
+        await handleLocalPrograms(event, "login", { station: true });
+        for (const operation of watching) await handleLocalPrograms(event, operation).catch(() => {});
+        writeLocalServerLog("station session renewed");
+      })().finally(() => stationLogins.delete(sender));
+      stationLogins.set(sender, work);
+    }
+    return stationLogins.get(sender);
+  };
+  const watchEnded = (event, reason) => {
+    if (reason !== "invalid_local_session" || !localWorkspace || !localSession?.resume || event.sender.isDestroyed()) return;
+    void renewStation(event).catch(() => {});
+  };
   ipcMain.handle("housemix:local-programs", async (event, operation, value) => {
+    const pending = stationLogins.get(event.sender);
+    if (pending && !["login", "logout", "status"].includes(operation)) await pending.catch(() => {});
+    const before = programSessions.get(event.sender);
+    try { return await handleLocalPrograms(event, operation, value); }
+    catch (error) {
+      if (!before || !localWorkspace || !localSession?.resume || !sessionEnded(error) || ["login", "logout"].includes(operation)) throw error;
+      // Another request may have renewed it meanwhile.
+      if (programSessions.get(event.sender) === before) await renewStation(event);
+      return handleLocalPrograms(event, operation, value);
+    }
+  });
+  const handleLocalPrograms = async (event, operation, value) => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
     const api = createLocalProgramApi(localEnv);
     if (localWorkspace && (!api || api.owner !== localEnv.HOUSEMIX_MUSIC_TENANT_ID?.toLowerCase())) throw new Error("local_workspace_station_mismatch");
@@ -926,7 +960,7 @@ function configureDesktopIpc() {
         const folders=async()=>stationXmlFolders();
         const publisher=startStudioFeeds({
           active,
-          onError:(filename,error)=>console.warn("Local studio feed",filename,error.message),
+          onError:(filename,error)=>{console.warn("Local studio feed",filename,error.message);watchEnded(event,error.message);},
           fetchXml:kind=>api.studioXml(token,kind,true),
           async exists(filename){
             for(const folder of await folders()){
@@ -1067,7 +1101,7 @@ function configureDesktopIpc() {
       const publish = value => {
         if (!sender.isDestroyed() && programSessions.get(sender) === token) sender.send("housemix:local-commercial-update", value);
       };
-      const stop = api.watch(token, replica, publish, () => publish(null), "commercial");
+      const stop = api.watch(token, replica, publish, reason => { publish(null); watchEnded(event, reason); }, "commercial");
       const cleanup = () => { sender.removeListener("destroyed", cleanup); stop(); };
       commercialWatches.set(sender, cleanup);
       sender.once("destroyed", cleanup);
@@ -1107,7 +1141,7 @@ function configureDesktopIpc() {
       const publish = value => {
         if (!sender.isDestroyed() && programSessions.get(sender) === token) sender.send("housemix:local-scripts-update", value);
       };
-      const stop = api.watch(token, replica, publish, () => publish(null), "scripts");
+      const stop = api.watch(token, replica, publish, reason => { publish(null); watchEnded(event, reason); }, "scripts");
       const cleanup = () => {
         sender.removeListener("destroyed", cleanup);
         stop();
@@ -1130,7 +1164,7 @@ function configureDesktopIpc() {
           ],
         });
       const publish = value => { if (!sender.isDestroyed()) sender.send("housemix:local-programs-update", value); };
-      const stop = api.watch(token, replica, publish, () => publish(null));
+      const stop = api.watch(token, replica, publish, reason => { publish(null); watchEnded(event, reason); });
       const cleanup = () => {
         sender.removeListener("destroyed", cleanup);
         stop();
@@ -1140,7 +1174,7 @@ function configureDesktopIpc() {
       return;
     }
     throw new Error("invalid_local_programs_operation");
-  });
+  };
   ipcMain.handle("housemix:local-music", async (event, operation, value) => {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
     const api = createLocalMusicApi(localEnv);
@@ -1164,7 +1198,10 @@ function configureDesktopIpc() {
       return true;
     }
     if (operation === "login") {
-      if (previous) throw new Error("local_music_login_already_active");
+      if (previous && value?.station !== true) throw new Error("local_music_login_already_active");
+      // The window reloaded (crash, freeze): its old reader is closed and a new one takes over.
+      if (previous) { musicRuntimes.delete(sender); await previous.cleanup().catch(() => {}); }
+      if (musicRuntimes.has(sender)) throw new Error("local_music_login_already_active");
       const send = (channel, payload) => { if (!sender.isDestroyed()) sender.send(channel, payload); };
       const directory = path.join(app.getPath("userData"), "local-music");
       const sink = createLocalMusicXmlSink(directory, api.scope, operationalMusic
@@ -1407,17 +1444,15 @@ function superviseDesktopRenderer(win, initialUrl) {
   const recover = (reason) => {
     if (!active() || retryTimer || !local(lastUrl)) return;
     clearTimeout(stableTimer);
-    if (attempts >= 3) {
-      log("retry-limit:" + reason);
-      return;
-    }
-    attempts++;
+    // On air: after three quick tries it keeps trying once a minute instead of leaving a dead window.
+    const wait = attempts >= 3 ? 60000 : 2000 * (attempts + 1);
+    attempts = Math.min(attempts + 1, 4);
     log(reason);
     retryTimer = setTimeout(() => {
       retryTimer = null;
       if (!active()) return;
       void win.loadURL(lastUrl).catch(() => recover("reload-rejected"));
-    }, 2000 * attempts);
+    }, wait);
   };
   wc.on("did-start-navigation", (_event, url, _inPlace, isMainFrame) => {
     if (isMainFrame && local(url)) lastUrl = url;
@@ -1428,7 +1463,10 @@ function superviseDesktopRenderer(win, initialUrl) {
   wc.on("render-process-gone", (_event, details) => recover("renderer-gone:" + details.reason));
   win.on("unresponsive", () => {
     clearTimeout(hangTimer);
-    hangTimer = setTimeout(() => recover("unresponsive"), 30000);
+    hangTimer = setTimeout(() => {
+      // A frozen page does not answer a reload: its process is ended and the window opens again.
+      if (active() && local(lastUrl)) { log("unresponsive"); wc.forcefullyCrashRenderer(); }
+    }, 30000);
   });
   win.on("responsive", () => clearTimeout(hangTimer));
   wc.on("did-finish-load", () => {

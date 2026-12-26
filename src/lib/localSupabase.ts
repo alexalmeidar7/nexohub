@@ -49,6 +49,10 @@ export function presenterRecord(current: Row, patch: Row) {
 const AGENDA_FIELDS = ["data", "periodo_inicio", "periodo_fim", "horario_gravacao", "horario_gravacao_fim", "local", "descricao", "recorrencia",
   "prioridade", "status", "tipo_evento", "youtube_titulo", "youtube_descricao", "edicao_notas", "programa_id", "youtube_url", "artes_urls",
   "excecoes", "edicao_concluida", "participantes"];
+const STATION_PROFILE_ID = "2408de17-978b-467f-96a8-0898cf09e2bc";
+const COMPANY_FIELDS = ["nome", "cnpj", "logo", "background_url", "endereco", "telefone_comercial", "telefone_participacao", "cliente_desde",
+  "executiva_venda", "site", "instagram", "facebook", "youtube", "instagram_subs", "facebook_subs", "youtube_subs", "video_stream_api_url",
+  "timezone", "audio_sources"];
 const SETTINGS_FIELDS = ["vmix_shortcuts", "vmix_input_mapping", "vmix_url", "vmix_user", "vmix_pass", "weather_city", "weather_lat", "weather_lon"];
 const only = (fields: string[]) => (_current: Row, patch: Row) => Object.fromEntries(Object.entries(patch).filter(([key]) => fields.includes(key)));
 
@@ -68,6 +72,8 @@ export function stationTables(request: LocalProgramsRequest, settingsId: string)
     quiz_agendados: { domain: "quiz-history", readOnly: ["_historyCounts"] },
     agenda_eventos: { domain: "agenda", prepare: only(AGENDA_FIELDS) },
     user_settings: { domain: "station-settings", singletonId: settingsId, prepare: only(SETTINGS_FIELDS) },
+    // Configurações: what the station imported, plus what is edited here.
+    empresa_config: { domain: "station-profile", singletonId: STATION_PROFILE_ID, prepare: only(COMPANY_FIELDS) },
     roteiros: { records: {
       list: async () => {
         const page = await request("script-full") as { rows: { id: string; version: number; inactive: boolean; row: Row }[] };
@@ -89,7 +95,7 @@ export function stationTables(request: LocalProgramsRequest, settingsId: string)
   };
 }
 
-type Client = { from: unknown; storage: { from: unknown }; functions: { invoke: unknown } };
+type Client = { from: unknown; storage: { from: unknown }; functions: { invoke: unknown }; auth?: { updateUser: unknown } };
 type Station = { owner: string; slug: string };
 let station: Station | null = null;
 /** The station of this computer in local mode (null online). */
@@ -123,6 +129,8 @@ export function installLocalSupabase(client: Client, request: LocalProgramsReque
   });
   // The storage getter of supabase-js builds a new object on every read: replaced on this client only.
   Object.defineProperty(client, "storage", { configurable: true, value: { from: bucket } });
+  if (client.auth) client.auth.updateUser = async () => ({ data: { user: null },
+    error: { message: "Sem internet, a senha é trocada na tela de entrada, em “Esqueci a senha local”." } });
   // The local server already renders these XML files from the saved rows.
   client.functions.invoke = async (name: string, options?: unknown) => /^serve-xml-(?:enquete|batalha|quiz)$/.test(name)
     ? { data: { ok: true }, error: null } : cloudInvoke.call(client.functions, name, options);

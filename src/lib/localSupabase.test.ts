@@ -11,7 +11,7 @@ it("keeps the complete script and a summary for the ticker and geral.xml", () =>
 it("changes one field of a participant without losing the photo", () => {
   const current = { nome: "Ana", cargo: "DJ", foto: ref, ativo: true };
   expect(presenterRecord(current, { ativo: false })).toEqual({ nome: "Ana", cargo: "DJ", categoria: "", instagram: "", whatsapp: "", ativo: false });
-  expect(presenterRecord(current, { foto: `${ref}?t=1` }).foto).toBe(ref);
+  expect((presenterRecord(current, { foto: `${ref}?t=1` }) as Record<string, unknown>).foto).toBe(ref);
   expect(localMediaReference("https://x.supabase.co/a.png")).toBeNull();
 });
 it("answers the online screens from the local store and stores images, never the cloud", async () => {

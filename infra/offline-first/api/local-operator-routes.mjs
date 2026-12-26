@@ -4,6 +4,9 @@ import { operatorLogin } from "./operator-login.mjs";
 
 const digest = (s) => crypto.createHash("sha256").update(s, "utf8").digest();
 const SESSION_HOURS = 12;
+// The station computer stays on for days: sessions opened by its remembered login last 30 days and are
+// extended while in use, so nothing stops on air because a session expired.
+const STATION_HOURS = 30 * 24;
 
 function validSubject(subject) {
   return typeof subject === "string" && subject.length >= 1 && subject.length <= 160;
@@ -67,7 +70,8 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
     const token = req.get("x-housemix-operator-session");
     if (typeof token !== "string" || !/^[A-Za-z0-9_-]{40,64}$/.test(token)) return null;
     const rows = await sql`
-      SELECT a.user_subject, a.email, a.role, a.status
+      SELECT a.user_subject, a.email, a.role, a.status,
+        (s.expires_at > now() + interval '1 day' AND s.expires_at < now() + (${STATION_HOURS - 24} * interval '1 hour')) AS renewable
       FROM local_operator_sessions s
       JOIN local_operator_accounts a ON a.tenant_id = s.tenant_id AND a.user_subject = s.user_subject
       WHERE s.tenant_id = ${req.device.tenant_id}
@@ -78,11 +82,18 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
         AND a.status = 'active'
       LIMIT 1
     `;
+    if (rows[0] && rows[0].renewable) {
+      // At most once a day; includes the remembered login of the same account on this computer.
+      await sql`UPDATE local_operator_sessions SET expires_at = now() + (${STATION_HOURS} * interval '1 hour')
+        WHERE tenant_id = ${req.device.tenant_id} AND device_id = ${req.device.id} AND user_subject = ${rows[0].user_subject}
+          AND revoked_at IS NULL AND expires_at > now() + interval '1 day'
+          AND expires_at < now() + (${STATION_HOURS - 24} * interval '1 hour')`;
+    }
     if(rows[0]&&req.path)req.operatorVerified=true;
     return rows[0] || null;
   };
 
-  // A new 12-hour session from the remembered token (same account, same device), without the password.
+  // A new station session from the remembered token (same account, same device), without the password.
   app.post("/v1/operators/resume", authenticateDevice, async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
@@ -95,7 +106,7 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
             (tenant_id, session_hash, user_subject, device_id, expires_at)
           VALUES
             (${req.device.tenant_id}, ${digest(token)}, ${account.user_subject}, ${req.device.id},
-             now() + (${SESSION_HOURS} * interval '1 hour'))
+             now() + (${STATION_HOURS} * interval '1 hour'))
         `;
         return { token, user: publicUser(account) };
       });

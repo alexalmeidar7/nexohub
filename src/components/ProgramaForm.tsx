@@ -682,8 +682,8 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
       for (let attempt = 0; ; attempt++) {
         try { await localPrograms("login", { station: true }); break; }
         catch (error) {
-          if (attempt >= 20 || /local_sign_in_required|invalid_local_session/.test(String((error as Error)?.message ?? error))) throw error;
-          await new Promise(r => setTimeout(r, 3000));
+          if (/local_sign_in_required|invalid_local_session/.test(String((error as Error)?.message ?? error))) throw error;
+          await new Promise(r => setTimeout(r, attempt < 20 ? 3000 : 15000));
         }
       }
       setLocalError("");
