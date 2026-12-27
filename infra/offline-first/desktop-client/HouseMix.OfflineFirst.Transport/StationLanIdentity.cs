@@ -31,7 +31,9 @@ public sealed class StationLanIdentity(string directory)
     public async Task PrepareAsync()
     {
         using var existing = await LoadAsync().ConfigureAwait(false);
-        if (existing is not null)
+        // The Desktop refuses a self-signed certificate that is not marked as its own authority: identities
+        // made before that mark never linked a computer and are replaced.
+        if (existing is not null && existing.Extensions.OfType<X509BasicConstraintsExtension>().Any(extension => extension.CertificateAuthority))
         {
             await PublishAsync(CertificatePath, System.Text.Encoding.ASCII.GetBytes(existing.ExportCertificatePem()), true).ConfigureAwait(false);
             return;
@@ -43,14 +45,16 @@ public sealed class StationLanIdentity(string directory)
         var sans = new SubjectAlternativeNameBuilder();
         sans.AddDnsName(hostname);
         request.CertificateExtensions.Add(sans.Build());
-        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment | X509KeyUsageFlags.KeyCertSign, true));
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, true, 0, true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, true));
         var today = DateTimeOffset.UtcNow;
         using var certificate = request.CreateSelfSigned(today.AddMinutes(-5), today.AddYears(5));
         var clear = certificate.Export(X509ContentType.Pfx);
         try
         {
-            await PublishAsync(ProtectedPath, ProtectedData.Protect(clear, Entropy, DataProtectionScope.CurrentUser), false).ConfigureAwait(false);
+            await PublishAsync(ProtectedPath, ProtectedData.Protect(clear, Entropy, DataProtectionScope.CurrentUser), true).ConfigureAwait(false);
             await PublishAsync(CertificatePath, System.Text.Encoding.ASCII.GetBytes(certificate.ExportCertificatePem()), true).ConfigureAwait(false);
         }
         finally

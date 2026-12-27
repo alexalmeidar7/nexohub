@@ -30,6 +30,7 @@ public sealed class StationLanIdentityTests
             Assert.Equal(pem, material.Value.Certificate);
             using var served = X509Certificate2.CreateFromPem(material.Value.Certificate, material.Value.PrivateKey);
             Assert.True(served.HasPrivateKey);
+            Assert.Contains(certificate.Extensions.OfType<X509BasicConstraintsExtension>(), extension => extension.CertificateAuthority);
         }
         finally
         {

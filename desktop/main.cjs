@@ -704,7 +704,8 @@ function configureDesktopIpc() {
     linking = true;
     try {
       const certificatePath = path.join(localRuntimeRoot(), "station-lan-certificate.pem");
-      if (!fs.existsSync(certificatePath)) await prepareStationLan();
+      // Creates the station identity, or replaces one that no computer can trust; otherwise nothing changes.
+      if (app.isPackaged || !fs.existsSync(certificatePath)) await prepareStationLan();
       const entry = await fs.promises.lstat(certificatePath);
       if (!entry.isFile() || entry.size > 16_384) throw new Error("invalid_station_certificate");
       const certificate = await fs.promises.readFile(certificatePath, "utf8");
