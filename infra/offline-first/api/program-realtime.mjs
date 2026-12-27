@@ -58,7 +58,8 @@ export function attachProgramRealtime(server, db, authenticate, { heartbeatMs = 
         const cursor = state.cursor;
         const events = (await distribution.read(tenant, stream, cursor, () => loadEvents(db, tenant, cursor))).slice(0, 50);
         if (ws.readyState !== WebSocket.OPEN) return;
-        if (!events.length) return;
+        // Nothing left to send: this computer has everything that was saved.
+        if (!events.length) { if (!state.dirty) distribution.received(tenant, stream, device); return; }
         if (events.some((event, index) => BigInt(event.sequence) !== BigInt(state.cursor) + BigInt(index + 1))) {
           return ws.close(1008, "snapshot required");
         }

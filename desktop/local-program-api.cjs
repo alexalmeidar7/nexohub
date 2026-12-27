@@ -96,6 +96,9 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     logout: token => request("/v1/operators/logout", { method: "POST", token, body: {} }),
     // Computers of this station: the principal and its secondaries.
     computers: token => request("/v1/devices/station", { token }),
+    // The forecast of this station, kept in the database for geral.xml (principal only).
+    weatherSnapshot: (station, xml) => request("/v1/weather-snapshot", { method: "POST",
+      body: { station, xml, observed_at: new Date().toISOString(), idempotency_key: require("node:crypto").randomUUID() } }),
     revokeComputer(token, id) {
       if (domain !== "programs" || !loopback || !scriptId(id)) throw new Error("primary_server_required");
       return request(`/v1/devices/station/${id}/revoke`, { method: "POST", token, body: {} });

@@ -66,7 +66,7 @@ function insertOnAir(config,clock,now,agenda,programs){
   return "";
 }
 
-export function renderBroadcastXml({config,programs,presenters,logos,music,tickerTitles,agenda=[]}, now=new Date()) {
+export function renderBroadcastXml({config,programs,presenters,logos,music,tickerTitles,agenda=[],stationLogo=""}, now=new Date()) {
   const timezone="America/Sao_Paulo";
   const clock=onAir(programs,now,timezone);
   const {current,date}=clock;
@@ -82,6 +82,7 @@ export function renderBroadcastXml({config,programs,presenters,logos,music,ticke
   const background=config.useCustomAssuntoBg&&(!config.assuntoBgProgramaIds?.length||config.assuntoBgProgramaIds.includes(current?.id));
   const values={
     xml_atualizado_em:now.toISOString(),intervalo_atualizacao:"5",
+    empresa_logo:mediaPath(stationLogo),
     programa_nome:current?.nome,programa_logo:mediaPath(current?.selo),programa_thumb:mediaPath(current?.thumb??current?.capa),
     locutor_nome:text(config.locutor_override)||presenter?.nome,locutor_foto:mediaPath(presenter?.foto),locutor_social:presenter?.instagram,
     logo_patrocinador:mediaPath(sponsor?.logo_url),titulo:config.assunto,fundo_assunto:background?mediaPath(config.assuntoBgUrl):"",
@@ -108,7 +109,7 @@ export function registerBroadcastRoutes(route,db,canPublish) {
       const [row]=await tx`SELECT data FROM housemix_commercial_records
         WHERE tenant_id=${tenant} AND domain='broadcast' AND NOT inactive LIMIT 1`;
       if(!row)return null;
-      const [programs,presenters,logos,music,titles,agenda]=await Promise.all([
+      const [programs,presenters,logos,music,titles,agenda,profile]=await Promise.all([
         tx`SELECT id,data FROM housemix_local_programs WHERE tenant_id=${tenant} AND NOT (data ? 'deleted_at' AND data->>'deleted_at' IS NOT NULL) ORDER BY id`,
         tx`SELECT id,data FROM housemix_presenter_catalog WHERE tenant_id=${tenant}`,
         tx`SELECT data FROM housemix_commercial_records WHERE tenant_id=${tenant} AND domain='clients' AND NOT inactive ORDER BY id`,
@@ -125,9 +126,10 @@ export function registerBroadcastRoutes(route,db,canPublish) {
         tx`SELECT data FROM housemix_commercial_records WHERE tenant_id=${tenant} AND domain='agenda' AND NOT inactive
           AND data->>'tipo_evento'='live' AND data->>'data'=to_char(now() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD')
           ORDER BY id`,
+        tx`SELECT data->>'logo' AS logo FROM housemix_commercial_records WHERE tenant_id=${tenant} AND domain='station-profile' AND NOT inactive LIMIT 1`,
       ]);
       return {config:row.data,programs:programs.map(p=>({...p.data,id:p.id})),presenters:presenters.map(p=>({...p.data,id:p.id})),
-        logos:logos.map(p=>p.data),music:music[0]?.data,tickerTitles:titles[0]?.value,agenda:agenda.map(row=>row.data)};
+        logos:logos.map(p=>p.data),music:music[0]?.data,tickerTitles:titles[0]?.value,agenda:agenda.map(row=>row.data),stationLogo:profile[0]?.logo??""};
     });
     if(state===false)return res.status(409).json({error:"station_authority_frozen"});
     if(!state)return res.status(404).json({error:"broadcast_not_configured"});

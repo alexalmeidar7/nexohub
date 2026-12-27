@@ -127,6 +127,11 @@ else if (isLocalWorkspace && window.location.pathname.startsWith("/vmix-control"
     .then(([{default:Window},{MemoryRouter}])=>root.render(<MemoryRouter><Window/></MemoryRouter>))
     .catch(()=>root.render(<p>Não foi possível abrir o vMix Control.</p>));
 }
+else if (isLocalWorkspace && /^\/cenario-tela(?:-full)?$/.test(window.location.pathname)) {
+  void Promise.all([import("./components/LocalScenarioWindow"),import("react-router-dom")])
+    .then(([{default:Screen},{MemoryRouter}])=>root.render(<MemoryRouter initialEntries={[window.location.pathname+window.location.search]}><Screen full={window.location.pathname.endsWith("-full")}/></MemoryRouter>))
+    .catch(()=>root.render(<p>Não foi possível abrir a tela do cenário.</p>));
+}
 else if (isLocalWorkspace) {
   void Promise.all([import("./components/LocalHouseMixWorkspace"),import("react-router-dom")])
     .then(([{default:Workspace},{MemoryRouter}])=>root.render(<MemoryRouter><Workspace/></MemoryRouter>))

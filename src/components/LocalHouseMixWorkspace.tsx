@@ -25,6 +25,10 @@ import {STATION_SETTINGS_ID} from "@/lib/vmixData";
 import {writeMusicData} from "@/lib/musicStorageKeys";
 import {getTrackCoverSync} from "@/lib/musicCoverResolver";
 import {LocalReportsData} from "@/lib/reportsData";
+import {trackBankSaves} from "@/lib/bankSaves";
+import {initGlobalNotifications} from "@/lib/notify";
+// Saved, changed, deleted, refused: every screen tells it in the badge beside the database status.
+initGlobalNotifications();
 const ProgramaForm=lazy(()=>import("./ProgramaForm"));
 const AgendaPage=lazy(()=>import("./AgendaPage"));
 const ClientesPage=lazy(()=>import("./ClientesPage"));
@@ -48,6 +52,12 @@ const ConfigTelaPromoPage=lazy(()=>import("./ConfigTelaPromoPage"));
 const PromocoesKiosk=lazy(()=>import("@/pages/Promocoes"));
 const VmixPage=lazy(()=>import("./VmixPage"));
 const SorteiosPage=lazy(()=>import("./SorteiosPage"));
+const CenarioInterativoPage=lazy(()=>import("./CenarioInterativoPage"));
+const OuvintesPage=lazy(()=>import("./OuvintesPage"));
+const PrevisaoTempo=lazy(()=>import("./PrevisaoTempo"));
+const CortesVideoPage=lazy(()=>import("./CortesVideoPage"));
+const NexoPluginsPage=lazy(()=>import("./NexoPluginsPage"));
+const LinkBioPage=lazy(()=>import("./LinkBioPage"));
 const LocalAudienceHistory=lazy(()=>import("./LocalAudienceHistory"));
 const RelatoriosPage=lazy(()=>import("./RelatoriosPage"));
 const FloatingMiniPlayer=lazy(()=>import("./FloatingMiniPlayer"));
@@ -83,6 +93,11 @@ const serverPages:Record<string,string>={
   playerconfig:"HOUSE MIX – CONFIGURAÇÃO DO PLAYER",cortevideo:"HOUSE MIX – EDITOR DE VÍDEO",
   configuracoes:"HOUSE MIX – CONFIGURAÇÕES",chatbot:"HOUSE MIX – CHATBOT & ATENDIMENTO WHATSAPP",
 };
+// The original screens that only needed the station's database or a public service.
+const ownPages:Record<string,(owner:string)=>ReactNode>={
+  ouvintes:owner=><OuvintesPage effectiveUserId={owner}/>,previsao:owner=><PrevisaoTempo effectiveUserId={owner}/>,
+  cortevideo:()=><CortesVideoPage/>,nexoplugins:()=><NexoPluginsPage/>,linkbio:owner=><LinkBioPage effectiveUserId={owner}/>,
+};
 const pageTitles:Record<string,string>={programas:"Cadastro de Programas",apresentadores:"Cadastro de Participantes",agenda:"Agenda",
   noticias:"Roteiro de Programa",clientes:"Cadastro de Clientes",blitz:"Blitz Promocionais",logos:"Comercial — Logos",
   testemunhais:"Comercial — Citações",promocoes:"Comercial — Promoções",preroll:"ADS",broadcast:"vMix — Broadcast",cenario:"vMix — Cenários",
@@ -96,14 +111,14 @@ function LocalStudioSubTab({web,children}:{web:boolean;children:ReactNode}){
 }
 function ServerReturnNotice(){
   return <section role="status" className="mx-auto max-w-xl rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-700">
-    Disponível quando o servidor voltar.
+    Este módulo depende de serviços na internet e chega em uma próxima atualização do House Mix.
   </section>;
 }
 
 export function createDesktopRequest(desktop:NonNullable<Window["houseMixDesktop"]>) {
   const bridge=desktop.localPrograms;
   if(!bridge)return undefined;
-  const call:LocalProgramsRequest=(operation,value)=>bridge(operation,value);
+  const call=trackBankSaves((operation,value)=>bridge(operation,value));
   call.adsReport=campaign=>call("commercial-report",campaign) as ReturnType<NonNullable<LocalProgramsRequest["adsReport"]>>;
   call.blitzHistory=()=>call("blitz-history") as ReturnType<NonNullable<LocalProgramsRequest["blitzHistory"]>>;
   call.scriptTicker=selected=>call("script-ticker",selected);
@@ -399,9 +414,9 @@ export default function LocalHouseMixWorkspace(){
                   case "logos": return <LogosPatrocinadoresPage {...scoped} localPrograms={programs}/>;
                   case "campaigns": return <PlayerAdsPage userId={mode.config.sourceOwner} localRequest={request} localPrograms={programs}/>;
                   case "broadcast": return <BroadcastPage {...scoped}/>;
-                  // Same "cenários" page as online: Cenário Interativo needs the server; Cenários Estúdio has
+                  // Same "cenários" page as online: Cenário Interativo and Cenários Estúdio, which has
                   // the image and web sub-tabs, each fed by its local module.
-                  case "studio-images": return <CenariosPage renderTab={(tab,subTab)=>tab==="interativo"?<ServerReturnNotice/>:
+                  case "studio-images": return <CenariosPage renderTab={(tab,subTab)=>tab==="interativo"?original(<CenarioInterativoPage effectiveUserId={mode.config.sourceOwner}/>):
                     <LocalStudioSubTab web={subTab==="web"}>{subTab==="web"?<>
                       {preview&&<Button type="button" variant="outline" onClick={()=>setPreview(undefined)}>Voltar aos cenários</Button>}
                       <CenariosEstudioWebPage {...scoped} localPrograms={programs} previewId={preview}
@@ -436,6 +451,11 @@ export default function LocalHouseMixWorkspace(){
         </LocalStationAuth>
       </Suspense></div>
     </HouseMixWindow>}
-    {serverPages[page]&&page!=="configuracoes"&&page!=="playerconfig"&&<HouseMixWindow title={serverPages[page]} isOpen onClose={goHome} onMinimize={goHome}><ServerReturnNotice/></HouseMixWindow>}
+    {ownPages[page]&&<HouseMixWindow title={serverPages[page]} wide={page==="cortevideo"||page==="linkbio"} isOpen onClose={goHome} onMinimize={goHome}>
+      <div className="text-slate-900"><Suspense fallback={<ModulePageSkeleton variant="form"/>}>
+        <LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>{ownPages[page](mode.config.sourceOwner)}</LocalStationAuth>
+      </Suspense></div>
+    </HouseMixWindow>}
+    {serverPages[page]&&!ownPages[page]&&page!=="configuracoes"&&page!=="playerconfig"&&<HouseMixWindow title={serverPages[page]} isOpen onClose={goHome} onMinimize={goHome}><ServerReturnNotice/></HouseMixWindow>}
   </div>;
 }

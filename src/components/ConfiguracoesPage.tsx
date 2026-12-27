@@ -18,6 +18,7 @@ import XmlsConfigSection from "./XmlsConfigSection";
 import SyncSettings from "./sync/SyncSettings";
 
 import { supabase } from "@/integrations/supabase/client";
+import { localStation } from "@/lib/localSupabase";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import { compressImage } from "@/lib/imageCompressor";
@@ -831,6 +832,7 @@ export default function ConfiguracoesPage({
       const ext = file.name.split(".").pop() || "png";
       const uid = user?.id || "empresa";
       const path = `${uid}/${folder}-${Date.now()}.${ext}`;
+      try {
       if (window.houseMixDesktop) {
         const account = findClientAccountById(targetUid || user?.id) || findClientAccountByEmail(user?.email);
         const accountSlug = account?.slug || localUserSlug;
@@ -841,6 +843,10 @@ export default function ConfiguracoesPage({
               : folder === "video-cover" ? "video-cover"
                 : folder === "video-thumb" ? "video-thumb" : folder;
         await window.houseMixDesktop.saveLocalImage(accountSlug, await file.arrayBuffer(), file.type || "image/png", localHint);
+      }
+      } catch (error) {
+        // Local mode: the picture goes to the station's database below; this extra copy never stops it.
+        if (!localStation()) throw error;
       }
 
       // 1. Tenta bucket empresa-assets
@@ -868,6 +874,8 @@ export default function ConfiguracoesPage({
       console.warn("Upload no storage falhou, usando fallback Base64:", err);
     }
 
+    // Local mode: a picture inside the record would never reach the vMix nor the other computers.
+    if (localStation()) return null;
     // 3. Fallback infalível em Base64 (persistência instantânea sem depender de RLS de bucket)
     return new Promise((resolve) => {
       const reader = new FileReader();

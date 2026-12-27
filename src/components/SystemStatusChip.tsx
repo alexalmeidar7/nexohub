@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { CheckCircle2, AlertCircle, Bell, ArrowUpFromLine, ArrowDownToLine, Database } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDesktopMusicMode } from "@/hooks/useDesktopMusicMode";
+import LocalBankStatus from "./LocalBankStatus";
 import { dismissStatusNotice, useActivityStatus, type StatusTone } from "@/lib/activityStatus";
 
 const TONES: Record<StatusTone, { bg: string; border: string; color: string }> = {
@@ -54,6 +56,27 @@ const LOCAL_STATUS_ERRORS: Record<string, string> = {
   local_session_renewal_pending: "A renovação da sessão local aguarda o servidor.",
   music_outbox_unavailable: "A fila local de Música está indisponível.",
 };
+
+/** With a window open over the header (Editar Roteiro, for example), the same notice shows at the top, above it. */
+function CoveredNotice({ text, tone }: { text: string; tone: StatusTone }) {
+  const [covered, setCovered] = useState(false);
+  useEffect(() => {
+    const check = () => {
+      const badge = document.querySelector("[data-nexo-notice]"), box = badge?.getBoundingClientRect();
+      if (!badge || !box?.width) return;
+      const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      setCovered(Boolean(top) && !badge.contains(top));
+    };
+    const first = setTimeout(check, 60), timer = setInterval(check, 400);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, []);
+  if (!covered) return null;
+  const Icon = tone === "error" ? AlertCircle : tone === "success" ? CheckCircle2 : Bell;
+  return createPortal(<div data-nexo-notice-top role={tone === "error" ? "alert" : "status"} className="pointer-events-none fixed inset-x-0 top-3 flex justify-center px-4" style={{ zIndex: 2147483000 }}>
+    <div className="flex max-w-[560px] items-center gap-2 rounded-full border border-white/30 px-4 py-2.5 text-sm font-semibold text-white shadow-xl"
+      style={{ background: tone === "success" ? "#15803d" : TONES[tone].bg }}><Icon size={16} className="shrink-0" aria-hidden/><span>{text}</span></div>
+  </div>, document.body);
+}
 
 export default function SystemStatusChip() {
   const { notice, active, lastByOrigin } = useActivityStatus();
@@ -170,6 +193,23 @@ export default function SystemStatusChip() {
     text = serverStatus === "ready" ? "Banco local pronto · uso online" :
       serverStatus === "starting" ? "Iniciando banco local" :
       serverStatus === "retrying" ? (serverProblem ? serverProblem.message : "Reconectando ao banco local") : "Banco local inativo";
+  }
+
+  // Local mode: what was done (saved, changed, deleted, refused) and the database are two separate badges.
+  if (desktop && mode.kind === "local") {
+    const NoticeIcon = notice?.tone === "error" ? AlertCircle : notice?.tone === "success" ? CheckCircle2 : Bell;
+    return <>
+      {notice && <CoveredNotice key={"covered-" + notice.id} text={notice.text} tone={notice.tone}/>}
+      <AnimatePresence initial={false}>
+        {notice && <motion.button key={notice.id} type="button" data-nexo-notice role={notice.tone === "error" ? "alert" : "status"} title={notice.text} onClick={dismissStatusNotice}
+          className="hidden min-w-0 max-w-[360px] items-center gap-2 rounded-full border border-white/25 px-3.5 py-2 text-left text-xs font-semibold text-white sm:flex"
+          style={{ background: notice.tone === "success" ? "#15803d" : TONES[notice.tone].bg }}
+          initial={{ opacity: 0, x: reducedMotion ? 0 : 10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
+          <NoticeIcon size={14} className="shrink-0" aria-hidden/><span className="min-w-0 truncate">{notice.text}</span>
+        </motion.button>}
+      </AnimatePresence>
+      <LocalBankStatus serverStatus={serverStatus} problem={serverProblem}/>
+    </>;
   }
 
   const palette = tone === "idle" ? null : TONES[tone];

@@ -49,6 +49,16 @@ export function createSmartDistribution({ maxReads = 4, cacheMs = 250, priorityB
     return result;
   }
 
+  // What each open computer still has to confirm (music changes all the time and is left out).
+  const deliveries = new Map();
+  const deliveryKey = (tenant, device) => JSON.stringify([tenant, device]);
+  function delivery(tenant, device) {
+    const key = deliveryKey(tenant, device);
+    let state = deliveries.get(key);
+    if (!state) deliveries.set(key, state = { waiting: new Set(), receivedAt: null });
+    return state;
+  }
+
   const snapshotKey = (tenant, filename) => JSON.stringify([tenant, filename]);
 
   function stationModule(tenant, module) {
@@ -67,6 +77,7 @@ export function createSmartDistribution({ maxReads = 4, cacheMs = 250, priorityB
       channel.listeners.add(connection);
       return () => {
         if (!channel.listeners.delete(connection)) return;
+        if (![...channel.listeners].some(other => other.device === device)) deliveries.get(deliveryKey(tenant, device))?.waiting.delete(module);
         if (channel.listeners.size) return;
         const station = tenants.get(tenant);
         station.delete(module);
@@ -82,10 +93,21 @@ export function createSmartDistribution({ maxReads = 4, cacheMs = 250, priorityB
       if (!channel) return;
       channel.pages.clear();
       for (const connection of [...channel.listeners]) {
+        if (module !== "music") delivery(tenant, connection.device).waiting.add(module);
         // A broken subscriber cannot turn a committed write into a reported
         // failure or prevent the other devices from receiving the event.
         try { connection.wake(); } catch { /* the journal remains replayable */ }
       }
+    },
+    // The computer confirmed that it saved everything of this module up to here.
+    received(tenant, module, device) {
+      if (module === "music") return;
+      const state = delivery(tenant, device);
+      if (state.waiting.delete(module)) state.receivedAt = Date.now();
+    },
+    delivered(tenant, device) {
+      const state = deliveries.get(deliveryKey(tenant, device));
+      return { sending: Boolean(state?.waiting.size), receivedAt: state?.receivedAt ?? null };
     },
     publishSnapshot(tenant, filename) {
       snapshots.delete(snapshotKey(tenant, filename));

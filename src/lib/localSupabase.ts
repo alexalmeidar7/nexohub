@@ -1,4 +1,5 @@
 import type { LocalProgramsRequest } from "@/hooks/useLocalCommercial";
+import { LocalChannel, localFunction, VIDEO_BUCKET, videoBucket } from "./localServices";
 import { createLocalTableClient, type LocalRecord, type LocalTables } from "./localTableClient";
 
 /**
@@ -53,7 +54,7 @@ const STATION_PROFILE_ID = "2408de17-978b-467f-96a8-0898cf09e2bc";
 const COMPANY_FIELDS = ["nome", "cnpj", "logo", "background_url", "endereco", "telefone_comercial", "telefone_participacao", "cliente_desde",
   "executiva_venda", "site", "instagram", "facebook", "youtube", "instagram_subs", "facebook_subs", "youtube_subs", "video_stream_api_url",
   "timezone", "audio_sources"];
-const SETTINGS_FIELDS = ["vmix_shortcuts", "vmix_input_mapping", "vmix_url", "vmix_user", "vmix_pass", "weather_city", "weather_lat", "weather_lon"];
+const SETTINGS_FIELDS = ["vmix_shortcuts", "vmix_input_mapping", "vmix_url", "vmix_user", "vmix_pass", "weather_city", "weather_lat", "weather_lon", "cenario_config"];
 const CHANNEL_FIELDS = ["name", "url", "type", "active", "cover_url", "background_url", "logo_url", "numero_canal", "catalog_name", "is_hd", "is_stereo",
   "classificacao_etaria", "horario_inicio", "horario_fim", "descricao", "estudio", "sort_order"];
 const only = (fields: string[]) => (_current: Row, patch: Row) => Object.fromEntries(Object.entries(patch).filter(([key]) => fields.includes(key)));
@@ -76,6 +77,22 @@ export function stationTables(request: LocalProgramsRequest, settingsId: string)
     user_settings: { domain: "station-settings", singletonId: settingsId, prepare: only(SETTINGS_FIELDS) },
     // Configurações: what the station imported, plus what is edited here.
     empresa_config: { domain: "station-profile", singletonId: STATION_PROFILE_ID, prepare: only(COMPANY_FIELDS) },
+    ouvintes: { domain: "ouvintes", stamp: true },
+    // Link Bio: one page per station, kept with the station's settings.
+    link_bio_pages: { singletonId: settingsId, records: {
+      list: async () => {
+        const page = await request("commercial-list", "station-settings") as { rows: { id: string; version: number; data: Row }[] };
+        const row = page?.rows?.find(item => item.id === settingsId);
+        return row ? [{ id: settingsId, version: row.version, inactive: !row.data.link_bio, data: (row.data.link_bio ?? {}) as Row }] : [];
+      },
+      save: async ({ id, expectedVersion, inactive, current, patch }) => {
+        const data = inactive ? null : { ...current, ...patch };
+        const saved = await request("commercial-save", { domain: "station-settings", id, expectedVersion, operationId: crypto.randomUUID(),
+          inactive: false, data: { link_bio: data } }) as { version: number };
+        return { id, version: saved.version, inactive, data: data ?? {} } as LocalRecord;
+      },
+    } },
+    video_editor_assets: here,
     // Módulo player: the channels the TV app shows.
     streaming_channels: { domain: "channels", prepare: only(CHANNEL_FIELDS) },
     roteiros: { records: {
@@ -99,21 +116,27 @@ export function stationTables(request: LocalProgramsRequest, settingsId: string)
   };
 }
 
-type Client = { from: unknown; storage: { from: unknown }; functions: { invoke: unknown }; auth?: { updateUser: unknown } };
+type Client = { from: unknown; storage: { from: unknown }; functions: { invoke: unknown }; channel?: unknown; removeChannel?: unknown; auth?: { updateUser: unknown } };
 type Station = { owner: string; slug: string };
 let station: Station | null = null;
 /** The station of this computer in local mode (null online). */
 export const localStation = () => station;
 
+/** Programs, presenters and company of the station, for the "no ar" of the Link Bio preview. */
+async function onAirData(local: ReturnType<typeof createLocalTableClient>) {
+  const [programas, apresentadores, empresa] = await Promise.all([
+    local.from("programas").select("*"), local.from("apresentadores").select("*"), local.from("empresa_config").select("*").maybeSingle()]);
+  return { data: { programas: programas.data ?? [], apresentadores: apresentadores.data ?? [], empresa: empresa.data ?? {} }, error: null };
+}
+
 export function installLocalSupabase(client: Client, request: LocalProgramsRequest, target: Station, settingsId: string) {
   const tables = stationTables(request, settingsId);
   const local = createLocalTableClient(request, target.owner, tables);
   const cloudFrom = client.from as (this: unknown, table: string) => unknown;
-  const cloudInvoke = client.functions.invoke as (this: unknown, name: string, options?: unknown) => Promise<unknown>;
   station = target;
   client.from = (table: string) => table in tables ? local.from(table) : cloudFrom.call(client, table);
   const uploads = new Map<string, string>();
-  const bucket = (name: string) => ({
+  const bucket = (name: string) => name === VIDEO_BUCKET ? videoBucket : ({
     upload: async (path: string, body: Blob | ArrayBuffer | Uint8Array, options?: { contentType?: string }) => {
       try {
         const blob = body instanceof Blob ? body : new Blob([body as BlobPart], { type: options?.contentType });
@@ -136,6 +159,11 @@ export function installLocalSupabase(client: Client, request: LocalProgramsReque
   if (client.auth) client.auth.updateUser = async () => ({ data: { user: null },
     error: { message: "Sem internet, a senha é trocada na tela de entrada, em “Esqueci a senha local”." } });
   // The local server already renders these XML files from the saved rows.
-  client.functions.invoke = async (name: string, options?: unknown) => /^serve-xml-(?:enquete|batalha|quiz)$/.test(name)
-    ? { data: { ok: true }, error: null } : cloudInvoke.call(client.functions, name, options);
+  // As with storage, the functions getter builds a new object on every read.
+  const invoke = async (name: string, options?: unknown) => name === "public-player-data" ? onAirData(local) : /^serve-xml-(?:enquete|batalha|quiz)$/.test(name)
+    ? { data: { ok: true }, error: null } : localFunction(name, ((options as { body?: Record<string, unknown> } | undefined)?.body) ?? {});
+  Object.defineProperty(client, "functions", { configurable: true, value: { invoke } });
+  // Live channels: between the windows of this computer.
+  client.channel = (name: string, options?: ConstructorParameters<typeof LocalChannel>[1]) => new LocalChannel(name, options);
+  client.removeChannel = (channel: LocalChannel) => channel.unsubscribe();
 }

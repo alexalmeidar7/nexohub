@@ -1027,6 +1027,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
   const imagesPending = !isPodcast && imageUrls(blocos,escaladaList).some(url=>!isPreparedRoteiroImage(url,imageOwner));
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveInProgressRef = useRef(false);
+  const limpezaRef = useRef(false);
+  const [limpando, setLimpando] = useState(false);
   const autoSaveInFlightRef = useRef<Promise<void> | null>(null);
   useEffect(() => {
     if (monitorEnabled || !editingId || !initialized || !user || !programaId || !novoRoteiroOpen || isPodcast || imagesPending) return;
@@ -2228,13 +2230,22 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
               </button>
               <button
                 onClick={async () => {
-                  if (!programaId || !user || saveInProgressRef.current) return;
-                  saveInProgressRef.current = true;
+                  if (limpando) return;
+                  if (!programaId || !user) { toast.error("Escolha o programa antes de limpar o roteiro"); return; }
+                  setLimpando(true);
                   try {
                     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-                    if (autoSaveInFlightRef.current) await autoSaveInFlightRef.current;
-                    const presenters = await loadPresentersForProg(programaId, false, true);
-                    if (!presenters) throw new Error("Não foi possível confirmar os apresentadores vinculados");
+                    // A save still running (e.g. waiting for a picture of the internet) never blocks the button for good.
+                    const giveUp = Date.now() + 8000;
+                    while (saveInProgressRef.current && Date.now() < giveUp) await new Promise(done => setTimeout(done, 200));
+                    if (saveInProgressRef.current) throw new Error("O roteiro ainda está sendo salvo. Espere terminar e tente de novo.");
+                    saveInProgressRef.current = true;
+                    limpezaRef.current = true;
+                    if (autoSaveInFlightRef.current) await Promise.race([autoSaveInFlightRef.current, new Promise(done => setTimeout(done, 8000))]);
+                    // A presenter missing from the registry does not stop the cleaning: those already in the script stay,
+                    // except the guests.
+                    const presenters = await loadPresentersForProg(programaId, false, true)
+                      ?? participantes.filter(p => !/convidad/i.test(p.cargo || ""));
                     const clearedBlocos = blocos.map(b => ({ ...b, noticias: [emptyNewsItem()] }));
                     if (editingId) {
                       const blocosJson = JSON.stringify({ ...editData?.dadosAdicionais, blocos: clearedBlocos, participantes: presenters, escaladaList: [], campoFixo });
@@ -2253,13 +2264,18 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
                     toast.success("Roteiro limpo; apresentadores mantidos");
                   } catch (e) {
                     console.error("Erro ao limpar roteiro:", e);
-                    toast.error("Não foi possível limpar o roteiro");
-                  } finally { saveInProgressRef.current = false; }
+                    const motivo = e instanceof Error ? e.message : (e as { message?: string } | null)?.message;
+                    toast.error("Não foi possível limpar o roteiro" + (motivo && /[ãáéíóúç ]/i.test(motivo) ? ": " + motivo : ". Tente de novo."));
+                  } finally {
+                    if (limpezaRef.current) { saveInProgressRef.current = false; limpezaRef.current = false; }
+                    setLimpando(false);
+                  }
                 }}
-                className="px-4 py-2 rounded-md text-sm font-semibold text-white"
+                disabled={limpando}
+                className="px-4 py-2 rounded-md text-sm font-semibold text-white disabled:opacity-70"
                 style={{ background: "#dc2626" }}
               >
-                OK, limpar
+                {limpando ? "Limpando..." : "OK, limpar"}
               </button>
             </div>
           </div>

@@ -104,3 +104,19 @@ test("bounds waiting reads and permits a failed queue admission to be retried", 
   await Promise.all([first, waiting]);
   assert.equal(await distribution.readSnapshot("B", "third", () => "third"), "third");
 });
+
+test("a secondary is up to date only after it confirmed; music never counts", async () => {
+  const distribution = createSmartDistribution();
+  const off = distribution.subscribe("t", "commercial", "s1", () => {});
+  distribution.subscribe("t", "music", "s1", () => {});
+  assert.deepEqual(distribution.delivered("t", "s1"), { sending: false, receivedAt: null });
+  distribution.publish("t", "music");
+  assert.equal(distribution.delivered("t", "s1").sending, false);
+  distribution.publish("t", "commercial");
+  assert.equal(distribution.delivered("t", "s1").sending, true);
+  distribution.received("t", "commercial", "s1");
+  assert.equal(distribution.delivered("t", "s1").sending, false);
+  assert.ok(distribution.delivered("t", "s1").receivedAt > 0);
+  distribution.publish("t", "commercial"); off();
+  assert.equal(distribution.delivered("t", "s1").sending, false);
+});

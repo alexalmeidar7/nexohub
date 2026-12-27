@@ -19,6 +19,7 @@ const { createLocalMusicXmlSink } = require("./local-music-xml.cjs");
 const { openLocalJournalReplica } = require("./local-journal-replica.cjs");
 const { createWeatherReplica, weatherReplicaConfig } = require("./weather-replica.cjs");
 const { createTickerFeed } = require("./ticker-feed.cjs");
+const { startWeatherFile, localizeWeatherIcons } = require("./weather-file.cjs");
 const { createImageDownloadCoordinator } = require("./image-download-coordinator.cjs");
 const { startNdiBridge } = require("./ndi-bridge.cjs");
 const { localModeRequestAllowed, localMediaHash, createLocalMediaReader, createTrackArtwork } = require("./local-mode-media.cjs");
@@ -1060,6 +1061,20 @@ function configureDesktopIpc() {
         const active=()=>!sender.isDestroyed()&&programSessions.get(sender)===token;
         // The station's online folders (radiofm and radiofm991) once known.
         const folders=async()=>stationXmlFolders();
+        const writeStationXml=async(filename,xml)=>{
+          for(const folder of await folders()){
+            const target=xmlFilePath(folder,filename);
+            await fs.promises.mkdir(path.dirname(target),{recursive:true});
+            if(active())await writeXmlIfChanged(target,xml,{
+              emit:activity=>{if(active())sender.send("housemix:local-activity",activity);},
+            });
+          }
+        };
+        const weatherIcons=xml=>localizeWeatherIcons(xml,async(name,bytes)=>{
+          const target=path.join(accountAssetsRoot(slug),"imagens","diversas","tempo",name+".png");
+          if(!fs.existsSync(target)){await fs.promises.mkdir(path.dirname(target),{recursive:true});await fs.promises.writeFile(target,bytes);}
+          return pathToFileURL(target).href.replace(/&/g,"&amp;");
+        });
         const publisher=startStudioFeeds({
           active,
           onError:(filename,error)=>{console.warn("Local studio feed",filename,error.message);watchEnded(event,error.message);},
@@ -1096,20 +1111,24 @@ function configureDesktopIpc() {
             await writePng(target,Buffer.from(image[2],"base64"),image[1]);
             return target;
           },
-          async persist(filename,xml){
-            for(const folder of await folders()){
-              const target=xmlFilePath(folder,filename);
-              await fs.promises.mkdir(path.dirname(target),{recursive:true});
-              if(active())await writeXmlIfChanged(target,xml,{
-                emit:activity=>{if(active())sender.send("housemix:local-activity",activity);},
-              });
-            }
-          },
+          icons:weatherIcons,
+          persist:writeStationXml,
         });
-        const rewrite=()=>publisher.refresh(true);
+        // tempo.xml: the city of Cidade Tempo, straight from the forecast service. Without internet the last one stays.
+        const weather=startWeatherFile({
+          active,
+          async settings(){
+            const page=await api.commercialList(token,"station-settings");
+            return page?.rows?.find(row=>row.data?.weather_city)?.data;
+          },
+          persist:async xml=>writeStationXml("tempo.xml",await weatherIcons(xml)),
+          publish:async xml=>{if(result.deviceRole==="primary_server"){await api.weatherSnapshot(slug,xml);publisher.refresh();}},
+          onError:error=>{writeLocalServerLog(`weather not updated reason=${String(error?.message??"unknown").replace(/[^A-Za-z0-9_.-]/g,"").slice(0,60)}`);watchEnded(event,error?.message);},
+        });
+        const rewrite=()=>{publisher.refresh(true);weather.rewrite();};
         localXmlRefresh.add(rewrite);
-        const cleanup=()=>{sender.removeListener("destroyed",cleanup);localXmlRefresh.delete(rewrite);publisher.stop();};
-        studioFeeds.set(sender,{stop:cleanup,refresh:publisher.refresh});
+        const cleanup=()=>{sender.removeListener("destroyed",cleanup);localXmlRefresh.delete(rewrite);publisher.stop();weather.stop();};
+        studioFeeds.set(sender,{stop:cleanup,refresh:publisher.refresh,weather:weather.refresh});
         sender.once("destroyed",cleanup);
       }
       return true;
@@ -1157,8 +1176,9 @@ function configureDesktopIpc() {
       const result = await (operation === "commercial-list" ? api.commercialList(token, value) :
         operation === "commercial-save" ? api.commercialSave(token, value) : api.commercialUpload(token, value));
       if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
-      if(operation==="commercial-save"&&["broadcast","studio-images","clients","agenda","presenters","poll-history","battle-history","quiz-history"].includes(value?.domain))
+      if(operation==="commercial-save"&&["broadcast","studio-images","clients","agenda","presenters","poll-history","battle-history","quiz-history","station-profile"].includes(value?.domain))
         studioFeeds.get(event.sender)?.refresh();
+      if(operation==="commercial-save"&&value?.domain==="station-settings")studioFeeds.get(event.sender)?.weather?.();
       return result;
     }
     if (operation === "commercial-watch") {
@@ -1353,6 +1373,7 @@ function configureDesktopIpc() {
     if (kind === "quotes") return tickerFeed.quotes();
     if (kind === "rss") return tickerFeed.rss(value);
     if (kind === "weather") return tickerFeed.weather(value);
+    if (kind === "page") return tickerFeed.page(value);
     throw Error("invalid_ticker_feed");
   });
   ipcMain.handle("housemix:vmix-api", (_event, base, apiPath, username, password) => fetchVmixApi(base, apiPath, username, password));

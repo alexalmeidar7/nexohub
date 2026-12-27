@@ -16,7 +16,8 @@ const listener = {id: randomUUID(), user_id: owner, nome: "Ouvinte Teste", telef
 test("draw domains validate every edit and listeners stay read-only without sensitive fields", () => {
   for (const domain of [...Object.keys(sorteioDomains), "ouvintes"]) assert.equal(commercialDomain(domain), true, domain);
   assert.deepEqual(Object.keys(listenerRow(listener)).sort(), ["banido", "cidade", "created_at", "id", "nome", "origem_cadastro", "pontuacao", "telefone", "updated_at", "user_id"]);
-  assert.equal(commercialPatch("ouvintes", {nome: "x"}), null);
+  assert.deepEqual(commercialPatch("ouvintes", {nome: "x"}), {nome: "x"});
+  assert.equal(commercialPatch("ouvintes", {nome: "x", senha: "y"}), null);
   assert.deepEqual(commercialPatch("sorteio-premios", {nome: " Kit ", quantidade_estoque: 3, dias_validade: 10}), {nome: "Kit", quantidade_estoque: 3, dias_validade: 10});
   assert.ok(commercialPatch("sorteio-premios", {imagem_url: "/__housemix_program_media/" + "a".repeat(64)}));
   for (const bad of [{}, {nome: ""}, {quantidade_estoque: -1}, {quantidade_estoque: 1.5}, {dias_validade: 0}, {user_id: owner},

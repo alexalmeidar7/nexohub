@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { localStation } from "@/lib/localSupabase";
 import { useAuth } from "@/hooks/useAuth";
 import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { fetchFile } from "@ffmpeg/util";
@@ -1480,7 +1481,7 @@ export default function CortesVideoPage() {
                 <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
                   <div className={`h-full rounded-full ${libraryUsageBytes >= VIDEO_LIBRARY_LIMIT ? "bg-red-500" : "bg-blue-600"}`} style={{ width: `${Math.min(100, (libraryUsageBytes / VIDEO_LIBRARY_LIMIT) * 100)}%` }} />
                 </div>
-                <p className="text-[10px] text-slate-400 mt-2">Os arquivos ficam salvos na nuvem e podem ser reutilizados em novas edições.</p>
+                <p className="text-[10px] text-slate-400 mt-2">{localStation() ? "Os arquivos ficam salvos neste computador e podem ser reutilizados em novas edições." : "Os arquivos ficam salvos na nuvem e podem ser reutilizados em novas edições."}</p>
               </div>
 
               {!user?.id ? (

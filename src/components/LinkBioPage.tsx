@@ -5,6 +5,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useUserSlug } from "@/hooks/useUserSlug";
 import { findClientAccountById } from "@/lib/clientAuthAccounts";
 import { supabase } from "@/integrations/supabase/client";
+import { localStation } from "@/lib/localSupabase";
 import LinkBioAds from "@/components/linkbio/LinkBioAds";
 import LinkBioVisual, { LINK_BIO_ICON_MAP } from "@/components/linkbio/LinkBioVisual";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -267,7 +268,8 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
       setConfig(prev => ({ ...prev, slug, logo_url: logoUrl }));
       setPendingLogo(null);
       setHasSaved(true);
-      toast.success(config.published ? "Link Bio salvo e publicado!" : "Link Bio salvo como rascunho.");
+      // The public page lives on the site: saving on the station's computer does not change it yet.
+      toast.success(localStation() ? "Link Bio salvo no banco da rádio" : config.published ? "Link Bio salvo e publicado!" : "Link Bio salvo como rascunho.");
     } catch (error: any) {
       console.error("[LinkBio] save error", error);
       toast.error(error?.code === "23505"
@@ -291,9 +293,12 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
       </div>
       <span className={"rounded-full px-3 py-1.5 text-xs font-semibold " +
         (config.published && hasSaved ? "bg-green-50 text-green-700" : "bg-slate-100 text-slate-600")}>
-        {config.published && hasSaved ? "Publicada" : "Não publicada"}
+        {localStation() ? (hasSaved ? "Salvo na rádio" : "Não salvo") : config.published && hasSaved ? "Publicada" : "Não publicada"}
       </span>
     </header>
+    {localStation() && <p role="note" className="mb-5 rounded-2xl bg-amber-50 px-5 py-3 text-sm font-medium text-amber-900">
+      O que você salva aqui fica guardado no banco da rádio. A página pública ainda não é atualizada por esta tela.
+    </p>}
 
     <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(330px,435px)]">
       <div className="min-w-0 space-y-4"><form className="space-y-4" onSubmit={event => void save(event)}>
@@ -425,7 +430,7 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
           </button>
         </div>
       </form>
-      <AdsRecovery key={ownerId}><LinkBioAds owner={ownerId} canEdit={canEdit} onBannerPreview={setBannerPreview}/></AdsRecovery></div>
+      {!localStation() && <AdsRecovery key={ownerId}><LinkBioAds owner={ownerId} canEdit={canEdit} onBannerPreview={setBannerPreview}/></AdsRecovery>}</div>
       <aside className="xl:sticky xl:top-2">
         <div className="mb-3 flex items-center justify-between gap-3 px-1">
           <div className="flex items-center gap-2">

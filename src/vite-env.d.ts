@@ -66,6 +66,7 @@ interface Window {
     fetchVmixApi?: (base: string, path: string, username?: string, password?: string) => Promise<string>;
     tickerFeed?: {
       (kind: "quotes"): Promise<{ ok: boolean; stale?: boolean; error?: string; usd?: { bid: number; pctChange: number } | null; eur?: { bid: number; pctChange: number } | null }>;
+      (kind: "page", url: string): Promise<{ ok: boolean; error?: string; content?: string }>;
       (kind: "rss", url: string): Promise<{ ok: boolean; stale?: boolean; error?: string; titles?: string[] }>;
       (kind: "weather", location: { lat: number; lon: number }): Promise<{ ok: boolean; stale?: boolean; error?: string; current?: { temperature_2m: number; weather_code: number }; daily?: { temperature_2m_min: number[]; temperature_2m_max: number[]; weather_code: number[] } | null }>;
     };

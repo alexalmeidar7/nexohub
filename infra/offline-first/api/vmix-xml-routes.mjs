@@ -14,6 +14,12 @@ const loaders = {
     const [row] = await tx`SELECT slug,display_name FROM tenants WHERE id=${tenant}`;
     return {slug: row?.slug ?? "", stationName: row?.display_name ?? ""};
   },
+  // Configurações da Empresa: the logo saved there is the station logo of geral.xml, as online.
+  async profile(tx, tenant) {
+    const [row] = await tx`SELECT data->>'logo' AS logo FROM housemix_commercial_records
+      WHERE tenant_id=${tenant} AND domain='station-profile' AND NOT inactive LIMIT 1`;
+    return {stationLogo: row?.logo ?? ""};
+  },
   async programs(tx, tenant) {
     const rows = await tx`SELECT id,data FROM housemix_local_programs WHERE tenant_id=${tenant}
       AND NOT (data ? 'deleted_at' AND data->>'deleted_at' IS NOT NULL) ORDER BY id`;
@@ -109,12 +115,12 @@ async function snapshot(tx, tenant, kind, now) {
       loaders.programs(tx, tenant), loaders.presenters(tx, tenant), loaders.logos(tx, tenant), loaders.music(tx, tenant)]);
     return {programs, presenters, logos, music: music && {titulo: music.musica, artista: music.artista, capa: music.capa}};
   }
-  const [station, programs, presenters, logos, music, weatherXml, scripts, battles, polls, quizzes, battle, poll, quiz] = await Promise.all([
-    loaders.station(tx, tenant), loaders.programs(tx, tenant), loaders.presenters(tx, tenant), loaders.logos(tx, tenant),
+  const [station, profile, programs, presenters, logos, music, weatherXml, scripts, battles, polls, quizzes, battle, poll, quiz] = await Promise.all([
+    loaders.station(tx, tenant), loaders.profile(tx, tenant), loaders.programs(tx, tenant), loaders.presenters(tx, tenant), loaders.logos(tx, tenant),
     loaders.music(tx, tenant), loaders.weather(tx, tenant), loaders.scripts(tx, tenant),
     loaders.history(tx, tenant, "battle"), loaders.history(tx, tenant, "poll"), loaders.history(tx, tenant, "quiz"),
     loaders.live(tx, tenant, "battle", now), loaders.live(tx, tenant, "poll", now), loaders.live(tx, tenant, "quiz", now)]);
-  return {...station, programs, presenters, logos, ...music, weatherXml, city: weatherFields(weatherXml)?.cidade ?? "",
+  return {...station, ...profile, programs, presenters, logos, ...music, weatherXml, city: weatherFields(weatherXml)?.cidade ?? "",
     scripts, battles, polls, quizzes, live: {battle, poll, quiz}};
 }
 

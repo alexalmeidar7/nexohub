@@ -16,6 +16,7 @@ import { Slider } from "@/components/ui/slider";
 import { GradientPicker } from "@/components/ui/GradientPicker";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { localStation } from "@/lib/localSupabase";
 import { toast } from "sonner";
 import TrafficMap from "@/components/TrafficMap";
 import SatelliteMap from "@/components/SatelliteMap";
@@ -363,6 +364,8 @@ const normalizeSceneTab = (tab: unknown, fallback = "home") =>
 export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
   const { user } = useAuth();
   const targetUserId = effectiveUserId || user?.id;
+  // Local mode: the screen opens in a House Mix window fed by the station's database.
+  const localScreen = localStation() ? "app=local-workspace&" : "";
   const [config, setConfig] = useState<CenarioConfig>(defaultConfig);
   // activeTab é exclusivamente a cena que vai ao ar; settingsTab controla apenas a navegação do editor.
   const [activeTab, setActiveTab] = useState("home");
@@ -3166,10 +3169,10 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                           <button type="button" onClick={() => setExternalRotation(prev => { const val = (prev + 90) % 360; cenarioBcRef.current?.postMessage({ type: "rotate", angle: val }); rtDrawChannelRef.current?.send({ type: "broadcast", event: "rotate", payload: { angle: val } }); return val; })} className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--layout-accent-color,#0055ff)] hover:text-white">
                             <RotateCw size={15} /> Rotacionar 90°
                           </button>
-                          <button type="button" onClick={() => window.open(`/cenario-tela?tab=${activeTab}&weatherSubTab=${weatherSubTab}&uid=${user?.id || ""}`, "_blank")} className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--layout-accent-color,#0055ff)] hover:text-white">
+                          <button type="button" onClick={() => window.open(`/cenario-tela?${localScreen}tab=${activeTab}&weatherSubTab=${weatherSubTab}&uid=${user?.id || ""}`, "_blank")} className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--layout-accent-color,#0055ff)] hover:text-white">
                             <ExternalLink size={15} /> Abrir em nova aba
                           </button>
-                          <button type="button" onClick={() => { const link = `${window.location.origin}/cenario-tela?tab=${activeTab}&weatherSubTab=${weatherSubTab}&uid=${user?.id || ""}`; navigator.clipboard.writeText(link).then(() => toast.success("Link do cenário 9:16 copiado")).catch(() => toast.error("Não foi possível copiar o link")); }} className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--layout-accent-color,#0055ff)] hover:text-white">
+                          <button type="button" onClick={() => { if (localScreen) { toast.info("No modo local, abra a tela e capture a janela no vMix."); return; } const link = `${window.location.origin}/cenario-tela?tab=${activeTab}&weatherSubTab=${weatherSubTab}&uid=${user?.id || ""}`; navigator.clipboard.writeText(link).then(() => toast.success("Link do cenário 9:16 copiado")).catch(() => toast.error("Não foi possível copiar o link")); }} className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--layout-accent-color,#0055ff)] hover:text-white">
                             <Copy size={15} /> Copiar link cenário vMix
                           </button>
                         </div>
@@ -3181,10 +3184,10 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
                       </button>
                       <div className="absolute right-0 top-full pt-2 hidden group-hover:block group-focus-within:block z-50 min-w-[210px]">
                         <div className="rounded-xl bg-white p-1.5 shadow-lg border border-slate-200 text-slate-700">
-                          <button type="button" onClick={() => { if (fullWindowRef.current && !fullWindowRef.current.closed) { fullWindowRef.current.focus(); return; } const w = window.open(`/cenario-tela-full?tab=${activeTab}&weatherSubTab=${weatherSubTab}&uid=${user?.id || ""}`, "_blank"); if (w) { fullWindowRef.current = w; setIsFullWindowOpen(true); } }} className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--layout-accent-color,#0055ff)] hover:text-white">
+                          <button type="button" onClick={() => { if (fullWindowRef.current && !fullWindowRef.current.closed) { fullWindowRef.current.focus(); return; } const w = window.open(`/cenario-tela-full?${localScreen}tab=${activeTab}&weatherSubTab=${weatherSubTab}&uid=${user?.id || ""}`, "_blank"); if (w) { fullWindowRef.current = w; setIsFullWindowOpen(true); } }} className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--layout-accent-color,#0055ff)] hover:text-white">
                             <ExternalLink size={15} /> Abrir em nova aba
                           </button>
-                          <button type="button" onClick={() => { const link = `${window.location.origin}/cenario-tela-full?tab=${activeTab}&weatherSubTab=${weatherSubTab}&uid=${user?.id || ""}`; navigator.clipboard.writeText(link).then(() => toast.success("Link do cenário 16:9 copiado")).catch(() => toast.error("Não foi possível copiar o link")); }} className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--layout-accent-color,#0055ff)] hover:text-white">
+                          <button type="button" onClick={() => { if (localScreen) { toast.info("No modo local, abra a tela e capture a janela no vMix."); return; } const link = `${window.location.origin}/cenario-tela-full?tab=${activeTab}&weatherSubTab=${weatherSubTab}&uid=${user?.id || ""}`; navigator.clipboard.writeText(link).then(() => toast.success("Link do cenário 16:9 copiado")).catch(() => toast.error("Não foi possível copiar o link")); }} className="w-full flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[var(--layout-accent-color,#0055ff)] hover:text-white">
                             <Copy size={15} /> Copiar link para vMix
                           </button>
                         </div>

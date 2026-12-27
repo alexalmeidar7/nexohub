@@ -23,3 +23,17 @@ it("answers the online screens from the local store and stores images, never the
   expect((await db.from("enquetes_agendadas").select().eq("user_id", "o")).data).toEqual([{ pergunta: "P", id: "1", user_id: "o" }]);
   expect(cloud).not.toHaveBeenCalled();
 });
+
+describe("serviços do modo local", () => {
+  it("troca as funções do servidor antigo mesmo quando o cliente cria um objeto novo a cada leitura", async () => {
+    let cloud = 0;
+    const client = { from: () => ({}), storage: { from: () => ({}) }, get functions() { return { invoke: async () => { cloud++; } }; } };
+    const request = (async (operation: string) => operation === "list" ? { programs: [{ id: "p", data: { nome: "Bom Dia" } }] } : { rows: [] }) as never;
+    installLocalSupabase(client as never, request, { owner: "o", slug: "s" } as never, "settings");
+    const invoke = client.functions.invoke as unknown as (name: string, options?: unknown) => Promise<{ data: { programas?: unknown[]; shortened?: string[] } | null; error: unknown }>;
+    expect((await invoke("public-player-data", { body: {} })).data?.programas).toHaveLength(1);
+    expect((await invoke("format-whatsapp", { body: { urls: ["https://a"] } })).data?.shortened).toEqual(["https://a"]);
+    expect((await invoke("fetch-stocks")).error).toBeTruthy();
+    expect(cloud).toBe(0);
+  });
+});

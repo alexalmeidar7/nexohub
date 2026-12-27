@@ -28,6 +28,8 @@ export type LocalTable = {
     list: () => Promise<LocalRecord[]>;
     save: (change: { id: string; expectedVersion: number; inactive: boolean; current: Record<string, unknown>; patch: Record<string, unknown> }) => Promise<LocalRecord>;
   };
+  /** Keep the date of the record (created_at) with it. */
+  stamp?: boolean;
   /** Rows kept only on this computer (localStorage). */
   browser?: boolean;
 };
@@ -180,7 +182,8 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
         for (const input of ([] as Record<string, unknown>[]).concat(this.payload as Record<string, unknown>)) {
           const id = spec.singletonId ?? (typeof input.id === "string" ? input.id : uuid());
           if (this.action === "insert" && known.has(id)) return { data: null, error: { message: "duplicate_key" } };
-          written.push(await write(known.get(id), id, editable(this.table, input)));
+          const row = editable(this.table, input);
+          written.push(await write(known.get(id), id, spec.stamp && !known.has(id) ? { ...row, created_at: new Date().toISOString() } : row));
         }
       } else if (this.action === "update") {
         const patch = editable(this.table, this.payload as Record<string, unknown>);

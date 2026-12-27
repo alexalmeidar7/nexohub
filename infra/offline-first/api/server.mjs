@@ -28,6 +28,7 @@ import { evidencePublisher } from "./nexo-evidence.mjs";
 import { createTelemetry } from "./telemetry.mjs";
 import { startTvPublic } from "./tv-public.mjs";
 import { seedKnownChannels } from "./tv-channel-seed.mjs";
+import { storeEmbeddedLogos } from "./station-logo.mjs";
 import { applySchemaUpgrades } from "./schema-upgrades.mjs";
 import { resolveApiHost, resolveLocalDatabase, resolveSnapshotLan } from "./network-config.mjs";
 import { resolveTlsOptions } from "./tls-config.mjs";
@@ -334,7 +335,15 @@ app.get("/v1/distribution", authenticateDevice, async (req, res) => {
              (SELECT count(*)::int FROM housemix_music_source_rows WHERE tenant_id = ${tenant}) AS "musicRows",
              (SELECT count(*)::int FROM housemix_station_media WHERE tenant_id = ${tenant}) AS files
     `;
+    const devices = await db`SELECT id, label, device_role FROM local_devices WHERE tenant_id = ${tenant}
+      AND status = 'active' AND device_role IN ('primary_server','workstation') ORDER BY device_role, created_at, id`;
+    const online = new Set(distribution.devices(tenant));
+    let rank = 0;
+    const computers = devices.map(row => ({ label: row.label, badge: row.device_role === "primary_server" ? "P" : "S" + ++rank,
+      primary: row.device_role === "primary_server", mine: row.id === req.device.id, online: online.has(row.id),
+      ...distribution.delivered(tenant, row.id) }));
     return res.json({
+      computers,
       ...distribution.presence(tenant),
       ...distribution.activity(tenant),
       serverName,
@@ -776,6 +785,7 @@ server.listen(port, host, () => {
     stopTv = tv.stop;
   }
   if (programsEnabled) {
+    storeEmbeddedLogos(db).catch(() => console.warn("House Mix station logo not moved to the image store"));
     stopBlitzExpiry = startBlitzExpiry(db, tenant => {
       distribution.publish(tenant, "commercial");
       for (const wake of changeWaiters.get(`commercial:${tenant}`) || []) wake();

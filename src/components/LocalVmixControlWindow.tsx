@@ -4,6 +4,7 @@ import VmixControlSkeleton from "@/components/skeletons/VmixControlSkeleton";
 import {LocalVmixData} from "@/lib/vmixData";
 import {useDesktopMusicMode} from "@/hooks/useDesktopMusicMode";
 import {fetchTrackCover,getTrackCoverSync} from "@/lib/musicCoverResolver";
+import {Toaster as Sonner} from "@/components/ui/sonner";
 import {createDesktopRequest} from "./LocalHouseMixWorkspace";
 
 // The local vMix Control window: same VmixControl screen as online, fed by the station's database
@@ -51,6 +52,6 @@ export default function LocalVmixControlWindow(){
   </main>;
   if(!ready||mode.kind!=="local"||!request)return <VmixControlSkeleton/>;
   return <LocalVmixData request={request} ownerId={mode.config.sourceOwner}>
-    <VmixControl forcedConnected automationMode localAccount={{email}}/>
+    <VmixControl forcedConnected automationMode localAccount={{email}}/><Sonner/>
   </LocalVmixData>;
 }

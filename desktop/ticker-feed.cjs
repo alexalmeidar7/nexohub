@@ -11,6 +11,7 @@ const WEATHER_TTL = 10 * 60_000;
 const RSS_TTL = 4 * 60_000;
 const FAILURE_BACKOFF = 5 * 60_000;
 const MAX_BYTES = 1_000_000;
+const PAGE_BYTES = 4_000_000;
 const MAX_TITLES = 30;
 const MAX_FEEDS = 8;
 
@@ -23,6 +24,14 @@ function rssUrl(value) {
   if (host === "localhost" || host.endsWith(".localhost") || host === "0.0.0.0" || host === "::" || host === "::1" ||
       /^127\./.test(host) || /^169\.254\./.test(host) || /^fe80:/i.test(host)) return null;
   return url.href;
+}
+
+// A page the operator pasted as a link: only public addresses, never a machine of the station's network.
+function pageUrl(value) {
+  const url = rssUrl(value);
+  if (!url) return null;
+  const host = new URL(url).hostname;
+  return !host.includes(".") || /^(?:10|127)\.|^192\.168\.|^172\.(?:1[6-9]|2\d|3[01])\.|^\[/.test(host) ? null : url;
 }
 
 const entities = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
@@ -68,12 +77,12 @@ function forecast(data) {
 function createTickerFeed({ fetch = globalThis.fetch, now = Date.now, timeoutMs = 10_000 } = {}) {
   const entries = new Map();
 
-  async function download(url) {
+  async function download(url, limit = MAX_BYTES) {
     const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: "follow",
       headers: { accept: "application/rss+xml, application/atom+xml, application/json, text/xml;q=0.9, */*;q=0.5" } });
     if (!response.ok) throw Error(`http_${response.status}`);
     const declared = Number(response.headers.get("content-length"));
-    if (declared > MAX_BYTES) throw Error("feed_too_large");
+    if (declared > limit) throw Error("feed_too_large");
     const reader = response.body?.getReader();
     if (!reader) return "";
     const chunks = [];
@@ -82,7 +91,7 @@ function createTickerFeed({ fetch = globalThis.fetch, now = Date.now, timeoutMs 
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_BYTES) { await reader.cancel().catch(() => {}); throw Error("feed_too_large"); }
+      if (size > limit) { await reader.cancel().catch(() => {}); throw Error("feed_too_large"); }
       chunks.push(value);
     }
     return Buffer.concat(chunks).toString("utf8");
@@ -128,6 +137,12 @@ function createTickerFeed({ fetch = globalThis.fetch, now = Date.now, timeoutMs 
       return cached(`weather:${key}`, WEATHER_TTL, async () => forecast(JSON.parse(await download(
         `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}` +
         "&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,weather_code&timezone=auto&forecast_days=2"))));
+    },
+    async page(value) {
+      const url = pageUrl(value);
+      if (!url) return { ok: false, error: "invalid_page_url" };
+      try { return { ok: true, content: await download(url, PAGE_BYTES) }; }
+      catch (error) { return { ok: false, error: String(error?.message || error).slice(0, 120) }; }
     },
     rss: value => {
       const url = rssUrl(value);

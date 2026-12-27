@@ -193,6 +193,9 @@ export function stationSettingsPatch(input){
     vmix_url:v=>v===null||v===''||(boundedText(v,512,true)&&/^https?:\/\/[^\s/?#]+[^\s]*$/i.test(v.trim())),
     vmix_user:v=>optionalText(v,120),vmix_pass:v=>optionalText(v,240),
     weather_city:v=>optionalText(v,160),weather_lat:coordinate(90),weather_lon:coordinate(180),
+    // Cenário Interativo and Link Bio keep their whole form in one field, as the online tables did.
+    cenario_config:v=>v===null||(object(v)&&jsonSize(v)<=512*1024),
+    link_bio:v=>v===null||(object(v)&&jsonSize(v)<=128*1024),
   });
 }
 const nullableUuid=v=>v===null||commercialUuid(v);
@@ -233,13 +236,25 @@ export function vmixPatch(domain,input){
   return null;
 }
 
+// Cadastro de Ouvintes: the same columns the original screen saves.
+function listenerPatch(input){
+  if(!Object.keys(input).length)return null;
+  return pick(input,{
+    nome:v=>boundedText(v,240,true),cpf:v=>optionalText(v,32),telefone:v=>optionalText(v,64),email:v=>optionalText(v,254),
+    setor:v=>optionalText(v,160),cidade:v=>optionalText(v,160),data_nascimento:v=>v===null||day(v),escolaridade:v=>optionalText(v,80),
+    renda:v=>optionalText(v,80),sexo:v=>optionalText(v,40),pontuacao:v=>v===null||Number.isFinite(v)&&Math.abs(v)<=1e9,
+    origem_cadastro:v=>optionalText(v,80),banido:v=>typeof v==='boolean',banido_at:nullableTime,banido_motivo:v=>optionalText(v,2000),
+    created_at:nullableTime,
+  });
+}
+
 export function commercialPatch(domain, input) {
   if (!commercialDomain(domain) || !input || typeof input !== 'object' || Array.isArray(input)) return null;
   if (Object.hasOwn(interactionScreens,domain)) return interactionPatch(domain,input);
   if (domain === 'channels') return channelPatch(input);
   if (domain === 'station-profile') return companyPatch(input);
   if (domain === 'station-settings') return stationSettingsPatch(input);
-  if (domain === 'ouvintes') return null; // read-only in Plan A: imported without sensitive fields
+  if (domain === 'ouvintes') return listenerPatch(input);
   if (Object.hasOwn(sorteioDomains,domain)) return sorteioPatch(domain,input);
   if (Object.hasOwn(audienceDomains,domain)) return null; // read-only in Plan A: history imported from the cloud
   if (Object.hasOwn(vmixDomains,domain)) return vmixPatch(domain,input);

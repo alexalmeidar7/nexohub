@@ -8,6 +8,11 @@ function localModeRequestAllowed(raw) {
   try { url = new URL(raw); } catch { return false; }
   if (["http:", "ws:"].includes(url.protocol)) return url.host === NDI_HOST && url.pathname.startsWith("/ndi/");
   if (url.protocol !== "https:" || url.port) return false;
+  // Public information of the screens: weather, quotes, cities of Brazil, the versions page and the video editor's encoder.
+  if (url.hostname === "api.github.com") return url.pathname.startsWith("/repos/alexalmeidar7/nexohub/releases");
+  if (["cdn.jsdelivr.net", "unpkg.com"].includes(url.hostname)) return /^\/(?:npm\/)?@ffmpeg\//.test(url.pathname);
+  if (["api.open-meteo.com", "geocoding-api.open-meteo.com", "nominatim.openstreetmap.org", "economia.awesomeapi.com.br",
+    "servicodados.ibge.gov.br"].includes(url.hostname)) return true;
   return ["itunes.apple.com", "api.deezer.com"].includes(url.hostname) ||
     url.hostname.endsWith(".mzstatic.com") || url.hostname.endsWith(".dzcdn.net");
 }
