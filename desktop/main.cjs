@@ -1897,6 +1897,8 @@ app.whenReady().then(async () => {
       if (!pairedWorkstation) void startLocalRuntime();
       if (!isLocutor) ndiBridge = startNdiBridge({ executablePath: path.join(app.isPackaged ? process.resourcesPath : __dirname, "runtime", "ndi-bridge", "NexoHubBridge.exe") });
       createMainWindow();
+      // The station updates from the public releases (GitHub) in local mode too; nothing goes to the cloud.
+      if (!isLocutor) { configureAutoUpdater(); scheduleDesktopUpdates(); }
       return;
     }
     configureAutoUpdater();

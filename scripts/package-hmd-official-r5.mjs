@@ -23,6 +23,28 @@ assert.equal(pkg.build.appId,"br.com.nexobrasil.housemix");
 assert.equal(pkg.build.productName,"House Mix Desktop");
 assert.equal(pkg.build.publish.repo,"nexohub");
 const replace=(s,a,b)=>{assert.equal(s.split(a).length,2,a);return s.replace(a,()=>b)};
+// An update never touches arquivos_locais: the vMix keeps its XML files and images open there, so the folder cannot
+// be moved while it is on air (Windows refuses, and the installation stopped with no message). The program files are
+// replaced in place instead of running the previous uninstaller. Only a computer without House Mix takes the usual path.
+const inPlace=[
+  'Var /GLOBAL hmInPlace',
+  'StrCpy $hmInPlace "0"',
+  '${If} ${FileExists} "$INSTDIR.housemix-preserved\\*.*"',
+  '${AndIfNot} ${FileExists} "$INSTDIR\\arquivos_locais\\*.*"',
+  '  ; An older installation stopped half way: its folder goes back to its place.',
+  '  CreateDirectory "$INSTDIR"',
+  '  Rename "$INSTDIR.housemix-preserved" "$INSTDIR\\arquivos_locais"',
+  '  ClearErrors',
+  '${EndIf}',
+  '${If} ${FileExists} "$INSTDIR\\arquivos_locais\\*.*"',
+  '${OrIf} ${FileExists} "$INSTDIR\\${APP_EXECUTABLE_FILENAME}"',
+  '  StrCpy $hmInPlace "1"',
+  '  RMDir /r "$INSTDIR\\resources"',
+  '  RMDir /r "$INSTDIR\\locales"',
+  '  ClearErrors',
+  '${EndIf}',
+  '${If} $hmInPlace == "0"',
+].join("\n")+"\n";
 // Use a private NSIS template copy. The previous NSIS uninstaller removes the
 // entire installation tree, including station media. Move it outside on the
 // same volume after app shutdown, then put it back before extracting binaries.
@@ -52,8 +74,8 @@ if(!process.argv.includes("--resume")){
     for(const [a,b] of edits)s=replace(s,a,b);
     write(join(dir,file),s);
   };
-  const old="!insertmacro uninstallOldVersion SHELL_CONTEXT";
-  patch("installSection.nsh",[[old,protect+old],["SetOutPath $INSTDIR",restore+"SetOutPath $INSTDIR"]]);
+  const old="!insertmacro uninstallOldVersion SHELL_CONTEXT\n!insertmacro handleUninstallResult SHELL_CONTEXT\n";
+  patch("installSection.nsh",[[old,inPlace+old+"${EndIf}\n"]]);
   const remove="RMDir /r $INSTDIR";
   patch("uninstaller.nsh",[["# delete the installed files",protect+"# delete the installed files"],[remove,remove+restore],
     ["        Call un.restoreFiles","        Call un.restoreFiles"+restore]]);
