@@ -904,13 +904,15 @@ function useStudioArtwork(request?:LocalProgramsRequest,reference?:string) {
   const [resolved,setResolved]=useState("");
   useEffect(()=>{
     if(!request)return;
-    let live=true;
+    let live=true,timer:number|undefined;
     setResolved("");
     const hash=/^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(reference??"")?.[1];
-    if(hash)void request("media",hash).then(result=>{
+    // On a secondary the image comes over the network: a failure is tried again instead of leaving the scene black.
+    const load=(left:number)=>void request("media",hash).then(result=>{
       if(live&&typeof result==="string"&&/^data:image\/(png|jpeg|gif|webp|avif);base64,/.test(result))setResolved(result);
-    }).catch(()=>{});
-    return ()=>{live=false;};
+    }).catch(()=>{if(live&&left>0)timer=window.setTimeout(()=>load(left-1),5000);});
+    if(hash)load(5);
+    return ()=>{live=false;window.clearTimeout(timer);};
   },[request,reference]);
   return resolved;
 }

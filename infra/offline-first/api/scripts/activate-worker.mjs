@@ -1,5 +1,5 @@
 import postgres from "postgres";
-import {activate} from "../activate-station.mjs";
+import {activate,relinkFromArchive} from "../activate-station.mjs";
 import {verifyOperatorPassword,hashOperatorPassword} from "../local-operator-password.mjs";
 import {operatorLogin} from "../operator-login.mjs";
 import {activateFromPackage} from "../emergency-activate.mjs";
@@ -66,7 +66,7 @@ try{
   if(url.hostname!=="127.0.0.1"||url.port!=="55433"||url.pathname!=="/housemix_local")throw Error("database");
   db=postgres(url.href,{max:1,connect_timeout:6,onnotice:()=>{}});
   // Read-only row counts, compared before and after a database move.
-  const result=input.action==="inventory"?{counts:await inventory(db)}:input.action==="password"?await passwordState(db,input):input.action==="local-login"?await localLogin(db,input):input.action==="reset-password"?await resetPassword(db,input):input.action==="local-email"?await localEmail(db,input):input.package?await activateFromPackage(db,input,progress=>send({progress})):await activate(db,input,progress=>send({progress}));
+  const result=input.action==="inventory"?{counts:await inventory(db)}:input.action==="password"?await passwordState(db,input):input.action==="local-login"?await localLogin(db,input):input.action==="reset-password"?await resetPassword(db,input):input.action==="relink-media"?await relinkFromArchive(db,input):input.action==="local-email"?await localEmail(db,input):input.package?await activateFromPackage(db,input,progress=>send({progress})):await activate(db,input,progress=>send({progress}));
   send({result});
 }catch(e){
   const safe=["identity","database","station","settings","existing","authority","principal","capacity","media","source","changed","count","quota","password","integrity","incomplete","programs","archive","package","package-key","package-format"];

@@ -157,6 +157,20 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
     ensure(saved.deviceId===identity().deviceId&&stateOf(root).state==="prepared","existing");
     return saved;
   }
+  // Once per computer: images that came in the copy but were left without a link (online addresses ending in "?t=…").
+  async function relinkMedia(){
+    const done=path.join(root,"media-relink-1.json");
+    if(fs.existsSync(done)||!fs.existsSync(profileFile))return null;
+    const saved=load(),s=stateOf(root);
+    if(!saved?.archiveId||!s.media)return null;
+    for(const until=Date.now()+180000;!(ready()&&await healthy())&&Date.now()<until;)await delay(2000);
+    if(busy||!ready())return null;
+    const r=await worker(exe,{action:"relink-media",owner:saved.owner,station:s.config?.station,deviceId:saved.deviceId,
+      deviceKey:saved.deviceKey,media:s.media,archiveId:saved.archiveId},()=>{},600000);
+    log(`station images linked records=${r.records} images=${r.images} missing=${r.missing} ${Object.entries(r.domains).map(([k,n])=>k+"="+n).join(" ")}`);
+    fs.writeFileSync(done,JSON.stringify({records:r.records,images:r.images,missing:r.missing}));
+    return r;
+  }
   async function status(owner,email){
     const s=stateOf(root),bound=!s.config||s.config.owner===owner;
     const active=bound&&fs.existsSync(profileFile);
@@ -517,6 +531,6 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       progress[owner]={...progress[owner],phase:reason==="cancelled"?"cancelled":"failed",reason,finishedAt:now(),updatedAt:now()};
     }finally{busy=false;cancellable=false;controller=null}
   }
-  return {load,handle,status,isBusy:()=>busy};
+  return {load,handle,status,relinkMedia,isBusy:()=>busy};
 }
 module.exports={createActivation,stateOf,sessionEnv,executeWorker};

@@ -10,6 +10,7 @@ const { createLocalServerLog } = require("./local-server-log.cjs");
 const { createLocalRuntimeSupervisor } = require("./local-runtime-supervisor.cjs");
 const { createRuntimeRepair } = require("./local-runtime-repair.cjs");
 const stationLink = require("./station-link.cjs");
+const { createStationMediaCache } = require("./station-media-cache.cjs");
 const { createWorkstationPairing, workstationEnvironment } = require("./workstation-pairing.cjs");
 const { createLocalProgramApi } = require("./local-program-api.cjs");
 const { createLocalMusicApi } = require("./local-music-api.cjs");
@@ -946,9 +947,14 @@ function configureDesktopIpc() {
   });
   ipcMain.handle("housemix:assets-init", (_event, slug) => ensureAccountLocalAssetFolders(slug));
   const programSessions = new WeakMap();
+  // One reader for every image of the station (screens, XML files, gallery).
+  const stationMedia = createStationMediaCache({
+    read: (token, sha) => createLocalProgramApi(localEnv).media(token, sha),
+    directory: pairedWorkstation ? path.join(app.getPath("userData"), "station-media") : null,
+  });
   if (localWorkspace) localMediaReader = createLocalMediaReader({
     session: () => (mainWindow && !mainWindow.isDestroyed() ? programSessions.get(mainWindow.webContents) : undefined),
-    read: (token, sha) => createLocalProgramApi(localEnv).media(token, sha),
+    read: stationMedia,
   });
   const studioFeeds = new WeakMap();
   const programLoginAttempts = new WeakMap();
@@ -984,7 +990,7 @@ function configureDesktopIpc() {
     try { return await handleLocalPrograms(event, operation, value); }
     catch (error) {
       if (["write", "commercial-save", "commercial-upload", "script-save"].includes(operation)) {
-        writeLocalServerLog(`save failed op=${operation} reason=${String(error?.message ?? "unknown").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60)}`);
+        writeLocalServerLog(`save failed op=${operation}${typeof value?.domain === "string" ? " domain=" + value.domain.replace(/[^a-z-]/g, "").slice(0, 40) : ""} reason=${String(error?.message ?? "unknown").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60)}`);
       }
       if (!before || !localWorkspace || !localSession?.resume || !sessionEnded(error) || ["login", "logout"].includes(operation)) throw error;
       // Another request may have renewed it meanwhile.
@@ -1084,7 +1090,7 @@ function configureDesktopIpc() {
               if(stat.isFile()&&stat.size>8)return target;
               throw Error("invalid_local_studio_artwork");
             }catch(error){if(error?.code!=="ENOENT")throw error;}
-            const source=await api.media(token,hash);
+            const source=await stationMedia(token,hash);
             const image=/^data:(image\/(?:png|jpeg|gif|webp|avif));base64,([A-Za-z0-9+/=]+)$/.exec(source);
             if(!active()||!image)throw Error("invalid_local_studio_artwork");
             await writePng(target,Buffer.from(image[2],"base64"),image[1]);
@@ -1134,7 +1140,7 @@ function configureDesktopIpc() {
       return result;
     }
     if (operation === "list" || operation === "media") {
-      const result = await (operation === "list" ? api.read(token) : api.media(token, value));
+      const result = await (operation === "list" ? api.read(token) : stationMedia(token, value));
       if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
       return result;
     }
@@ -1863,6 +1869,8 @@ app.whenReady().then(async () => {
         const remembered=saved?readLocalSession():null;
         // This computer has the station's local database: it opens on the normal login screen, which uses the
         // local password; a remembered session ("Mantenha-me conectado") opens already signed in.
+        // Images that came with the copy but were left without a link are linked once, in the background.
+        if(saved)void activation.relinkMedia().catch(error=>writeLocalServerLog(`station images not linked reason=${String(error?.message??"unknown").replace(/[^A-Za-z0-9_.-]/g,"").slice(0,60)}`));
         if(saved){primarySession=saved;localWorkspace=true;
           if(remembered){localSession=remembered;if(remembered.once)writeLocalSession(remembered,false,true);}}
       }

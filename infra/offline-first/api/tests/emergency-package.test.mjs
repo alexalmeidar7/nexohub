@@ -3,7 +3,7 @@
 // a wrong key is refused, then the copy and the switch run from the file with no request at all.
 // Afterwards a local change lands in the journal (038); the copy itself does not.
 import {cloudReader} from "../activation-cloud.mjs";
-import {collectObjects,storageLinks} from "../activate-station.mjs";
+import {collectObjects,storageLinks,relinkFromArchive} from "../activate-station.mjs";
 import {writePackage,newPackageKey,readPackageIdentity} from "../emergency-package.mjs";
 import {activateFromPackage} from "../emergency-activate.mjs";
 import {randomUUID,randomBytes} from "node:crypto";
@@ -33,6 +33,11 @@ try{
   const bia=own({nome:"Bia",ativo:true}),deleted=randomUUID();
   data.apresentadores=[bia];data.programas[0].apresentador_id=deleted;data.programas[0].apresentadores_ids=[deleted,bia.id];
   data.programas[1].apresentador_id=deleted;data.programas[1].apresentadores_ids=[deleted];
+  // Scene art, presenter photo and program cover exactly as the online saved them: address plus "?t=…".
+  const scene=own({nome:"2tv - bonus",rows:1,cols:2,programa_ids:[]}),artUrl=origin+"/storage/v1/object/public/cenario-estudio/"+owner+"/"+scene.id+"/arte-1.webp";
+  const art=Buffer.concat([png,randomBytes(900)]);
+  data.cenario_estudio_grupos=[scene];data.cenario_estudio_tvs=[own({grupo_id:scene.id,posicao:0,imagem_url:artUrl+"?t=1766000000000"})];
+  bia.foto=artUrl+"?t=2";data.programas[0].capa=artUrl+"?t=3";
   data.teleprompters=[own({titulo:"TP",conteudo:longText})];
   data.musicas_tocadas=[1,1,2].map((n,i)=>own({artista:"Ana",musica:"Som "+i,playback_start_ms:Date.parse("2026-12-01T10:00:00Z")+n*1000}));
   // 1. The generator side: read once, collect the objects that exist, leave out the one that does not.
@@ -40,17 +45,18 @@ try{
     u=new URL(String(u));
     if(u.pathname==="/auth/v1/user")return Response.json({id:owner,email:"titular@example.invalid",email_confirmed_at:"ok"});
     if(u.href===selo)return new Response(png,{headers:{"content-type":"image/png","content-length":String(png.length)}});
+    if(u.href===artUrl)return new Response(art,{headers:{"content-type":"image/png","content-length":String(art.length)}});
     if(u.pathname.startsWith("/storage/"))return new Response(null,{status:404});
     const rows=data[u.pathname.split("/").pop()]??[];
     return Response.json(rows,{headers:{"content-range":(rows.length?"0-"+(rows.length-1):"*")+"/"+rows.length}});
   };
   const reader=cloudReader({origin,apiKey:"sb_publishable_example",accessToken:"x",owner,deviceId:"00000000-0000-4000-8000-000000000001",request});
   const identity=await reader.identify(),snapshot=await reader.snapshot(identity);
-  assert.deepEqual([...storageLinks(snapshot,{origin}).keys()].sort(),[gone,selo].sort());
+  assert.deepEqual([...storageLinks(snapshot,{origin}).keys()].sort(),[gone,selo,artUrl].sort());
   const skipped=[{url:gone,reason:"absent"}];
   const objects=await collectObjects(snapshot,{origin},()=>{},async()=>"x",request,new Set([gone]));
-  const files=[{url:selo,bytes:png,type:"image/png"}];
-  assert.equal(objects.manifest.length,1);
+  const files=[{url:selo,bytes:png,type:"image/png"},{url:artUrl,bytes:art,type:"image/png"}];
+  assert.equal(objects.manifest.length,2);
   const dir=await mkdtemp(join(tmpdir(),"hmd-pkg-")),file=join(dir,"radio.hmpkg"),key=newPackageKey();
   await writePackage(file,{key,snapshot,objects:files,skipped,identity:{owner,station,name,email:identity.email,origin,backupAt:"2026-12-21T19:11:21.000Z",counts:{programs:2}}});
   await assert.rejects(readPackageIdentity(file,newPackageKey()),/package-key/);
@@ -64,12 +70,12 @@ try{
   const journalBefore=(await db`SELECT count(*)::int AS n FROM housemix_local_change_journal`)[0].n;
   const copied=await activateFromPackage(db,input,()=>{});
   assert.equal(copied.deferredMedia,1,"the absent image keeps its link");
-  assert.equal(copied.files,2,"the program image and the one written inside the records");
+  assert.equal(copied.files,3,"the program image, the scene art and the one written inside the records");
   await assert.rejects(activateFromPackage(db,{...input,package:{path:file,key:newPackageKey()}},()=>{}),/package-key/);
   const t=tenant.id;
   const journalAfterCopy=(await db`SELECT count(*)::int AS n FROM housemix_local_change_journal`)[0].n;
   assert.equal(journalAfterCopy,journalBefore,"the copy is not a local change");
-  await activateFromPackage(db,{...input,action:"activate",fingerprint:copied.fingerprint},()=>{});
+  const activated=await activateFromPackage(db,{...input,action:"activate",fingerprint:copied.fingerprint},()=>{});
   const [counts]=await db`SELECT (SELECT count(*) FROM housemix_imported_program_sources WHERE tenant_id=${t})::int AS programs,
     (SELECT count(*) FROM housemix_local_authority WHERE tenant_id=${t} AND plan='A')::int AS authority,
     (SELECT count(*) FROM local_operator_accounts WHERE tenant_id=${t} AND email='titular@example.invalid')::int AS account`;
@@ -87,6 +93,24 @@ try{
     (SELECT count(*) FROM housemix_music_source_rows WHERE tenant_id=${t} AND kind='history')::int AS archived`;
   assert.deepEqual(music,{plays:2,archived:3},"the repeated play stays only in the archive");
   console.log("PASS heavy records: images moved to the local media, long text kept, repeated play did not stop the copy");
+  // Images saved online with "?t=…" arrive linked; a station copied before this correction is repaired from its own archive.
+  const artRef="/__housemix_program_media/"+(await db`SELECT sha256 FROM housemix_station_media WHERE tenant_id=${t} AND content=${art}`)[0].sha256;
+  const look=async()=>({scene:(await db`SELECT data FROM housemix_commercial_records WHERE tenant_id=${t} AND domain='studio-images'`)[0].data,
+    photo:(await db`SELECT data->>'foto' v FROM housemix_presenter_catalog WHERE tenant_id=${t} AND id=${bia.id}`)[0].v,
+    cover:(await db`SELECT data->>'capa' v FROM housemix_local_programs WHERE tenant_id=${t} AND id=${data.programas[0].id}`)[0].v});
+  let seen=await look();
+  assert.deepEqual([seen.scene.tvs[0].imagem_url,seen.photo,seen.cover],[artRef,artRef,artRef]);
+  await db`UPDATE housemix_commercial_records SET data=${db.json({...seen.scene,nome:"Nome editado na radio",tvs:[{...seen.scene.tvs[0],imagem_url:artUrl+"?t=1766000000000"}]})} WHERE tenant_id=${t} AND domain='studio-images'`;
+  await db`DELETE FROM housemix_station_media WHERE tenant_id=${t} AND content=${art}`.catch(()=>{});
+  const repair={deviceKey:input.deviceKey,deviceId,owner,station,media:input.media,archiveId:activated.archiveId};
+  const repaired=await relinkFromArchive(db,repair);
+  assert.deepEqual([repaired.domains,repaired.missing],[{"studio-images":1},1],"only the scene changed; the image absent from the backup keeps its link");
+  seen=await look();
+  assert.equal(seen.scene.nome,"Nome editado na radio");assert.equal(seen.scene.tvs[0].imagem_url,artRef);
+  assert.equal((await db`SELECT count(*)::int n FROM housemix_station_media WHERE tenant_id=${t} AND content=${art}`)[0].n,1);
+  assert.equal((await relinkFromArchive(db,repair)).records,0,"running again changes nothing");
+  await assert.rejects(relinkFromArchive(db,{...repair,deviceKey:randomBytes(32).toString("base64url")}));
+  console.log("PASS images saved with a cache suffix are linked, and a station copied before is repaired from its own archive");
   // 3. A change made in local mode is journaled, without secrets or media bytes.
   const [row]=await db`SELECT id FROM housemix_local_programs WHERE tenant_id=${t} LIMIT 1`;
   assert.ok(row,"local program row");

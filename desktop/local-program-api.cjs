@@ -310,7 +310,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       if (domain !== "programs") throw new Error("invalid_local_domain");
       if (typeof sha !== "string" || !/^[a-f0-9]{64}$/.test(sha)) throw new Error("invalid_media_reference");
       const response = await sendWithRecovery(`/v1/programs/media/${sha}`, "GET", () => ({
-        method: "GET", redirect: "error", signal: AbortSignal.timeout(10_000),
+        method: "GET", redirect: "error", signal: AbortSignal.timeout(loopback ? 10_000 : 60_000),
         headers: { authorization: `Bearer ${deviceKey}`, "x-housemix-operator-session": token },
       }));
       const mime = response.headers.get("content-type");

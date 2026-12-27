@@ -57,8 +57,10 @@ try {
       await activateFromPackage(db, { ...input, action: "activate", fingerprint: copied.fingerprint }, () => {});
       const [n] = await db`SELECT (SELECT count(*) FROM housemix_local_programs WHERE tenant_id=${tenant.id})::int AS programs,
         (SELECT count(*) FROM housemix_commercial_records WHERE tenant_id=${tenant.id} AND domain='clients')::int AS clients,
-        (SELECT count(*) FROM housemix_station_media WHERE tenant_id=${tenant.id})::int AS media`;
-      console.log(`  OK     ${identity.name}   ${n.programs} programas, ${n.clients} clientes, ${n.media} imagens, ${copied.deferredMedia} imagens faltando   ${Math.round((Date.now() - started) / 1000)}s`);
+        (SELECT count(*) FROM housemix_station_media WHERE tenant_id=${tenant.id})::int AS media,
+        (SELECT count(*) FROM housemix_commercial_records WHERE tenant_id=${tenant.id} AND domain='studio-images' AND NOT inactive)::int AS scenes,
+        (SELECT count(*) FROM housemix_commercial_records WHERE tenant_id=${tenant.id} AND domain='studio-images' AND NOT inactive AND data->'tvs'->0->>'imagem_url' LIKE '/__housemix_program_media/%')::int AS art`;
+      console.log(`  OK     ${identity.name}   ${n.programs} programas, ${n.clients} clientes, ${n.media} imagens, ${copied.deferredMedia} imagens faltando, cenarios com imagem: ${n.art} de ${n.scenes}   ${Math.round((Date.now() - started) / 1000)}s`);
     } catch (error) {
       failures++;
       const cause = [error?.message, error?.detail, error?.code, error?.constraint_name].filter(Boolean).join(" | ").replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "***").replace(/\s+/g, " ").slice(0, 300);

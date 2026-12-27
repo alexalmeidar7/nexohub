@@ -5,6 +5,7 @@ import {join} from "node:path";
 import {cloudReader,digest} from "./activation-cloud.mjs";
 import {hashOperatorPassword,normalizeOperatorEmail,verifyOperatorPassword} from "./local-operator-password.mjs";
 import {importStationPrograms} from "./scripts/import-station-programs.mjs";
+import {relinkStationMedia} from "./station-media-relink.mjs";
 import {importStationMusic} from "./scripts/import-station-music.mjs";
 
 const hash=b=>createHash("sha256").update(b).digest();
@@ -98,6 +99,24 @@ function requireStationData(snapshot,owner,station){
   // A complete read with no active program: the station has no schedule yet.
   check(snapshot.program.programs.some(p=>p.user_id===owner&&p.ativo===true),"programs");
 }
+// A station already copied: its files are in the encrypted copy of this computer, so images left without a link are
+// linked now. No package, password or network; nothing else of the station changes.
+export async function relinkFromArchive(db,{deviceKey,deviceId,owner,station,media,archiveId}){
+  check(/^[a-zA-Z0-9_-]{43}$/.test(deviceKey??""),"identity");
+  const [tenant,...others]=await db`SELECT id FROM tenants WHERE status='active' LIMIT 2`;
+  check(tenant&&!others.length,"existing");
+  const key=hash("hmd-archive-v1:"+deviceKey),folder=join(media,"HouseMix-"+tenant.id);
+  const {snapshot,manifest}=JSON.parse(await verifyArchive(folder,key,archiveId));
+  check(snapshot.station.id===station&&snapshot.station.user_id===owner,"archive");
+  const byUrl=new Map(manifest.map(o=>[o.url,o.sha]));
+  return db.begin(async tx=>{
+    await tx`SELECT id FROM tenants WHERE id=${tenant.id} FOR UPDATE`;
+    const [device]=await tx`SELECT device_key_hash FROM local_devices WHERE id=${deviceId} AND tenant_id=${tenant.id} AND status='active' AND device_role='primary_server'`;
+    check(device&&hash(deviceKey).equals(device.device_key_hash),"existing");
+    return relinkStationMedia(tx,{tenant:tenant.id,device:deviceId,subject:owner,
+      readObject:async url=>byUrl.has(url)?verifyArchive(folder,key,byUrl.get(url)):null});
+  });
+}
 // options (emergency package only, never from the renderer): skip = objects left out of the package;
 // allowDeferredMedia = those fields keep their link and the copy still completes (count in the result).
 export async function activate(db,input,report,reader=cloudReader({...input,report}),request=fetch,options={}){
@@ -188,6 +207,10 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
     check(!programs.scriptConflicts,"media","script conflicts="+programs.scriptConflicts);
     check(!programs.storage?.deferred||options.allowDeferredMedia===true,"media","images not downloaded="+programs.storage?.deferred);
     check(!programs.commercialResult?.conflicts,"media","record conflicts="+programs.commercialResult?.conflicts);
+    // Links with a cache suffix, and any other field the importer does not know, also find their copied file.
+    const byUrl=new Map(objects.manifest.map(o=>[o.url,o.sha]));
+    const relinked=await relinkStationMedia(tx,{tenant:t,device:deviceId,subject:owner,
+      readObject:async url=>byUrl.has(url)?verifyArchive(folder,key,byUrl.get(url)):null});
     report({phase:"music"});
     await importStationMusic({source,target,binding,apply:true,incremental:!fresh});
     const [counts]=await tx`SELECT
@@ -211,7 +234,7 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
     check(last.station===station&&last.owner===owner&&last.deviceId===deviceId,"principal");
     if(action==="activate"&&!authority)
       await tx`INSERT INTO housemix_local_authority(tenant_id,plan,epoch) VALUES(${t},'A',1)`;
-    return {fingerprint,archiveId,tenant:t,slug:tenant.slug,rows:snapshot.rows,bytes:snapshot.bytes,deferredMedia:programs.storage?.deferred??0,
+    return {fingerprint,archiveId,tenant:t,slug:tenant.slug,rows:snapshot.rows,bytes:snapshot.bytes,deferredMedia:Math.max(programs.storage?.deferred??0,relinked.missing),
       mediaBytes:[...verified.values()].reduce((n,size)=>n+size,0),files:verified.size};
   });
   return result;
