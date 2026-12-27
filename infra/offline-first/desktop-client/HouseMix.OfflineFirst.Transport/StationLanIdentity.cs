@@ -63,13 +63,39 @@ public sealed class StationLanIdentity(string directory)
     {
         var network = ResolveNetwork(nodePath, port);
         if (network is null) return null;
+        var material = await ExportAsync().ConfigureAwait(false);
+        return material is null ? null : new StationLanBinding(network.Value.Address, network.Value.Cidr,
+            material.Value.Certificate, material.Value.PrivateKey);
+    }
+
+    /// <summary>The certificate and key the local server presents to the secondaries, as PEM.</summary>
+    public async Task<(string Certificate, string PrivateKey)?> ExportAsync()
+    {
         using var certificate = await LoadAsync().ConfigureAwait(false);
         if (certificate is null || DateTime.UtcNow >= certificate.NotAfter.ToUniversalTime() ||
             DateTime.UtcNow < certificate.NotBefore.ToUniversalTime()) return null;
         using var key = certificate.GetRSAPrivateKey();
         if (key is null) throw new CryptographicException("Station certificate has no private key.");
-        return new StationLanBinding(network.Value.Address, network.Value.Cidr,
-            certificate.ExportCertificatePem(), key.ExportPkcs8PrivateKeyPem());
+        return (certificate.ExportCertificatePem(), PrivateKeyPem(key));
+    }
+
+    // Windows loads a PFX key as exportable only in encrypted form: the plain export is refused
+    // ("operation not supported"). The key goes out encrypted with a throwaway password and comes back in memory.
+    private static string PrivateKeyPem(RSA key)
+    {
+        try
+        {
+            return key.ExportPkcs8PrivateKeyPem();
+        }
+        catch (CryptographicException)
+        {
+            var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+            var encrypted = key.ExportEncryptedPkcs8PrivateKey(password,
+                new PbeParameters(PbeEncryptionAlgorithm.Aes256Cbc, HashAlgorithmName.SHA256, 2048));
+            using var plain = RSA.Create();
+            plain.ImportEncryptedPkcs8PrivateKey(password, encrypted, out _);
+            return plain.ExportPkcs8PrivateKeyPem();
+        }
     }
 
     private (string Address, string Cidr)? ResolveNetwork(string nodePath, int port) =>
@@ -164,16 +190,17 @@ internal static class StationLanFirewall
             var type = Type.GetTypeFromProgID("HNetCfg.FwPolicy2");
             if (type is null) return false;
             dynamic policy = Activator.CreateInstance(type)!;
-            const int privateProfile = 2;
-            // Another card may be on a different profile; the rules below only open the private one.
-            if (((int)policy.CurrentProfileTypes & privateProfile) == 0) return false;
-            // The station already runs without the Windows firewall: there is no rule to check.
-            if (!policy.FirewallEnabled[privateProfile]) return true;
-            if (policy.BlockAllInboundTraffic[privateProfile] || policy.DefaultInboundAction[privateProfile] != 0)
-                return false;
+            // The station's own networks: a Windows domain (1) and a private network (2). Never a public one.
+            var trusted = new[] { 1, 2 }.Where(profile => ((int)policy.CurrentProfileTypes & profile) != 0).ToArray();
+            // A station that already runs without the Windows firewall on them has no rule to check.
+            if (trusted.Any(profile => !(bool)policy.FirewallEnabled[profile])) return true;
+            trusted = trusted.Where(profile => !(bool)policy.BlockAllInboundTraffic[profile] &&
+                (int)policy.DefaultInboundAction[profile] == 0).ToArray();
+            if (trusted.Length == 0) return false;
             var expectedPort = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
             bool Matches(dynamic rule, int protocol, string localAddresses) =>
-                rule.Enabled && rule.Direction == 1 && rule.Profiles == privateProfile && rule.Action == 1 &&
+                rule.Enabled && rule.Direction == 1 && ((int)rule.Profiles & 4) == 0 &&
+                trusted.Any(profile => ((int)rule.Profiles & profile) != 0) && rule.Action == 1 &&
                 rule.Protocol == protocol && rule.LocalPorts == expectedPort && !rule.EdgeTraversal &&
                 string.Equals(rule.ApplicationName, nodePath, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(rule.RemoteAddresses, "LocalSubnet", StringComparison.OrdinalIgnoreCase) &&

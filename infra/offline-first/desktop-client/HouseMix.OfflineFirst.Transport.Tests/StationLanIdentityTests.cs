@@ -24,6 +24,12 @@ public sealed class StationLanIdentityTests
             await identity.PrepareAsync();
             Assert.Equal(pem, await File.ReadAllTextAsync(identity.CertificatePath));
             Assert.Equal(protectedBytes, await File.ReadAllBytesAsync(Path.Combine(directory.FullName, "station-lan-identity.bin")));
+            // The local server must be able to present it: certificate and private key as a matching PEM pair.
+            var material = await identity.ExportAsync();
+            Assert.NotNull(material);
+            Assert.Equal(pem, material.Value.Certificate);
+            using var served = X509Certificate2.CreateFromPem(material.Value.Certificate, material.Value.PrivateKey);
+            Assert.True(served.HasPrivateKey);
         }
         finally
         {

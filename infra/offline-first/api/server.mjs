@@ -826,6 +826,8 @@ if (lan) {
       loadEvents: loadMusicEvents, cursorExists: musicCursorExists, acknowledge: acknowledgeMusic,
     });
   }
+  // A problem on the network never stops the station's own database and screens.
+  lanServer.on("error", error => console.warn("House Mix LAN unavailable: " + (error?.code ?? "error")));
   lanServer.listen(port, lan.host, () => {
     if (musicLanEnabled || programsLanEnabled) {
       stopDiscovery = lanDiscovery.advertiseLocalServer({

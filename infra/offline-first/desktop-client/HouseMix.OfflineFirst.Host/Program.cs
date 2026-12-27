@@ -102,7 +102,7 @@ internal static class Program
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or CryptographicException or NetworkInformationException)
                 {
-                    Console.Error.WriteLine("HOUSEMIX_LOCAL_LAN_CONFIG_UNAVAILABLE");
+                    Console.Error.WriteLine($"HOUSEMIX_LOCAL_LAN_CONFIG_UNAVAILABLE {exception.GetType().Name} 0x{exception.HResult:X8}");
                     return null;
                 }
             }
