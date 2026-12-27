@@ -35,7 +35,7 @@
   DetailPrint "House Mix: fechando o House Mix aberto em segundo plano..."
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /IM "House Mix Desktop.exe" /T /F'
   Pop $0
-  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "Get-Process | Where-Object { $$_.Path -and $$_.Path.StartsWith(''$INSTDIR\resources\runtime'', [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue"'
+  nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "Get-Process | Where-Object { $$_.Path -and $$_.Path.StartsWith('$INSTDIR\resources\runtime', [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue"`
   Pop $0
   Sleep 3000
 !macroend
