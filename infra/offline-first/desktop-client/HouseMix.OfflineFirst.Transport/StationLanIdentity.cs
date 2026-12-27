@@ -13,6 +13,8 @@ public sealed record StationLanBinding(string Address, string Cidr, string Certi
     public override string ToString() => $"Station LAN {Address} ({Cidr})";
 }
 
+public sealed record StationNetwork(string Address, string Cidr, bool Gateway, bool Wired);
+
 [SupportedOSPlatform("windows")]
 public sealed class StationLanIdentity(string directory)
 {
@@ -75,15 +77,35 @@ public sealed class StationLanIdentity(string directory)
 
     public static (string Address, string Cidr)? SelectNetwork()
     {
+        // A vMix computer often has a second card (NDI, cameras): the station network is the one with a gateway,
+        // wired before Wi-Fi. Without a gateway anywhere, a single private network still works.
         var candidates = NetworkInterface.GetAllNetworkInterfaces()
             .Where(adapter => adapter.OperationalStatus == OperationalStatus.Up &&
                 adapter.NetworkInterfaceType is NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211)
-            .SelectMany(adapter => adapter.GetIPProperties().UnicastAddresses)
-            .Select(unicast => PrivateNetwork(unicast.Address, unicast.PrefixLength))
-            .Where(network => network.HasValue)
-            .Select(network => network.GetValueOrDefault())
-            .Distinct().Take(2).ToArray();
-        return candidates.Length == 1 ? candidates[0] : null;
+            .SelectMany(adapter =>
+            {
+                var properties = adapter.GetIPProperties();
+                var gateway = properties.GatewayAddresses.Any(entry =>
+                    entry.Address.AddressFamily == AddressFamily.InterNetwork && !entry.Address.Equals(IPAddress.Any));
+                return properties.UnicastAddresses
+                    .Select(unicast => PrivateNetwork(unicast.Address, unicast.PrefixLength))
+                    .Where(network => network.HasValue)
+                    .Select(network => new StationNetwork(network!.Value.Address, network.Value.Cidr, gateway,
+                        adapter.NetworkInterfaceType == NetworkInterfaceType.Ethernet));
+            })
+            .ToArray();
+        return ChooseNetwork(candidates);
+    }
+
+    public static (string Address, string Cidr)? ChooseNetwork(IReadOnlyCollection<StationNetwork> candidates)
+    {
+        var distinct = candidates.Distinct().ToArray();
+        var routed = distinct.Where(network => network.Gateway).ToArray();
+        if (routed.Length == 0) return distinct.Length == 1 ? (distinct[0].Address, distinct[0].Cidr) : null;
+        // A fixed order keeps the same address at every check, so the server does not restart by itself.
+        var chosen = routed.OrderByDescending(network => network.Wired)
+            .ThenBy(network => network.Address, StringComparer.Ordinal).First();
+        return (chosen.Address, chosen.Cidr);
     }
 
     public static (string Address, string Cidr)? PrivateNetwork(IPAddress address, int prefix)
@@ -143,8 +165,11 @@ internal static class StationLanFirewall
             if (type is null) return false;
             dynamic policy = Activator.CreateInstance(type)!;
             const int privateProfile = 2;
-            if (policy.CurrentProfileTypes != privateProfile || !policy.FirewallEnabled[privateProfile] ||
-                policy.BlockAllInboundTraffic[privateProfile] || policy.DefaultInboundAction[privateProfile] != 0)
+            // Another card may be on a different profile; the rules below only open the private one.
+            if (((int)policy.CurrentProfileTypes & privateProfile) == 0) return false;
+            // The station already runs without the Windows firewall: there is no rule to check.
+            if (!policy.FirewallEnabled[privateProfile]) return true;
+            if (policy.BlockAllInboundTraffic[privateProfile] || policy.DefaultInboundAction[privateProfile] != 0)
                 return false;
             var expectedPort = port.ToString(System.Globalization.CultureInfo.InvariantCulture);
             bool Matches(dynamic rule, int protocol, string localAddresses) =>

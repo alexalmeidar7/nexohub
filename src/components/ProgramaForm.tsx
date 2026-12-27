@@ -1378,6 +1378,17 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
           program.apresentadores_ids = original.apresentadores_ids ?? null;
         }
       }
+      // A new picture goes to the station's image store, as in the other screens; the program keeps only its reference.
+      for (const field of ["selo", "capa", "thumb"]) {
+        const picture = program[field];
+        if (typeof picture !== "string" || !picture.startsWith("data:")) continue;
+        const blob = await fetch(picture).then(response => response.blob());
+        if (!/^image\/(png|jpeg|gif|webp|avif)$/.test(blob.type)) return "Use uma imagem PNG, JPG ou WebP.";
+        if (blob.size > 8 * 1024 * 1024) return "A imagem passa de 8 MB. Reduza o arquivo e tente de novo.";
+        program[field] = await localPrograms!("commercial-upload", {
+          bytes: new Uint8Array(await blob.arrayBuffer()), mime: blob.type, domain: "programs",
+        });
+      }
       await localPrograms!("write", {
         id, operation_id: crypto.randomUUID(), expected_version: expected ?? existing?.version ?? 0,
         program,
@@ -2002,7 +2013,6 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
       {localMode && localPrograms && renderLocalModule ? renderLocalModule(programas,localMode.primaryConnection === true) :
         localMode && localPrograms && showLocalInteractivity ? <LocalInteractivityPanel bridge={localPrograms} primary={localMode.primaryConnection === true} /> :
         localMode && localPrograms && showLocalCommercial === "citations" ? <TestemunhaisPage effectiveUserId={effectiveUserId} localRequest={localPrograms} localProgramOptions={programas} /> : localMode && localPrograms && showLocalCommercial === "promotions" ? <PromocoesPage effectiveUserId={effectiveUserId} localRequest={localPrograms} /> : localMode && localPrograms && showLocalScripts ? <LocalScripts request={localPrograms} /> : <>
-      {!stationSession && localMode?.primaryConnection && localPrograms && <WorkstationInvite request={() => localPrograms("invite-workstation")} />}
       {!stationSession && localMode?.primaryConnection && localPrograms && <LocalOperatorManagement request={localPrograms} />}
       <Dialog open={!!pendingInactivation} onOpenChange={open => { if (!open) setPendingInactivation(null); }}>
         <DialogContent>
@@ -2805,38 +2815,6 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
     </div>
   );
 }
-function WorkstationInvite({ request }: { request: () => Promise<unknown> }) {
-  const [invite, setInvite] = useState<{ enrollment_token: string; expires_at: string }>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    if (!invite) return;
-    const expiration = window.setTimeout(() => setInvite(undefined), Math.max(0, Date.parse(invite.expires_at) - Date.now()));
-    return () => window.clearTimeout(expiration);
-  }, [invite]);
-  async function generate() {
-    setBusy(true);
-    setInvite(undefined);
-    setError(false);
-    try {
-      const value = await request() as typeof invite;
-      if (!value || !/^[A-Za-z0-9_-]{43}$/.test(value.enrollment_token) || !Number.isFinite(Date.parse(value.expires_at))) {
-        throw new Error("invalid_workstation_invite");
-      }
-      setInvite(value);
-    } catch {
-      setError(true);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return <section className="space-y-2">
-    <Button type="button" variant="outline" disabled={busy} onClick={() => void generate()}>Convidar computador secundário</Button>
-    {invite && <p role="status" className="break-all">Código de uso único, válido até {new Date(invite.expires_at).toLocaleTimeString("pt-BR")} <code>{invite.enrollment_token}</code></p>}
-    {error && <p role="alert">Um administrador do servidor principal precisa autorizar o convite.</p>}
-  </section>;
-}
-
 function ProgramArtwork({ src, ...props }: ImgHTMLAttributes<HTMLImageElement>) {
   const request=useContext(BrowserProgramMedia) ?? window.houseMixDesktop?.localPrograms;
   const hash = /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(src || "")?.[1];

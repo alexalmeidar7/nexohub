@@ -236,6 +236,28 @@ if (interactivityEnabled) registerInteractivityRoutes(app, db, authenticateDevic
   onCommitted: notifyInteractivity,
 });
 registerLocalBackupRoutes(app, db, authenticateDevice, resolveOperatorSession);
+app.get("/v1/devices/station", authenticateDevice, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    if (!await resolveOperatorSession(req)) return res.status(401).json({ error: "invalid_local_session" });
+    const rows = await db`SELECT id, label, device_role FROM local_devices WHERE tenant_id = ${req.device.tenant_id}
+      AND status = 'active' AND device_role IN ('primary_server','workstation') ORDER BY device_role, created_at, id`;
+    const online = new Set(distribution.devices(req.device.tenant_id));
+    let rank = 0;
+    return res.json({ computers: rows.map(row => ({ id: row.id, label: row.label, primary: row.device_role === "primary_server",
+      badge: row.device_role === "primary_server" ? "P" : "S" + ++rank, mine: row.id === req.device.id, online: online.has(row.id) })) });
+  } catch { return res.status(503).json({ error: "station_computers_unavailable" }); }
+});
+app.post("/v1/devices/station/:id/revoke", authenticateDevice, async (req, res) => {
+  if (req.device.device_role !== "primary_server") return res.status(403).json({ error: "primary_server_required" });
+  try {
+    const account = await resolveOperatorSession(req);
+    if (!["owner", "admin"].includes(account?.role)) return res.status(403).json({ error: "primary_server_required" });
+    const rows = await db`UPDATE local_devices SET status = 'revoked' WHERE tenant_id = ${req.device.tenant_id}
+      AND id::text = ${String(req.params.id).toLowerCase()} AND device_role = 'workstation' AND status = 'active' RETURNING id`;
+    return res.status(rows.length ? 200 : 404).json({ revoked: rows.length === 1 });
+  } catch { return res.status(503).json({ error: "station_computers_unavailable" }); }
+});
 app.post("/v1/devices/workstation-invites", authenticateDevice, async (req, res) => {
   res.set("Cache-Control", "no-store");
   if (req.device.device_role !== "primary_server") return res.status(403).json({ error: "primary_server_required" });
@@ -384,8 +406,18 @@ if (programsEnabled && process.env.HOUSEMIX_AUTHORITY_APPROVED === "true" &&
     }
   });
 }
-app.get("/v1/me", authenticateDevice, (req, res) => {
-  res.json({ device: req.device });
+// P is the principal; the secondaries are S1, S2… in the order they were linked (same rule as online).
+app.get("/v1/me", authenticateDevice, async (req, res) => {
+  let badge = req.device.device_role === "primary_server" ? "P" : null;
+  if (req.device.device_role === "workstation") {
+    try {
+      const linked = await db`SELECT id FROM local_devices WHERE tenant_id = ${req.device.tenant_id}
+        AND device_role = 'workstation' AND status = 'active' ORDER BY created_at, id`;
+      const rank = linked.findIndex(row => row.id === req.device.id);
+      if (rank >= 0) badge = "S" + (rank + 1);
+    } catch { /* The badge never stops the connection. */ }
+  }
+  res.json({ device: { ...req.device, badge } });
 });
 
 const WEATHER_AGGREGATE = "desktop_weather_snapshot";

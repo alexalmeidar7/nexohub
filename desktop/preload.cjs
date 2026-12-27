@@ -38,7 +38,8 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
   canProvisionLocalServer: () => ipcRenderer.invoke("housemix:can-provision-server"),
   provisionLocalServer: station => ipcRenderer.invoke("housemix:provision-server", station),
   canPairWorkstation: recovery => ipcRenderer.invoke("housemix:can-pair-workstation", recovery === true),
-  pairWorkstation: (invite, label) => ipcRenderer.invoke("housemix:pair-workstation", invite, label),
+  pairWorkstation: code => ipcRenderer.invoke("housemix:pair-workstation", code),
+  stationLink: operation => ipcRenderer.invoke("housemix:station-link", operation),
   getLocalServerStatus: () => ipcRenderer.invoke("housemix:local-server-status"),
   onLocalServerStatus: callback => {
     const listener = (_event, status) => callback(status);

@@ -92,7 +92,7 @@ try{
   const pending=await(await call("/v1/music/missing-curiosities","GET",a.reader)).json();
   assert.equal(pending.total,1);assert.equal(pending.rows[0].musica,"Recovered");
   const edit={operation_id:randomUUID(),artista:" Artist ",musica:"Recovered",curiosidade:"New local text",expected_version:0};
-  assert.equal((await call("/v1/music/curiosities","PUT",a.reader,edit)).status,403);
+  assert.equal((await call("/v1/music/curiosities","PUT",a.reader,{...edit,operation_id:randomUUID(),expected_version:7})).status,409); // a secondary edits too: only the version is refused
   assert.equal((await call("/v1/music/curiosities","PUT",a.primary,edit)).status,201);
   assert.equal((await call("/v1/music/curiosities","PUT",a.primary,edit)).status,200);
   assert.equal((await call("/v1/music/curiosities","PUT",a.primary,{...edit,operation_id:randomUUID()})).status,409);
@@ -109,7 +109,7 @@ try{
   const [audit]=await db`SELECT previous_text,new_text FROM housemix_local_music_catalog_edits WHERE tenant_id=${a.id} AND operation_id=${manual.operation_id}`;
   assert.equal(audit.previous_text,"Local curiosity");assert.equal(audit.new_text,"Updated live text");
   const block={operation_id:randomUUID(),term:" ARTIST ",active:true,expected_version:0};
-  assert.equal((await call("/v1/music/blocked","PUT",a.reader,block)).status,403);
+  assert.equal((await call("/v1/music/blocked","PUT",a.reader,{...block,operation_id:randomUUID(),expected_version:7})).status,409);
   assert.equal((await call("/v1/music/blocked","PUT",a.primary,block)).status,201);
   assert.equal((await call("/v1/music/blocked","PUT",a.primary,block)).status,200);
   const blockedState=await(await call("/v1/music","GET",a.reader)).json();
@@ -128,7 +128,8 @@ try{
   const batch={rows:[{operation_id:randomUUID(),artista:"New",musica:"Música",curiosidade:"New text"},
     {operation_id:randomUUID(),artista:"Artist",musica:"Song",curiosidade:"Do not replace"},
     {operation_id:randomUUID(),artista:"Blocked",musica:"Song",curiosidade:"Skip"}]};
-  assert.equal((await call("/v1/music/curiosities/import","POST",a.reader,batch)).status,403);
+  const fromSecondary=await call("/v1/music/curiosities/import","POST",a.reader,{rows:[{operation_id:randomUUID(),artista:"Artist",musica:"Recovered",curiosidade:"Outro"}]});
+  assert.equal(fromSecondary.status,200);assert.equal((await fromSecondary.json()).existing,1);
   const imported=await(await call("/v1/music/curiosities/import","POST",a.primary,batch)).json();
   assert.equal(imported.inserted,1);assert.equal(imported.existing,1);assert.equal(imported.blocked,1);
   const repeated=await(await call("/v1/music/curiosities/import","POST",a.primary,batch)).json();

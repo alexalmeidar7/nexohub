@@ -8,7 +8,7 @@ import {publishLocalMusicProjection,clearLocalMusicProjection,type LocalMusicSna
 import { startLocalMusicReader,type Observation } from "@/lib/localMusicReader";
 
 type Config={owner:string;sourceOwner:string;operational?:boolean;slug?:string};
-type Login={owner:string;role:string;writer:boolean};
+type Login={owner:string;role:string;writer:boolean;editor?:boolean};
 type Snapshot=LocalMusicSnapshot&{history:{id:string;start_ms:string;artista:string;musica:string}[]};
 type Status={connected:boolean;pending:number|null;blocked:boolean;error:string|null};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
@@ -120,7 +120,7 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
       <section><h2 className="font-semibold mb-2">Últimas 50 músicas</h2>
         {snapshot?.history.map(row=><div key={row.id} className="border-b py-2 text-sm">{row.artista} — {row.musica}</div>)}
       </section>
-      {desktop?.localMusic&&<><LocalMusicCatalog call={desktop.localMusic} writer={login.writer}/><LocalMusicBlocked call={desktop.localMusic} writer={login.writer}/></>}
+      {desktop?.localMusic&&<><LocalMusicCatalog call={desktop.localMusic} writer={login.editor??login.writer}/><LocalMusicBlocked call={desktop.localMusic} writer={login.editor??login.writer}/></>}
     </>}
   </main>;
 }

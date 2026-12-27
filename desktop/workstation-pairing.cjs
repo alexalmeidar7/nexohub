@@ -20,6 +20,7 @@ function validateProfile(profile) {
   if (!profile || !keyPattern.test(profile.deviceKey ?? "") || !Number.isInteger(profile.port) ||
       profile.port < 1024 || profile.port > 65535) throw Error("invalid_pairing_profile");
   certificatePem(profile.certificate);
+  if (profile.address !== undefined && !privateAddress(profile.address)) throw Error("invalid_pairing_profile");
   if (profile.status === "pending" && keyPattern.test(profile.invite ?? "")) return profile;
   if (profile.status === "rejected") return profile;
   if (profile.status === "paired" && uuid.test(profile.tenant ?? "") &&
@@ -59,8 +60,11 @@ function createWorkstationPairing({ filename, encryption, discover = discoverLoc
 
   return {
     load: () => load(),
+    async remove() {
+      for (const path of [filename, recoveryFile]) await unlink(path).catch(error => { if (error.code !== "ENOENT") throw error; });
+    },
     pendingAttempt,
-    async pair({ invite, label, certificate, port = 8787, replacePrevious = false }) {
+    async pair({ invite, label, certificate, address, port = 8787, replacePrevious = false }) {
       if (inFlight) throw Error("workstation_pairing_in_progress");
       inFlight = true;
       try {
@@ -73,15 +77,17 @@ function createWorkstationPairing({ filename, encryption, discover = discoverLoc
         if (!recovering && replacePrevious) throw Error("workstation_recovery_unavailable");
         const attemptFile = recovering ? recoveryFile : filename;
         const previous = await pendingAttempt();
-        if (previous?.status === "pending" && (previous.invite !== invite || previous.certificate !== pem || previous.port !== port)) {
+        // Without its answer the principal still accepts the same code; a new code starts a new attempt.
+        if (previous?.status === "pending" && !address && (previous.invite !== invite || previous.certificate !== pem || previous.port !== port)) {
           throw Error("different_workstation_pairing_pending");
         }
-        const profile = previous?.status === "pending" ? previous : validateProfile({
-          status: "pending", invite, label: label.trim(), certificate: pem, port, deviceKey: randomBytes(32).toString("base64url"),
+        const resuming = previous?.status === "pending" && previous.invite === invite && previous.certificate === pem && previous.port === port;
+        const profile = resuming ? previous : validateProfile({
+          status: "pending", invite, label: label.trim(), certificate: pem, port, ...(address ? { address } : {}), deviceKey: randomBytes(32).toString("base64url"),
         });
-        if (previous?.status !== "pending") await save(profile, attemptFile);
+        if (!resuming) await save(profile, attemptFile);
         const ca = Buffer.from(pem);
-        const origin = await discover({ ca, port });
+        const origin = address ? new URL(`https://${address}:${port}/`) : await discover({ ca, port });
         if (!origin || origin.protocol !== "https:" || !privateAddress(origin.hostname) || Number(origin.port) !== port) {
           throw Error("local_station_not_discovered");
         }
@@ -99,7 +105,7 @@ function createWorkstationPairing({ filename, encryption, discover = discoverLoc
         const { device } = await response.json();
         if (device?.device_role !== "workstation") throw Error("invalid_workstation_pairing_receipt");
         const paired = validateProfile({
-          status: "paired", certificate: pem, port, deviceKey: profile.deviceKey,
+          status: "paired", certificate: pem, port, ...(address ? { address } : {}), deviceKey: profile.deviceKey,
           tenant: device.tenant_id, sourceOwner: device.source_owner_id, slug: device.tenant_slug,
         });
         if (recovering && (paired.tenant !== active.tenant || paired.sourceOwner !== active.sourceOwner ||
@@ -119,13 +125,15 @@ function createWorkstationPairing({ filename, encryption, discover = discoverLoc
 
 function workstationEnvironment(profile, env) {
   if (profile?.status !== "paired") return env;
+  // The address of the link; if the principal changes it, the pinned discovery finds the new one.
+  const origin = profile.address ? `https://${profile.address}:${profile.port}/` : undefined;
   return {
     ...env,
     HOUSEMIX_ENABLE_LOCAL_PROGRAMS: "true", HOUSEMIX_PROGRAMS_OWNER_ID: profile.tenant,
-    HOUSEMIX_PROGRAMS_DEVICE_KEY: profile.deviceKey, HOUSEMIX_PROGRAMS_API_URL: undefined,
+    HOUSEMIX_PROGRAMS_DEVICE_KEY: profile.deviceKey, HOUSEMIX_PROGRAMS_API_URL: origin,
     HOUSEMIX_PROGRAMS_LAN_APPROVED: "true", HOUSEMIX_PROGRAMS_LAN_PORT: String(profile.port),
     HOUSEMIX_PROGRAMS_LAN_CERT_PEM: profile.certificate, HOUSEMIX_PROGRAMS_LAN_CERT_FILE: undefined,
-    HOUSEMIX_ENABLE_LOCAL_MUSIC: "true", HOUSEMIX_MUSIC_OPERATIONAL_APPROVED: "true", HOUSEMIX_MUSIC_API_URL: undefined,
+    HOUSEMIX_ENABLE_LOCAL_MUSIC: "true", HOUSEMIX_MUSIC_OPERATIONAL_APPROVED: "true", HOUSEMIX_MUSIC_API_URL: origin,
     HOUSEMIX_MUSIC_TENANT_ID: profile.tenant, HOUSEMIX_MUSIC_DEVICE_KEY: profile.deviceKey,
     HOUSEMIX_MUSIC_LAN_APPROVED: "true", HOUSEMIX_MUSIC_LAN_PORT: String(profile.port),
     HOUSEMIX_MUSIC_LAN_CERT_PEM: profile.certificate, HOUSEMIX_MUSIC_LAN_CERT_FILE: undefined,

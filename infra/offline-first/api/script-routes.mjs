@@ -1,3 +1,4 @@
+import { stationComputer } from "./station-writers.mjs";
 import { fmScriptXml } from "./script-fm-xml.mjs";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -129,7 +130,7 @@ export function registerScriptRoutes(route, db, active, onCommitted) {
     return res.json({
       rows: rows.slice(0, 50),
       next: !ticker && rows.length > 50 ? rows[49].id : null,
-      canWrite: req.device.device_role === "primary_server" && writers.has(account.role),
+      canWrite: stationComputer(req.device) && writers.has(account.role),
     });
   });
 
@@ -146,7 +147,7 @@ export function registerScriptRoutes(route, db, active, onCommitted) {
         ORDER BY o.applied_version DESC LIMIT 1) origin ON true
       WHERE s.tenant_id = ${tenant} AND s.id > ${after ?? "00000000-0000-0000-0000-000000000000"}::uuid ORDER BY s.id LIMIT 11`;
     return res.json({ rows: rows.slice(0, 10).map(fullScript), next: rows.length > 10 ? rows[9].id : null,
-      canWrite: req.device.device_role === "primary_server" && writers.has(account.role) });
+      canWrite: stationComputer(req.device) && writers.has(account.role) });
   });
 
   route("get", "/v1/programs/scripts/:id", async (req, res, tenant) => {
@@ -177,7 +178,7 @@ export function registerScriptRoutes(route, db, active, onCommitted) {
         !Number.isInteger(expectedVersion) || expectedVersion < 0 || expectedVersion >= 2147483647 || !data) {
       return res.status(400).json({ error: "invalid_script_operation" });
     }
-    if (req.device.device_role !== "primary_server") return res.status(403).json({ error: "script_write_forbidden" });
+    if (!stationComputer(req.device)) return res.status(403).json({ error: "script_write_forbidden" });
     const version = expectedVersion + 1;
     const result = await db.begin(async tx => {
       await tx`SELECT id FROM tenants WHERE id = ${tenant} FOR UPDATE`;
@@ -203,7 +204,7 @@ export function registerScriptRoutes(route, db, active, onCommitted) {
   });
 
   route("post", "/v1/programs/scripts/:id/fm-xml", async (req, res, tenant, account) => {
-    if (req.device.device_role !== "primary_server" || !writers.has(account.role)) {
+    if (!stationComputer(req.device) || !writers.has(account.role)) {
       return res.status(403).json({ error: "script_publish_forbidden" });
     }
     const { version } = req.body || {};

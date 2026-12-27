@@ -32,7 +32,8 @@ interface Window {
     canProvisionLocalServer?: () => Promise<boolean>;
     provisionLocalServer?: (station: string) => Promise<boolean>;
     canPairWorkstation?: (recovery?: boolean) => Promise<boolean>;
-    pairWorkstation?: (invite: string, label: string) => Promise<boolean>;
+    pairWorkstation?: (code: string) => Promise<boolean>;
+    stationLink?: (operation: "list" | "create" | "unlink" | { revoke: string }) => Promise<unknown>;
     getLocalServerStatus?: () => Promise<HouseMixLocalServerStatus>;
     onLocalServerStatus?: (callback: (status: HouseMixLocalServerStatus) => void) => () => void;
     getLocalServerProblem?: () => Promise<HouseMixLocalServerProblem | null>;
@@ -47,7 +48,7 @@ interface Window {
     onLocalMusic?: (callback: (snapshot: unknown) => void) => () => void;
     onLocalMusicXmlStatus?: (callback: (status: {path:string;ok:boolean}) => void) => () => void;
     onLocalMusicStatus?: (callback: (status: unknown) => void) => () => void;
-    localPrograms?: (operation: "status" | "login" | "logout" | "list" | "write" | "watch" | "unwatch" | "media" | "invite-workstation" | "database-status" | "operator-list" | "operator-revoke" | "operator-session" | "interactivity" | "interactivity-history" | "script-list" | "script-full" | "script-get" | "script-save" | "script-watch" | "script-unwatch" | "script-publish" | "commercial-list" | "commercial-save" | "commercial-upload" | "commercial-watch" | "commercial-unwatch" | "commercial-report" | "blitz-history" | "agenda-script" | "script-ticker" | "studio-xml" | "studio-scene" | "teleprompter" | "telemetry" | "xml-targets", value?: unknown) => Promise<unknown>;
+    localPrograms?: (operation: "status" | "login" | "logout" | "list" | "write" | "watch" | "unwatch" | "media" | "database-status" | "operator-list" | "operator-revoke" | "operator-session" | "interactivity" | "interactivity-history" | "script-list" | "script-full" | "script-get" | "script-save" | "script-watch" | "script-unwatch" | "script-publish" | "commercial-list" | "commercial-save" | "commercial-upload" | "commercial-watch" | "commercial-unwatch" | "commercial-report" | "blitz-history" | "agenda-script" | "script-ticker" | "studio-xml" | "studio-scene" | "teleprompter" | "telemetry" | "xml-targets", value?: unknown) => Promise<unknown>;
     onLocalPrograms?: (callback: (snapshot: unknown) => void) => () => void;
     onLocalCommercial?: (callback: (snapshot: { cursor: string } | null) => void) => () => void;
     onLocalScripts?: (callback: (snapshot: { cursor: string } | null) => void) => () => void;
@@ -77,7 +78,7 @@ interface Window {
     getAppVersion: () => Promise<string>;
     getDeviceIdentity?: () => Promise<{ deviceId: string; deviceName: string }>;
     stationActivation?: (action:string,args:{owner?:string;email?:string;token?:string;password?:string;package?:boolean;key?:string}) => Promise<unknown>;
-    localAccount?: (operation:"status"|"sign-in"|"sign-out"|"package-choose"|"reset-password",args?:{email?:string;password?:string;remember?:boolean;key?:string}) => Promise<{available?:boolean;keyCheck?:boolean;signedIn?:boolean;email?:string|null;local?:boolean;ok?:boolean;relaunching?:boolean;chosen?:boolean;identity?:{station?:string;email?:string}}>;
+    localAccount?: (operation:"status"|"sign-in"|"sign-out"|"package-choose"|"reset-password",args?:{email?:string;password?:string;remember?:boolean;key?:string}) => Promise<{available?:boolean;secondary?:boolean;keyCheck?:boolean;signedIn?:boolean;email?:string|null;local?:boolean;ok?:boolean;relaunching?:boolean;chosen?:boolean;identity?:{station?:string;email?:string}}>;
     onLocalAccountChanged?: (callback:(status:{signedIn:boolean})=>void) => () => void;
     openLocalVmixControl?: () => Promise<boolean>;
     vmixClaim?: (key:string, release?:boolean) => Promise<boolean>;

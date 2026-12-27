@@ -22,6 +22,7 @@ async function submit() {
   fireEvent.keyDown(document.querySelector('input[type="password"]') as HTMLInputElement, { key: "Enter" });
 }
 
+const link = "Este é um segundo computador da rádio? Ligar ao principal";
 describe("Tela de login do House Mix Desktop", () => {
   it("campos escuros com texto branco, também no preenchimento automático", () => {
     desktop(true);
@@ -43,7 +44,7 @@ describe("Tela de login do House Mix Desktop", () => {
     await waitFor(() => expect((window.houseMixDesktop!.canPairWorkstation as any).mock.calls.length).toBe(1));
     expect(screen.queryByText(/Configurar este computador como servidor local/)).toBeNull();
     expect(screen.queryByText(/Parear computador secundário/)).toBeNull();
-    expect(screen.queryByText("Parear este computador")).toBeNull();
+    expect(screen.queryByText(link)).toBeNull();
   });
   it("sem conexão com o servidor, em computador pareável, mostra o aviso com o link de pareamento", async () => {
     desktop(true);
@@ -51,8 +52,10 @@ describe("Tela de login do House Mix Desktop", () => {
     render(<LoginScreen />);
     await waitFor(() => expect((window.houseMixDesktop!.canPairWorkstation as any).mock.calls.length).toBe(1));
     await submit();
-    fireEvent.click(await screen.findByText("Parear este computador"));
-    expect(await screen.findByText("Código de uso único")).toBeTruthy();
+    fireEvent.click(await screen.findByText(link));
+    fireEvent.change(await screen.findByLabelText("Código do computador principal"), { target: { value: "HMS1.codigo" } });
+    fireEvent.click(screen.getByText("Ligar ao computador principal"));
+    await waitFor(() => expect(window.houseMixDesktop!.pairWorkstation).toHaveBeenCalledWith("HMS1.codigo"));
   });
   it("senha errada não mostra o link, e sem pareamento disponível também não", async () => {
     desktop(true);
@@ -61,7 +64,7 @@ describe("Tela de login do House Mix Desktop", () => {
     await waitFor(() => expect((window.houseMixDesktop!.canPairWorkstation as any).mock.calls.length).toBe(1));
     await submit();
     expect(await screen.findByText("E-mail ou senha incorretos.")).toBeTruthy();
-    expect(screen.queryByText("Parear este computador")).toBeNull();
+    expect(screen.queryByText(link)).toBeNull();
     cleanup();
     desktop(false);
     signIn.mockRejectedValue(new TypeError("Failed to fetch"));
@@ -69,6 +72,6 @@ describe("Tela de login do House Mix Desktop", () => {
     await waitFor(() => expect((window.houseMixDesktop!.canPairWorkstation as any).mock.calls.length).toBe(1));
     await submit();
     await screen.findByText(/Não foi possível concluir a conexão/);
-    expect(screen.queryByText("Parear este computador")).toBeNull();
+    expect(screen.queryByText(link)).toBeNull();
   });
 });

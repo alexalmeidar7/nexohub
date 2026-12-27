@@ -46,4 +46,19 @@ public sealed class StationLanIdentityTests
         var network = StationLanIdentity.PrivateNetwork(IPAddress.Parse(address), prefix);
         Assert.Equal(cidr, network?.Cidr);
     }
+
+    [Fact]
+    public void ChoosesTheStationNetworkWhenThereIsASecondCard()
+    {
+#pragma warning disable CA1416
+        var station = new StationNetwork("192.168.1.10", "192.168.1.0/24", true, true);
+        var cameras = new StationNetwork("10.0.0.5", "10.0.0.0/24", false, true);
+        var wifi = new StationNetwork("192.168.0.7", "192.168.0.0/24", true, false);
+        Assert.Equal("192.168.1.10", StationLanIdentity.ChooseNetwork([cameras, station])?.Address);
+        Assert.Equal("192.168.1.10", StationLanIdentity.ChooseNetwork([wifi, station])?.Address);
+        Assert.Equal("10.0.0.5", StationLanIdentity.ChooseNetwork([cameras])?.Address);
+        Assert.Null(StationLanIdentity.ChooseNetwork([]));
+        Assert.Null(StationLanIdentity.ChooseNetwork([cameras, cameras with { Address = "10.1.0.5" }]));
+#pragma warning restore CA1416
+    }
 }

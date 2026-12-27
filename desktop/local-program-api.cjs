@@ -2,6 +2,7 @@ const { createHash } = require("node:crypto");
 const { privateProgramTls, pinnedProgramFetch } = require("./local-program-tls.cjs");
 const { discoverLocalServer, lastDiscoveredServer, privateAddress } = require("./lan-discovery.cjs");
 const discoveryErrors = new Set(["ECONNREFUSED", "ECONNRESET", "EHOSTUNREACH", "ENETUNREACH", "ETIMEDOUT", "ABORT_ERR"]);
+const neverSent = new Set(["ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH"]);
 const commercialDomains = new Set(["citations", "promotions", "campaigns", "ads-categories",
   "presenters", "clients", "agenda", "blitz", "promo-screen", "broadcast", "studio-web", "studio-images", "teleprompters",
   "vmix-connections", "vmix-buttons", "vmix-presets", "station-profile", "station-settings",
@@ -24,7 +25,9 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(owner ?? "")) {
     throw new Error("invalid_programs_configuration");
   }
-  const localWriterAllowed = /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin?.hostname ?? "");
+  // This computer holds the station database (principal), or writes to the principal's over the pinned network link.
+  const loopback = /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin?.hostname ?? "");
+  const localWriterAllowed = loopback || Boolean(tls);
   const discovery = tls && (!origin || privateAddress(origin.hostname))
     ? { ca: tls.ca, port: Number(origin ? origin.port || "443" : env.HOUSEMIX_PROGRAMS_LAN_PORT || "8787") } : null;
   if (discovery && (!Number.isInteger(discovery.port) || discovery.port < 1 || discovery.port > 65_535)) throw new Error("invalid_programs_lan_port");
@@ -40,7 +43,9 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     try {
       return await send();
     } catch (error) {
-      if (!discovery || method !== "GET" || !discoveryErrors.has(error.code ?? error.cause?.code)) throw error;
+      const code = error.code ?? error.cause?.code;
+      // A write is repeated only when the connection was never made (the principal changed its address).
+      if (!discovery || !(method === "GET" ? discoveryErrors : neverSent).has(code)) throw error;
       const replacement = await discoverLocalServer(discovery);
       if (!replacement || replacement.href === origin.href) throw error;
       origin = replacement;
@@ -64,9 +69,9 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
   return {
     owner: owner.toLowerCase(),
     get serverHostname() { return origin?.hostname; },
-    localWriterAllowed,
+    localWriterAllowed, loopback,
     async session(credentials) {
-      const { email, password, resume } = credentials ?? {};
+      const { email, password, resume, remember } = credentials ?? {};
       // The station session from the single House Mix login: a new module session, no e-mail or password asked again.
       if (typeof resume === "string") {
         if (!resume.length || resume.length > 256) throw new Error("invalid_local_session");
@@ -75,7 +80,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
           throw new Error("local_programs_device_scope_mismatch");
         }
         const logged = await request("/v1/operators/resume", { method: "POST", token: resume, body: {} });
-        return { ...logged, deviceRole: device.device_role, ...(domain==="music"?{deviceLabel:device.label}:{}) };
+        return { ...logged, deviceRole: device.device_role, badge: device.badge ?? null, ...(domain==="music"?{deviceLabel:device.label}:{}) };
       }
       if (typeof email !== "string" || typeof password !== "string" || email.length > 254 || password.length > 256) {
         throw new Error("invalid_local_credentials");
@@ -84,23 +89,29 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       if (device?.tenant_id !== owner.toLowerCase() || !["primary_server", "workstation"].includes(device.device_role)) {
         throw new Error("local_programs_device_scope_mismatch");
       }
-      const logged = await request("/v1/operators/login", { method: "POST", body: { email, password } });
-      return { ...logged, deviceRole: device.device_role, ...(domain==="music"?{deviceLabel:device.label}:{}) };
+      const logged = await request("/v1/operators/login", { method: "POST", body: { email, password, ...(remember === true ? { remember } : {}) } });
+      return { ...logged, deviceRole: device.device_role, badge: device.badge ?? null, ...(domain==="music"?{deviceLabel:device.label}:{}) };
     },
     renew: token => request("/v1/operators/renew", { method: "POST", token, body: {} }),
     logout: token => request("/v1/operators/logout", { method: "POST", token, body: {} }),
+    // Computers of this station: the principal and its secondaries.
+    computers: token => request("/v1/devices/station", { token }),
+    revokeComputer(token, id) {
+      if (domain !== "programs" || !loopback || !scriptId(id)) throw new Error("primary_server_required");
+      return request(`/v1/devices/station/${id}/revoke`, { method: "POST", token, body: {} });
+    },
     listOperators(token, after) {
-      if (domain !== "programs" || !localWriterAllowed) throw new Error("primary_server_required");
+      if (domain !== "programs" || !loopback) throw new Error("primary_server_required");
       if (after != null && (typeof after !== "string" || after.length > 160)) throw new Error("invalid_operator_cursor");
       return request("/v1/operators/manage" + (after ? "?" + new URLSearchParams({ after }) : ""), { token });
     },
     revokeOperator(token, subject) {
-      if (domain !== "programs" || !localWriterAllowed) throw new Error("primary_server_required");
+      if (domain !== "programs" || !loopback) throw new Error("primary_server_required");
       if (typeof subject !== "string" || !subject.length || subject.length > 160) throw new Error("invalid_operator");
       return request("/v1/operators/revoke", { method: "POST", token, body: { subject } });
     },
     inviteWorkstation(token) {
-      if (domain !== "programs" || !localWriterAllowed) throw Error("workstation_invite_requires_primary");
+      if (domain !== "programs" || !loopback) throw Error("workstation_invite_requires_primary");
       return request("/v1/devices/workstation-invites", { method: "POST", token, body: {} });
     },
     read: token => request(`/v1/${domain}`, { token }),
@@ -249,7 +260,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       if (!(bytes instanceof Uint8Array) || bytes.byteLength < 12 || bytes.byteLength > 8 * 1024 * 1024 ||
           !(image || campaign && campaignMedia)) throw new Error("invalid_commercial_media");
       const body = Buffer.from(bytes);
-      const response = await sendWithRecovery("/v1/programs/commercial/media"+(campaign?"?domain=campaigns":""), "POST", () => ({
+      const response = await sendWithRecovery("/v1/programs/commercial/media"+(campaign?"?domain=campaigns":catalogue==="programs"?"?domain=presenters":""), "POST", () => ({
         method: "POST", redirect: "error", signal: AbortSignal.timeout(20_000),
         headers: { authorization: `Bearer ${deviceKey}`, "x-housemix-operator-session": token, "content-type": mime, "content-length": String(body.length) }, body,
       }));
@@ -430,7 +441,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     },
     write(token, operation, replay = false) {
       if (domain === "music") {
-        if (!localWriterAllowed) throw new Error("music_lan_read_only");
+        if (!loopback) throw new Error("music_lan_read_only");
         return request(replay ? "/v1/music/replay" : "/v1/music", { method: "PUT", token, body: operation });
       }
       const { id, expected_version, operation_id, program } = operation ?? {};

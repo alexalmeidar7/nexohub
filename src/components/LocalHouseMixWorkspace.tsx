@@ -320,6 +320,14 @@ export default function LocalHouseMixWorkspace(){
   const agenda=useLocalCommercial("agenda",programLogins?request:undefined);
   const localAgenda=useMemo(()=>({eventos:agenda.rows.filter(row=>!row.data.deleted_at).map(row=>({...row.data,id:row.id})),programas:homePrograms}),
     [agenda.rows,homePrograms]);
+  // Same badge as online beside the e-mail: P on the principal, S1, S2… on the secondaries.
+  const [badge,setBadge]=useState<string|null>(null);
+  useEffect(()=>{
+    if(!programLogins)return;
+    let live=true;
+    void window.houseMixDesktop?.localPrograms?.("status").then(value=>{if(live)setBadge((value as {badge?:string|null}|null)?.badge??null);}).catch(()=>{});
+    return()=>{live=false;};
+  },[programLogins]);
   const signOut=useCallback(()=>{void desktop?.localAccount?.("sign-out").finally(()=>setAccount("signed-out"));},[desktop]);
 
   if(account==="checking")return <div className="min-h-screen" style={{backgroundColor:"#080d18"}}/>;
@@ -340,7 +348,7 @@ export default function LocalHouseMixWorkspace(){
       <FloatingOnAirPresenter isBehindPages={page!=="dashboard"} effectiveUserId={mode.config.sourceOwner}/>
     </Suspense>
     <div className="relative z-50">
-      <HouseMixHeader currentPage={page} onNavigate={navigate} onLogout={signOut} userEmail={email}
+      <HouseMixHeader currentPage={page} onNavigate={navigate} onLogout={signOut} userEmail={email} desktopDeviceBadge={badge}
         stationId={mode.config.sourceOwner} allowedPages={null} showBots={false} localAgenda={localAgenda}
         onOpenVmix={()=>void desktop?.openLocalVmixControl?.()}
         pageTitle={page!=="dashboard"?pageTitles[page]:undefined} onGoBack={goHome}/>

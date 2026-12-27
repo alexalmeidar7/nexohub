@@ -73,6 +73,10 @@ export function createSmartDistribution({ maxReads = 4, cacheMs = 250, priorityB
         if (!station.size) tenants.delete(tenant);
       };
     },
+    // Which computers of this station have the House Mix open right now.
+    devices(tenant) {
+      return [...new Set([...(tenants.get(tenant)?.values() ?? [])].flatMap(channel => [...channel.listeners].map(connection => connection.device)))];
+    },
     publish(tenant, module) {
       const channel = tenants.get(tenant)?.get(module);
       if (!channel) return;

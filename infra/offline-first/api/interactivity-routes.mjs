@@ -1,3 +1,4 @@
+import { stationComputer } from "./station-writers.mjs";
 import {localCommercialHash} from "./commercial-data.mjs";
 const base = "/v1/interactivity";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -93,7 +94,7 @@ export function registerInteractivityRoutes(app, db, authenticateDevice, resolve
       const [device] = await tx`SELECT device_role FROM local_devices
         WHERE tenant_id = ${tenant} AND id = ${req.device.id} AND status = 'active' FOR SHARE`;
       const actor = station && device && await resolveOperatorSession(req, tx);
-      if (!actor || !role.has(actor.role) || (kind === "activity" && device.device_role !== "primary_server")) {
+      if (!actor || !role.has(actor.role) || (kind === "activity" && !stationComputer(device))) {
         return outcome(403, "interactivity_write_forbidden");
       }
       const [previous] = await tx`

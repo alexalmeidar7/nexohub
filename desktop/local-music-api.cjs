@@ -32,8 +32,8 @@ function createLocalMusicApi(env, fetchRequest=fetch) {
   },fetchRequest,"music");
   const scope = createHash("sha256").update(JSON.stringify([api.owner,env.HOUSEMIX_MUSIC_API_URL,env.HOUSEMIX_MUSIC_DEVICE_KEY])).digest("hex");
   return {
-    owner:api.owner,scope,get serverHostname(){return api.serverHostname;},localWriterAllowed:api.localWriterAllowed,session:api.session,logout:api.logout,
-    renew:env.HOUSEMIX_PRIMARY_SESSION_RENEWAL_APPROVED==="true"&&api.localWriterAllowed?api.renew:null,
+    owner:api.owner,scope,get serverHostname(){return api.serverHostname;},localWriterAllowed:api.localWriterAllowed,loopback:api.loopback,session:api.session,logout:api.logout,
+    renew:env.HOUSEMIX_PRIMARY_SESSION_RENEWAL_APPROVED==="true"&&api.loopback?api.renew:null,
     read:async token=>projectMusic(await api.read(token)),
     distributionStatus:api.distributionStatus,
     binding:api.binding,catalog:api.catalog,saveCuriosity:api.saveCuriosity,saveBlocked:api.saveBlocked,importCuriosities:api.importCuriosities,

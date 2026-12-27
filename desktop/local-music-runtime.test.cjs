@@ -6,7 +6,7 @@ const {join}=require("node:path");
 const {createLocalMusicRuntime}=require("./local-music-runtime.cjs");
 const encryption={encryptString:v=>Buffer.from(v),decryptString:v=>v.toString()};
 const ack=item=>({operation_id:item.operation_id,accepted_start_ms:item.track.start_ms,event:{sequence:"1",data:{state:{start_ms:item.track.start_ms}}}});
-test("native runtime persists while offline, recovers historical play, and rejects secondary writes",async t=>{
+test("native runtime persists while offline, recovers historical play, and captures no song on a secondary",async t=>{
   const directory=await mkdtemp(join(tmpdir(),"hm-runtime-music-"));t.after(()=>rm(directory,{recursive:true,force:true}));
   let mode="offline",role="primary_server",watchError,watchSnapshot;
   const sent=[],replayed=[],states=[],statuses=[];
@@ -54,8 +54,9 @@ test("native runtime persists while offline, recovers historical play, and rejec
     assert.equal((await runtime.login({})).writer,false);
     await assert.rejects(runtime.enqueue(track),/local_music_primary_required/);
     assert.equal((await runtime.catalog({kind:"missing"})).total,0);
-    await assert.rejects(runtime.saveCuriosity({}),/local_music_primary_required/);
-    await assert.rejects(runtime.saveBlocked({}),/local_music_primary_required/);
+    // It captures no song, but edits the station's curiosities and blocked songs like the principal.
+    assert.equal((await runtime.saveCuriosity({})).version,1);
+    assert.equal((await runtime.saveBlocked({})).version,1);
   }finally{await runtime.close();}
 });
 

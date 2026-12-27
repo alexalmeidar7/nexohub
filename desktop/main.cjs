@@ -9,6 +9,7 @@ const { startLocalApiHost, hasProvisionedDatabase, failureMessage } = require(".
 const { createLocalServerLog } = require("./local-server-log.cjs");
 const { createLocalRuntimeSupervisor } = require("./local-runtime-supervisor.cjs");
 const { createRuntimeRepair } = require("./local-runtime-repair.cjs");
+const stationLink = require("./station-link.cjs");
 const { createWorkstationPairing, workstationEnvironment } = require("./workstation-pairing.cjs");
 const { createLocalProgramApi } = require("./local-program-api.cjs");
 const { createLocalMusicApi } = require("./local-music-api.cjs");
@@ -527,6 +528,8 @@ function configureDesktopIpc() {
   ipcMain.handle("housemix:vmix-claim", (event, key, release) => {
     if (!isTrustedDesktopRenderer(event)) throw new Error("untrusted_renderer");
     if (!localWorkspace) return true;
+    // The schedule fires on the principal only, so a second computer never repeats a command. Buttons work on both.
+    if (pairedWorkstation) return false;
     return vmixExecutor.claim(event.sender.id, key, release === true);
   });
   ipcMain.handle("housemix:open-vmix-control", (event) => {
@@ -542,6 +545,8 @@ function configureDesktopIpc() {
     return true;
   });
   // The song on air also reaches the vMix Control window, which has no music login of its own.
+  // P on the principal, S1, S2… on the secondaries.
+  let stationBadge = null;
   let lastLocalMusic = null;
   const forwardLocalMusic = payload => {
     lastLocalMusic = payload;
@@ -551,7 +556,7 @@ function configureDesktopIpc() {
   };
   const isStationXmlFolder = folder => localWorkspace && safeAccountSlug(folder) !== null &&
     (safeAccountSlug(folder) === safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG) || stationXmlFolders().includes(safeAccountSlug(folder)));
-  let provisioning = false;
+  let provisioning = false, linking = false;
   const provisioner = path.join(path.dirname(path.dirname(resolveLocalApiHostPath())),
     "provisioner", "HouseMix.OfflineFirst.Provisioner.exe");
   const prepareStationLan = () => new Promise((resolve, reject) => {
@@ -568,6 +573,30 @@ function configureDesktopIpc() {
   // Programas, vMix and the rest get their sessions from it, without asking again.
   ipcMain.handle("housemix:local-account", async(event,operation,args)=>{
     requireSetupRenderer(event);
+    // A secondary has no database: the same login screen signs in to the principal's, over the station network.
+    if(pairedWorkstation&&event.sender===mainWindow?.webContents){
+      if(operation==="status")return {available:true,secondary:true,keyCheck:false,signedIn:!!localSession,email:localSession?.email??null,local:true};
+      if(operation==="sign-out"){clearLocalSession();return {ok:true};}
+      if(operation!=="sign-in")throw Error("secondary-reset");
+      localSessionRemember=args?.remember!==false;
+      let result;
+      try{
+        const api=createLocalProgramApi(localEnv);
+        result=await api.session({email:args?.email,password:args?.password,remember:true});
+        if(result.token)void api.logout(result.token).catch(()=>{});
+      }catch(error){
+        const code=String(error?.message??"");
+        writeLocalServerLog(`secondary login failed reason=${String(error?.code??code).replace(/[^A-Za-z0-9_.-]/g,"").slice(0,60)}`);
+        if(code==="local_login_locked")throw Error("local-login-locked");
+        if(code==="invalid_credentials"||code==="invalid_local_credentials")throw Error("local-login");
+        if(code==="invalid_device_credentials")throw Error("secondary-revoked");
+        throw Error("secondary-unreachable");
+      }
+      if(typeof result.resume!=="string")throw Error("secondary-unreachable");
+      localSession={resume:result.resume,email:result.user?.email??args.email};
+      writeLocalSession(localSession,false);
+      return {ok:true};
+    }
     if(!activation||event.sender!==mainWindow?.webContents)throw Error("local_account_unavailable");
     if(operation==="status"){
       const info=await activation.handle(mainWindow,"local-account");
@@ -605,45 +634,107 @@ function configureDesktopIpc() {
   });
   ipcMain.handle("housemix:can-pair-workstation", (event, recovery) => {
     requireSetupRenderer(event);
-    return Boolean(workstationPairing && Boolean(pairedWorkstation) === (recovery === true) &&
-      !hasProvisionedDatabase(process.env));
+    return Boolean(workstationPairing && Boolean(pairedWorkstation) === (recovery === true));
   });
-  ipcMain.handle("housemix:pair-workstation", async (event, invite, label) => {
+  ipcMain.handle("housemix:pair-workstation", async (event, code) => {
     requireSetupRenderer(event);
-    if (!workstationPairing || provisioning || hasProvisionedDatabase(process.env)) {
-      throw new Error("workstation_pairing_unavailable");
-    }
+    if (!workstationPairing || provisioning) throw new Error("workstation_pairing_unavailable");
+    const link = stationLink.decodeLink(code);
     provisioning = true;
     try {
-      if (pairedWorkstation) {
-        const confirmation = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
-          type: "question", title: "Recuperar pareamento",
-          message: "Confirmar o novo pareamento desta estação com a mesma rádio?",
-          detail: "O perfil atual será preservado até o servidor confirmar o novo pareamento.",
-          buttons: ["Verificar novo convite", "Cancelar"], defaultId: 1, cancelId: 1,
-        });
-        if (confirmation.response !== 0) return false;
+      const parent = BrowserWindow.fromWebContents(event.sender);
+      // A computer that already has a station of its own only changes after the person confirms; its data stays kept.
+      if (!pairedWorkstation && hasProvisionedDatabase(process.env)) {
+        const loaded = Boolean((await activation?.handle(mainWindow, "local-account").catch(() => null))?.available);
+        if (loaded) {
+          const confirmation = await dialog.showMessageBox(parent, {
+            type: "question", title: "Computador secundário",
+            message: "Este computador já tem o banco de uma rádio. Usar o banco do computador principal no lugar dele?",
+            detail: "Nada é apagado: o banco deste computador fica guardado e volta a ser usado se ele for desligado do principal.",
+            buttons: ["Usar o banco do principal", "Cancelar"], defaultId: 1, cancelId: 1,
+          });
+          if (confirmation.response !== 0) return false;
+        }
       }
-      const pending = await workstationPairing.pendingAttempt();
-      let certificate = pending?.status === "pending" ? pending.certificate : undefined;
-      if (!certificate) {
-        const picker = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
-          title: "Escolher o certificado público do servidor principal",
-          properties: ["openFile"], filters: [{ name: "Certificado PEM", extensions: ["pem", "crt", "cer"] }],
-        });
-        if (picker.canceled || picker.filePaths.length !== 1) return false;
-        const file = picker.filePaths[0];
-        const info = await fs.promises.lstat(file);
-        if (!info.isFile() || info.size > 16_384) throw new Error("invalid_station_certificate");
-        certificate = await fs.promises.readFile(file, "utf8");
+      const label = require("node:os").hostname().replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 120) || "Computador secundário";
+      try { await workstationPairing.pair({ ...link, label, replacePrevious: Boolean(pairedWorkstation) }); }
+      catch (error) {
+        writeLocalServerLog(`secondary link failed reason=${String(error?.code ?? error?.message ?? "unknown").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60)}`);
+        if (/refused|mismatch|receipt/.test(error?.message ?? "")) throw new Error("station_link_refused");
+        throw new Error("station_link_unreachable");
       }
-      await workstationPairing.pair({ invite, label, certificate, replacePrevious: Boolean(pairedWorkstation) });
-      app.relaunch();
-      app.quit();
+      clearLocalSession();
+      if (!pairedWorkstation) await stopLocalRuntime()?.catch?.(() => {});
+      setTimeout(() => { app.relaunch(); app.exit(0); }, 500);
       return true;
     } finally {
       provisioning = false;
     }
+  });
+  ipcMain.handle("housemix:station-link", async (event, operation) => {
+    requireSetupRenderer(event);
+    if (!localWorkspace || event.sender !== mainWindow?.webContents) throw new Error("station_link_unavailable");
+    const api = createLocalProgramApi(localEnv), token = programSessions.get(event.sender);
+    if (!api || !token) throw new Error("invalid_local_session");
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    if (operation === "list") return { ...(await api.computers(token)), secondary: Boolean(pairedWorkstation) };
+    if (operation === "unlink") {
+      if (!pairedWorkstation) throw new Error("station_link_unavailable");
+      const confirmation = await dialog.showMessageBox(parent, {
+        type: "question", title: "Computador secundário", message: "Desligar este computador do principal?",
+        detail: "Os dados da rádio continuam no computador principal. Para ligar de novo será preciso um código novo.",
+        buttons: ["Desligar do principal", "Cancelar"], defaultId: 1, cancelId: 1,
+      });
+      if (confirmation.response !== 0) return false;
+      await workstationPairing.remove();
+      clearLocalSession();
+      setTimeout(() => { app.relaunch(); app.exit(0); }, 500);
+      return true;
+    }
+    if (operation && typeof operation === "object" && operation.revoke) {
+      const confirmation = await dialog.showMessageBox(parent, {
+        type: "question", title: "Computador secundário", message: "Remover este computador secundário?",
+        detail: "Ele deixa de acessar o banco da rádio. Nenhum dado é apagado.",
+        buttons: ["Remover", "Cancelar"], defaultId: 1, cancelId: 1,
+      });
+      return confirmation.response === 0 ? api.revokeComputer(token, operation.revoke) : false;
+    }
+    if (operation !== "create" || !api.loopback) throw new Error("station_link_unavailable");
+    if (linking) throw new Error("station_link_busy");
+    linking = true;
+    try {
+      const certificatePath = path.join(localRuntimeRoot(), "station-lan-certificate.pem");
+      if (!fs.existsSync(certificatePath)) await prepareStationLan();
+      const entry = await fs.promises.lstat(certificatePath);
+      if (!entry.isFile() || entry.size > 16_384) throw new Error("invalid_station_certificate");
+      const certificate = await fs.promises.readFile(certificatePath, "utf8");
+      let address = await stationLink.openAddress(certificate);
+      if (!address) {
+        const closed = process.platform === "win32" ? await stationLink.publicNetworks().catch(() => []) : [];
+        if (closed.length) {
+          const confirmation = await dialog.showMessageBox(parent, {
+            type: "question", title: "Rede da rádio",
+            message: "O Windows marcou a rede deste computador como pública e por isso bloqueia o outro computador. Marcar como rede particular?",
+            detail: "O Windows vai pedir a permissão de administrador. Confirme só se esta for a rede da rádio.",
+            buttons: ["Marcar como particular", "Cancelar"], defaultId: 1, cancelId: 1,
+          });
+          if (confirmation.response !== 0) throw new Error("station_link_network_public");
+          await stationLink.makeNetworksPrivate(closed).catch(() => { throw new Error("station_link_network_public"); });
+        }
+        // The local server checks the network every 30 seconds and opens it by itself.
+        address = await stationLink.waitForAddress(certificate);
+      }
+      if (!address) throw new Error("station_link_network_closed");
+      // The server may have restarted to open the network: a fresh session signs the invite.
+      const session = await api.session({ resume: localSession?.resume });
+      const invite = await api.inviteWorkstation(session.token).finally(() => void api.logout(session.token).catch(() => {}));
+      const code = stationLink.encodeLink({ invite: invite.enrollment_token, address, certificate });
+      require("electron").clipboard.writeText(code);
+      return { code, address, expiresAt: invite.expires_at };
+    } catch (error) {
+      writeLocalServerLog(`station link failed reason=${String(error?.code ?? error?.message ?? "unknown").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60)}`);
+      throw error;
+    } finally { linking = false; }
   });
   ipcMain.handle("housemix:can-provision-server", event => {
     requireSetupRenderer(event);
@@ -891,6 +982,9 @@ function configureDesktopIpc() {
     const before = programSessions.get(event.sender);
     try { return await handleLocalPrograms(event, operation, value); }
     catch (error) {
+      if (["write", "commercial-save", "commercial-upload", "script-save"].includes(operation)) {
+        writeLocalServerLog(`save failed op=${operation} reason=${String(error?.message ?? "unknown").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60)}`);
+      }
       if (!before || !localWorkspace || !localSession?.resume || !sessionEnded(error) || ["login", "logout"].includes(operation)) throw error;
       // Another request may have renewed it meanwhile.
       if (programSessions.get(event.sender) === before) await renewStation(event);
@@ -901,7 +995,7 @@ function configureDesktopIpc() {
     if (!isTrustedDesktopRenderer(event) || event.senderFrame !== event.sender.mainFrame) throw new Error("untrusted_renderer");
     const api = createLocalProgramApi(localEnv);
     if (localWorkspace && (!api || api.owner !== localEnv.HOUSEMIX_MUSIC_TENANT_ID?.toLowerCase())) throw new Error("local_workspace_station_mismatch");
-    if (operation === "status") return api ? { owner: api.owner, primaryConnection: api.localWriterAllowed } : null;
+    if (operation === "status") return api ? { owner: api.owner, primaryConnection: api.localWriterAllowed, badge: stationBadge } : null;
     if (!api) throw new Error("local_programs_disabled");
     if (operation === "telemetry") return api.telemetry(value);
     if (operation === "unwatch" || operation === "login" || operation === "logout") {
@@ -952,7 +1046,8 @@ function configureDesktopIpc() {
       }
       programLoginAttempts.delete(event.sender);
       programSessions.set(event.sender, result.token);
-      if(localWorkspace&&api.localWriterAllowed&&result.deviceRole==="primary_server"&&event.sender===mainWindow?.webContents){
+      if (typeof result.badge === "string") stationBadge = result.badge;
+      if(localWorkspace&&api.localWriterAllowed&&["primary_server","workstation"].includes(result.deviceRole)&&event.sender===mainWindow?.webContents){
         const sender=event.sender,token=result.token;
         const slug=safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG);
         const active=()=>!sender.isDestroyed()&&programSessions.get(sender)===token;
@@ -961,7 +1056,8 @@ function configureDesktopIpc() {
         const publisher=startStudioFeeds({
           active,
           onError:(filename,error)=>{console.warn("Local studio feed",filename,error.message);watchEnded(event,error.message);},
-          fetchXml:kind=>api.studioXml(token,kind,true),
+          // Each computer writes its own files for its own vMix, all from the same database.
+          fetchXml:kind=>api.studioXml(token,kind,result.deviceRole==="primary_server"),
           async exists(filename){
             for(const folder of await folders()){
               try{if(!(await fs.promises.lstat(xmlFilePath(folder,filename))).isFile())return false;}
@@ -1035,40 +1131,6 @@ function configureDesktopIpc() {
       const result = await (operation === "operator-list" ? api.listOperators(token, value) : api.revokeOperator(token, value));
       if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
       return result;
-    }
-    if (operation === "invite-workstation") {
-      const invite = await api.inviteWorkstation(token);
-      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
-      const certificatePath = process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA,
-        "HouseMix", "OfflineFirst", "station-lan-certificate.pem");
-      if (app.isPackaged && !isProgramsHomologation && certificatePath && hasProvisionedDatabase(process.env)) {
-        const parent = BrowserWindow.fromWebContents(event.sender);
-        if (!fs.existsSync(certificatePath)) {
-          const confirmation = await dialog.showMessageBox(parent, {
-            type: "question", title: "Rede local do House Mix",
-            message: "Permitir o pareamento na rede privada da rádio?",
-            buttons: ["Permitir pareamento", "Cancelar"], defaultId: 1, cancelId: 1,
-          });
-          if (confirmation.response !== 0) throw new Error("station_lan_setup_cancelled");
-          await prepareStationLan();
-        }
-        const target = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
-          title: "Salvar o certificado público para enviar à estação",
-          defaultPath: "housemix-servidor.pem",
-          filters: [{ name: "Certificado PEM", extensions: ["pem"] }],
-        });
-        if (!target.canceled && target.filePath) {
-          const entry = await fs.promises.lstat(certificatePath);
-          if (!entry.isFile() || entry.size > 16_384) throw new Error("invalid_station_certificate");
-          const certificate = await fs.promises.readFile(certificatePath, "utf8");
-          if (!/^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----$/.test(certificate.trim())) {
-            throw new Error("invalid_station_certificate");
-          }
-          await fs.promises.writeFile(target.filePath, certificate);
-        }
-        if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
-      }
-      return invite;
     }
     if (operation === "list" || operation === "media") {
       const result = await (operation === "list" ? api.read(token) : api.media(token, value));
@@ -1784,7 +1846,11 @@ app.whenReady().then(async () => {
     if (app.isPackaged && (!isProgramsHomologation || localWorkspace) && !isLocutor && process.platform === "win32" && safeStorage.isEncryptionAvailable()) {
       workstationPairing = createWorkstationPairing({ filename: path.join(app.getPath("userData"), "workstation-pairing.enc"), encryption: safeStorage });
       const profile = await workstationPairing.load();
-      if (profile?.status === "paired") { pairedWorkstation = profile; localWorkspace = true; }
+      if (profile?.status === "paired") {
+        pairedWorkstation = profile; localWorkspace = true;
+        const remembered = readLocalSession();
+        if (remembered) { localSession = remembered; if (remembered.once) writeLocalSession(remembered, false, true); }
+      }
       // The station's database starts first, in the background: no question or window waits for it.
       if (!isProgramsHomologation && !pairedWorkstation) void startLocalRuntime();
       if(!isProgramsHomologation&&!pairedWorkstation){

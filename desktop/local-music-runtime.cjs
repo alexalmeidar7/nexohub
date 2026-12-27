@@ -6,7 +6,7 @@ const {applyMusicEvent,projectMusic}=require("./local-music-api.cjs");
 function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onStatus=()=>{},autoFlush=true,expectedBinding=null}){
   const outbox=openLocalMusicOutbox(path.join(directory,api.scope+".outbox"),encryption,{scope:api.scope});
   const replica=openLocalJournalReplica(path.join(directory,api.scope+".replica"),encryption,{scope:api.scope,applyEvent:applyMusicEvent});
-  let token=null,role=null,writer=false,closed=false,stopWatch,timer,expiryTimer,activeFlush,dirty=false,failures=0,blocked=false;
+  let token=null,role=null,writer=false,editor=false,closed=false,stopWatch,timer,expiryTimer,activeFlush,dirty=false,failures=0,blocked=false;
   let snapshot=null,connected=false,renewTimer,lastSyncAt=null,statusSequence=0,deviceLabel=null;
   const publishStatus=async(error=null)=>{
     if(closed)return;
@@ -14,7 +14,7 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
     let pending;
     try{pending=(await outbox.status()).pending;}catch{error="music_outbox_unavailable";}
     if(!closed&&sequence===statusSequence)onStatus({connected,pending:pending??null,blocked,error,role,
-      deviceLabel,serverHostname:api.serverHostname,transport:api.localWriterAllowed?"loopback":"lan",lastSyncAt});
+      deviceLabel,serverHostname:api.serverHostname,transport:(api.loopback??api.localWriterAllowed)?"loopback":"lan",lastSyncAt});
   };
   function publishSnapshot(value){
     if(closed||!token)return;
@@ -113,7 +113,9 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
       }
       token=result.token;role=result.deviceRole;
       deviceLabel=typeof result.deviceLabel==="string"?result.deviceLabel:null;
-      writer=api.localWriterAllowed!==false&&role==="primary_server"&&["owner","admin","operator"].includes(result.user?.role);
+      // Only the principal captures the song on air; a secondary may still edit curiosities and blocked songs.
+      editor=api.localWriterAllowed!==false&&["owner","admin","operator"].includes(result.user?.role);
+      writer=editor&&role==="primary_server";
       stopWatch=api.watch(token,replica,value=>{
         if(closed||!token)return;
         connected=true;lastSyncAt=Date.now();publishSnapshot(value);void publishStatus();
@@ -126,7 +128,7 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
       schedule(0);
       scheduleRenew();
       await publishStatus();
-      return {owner:api.owner,role,writer};
+      return {owner:api.owner,role,writer,editor};
     },
     async enqueue(track){
       if(closed||!token||!writer)throw Error("local_music_primary_required");
@@ -154,19 +156,19 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
       return result;
     },
     async saveBlocked(edit){
-      if(closed||!token||!writer)throw Error("local_music_primary_required");
+      if(closed||!token||!editor)throw Error("local_music_primary_required");
       const auth=token,result=await api.saveBlocked(auth,edit);
       if(closed||token!==auth)throw Error("invalid_local_session");
       return result;
     },
     async importCuriosities(rows){
-      if(closed||!token||!writer)throw Error("local_music_primary_required");
+      if(closed||!token||!editor)throw Error("local_music_primary_required");
       const auth=token,result=await api.importCuriosities(auth,rows);
       if(closed||token!==auth)throw Error("invalid_local_session");
       return result;
     },
     async saveCuriosity(edit){
-      if(closed||!token||!writer)throw Error("local_music_primary_required");
+      if(closed||!token||!editor)throw Error("local_music_primary_required");
       const auth=token,result=await api.saveCuriosity(auth,edit);
       if(closed||token!==auth)throw Error("invalid_local_session");
       return result;

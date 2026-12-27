@@ -82,6 +82,9 @@ const getFriendlyAuthMessage = (message: string) => {
 // The single local login: only these words reach the screen, never the technical reason.
 const localLoginMessage = (value: unknown) => {
   const message = getErrorMessage(value);
+  if (message.includes("secondary-unreachable")) return "Não encontrei o computador principal. Confira se ele está ligado, com o House Mix aberto e na mesma rede.";
+  if (message.includes("secondary-reset")) return "Neste computador a senha é a mesma do principal. Troque a senha no computador principal.";
+  if (message.includes("secondary-revoked")) return "Este computador foi removido no principal. Gere um código novo lá para ligar de novo.";
   if (message.includes("local-login-locked")) return "Muitas tentativas com a senha errada. Aguarde 5 minutos e tente de novo.";
   if (message.includes("local-login")) return "E-mail ou senha local incorretos.";
   if (message.includes("package-key")) return "A chave do pacote não confere.";
@@ -124,7 +127,7 @@ const darkInputStyle: React.CSSProperties = { ...inputStyle, background: "#0E1A3
 export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocutorLogin?: (authId: string) => Promise<void>; onLocalSignIn?: () => void } = {}) {
   const desktop = onLocutorLogin ? undefined : window.houseMixDesktop;
   // This computer already has the station's local database: "Entrar" uses the local password, not the cloud.
-  const [localAccount, setLocalAccount] = useState<{ keyCheck: boolean } | null>(null);
+  const [localAccount, setLocalAccount] = useState<{ keyCheck: boolean; secondary: boolean } | null>(null);
   const [localChecked, setLocalChecked] = useState(!desktop?.localAccount);
   useEffect(() => {
     if (!desktop?.localAccount) return;
@@ -133,9 +136,9 @@ export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocut
     const check = (left: number) => void desktop.localAccount!("status").then(info => {
       if (!active) return;
       if (info?.available) {
-        setLocalAccount({ keyCheck: info.keyCheck === true });
+        setLocalAccount({ keyCheck: info.keyCheck === true, secondary: info.secondary === true });
         if (info.email) setEmail(info.email);
-        else if (left > 0) timer = setTimeout(() => check(left - 1), 3000);
+        else if (left > 0 && !info.secondary) timer = setTimeout(() => check(left - 1), 3000);
       }
     }).catch(() => {}).finally(() => { if (active) setLocalChecked(true); });
     check(20);
@@ -288,7 +291,7 @@ export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocut
     try {
       await desktop!.localAccount!("reset-password", { key: resetKey, password: resetPass });
       setResetDone(true);
-      setLocalAccount({ keyCheck: true });
+      setLocalAccount({ keyCheck: true, secondary: false });
       setResetKey(""); setResetPass(""); setResetPass2("");
     } catch (err) {
       setResetError(localLoginMessage(err));
@@ -586,11 +589,11 @@ export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocut
           <p className="text-sm text-[#D8E2F4]">O servidor do House Mix não está respondendo.</p>
           <OfflineEntry desktop={desktop} />
         </section>}
-        {serverMissing && pairable && !local && desktop && <section className="mt-3 rounded-xl bg-white p-3 text-sm text-slate-800" role="alert">
-          <p>Este computador não encontrou o servidor local da emissora. Se ele é um computador secundário ainda não pareado, faça o pareamento para ter acesso.</p>
-          {!pairingOpen && <button type="button" className="mt-2 font-semibold text-blue-700 underline" onClick={() => setPairingOpen(true)}>Parear este computador</button>}
-          {pairingOpen && <PairWorkstation desktop={desktop} title="Parear este computador" defaultOpen />}
+        {pairable && desktop && (local || serverMissing) && <section className="mt-3 rounded-xl p-3" style={{ background: "#080F20", border: "1px solid #172B4B" }} role="region" aria-label="Computador secundário">
+          <button type="button" className="text-left text-sm font-semibold text-[#8FB4FF] underline" aria-expanded={pairingOpen} onClick={() => setPairingOpen(open => !open)}>Este é um segundo computador da rádio? Ligar ao principal</button>
+          {pairingOpen && <PairWorkstation desktop={desktop} />}
         </section>}
+        {localAccount?.secondary && <p className="mt-3 text-center text-xs text-[#A9B9D2]">Computador secundário: use o mesmo e-mail e senha do principal.</p>}
 
         {/* Forgot Password Sub-Card */}
         <div

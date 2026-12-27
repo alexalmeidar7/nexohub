@@ -113,7 +113,7 @@ function discoverLocalServer({ ca, port }) {
     pending.delete(key);
     if (!url) return;
     if (discovered.size >= 32) discovered.delete(discovered.keys().next().value);
-    discovered.set(key, { url, expiresAt: Date.now() + 60_000 });
+    discovered.set(key, { url, expiresAt: Date.now() + 12 * 3600_000 });
   }, () => pending.delete(key));
   return result;
 }

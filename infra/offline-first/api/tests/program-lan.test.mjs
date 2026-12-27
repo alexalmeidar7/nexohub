@@ -108,7 +108,10 @@ test("LAN discovery accepts a response only from the pinned certificate for the 
   };
   const api = clientModule.createLocalProgramApi(preEnrolled);
   assert.equal(api.serverHostname, undefined);
-  assert.equal(api.localWriterAllowed, false);
+  // A linked secondary writes to the principal, but never acts as the principal itself.
+  assert.equal(api.localWriterAllowed, true);
+  assert.equal(api.loopback, false);
+  assert.throws(() => api.inviteWorkstation("x"), /requires_primary/);
   assert.throws(() => clientModule.createLocalProgramApi({ ...preEnrolled, HOUSEMIX_PROGRAMS_LAN_APPROVED: "false" }),
     /programs_lan_requires_pinned_tls/);
 });
@@ -171,7 +174,16 @@ test("Programs pilot TLS supports authenticated clients but not enrollment, back
     const request = tlsModule.pinnedProgramFetch(tls);
     const call = (path, method = "GET", headers = {}) => request(new URL(path, base), { method, headers });
     assert.equal((await call("/v1/devices/enroll", "POST")).status, 404);
-    assert.equal((await call("/v1/programs/backup-checkpoint")).status, 404);
+    for (const [method, path] of [["GET", "/v1/programs/backup-checkpoint"], ["GET", "/v1/backups/files-restore"], ["GET", "/v1/operators/manage"],
+      ["POST", "/v1/operators/provision"], ["POST", "/v1/operators/revoke"], ["POST", "/v1/devices/workstation-invites"],
+      ["POST", `/v1/devices/station/${randomUUID()}/revoke`], ["PUT", "/v1/music"], ["DELETE", "/v1/programs"]])
+      assert.equal((await call(path, method)).status, 404, method + " " + path);
+    // Every screen of the House Mix reads and writes through these: refused only for lack of a session (401), never hidden.
+    for (const [method, path] of [["GET", "/v1/programs/commercial/clients"], ["GET", "/v1/programs/scripts-full"], ["GET", "/v1/programs/geral.xml"],
+      ["GET", "/v1/programs/logos.xml"], ["GET", "/v1/devices/station"], ["POST", "/v1/operators/resume"], ["POST", "/v1/programs/commercial/media"],
+      ["PUT", `/v1/programs/commercial/vmix-buttons/${randomUUID()}`], ["PUT", `/v1/programs/scripts/${randomUUID()}`], ["PUT", `/v1/programs/${randomUUID()}`],
+      ["POST", `/v1/programs/scripts/${randomUUID()}/fm-xml`]])
+      assert.equal((await call(path, method)).status, 401, method + " " + path);
     assert.equal((await call("/v1/programs", "GET", { origin: "https://example.invalid" })).status, 404);
     assert.equal((await call("/v1/programs")).status, 401);
     await assert.rejects(fetch(base + "/v1/me"));
@@ -231,7 +243,8 @@ test("Music TLS pilot exposes read-only routes and authenticated independent Web
     peerAllowed=false;assert.equal((await call("/v1/music","GET",headers)).status,403);
     assert.throws(()=>musicModule.createLocalMusicApi({...env,HOUSEMIX_MUSIC_API_URL:"http://192.168.1.10"}),/pinned_tls/);
     const remote=musicModule.createLocalMusicApi({...env,HOUSEMIX_MUSIC_API_URL:"https://192.168.1.10"});
-    assert.equal(remote.localWriterAllowed,false);
+    assert.equal(remote.localWriterAllowed,true);
+    assert.equal(remote.loopback,false);
     assert.throws(()=>remote.write(token,{}),/music_lan_read_only/);
   }finally{ws?.terminate();realtime.close();await new Promise(resolve=>server.close(resolve));rmSync(dir,{recursive:true,force:true});}
 });

@@ -3,9 +3,10 @@ import {
   adsCategoriesId, promoScreenId, broadcastId, commercialDomain, commercialUuid, commercialPatch, commercialMediaFields,presenterImages,
   localCommercialHash, localFirstDomain, commercialRecordLimit, commercialImageType, commercialMediaLimit, campaignMediaHashes, campaignMediaType,
 } from './commercial-data.mjs';
+import { stationComputer } from './station-writers.mjs';
 
 const writers = new Set(['owner','admin']);
-const canWrite = (device, account) => device.device_role === 'primary_server' && writers.has(account?.role);
+const canWrite = (device, account) => stationComputer(device) && writers.has(account?.role);
 
 export const loadCommercialEvents = (db, tenant, after) => db`
   SELECT sequence::text, domain, id, version FROM housemix_commercial_revisions
