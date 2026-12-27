@@ -71,6 +71,10 @@ jobs:
           echo "NEXO_TV_VERSION_NAME=$version" >> "$GITHUB_ENV"
           echo "NEXO_TV_VERSION=${version%%-*}" >> "$GITHUB_ENV"
       - name: Compile and test Positiva
+        env:
+          # Address of the tunnel to the station's computer (repository variable). Empty keeps the previous source.
+          NEXO_TV_GATEWAY_ORIGIN: ${{ vars.NEXO_TV_POSITIVA_ORIGIN }}
+          NEXO_TV_GATEWAY_LOCAL_STATIONS: ${{ vars.NEXO_TV_POSITIVA_ORIGIN != '' && 'positivafm' || '' }}
         run: gradle -p firetv/native-tv --no-daemon --no-parallel --max-workers=1 -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process testPositivaDebugUnitTest assemblePositivaDebug
       - name: Compile and test Interativa
         run: gradle -p firetv/native-tv --no-daemon --no-parallel --max-workers=1 -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process testInterativaDebugUnitTest assembleInterativaDebug

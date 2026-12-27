@@ -29,11 +29,16 @@ tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(stageReferenc
 
 val gatewayOrigin = providers.environmentVariable("NEXO_TV_GATEWAY_ORIGIN").orNull.orEmpty()
 require(gatewayOrigin.isEmpty() || Regex("https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?").matches(gatewayOrigin)) { "Invalid gateway origin" }
-val gatewayStations = providers.environmentVariable("NEXO_TV_GATEWAY_STATIONS").orNull.orEmpty()
+// Stations whose TV data comes straight from the database on the station's computer, with no cloud at all.
+val gatewayLocalStations = providers.environmentVariable("NEXO_TV_GATEWAY_LOCAL_STATIONS").orNull.orEmpty()
+require(gatewayLocalStations.isEmpty() || gatewayOrigin.isNotEmpty() &&
+    Regex("[a-z0-9-]+(,[a-z0-9-]+)*").matches(gatewayLocalStations)) { "Invalid local station gateway configuration" }
+fun withLocal(list: String) = (list.split(",") + gatewayLocalStations.split(",")).filter { it.isNotEmpty() }.distinct().joinToString(",")
+val gatewayStations = withLocal(providers.environmentVariable("NEXO_TV_GATEWAY_STATIONS").orNull.orEmpty())
 require(gatewayStations.isEmpty() || Regex("[a-z0-9-]+(,[a-z0-9-]+)*").matches(gatewayStations)) { "Invalid gateway station list" }
 val gatewayScheduleStations = providers.environmentVariable("NEXO_TV_GATEWAY_SCHEDULE_STATIONS").orNull.orEmpty()
 val gatewayListenerStations = providers.environmentVariable("NEXO_TV_GATEWAY_LISTENER_STATIONS").orNull.orEmpty()
-val gatewayCampaignStations = providers.environmentVariable("NEXO_TV_GATEWAY_CAMPAIGN_STATIONS").orNull.orEmpty()
+val gatewayCampaignStations = withLocal(providers.environmentVariable("NEXO_TV_GATEWAY_CAMPAIGN_STATIONS").orNull.orEmpty())
 require(gatewayCampaignStations.isEmpty() || gatewayOrigin.isNotEmpty() &&
     Regex("[a-z0-9-]+(,[a-z0-9-]+)*").matches(gatewayCampaignStations)) { "Invalid campaigns gateway configuration" }
 require(gatewayListenerStations.isEmpty() || gatewayOrigin.isNotEmpty() &&
@@ -72,10 +77,11 @@ android {
         applicationId = "br.com.nexobrasil.nexoplayer.nativepilot"
         minSdk = 26
         targetSdk = 35
-        versionCode = 70
-        versionName = "0.1.80-r30-preview"
+        versionCode = 71
+        versionName = "0.1.81-r30-preview"
         buildConfigField("String", "GATEWAY_ORIGIN", "\"$gatewayOrigin\"")
         buildConfigField("String", "GATEWAY_STATIONS", "\"$gatewayStations\"")
+        buildConfigField("String", "GATEWAY_LOCAL_STATIONS", "\"$gatewayLocalStations\"")
         buildConfigField("String", "GATEWAY_SCHEDULE_STATIONS", "\"$gatewayScheduleStations\"")
         buildConfigField("String", "GATEWAY_LISTENER_STATIONS", "\"$gatewayListenerStations\"")
         buildConfigField("String", "GATEWAY_CAMPAIGN_STATIONS", "\"$gatewayCampaignStations\"")
