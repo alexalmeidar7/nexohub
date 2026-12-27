@@ -159,7 +159,7 @@ export function createTvService(db, { now = Date.now, request = fetch } = {}) {
       const data = await catalog(target);
       const current = programOnAir(data.programs, stationClock(now(), data.zone));
       const ids = current ? (current.apresentadores_ids?.length ? current.apresentadores_ids : [current.apresentador_id]) : [];
-      const presenter = data.presenters.find(row => row.id === ids[0]);
+      const presenter = ids.map(id => data.presenters.find(row => row.id === id)).find(Boolean);
       const track = await music(target);
       return { slug: target.slug, userId: target.owner, channels: data.channels, programas: data.programs, apresentadores: data.presenters, prerolls: [],
         empresa: data.company, shopProducts: [], shopActive: false, musicData: track.musicData, musicStartTime: track.musicStartTime,

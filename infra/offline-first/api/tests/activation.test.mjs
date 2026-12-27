@@ -38,10 +38,9 @@ try{
  assert.equal((await db`SELECT * FROM housemix_local_authority WHERE tenant_id=${tenant.id}`).length,0);
  data.housemix_station_primary[0].device_id=randomUUID();
  await assert.rejects(run,/principal/);data.housemix_station_primary[0].device_id=deviceId;
- data.programas[0].apresentadores_ids=[randomUUID()];
- await assert.rejects(run);
  assert.equal((await db`SELECT * FROM tenant_memberships WHERE tenant_id=${tenant.id}`).length,0);
- data.programas[0].apresentadores_ids=[];
+ // A presenter deleted at the station does not stop the copy (Interativa, 27/12/2026).
+ data.programas[0].apresentadores_ids=[randomUUID()];
  const result=await run();assert.equal(result.files,1);input.action="activate";input.fingerprint=result.fingerprint;
  const pass=input.password;input.password=randomBytes(20).toString("hex");
  await assert.rejects(run,/password/);input.password=pass;

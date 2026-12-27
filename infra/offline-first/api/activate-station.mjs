@@ -8,7 +8,8 @@ import {importStationPrograms} from "./scripts/import-station-programs.mjs";
 import {importStationMusic} from "./scripts/import-station-music.mjs";
 
 const hash=b=>createHash("sha256").update(b).digest();
-const check=(v,code="integrity")=>{if(!v)throw Error(code)};
+// detail: the real cause, for the local log only (the screen shows the code).
+const check=(v,code="integrity",detail)=>{if(!v)throw Object.assign(Error(code),{detail})};
 async function archive(root,key,data){
   const id=hash(data).toString("hex"),path=join(root,id+".enc");
   const iv=randomBytes(12),cipher=createCipheriv("aes-256-gcm",key,iv);
@@ -68,7 +69,7 @@ export async function collectObjects(snapshot,input,report,store,request=fetch,s
     const response=await request(url,{headers,redirect:"error",signal:AbortSignal.timeout(45000)});
     const length=response.headers.has("content-length")?Number(response.headers.get("content-length")):null;
     const limit=Math.min(25165824,268435456-mediaBytes);
-    check(response.ok&&response.status===200&&response.body&&limit>0&&(length===null||Number.isSafeInteger(length)&&length>0&&length<=limit),"media");
+    check(response.ok&&response.status===200&&response.body&&limit>0&&(length===null||Number.isSafeInteger(length)&&length>0&&length<=limit),"media",`image status=${response.status} size=${length} limit=${limit}`);
     const chunks=[];let size=0;
     for await(const chunk of response.body){size+=chunk.length;check(size<=(length??limit),"media");chunks.push(chunk)}
     check(size>0&&(length===null||size===length),"media");
@@ -184,8 +185,9 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
     const programs=await importStationPrograms({source,target,binding,apply:true,incremental:!fresh,
       storage:{origin:input.origin,maxBytes:256*1024*1024,maxRequests:500,fetchObject:objects.fetchObject,
         credentials:{accessToken:input.accessToken,apiKey:input.apiKey}}});
-    check(!programs.missingPresenterLinks&&!programs.scriptConflicts&&(!programs.storage?.deferred||options.allowDeferredMedia===true)&&
-      !Object.entries(programs.commercialResult??{}).some(([k,v])=>/conflict/i.test(k)&&v>0),"media");
+    check(!programs.scriptConflicts,"media","script conflicts="+programs.scriptConflicts);
+    check(!programs.storage?.deferred||options.allowDeferredMedia===true,"media","images not downloaded="+programs.storage?.deferred);
+    check(!programs.commercialResult?.conflicts,"media","record conflicts="+programs.commercialResult?.conflicts);
     report({phase:"music"});
     await importStationMusic({source,target,binding,apply:true,incremental:!fresh});
     const [counts]=await tx`SELECT
@@ -193,7 +195,8 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
       (SELECT count(*) FROM housemix_imported_program_sources WHERE tenant_id=${t}) AS programs,
       (SELECT count(*) FROM housemix_imported_presenters WHERE tenant_id=${t}) AS presenters,
       (SELECT count(*) FROM housemix_station_media WHERE tenant_id=${t}) AS media`;
-    check(+counts.music===snapshot.music.records.length&&+counts.programs===snapshot.program.programs.length&&+counts.presenters===snapshot.program.presenters.length);
+    check(+counts.music===snapshot.music.records.length&&+counts.programs===snapshot.program.programs.length&&+counts.presenters===snapshot.program.presenters.length,"integrity",
+      `copied music=${counts.music}/${snapshot.music.records.length} programs=${counts.programs}/${snapshot.program.programs.length} presenters=${counts.presenters}/${snapshot.program.presenters.length}`);
     const verified=new Map(objects.manifest.map(o=>[o.sha,o.size]));
     let done=0,mediaBytes=0;
     for await(const batch of tx`SELECT sha256,content FROM housemix_station_media WHERE tenant_id=${t} ORDER BY sha256`.cursor(1)){

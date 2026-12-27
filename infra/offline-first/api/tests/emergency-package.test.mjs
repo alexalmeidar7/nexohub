@@ -30,6 +30,9 @@ try{
   const own=row=>({id:randomUUID(),user_id:owner,created_at:"2026-01-01T00:00:00Z",...row});
   data.logos_patrocinadores=Array.from({length:60},(_,i)=>own({nome:"Cliente "+i,ativo:true,excluido:false,logo_url:i?"":inline}));
   data.testemunhais=[own({citacao:"Oi",autor:"Autor",extra:{fundo:inline,html:`<img src="${inline}">`}})];
+  const bia=own({nome:"Bia",ativo:true}),deleted=randomUUID();
+  data.apresentadores=[bia];data.programas[0].apresentador_id=deleted;data.programas[0].apresentadores_ids=[deleted,bia.id];
+  data.programas[1].apresentador_id=deleted;data.programas[1].apresentadores_ids=[deleted];
   data.teleprompters=[own({titulo:"TP",conteudo:longText})];
   data.musicas_tocadas=[1,1,2].map((n,i)=>own({artista:"Ana",musica:"Som "+i,playback_start_ms:Date.parse("2026-12-01T10:00:00Z")+n*1000}));
   // 1. The generator side: read once, collect the objects that exist, leave out the one that does not.
@@ -78,6 +81,8 @@ try{
   assert.deepEqual(of("citations")[0].extra,{fundo:ref,html:`<img src="${ref}">`});
   assert.equal(of("teleprompters")[0].conteudo.length,longText.length,"a long text is kept whole");
   assert.ok(!JSON.stringify(records).includes("data:image/"));
+  const links=await db`SELECT data FROM housemix_local_programs WHERE tenant_id=${t} ORDER BY data->>'nome'`;
+  assert.deepEqual(links.map(r=>[r.data.apresentador_id,r.data.apresentadores_ids]),[[deleted,[deleted,bia.id]],[deleted,[deleted]]],"a deleted presenter does not stop the copy");
   const [music]=await db`SELECT (SELECT count(*) FROM housemix_local_music_plays WHERE tenant_id=${t})::int AS plays,
     (SELECT count(*) FROM housemix_music_source_rows WHERE tenant_id=${t} AND kind='history')::int AS archived`;
   assert.deepEqual(music,{plays:2,archived:3},"the repeated play stays only in the archive");

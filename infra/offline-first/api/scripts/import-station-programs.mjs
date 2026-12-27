@@ -250,6 +250,8 @@ export async function importStationPrograms({ source, target, binding, apply = f
     const { id, user_id, created_at, ...data } = media.projected[index];
     if (!programData(data) || Buffer.byteLength(JSON.stringify(data)) > 48 * 1024) unsupportedPrograms++;
     const links = new Set([data.apresentador_id, ...(data.apresentadores_ids || [])].filter(Boolean));
+    // A presenter deleted at the station leaves its link behind in the program. The row is copied as it is and
+    // counted: the screens show the program without that presenter, as online.
     for (const link of links) if (!presenterIds.has(link)) missingPresenterLinks++;
     return { id, data, record };
   });
