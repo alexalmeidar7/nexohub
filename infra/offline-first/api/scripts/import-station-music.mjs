@@ -51,7 +51,7 @@ export function planMusicImport({records,sharedAvailable,bytes}){
     counts[entry.kind]++;
     if(entry.kind==="blocked"){const term=label(entry.record.termo);if(term)terms.add(term);}
   }
-  if([...terms].some(term=>term.length>500))invalid.push("blocked_term_limit");
+  for(const term of [...terms])if(term.length>500){invalid.push("blocked_term_limit");terms.delete(term);}
   // Match production lookup priority: shared catalog before station fallback;
   // preserve every original row and select the newest within each group.
   const sorted=records.filter(row=>row.kind==="shared_catalog"||row.kind==="curiosity").sort((a,b)=>
@@ -89,7 +89,9 @@ export async function importStationMusic({source,target,binding,apply=false,incr
   const tenant=check(binding.tenantId),station=check(binding.stationId),owner=check(binding.ownerId);
   const input=await (source.readMusicSource??readMusicSource)(source,binding),plan=planMusicImport(input);
   if(!apply)return {...plan.counts,applied:false};
-  if(!input.sharedAvailable||plan.invalid.length)throw Error("music_import_requires_review");
+  // A play with a repeated or impossible time (or an oversized text) stays only in the archived source rows below:
+  // one bad line of the history never stops the station's copy. The count goes in the import receipt.
+  if(!input.sharedAvailable)throw Error("music_import_requires_review");
   const result=await target.begin(async tx=>{
     if(!(await tx`SELECT id FROM tenants WHERE id=${tenant} AND status='active' FOR UPDATE`).length)throw Error("target_tenant_unavailable");
     if(!(await tx`SELECT 1 FROM tenant_memberships WHERE tenant_id=${tenant} AND user_subject=${owner} AND role='owner'`).length)throw Error("target_owner_binding_missing");

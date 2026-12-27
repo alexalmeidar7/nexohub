@@ -227,7 +227,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       const rows = [];
       do {
         page = await request(`/v1/programs/commercial/${value}` + (after ? `?after=${after}` : ""), { token });
-        if (!Array.isArray(page.rows) || page.rows.length > 25 || rows.length + page.rows.length > 5000 ||
+        if (!Array.isArray(page.rows) || page.rows.length > 50 || rows.length + page.rows.length > 5000 ||
             (page.next != null && (!scriptId(page.next) || page.next === after || page.next !== page.rows.at(-1)?.id))) throw new Error("invalid_commercial_page");
         rows.push(...page.rows);
         after = page.next;

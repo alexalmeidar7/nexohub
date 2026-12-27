@@ -87,6 +87,8 @@ export const commercialMediaFields = ['imagem_url', 'banner_l_url'];
 export const localCommercialHash = value => typeof value === 'string' ? /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(value)?.[1] : undefined;
 export const commercialDigest = record => createHash('sha256').update(JSON.stringify(record)).digest('hex');
 export const commercialMediaLimit = 8 * 1024 * 1024;
+// One record of a station (images are kept apart, in the local media). A larger one stops the copy and says which.
+export const commercialRecordLimit = 4 * 1024 * 1024;
 
 function day(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -434,6 +436,6 @@ export function commercialDisplay(record, media = record) {
   }
   if(Array.isArray(media.media))data.media=media.media;
   if(Array.isArray(media.artes_urls))data.artes_urls=media.artes_urls;
-  if (Buffer.byteLength(JSON.stringify(data)) > 48 * 1024) throw new Error('commercial_record_capacity_exceeded');
+  if (Buffer.byteLength(JSON.stringify(data)) > commercialRecordLimit) throw new Error('commercial_record_capacity_exceeded');
   return data;
 }

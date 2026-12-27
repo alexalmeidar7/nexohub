@@ -1,7 +1,7 @@
 import { createHash,randomUUID } from 'node:crypto';
 import {
   adsCategoriesId, promoScreenId, broadcastId, commercialDomain, commercialUuid, commercialPatch, commercialMediaFields,presenterImages,
-  localCommercialHash, localFirstDomain, commercialImageType, commercialMediaLimit, campaignMediaHashes, campaignMediaType,
+  localCommercialHash, localFirstDomain, commercialRecordLimit, commercialImageType, commercialMediaLimit, campaignMediaHashes, campaignMediaType,
 } from './commercial-data.mjs';
 
 const writers = new Set(['owner','admin']);
@@ -396,13 +396,13 @@ export function registerCommercialRoutes(route, db, active, onCommitted, waitFor
             horario_gravacao:data.horario,horario_gravacao_fim:data.horario_fim??null}:{};
           const agenda={...base,...schedule,status:inactive?'cancelado':data.realizada?'concluido':'confirmado'};
           data.agenda_evento_id=agendaId;
-          if(Buffer.byteLength(JSON.stringify(agenda))>48*1024||Buffer.byteLength(JSON.stringify(data))>48*1024)
+          if(Buffer.byteLength(JSON.stringify(agenda))>commercialRecordLimit||Buffer.byteLength(JSON.stringify(data))>commercialRecordLimit)
             return {status:413,error:'commercial_record_capacity_exceeded'};
           await appendCommercialRevision(tx,{...provenance,domain:'agenda',id:agendaId,version:(linked?.version??0)+1,
             inactive:false,data:agenda,request:{kind:'blitz',id,operationId},operationId:randomUUID()});
         }
       }
-      if (Buffer.byteLength(JSON.stringify(data))>48*1024) return {status:413,error:'commercial_record_capacity_exceeded'};
+      if (Buffer.byteLength(JSON.stringify(data))>commercialRecordLimit) return {status:413,error:'commercial_record_capacity_exceeded'};
       const version=expectedVersion+1;
       const event=await appendCommercialRevision(tx,{...provenance,domain,id,version,inactive,data,request,operationId});
       return {status:current?200:201,row:{id,version,data,inactive},duplicate:false,sequence:event.sequence};

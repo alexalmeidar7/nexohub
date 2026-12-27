@@ -25,6 +25,13 @@ try{
     estudio:"FM",horario_inicio:start,horario_fim:start.replace(/^(\d\d)/,h=>String(+h+1).padStart(2,"0")),apresentadores_ids:[],created_at:"2026-01-01T00:00:00Z"});
   const data={housemix_station_primary:[{device_id:"00000000-0000-4000-8000-000000000001"}],empresa_config:[{id:station,user_id:owner,nome:name,ativo:true}],
     user_settings:[{user_id:owner,infomusic_excecoes:"",music_source_mode:"online",music_xml_url:""}],programas:[program(1,"08:00",selo),program(2,"10:00",gone)]};
+  // As found at a real station: images written inside the records, a long text, 60 sponsors and a repeated play time.
+  const heavy=Buffer.concat([png,randomBytes(120*1024)]),inline="data:image/png;base64,"+heavy.toString("base64"),longText="x".repeat(200*1024);
+  const own=row=>({id:randomUUID(),user_id:owner,created_at:"2026-01-01T00:00:00Z",...row});
+  data.logos_patrocinadores=Array.from({length:60},(_,i)=>own({nome:"Cliente "+i,ativo:true,excluido:false,logo_url:i?"":inline}));
+  data.testemunhais=[own({citacao:"Oi",autor:"Autor",extra:{fundo:inline,html:`<img src="${inline}">`}})];
+  data.teleprompters=[own({titulo:"TP",conteudo:longText})];
+  data.musicas_tocadas=[1,1,2].map((n,i)=>own({artista:"Ana",musica:"Som "+i,playback_start_ms:Date.parse("2026-12-01T10:00:00Z")+n*1000}));
   // 1. The generator side: read once, collect the objects that exist, leave out the one that does not.
   const request=async u=>{
     u=new URL(String(u));
@@ -54,7 +61,7 @@ try{
   const journalBefore=(await db`SELECT count(*)::int AS n FROM housemix_local_change_journal`)[0].n;
   const copied=await activateFromPackage(db,input,()=>{});
   assert.equal(copied.deferredMedia,1,"the absent image keeps its link");
-  assert.equal(copied.files,1);
+  assert.equal(copied.files,2,"the program image and the one written inside the records");
   await assert.rejects(activateFromPackage(db,{...input,package:{path:file,key:newPackageKey()}},()=>{}),/package-key/);
   const t=tenant.id;
   const journalAfterCopy=(await db`SELECT count(*)::int AS n FROM housemix_local_change_journal`)[0].n;
@@ -65,6 +72,16 @@ try{
     (SELECT count(*) FROM local_operator_accounts WHERE tenant_id=${t} AND email='titular@example.invalid')::int AS account`;
   assert.deepEqual(counts,{programs:2,authority:1,account:1});
   console.log("PASS copy and local mode from the package: 2 programs, 1 image, 1 absent kept as link, account created");
+  const records=await db`SELECT domain,data FROM housemix_commercial_records WHERE tenant_id=${t}`,of=d=>records.filter(r=>r.domain===d).map(r=>r.data);
+  const [{sha256}]=await db`SELECT sha256 FROM housemix_station_media WHERE tenant_id=${t} AND content=${heavy}`,ref="/__housemix_program_media/"+sha256;
+  assert.equal(of("clients").length,60);assert.equal(of("clients").find(c=>c.nome==="Cliente 0").logo_url,ref);
+  assert.deepEqual(of("citations")[0].extra,{fundo:ref,html:`<img src="${ref}">`});
+  assert.equal(of("teleprompters")[0].conteudo.length,longText.length,"a long text is kept whole");
+  assert.ok(!JSON.stringify(records).includes("data:image/"));
+  const [music]=await db`SELECT (SELECT count(*) FROM housemix_local_music_plays WHERE tenant_id=${t})::int AS plays,
+    (SELECT count(*) FROM housemix_music_source_rows WHERE tenant_id=${t} AND kind='history')::int AS archived`;
+  assert.deepEqual(music,{plays:2,archived:3},"the repeated play stays only in the archive");
+  console.log("PASS heavy records: images moved to the local media, long text kept, repeated play did not stop the copy");
   // 3. A change made in local mode is journaled, without secrets or media bytes.
   const [row]=await db`SELECT id FROM housemix_local_programs WHERE tenant_id=${t} LIMIT 1`;
   assert.ok(row,"local program row");

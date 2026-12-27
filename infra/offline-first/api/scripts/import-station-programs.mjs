@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import postgres from "postgres";
 import { programData } from "../program-routes.mjs";
 import { appendProgramEvent } from "../program-journal.mjs";
-import { prepareInlineStationMedia, stationMediaFields } from "../station-media-plan.mjs";
+import { localizeEmbeddedImages, prepareInlineStationMedia, stationMediaFields } from "../station-media-plan.mjs";
 import { prepareStorageMedia } from "../station-storage.mjs";
 import { openStationArchive } from "../station-storage-archive.mjs";
 import { collectScriptImageReferences } from "../station-script-media.mjs";
@@ -139,6 +139,17 @@ export async function importStationPrograms({ source, target, binding, apply = f
         media.counts.uniqueBytes+=object.bytes.length;
       }
       record[field]=reference;
+    }
+    // Any other image inside the record (a scene, an insert, a rich text) also leaves it for the local media.
+    for(const record of projected)for(const [field,value] of Object.entries(record)){
+      if(value&&/data:image\//i.test(typeof value==="string"?value:JSON.stringify(value)))record[field]=localizeEmbeddedImages(value,(hash,object)=>{
+        const previous=media.objects.get(hash);
+        if(previous)return previous.mime===object.mime;
+        if(!commercialImageType(object.bytes,object.mime))return false;
+        media.objects.set(hash,object);
+        media.counts.references++;media.counts.uniqueObjects++;media.counts.uniqueBytes+=object.bytes.length;
+        return true;
+      });
     }
     commercialOffset += rows.length;
     return [domain, projected];

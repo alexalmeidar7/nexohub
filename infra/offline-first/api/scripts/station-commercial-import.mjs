@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {adsCategoriesId, promoScreenId, broadcastId, stationProfileRows, stationSettingsRows, commercialDomains, operationsDomains, vmixDomains, sorteioDomains, listenerRow, audienceDomains, audienceWindowMonths, vmixVolatileFields, commercialDigest, commercialDisplay, commercialMediaFields, localCommercialHash, commercialUuid, campaignMediaReferences, campaignMediaHashes} from '../commercial-data.mjs';
+import {adsCategoriesId, promoScreenId, broadcastId, stationProfileRows, stationSettingsRows, commercialDomains, operationsDomains, vmixDomains, sorteioDomains, listenerRow, audienceDomains, channelDomains, audienceWindowMonths, vmixVolatileFields, commercialDigest, commercialDisplay, commercialMediaFields, localCommercialHash, commercialUuid, campaignMediaReferences, campaignMediaHashes} from '../commercial-data.mjs';
 import {appendCommercialRevision} from '../commercial-routes.mjs';
 
 export async function readCommercialSource(tx, owner) {
@@ -116,7 +116,15 @@ export async function importCommercialRows(tx,{tenant,owner,device,source,projec
         if(!localCommercialHash(image))continue;
         activityProjection[field]=image;
       }
-      const data=commercialDisplay(activityProjection,displays[index]);
+      for(const [field,value] of Object.entries(displays[index]))
+        if(value!==record[field]&&/data:image\//i.test(JSON.stringify(record[field]??null)))activityProjection[field]=value;
+      let data;
+      try{data=commercialDisplay(activityProjection,displays[index]);}
+      catch(error){
+        // Says which kind of record and field is too large (never its content).
+        const [field,size]=Object.entries(activityProjection).map(([key,value])=>[key,JSON.stringify(value??null).length]).sort((a,b)=>b[1]-a[1])[0]??[];
+        throw Error(`${error.message} domain=${domain} field=${field} size=${size}`);
+      }
       const mediaFields=domain==="promo-screen"?["bg_image_url"]:domain==="clients"?["logo_url"]:domain==="broadcast"?["assuntoBgUrl"]:activityImages.length?activityImages:commercialMediaFields;
       if(domain==="clients"&&Object.hasOwn(displays[index],"logo_url"))data.logo_url=displays[index].logo_url;
       if(domain==="broadcast"&&Object.hasOwn(displays[index],"assuntoBgUrl"))data.assuntoBgUrl=displays[index].assuntoBgUrl;

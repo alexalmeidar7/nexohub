@@ -37,7 +37,7 @@ export const activationReasons:Record<string,string>={
   programs:"Esta rádio ainda não tem programação cadastrada. Cadastre os programas e tente de novo.",
   settings:"As configurações da rádio vieram com outra conta. Nada foi copiado nem alterado. Entre com a conta titular e tente de novo.",
   partial:"Uma instalação anterior do banco deste computador ficou pela metade. Nada foi apagado. Use “Enviar diagnóstico” para conferirmos antes de continuar.",
-  incomplete:"Os dados da rádio vieram incompletos da internet. Nada foi copiado nem alterado. Confira a rádio no House Mix online e tente de novo.",review:"Copie e confira os dados de novo antes de mudar.",
+  incomplete:"Os dados da rádio vieram incompletos da internet. Nada foi copiado nem alterado. Confira a rádio no House Mix online e tente de novo.",review:"A carga não terminou por um motivo inesperado. Nada foi apagado. Clique em carregar mais uma vez; se repetir, avise o suporte.",
 };
 // Shown while the final switch is not released (same text as desktop/plan-a-activation-lock.cjs).
 const FINAL_SWITCH_LOCKED="Mudança final: em breve. Sua internet está normal e não há nada para fazer aqui.";
