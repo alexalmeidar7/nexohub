@@ -19,7 +19,12 @@ class HouseMixClient(supabaseOrigin: String, internal val publishableKey: String
         require(it.scheme == "https" && it.host != null && it.encodedUserInfo == null)
     }
 
-    suspend fun stationPayload(slug: String): JSONObject = coroutineScope {
+    private val localStation: LocalStationGateway? =
+        if (BuildConfig.STATION_SLUG in BuildConfig.GATEWAY_LOCAL_STATIONS.split(",")) LocalStationGateway(BuildConfig.GATEWAY_ORIGIN, BuildConfig.STATION_SLUG) else null
+    internal val readsStationComputer: Boolean get() = localStation != null
+    private suspend fun fromStation(resource: String): JSONObject? = localStation?.let { source -> withContext(Dispatchers.IO) { source.read(resource) } }
+
+    suspend fun stationPayload(slug: String): JSONObject = fromStation("station")?.let(::r28ScopedPayload) ?: coroutineScope {
         val schedule = if (slug in BuildConfig.GATEWAY_SCHEDULE_STATIONS.split(",") &&
             Regex("[a-z0-9][a-z0-9-]{1,62}").matches(slug)) async { gatewaySchedule(slug) } else null
         val payload = function("public-player-data", body = JSONObject().put("slug", slug))
@@ -86,7 +91,7 @@ class HouseMixClient(supabaseOrigin: String, internal val publishableKey: String
     }
 
     suspend fun recentMusic(stationId: String): JSONObject =
-        function("public-music-history", query = mapOf("user_id" to stationId, "limit" to "50"))
+        fromStation("history") ?: function("public-music-history", query = mapOf("user_id" to stationId, "limit" to "50"))
 
     suspend fun pairingStatus(code: String, deviceSessionId: String): PairingStatus =
         PairingStatus.fromJson(
@@ -126,7 +131,7 @@ class HouseMixClient(supabaseOrigin: String, internal val publishableKey: String
     }
 
     suspend fun sponsors(ownerId: String, date: String, day: String, time: String): JSONObject =
-        function("public-cenario-data", query = mapOf("uid" to ownerId, "date" to date, "day" to day, "time" to time))
+        fromStation("sponsors") ?: function("public-cenario-data", query = mapOf("uid" to ownerId, "date" to date, "day" to day, "time" to time))
 
     suspend fun weather(ownerId: String,location:JSONObject?=null): JSONObject {
         val body=JSONObject().put("action","forecast").put("forecast_days",8)
@@ -134,7 +139,7 @@ class HouseMixClient(supabaseOrigin: String, internal val publishableKey: String
         val lon=location?.optDouble("lon",Double.NaN)?:Double.NaN
         body.put("user_id",ownerId)
         if(lat.isFinite()&&lon.isFinite()&&lat in -90.0..90.0&&lon in -180.0..180.0) body.put("lat",lat).put("lon",lon)
-        suspend fun requestWeather(b:JSONObject):JSONObject=try{function("fetch-weather",body=b)}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){android.util.Log.w("NexoWeather","forecast request failed",e);JSONObject()}
+        suspend fun requestWeather(b:JSONObject):JSONObject=try{if(localStation==null)function("fetch-weather",body=b) else if(b.has("lat"))JSONObject() else fromStation("weather")?:JSONObject()}catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){android.util.Log.w("NexoWeather","forecast request failed",e);JSONObject()}
         fun valid(r:JSONObject)=r.optBoolean("ok")&&r.optJSONObject("data")?.optJSONObject("current")!=null&&r.optJSONObject("data")?.optJSONObject("daily")!=null
         val first=requestWeather(body)
         if(valid(first))return first
@@ -157,10 +162,14 @@ class HouseMixClient(supabaseOrigin: String, internal val publishableKey: String
         return R20Lyrics.lookup(title,artist,duration){song,performer,seconds->
             val body=JSONObject().put("title",song).put("artist",performer)
             if(seconds>0)body.put("duration",seconds)
-            function("fetch-lyrics",body=body)
+            // The extra lyrics service only existed in the cloud; the public library above was already searched.
+            if(localStation!=null)JSONObject().put("error","Lyrics not found") else function("fetch-lyrics",body=body)
         }
     }
-    suspend fun geocode(city:String):JSONObject=function("fetch-weather",body=JSONObject().put("action","geocode").put("query",city).put("count",20))
+    suspend fun geocode(city:String):JSONObject=if(localStation!=null)withContext(Dispatchers.IO){
+        val c=URL("https://geocoding-api.open-meteo.com/v1/search?count=20&language=pt&format=json&name="+java.net.URLEncoder.encode(city,"UTF-8")).openConnection() as HttpURLConnection
+        try{c.connectTimeout=6000;c.readTimeout=8000;check(c.responseCode==200);JSONObject(c.inputStream.bufferedReader(Charsets.UTF_8).use{it.readText()})}finally{c.disconnect()}
+    } else function("fetch-weather",body=JSONObject().put("action","geocode").put("query",city).put("count",20))
 
 
     internal suspend fun function(

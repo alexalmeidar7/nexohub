@@ -535,7 +535,7 @@ private fun NativeTv(player: ExoPlayer, spectrum:PcmSpectrum, activity: Int, for
         withFrameNanos { }
         withFrameNanos { }
         val cacheKey="station_bootstrap:r28:"+BuildConfig.STATION_SLUG
-        if(station==null){runCatching{val cached=r28ScopedPayload(JSONObject(prefs.getString(cacheKey,"").orEmpty()));val cachedAt=prefs.getLong(cacheKey+":at",0);if(System.currentTimeMillis()-cachedAt in 0L..86400000L){val cachedStation=StationBootstrap.fromJson(cached);if(cachedStation.ownerId.isNotBlank()){payload=cached;station=cachedStation}}}}
+        if(station==null){runCatching{val cached=r28ScopedPayload(JSONObject(prefs.getString(cacheKey,"").orEmpty()));val cachedAt=prefs.getLong(cacheKey+":at",0);if(System.currentTimeMillis()-cachedAt in 0L..stationCacheMaxAgeMs(api.readsStationComputer)){val cachedStation=StationBootstrap.fromJson(cached);if(cachedStation.ownerId.isNotBlank()){payload=cached;station=cachedStation}}}}
         try {
             val data = api.stationPayload(BuildConfig.STATION_SLUG)
             val resolved=StationBootstrap.fromJson(data)
