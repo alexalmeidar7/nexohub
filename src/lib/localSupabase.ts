@@ -54,6 +54,8 @@ const COMPANY_FIELDS = ["nome", "cnpj", "logo", "background_url", "endereco", "t
   "executiva_venda", "site", "instagram", "facebook", "youtube", "instagram_subs", "facebook_subs", "youtube_subs", "video_stream_api_url",
   "timezone", "audio_sources"];
 const SETTINGS_FIELDS = ["vmix_shortcuts", "vmix_input_mapping", "vmix_url", "vmix_user", "vmix_pass", "weather_city", "weather_lat", "weather_lon"];
+const CHANNEL_FIELDS = ["name", "url", "type", "active", "cover_url", "background_url", "logo_url", "numero_canal", "catalog_name", "is_hd", "is_stereo",
+  "classificacao_etaria", "horario_inicio", "horario_fim", "descricao", "estudio", "sort_order"];
 const only = (fields: string[]) => (_current: Row, patch: Row) => Object.fromEntries(Object.entries(patch).filter(([key]) => fields.includes(key)));
 
 export function stationTables(request: LocalProgramsRequest, settingsId: string): LocalTables {
@@ -74,6 +76,8 @@ export function stationTables(request: LocalProgramsRequest, settingsId: string)
     user_settings: { domain: "station-settings", singletonId: settingsId, prepare: only(SETTINGS_FIELDS) },
     // Configurações: what the station imported, plus what is edited here.
     empresa_config: { domain: "station-profile", singletonId: STATION_PROFILE_ID, prepare: only(COMPANY_FIELDS) },
+    // Módulo player: the channels the TV app shows.
+    streaming_channels: { domain: "channels", prepare: only(CHANNEL_FIELDS) },
     roteiros: { records: {
       list: async () => {
         const page = await request("script-full") as { rows: { id: string; version: number; inactive: boolean; row: Row }[] };

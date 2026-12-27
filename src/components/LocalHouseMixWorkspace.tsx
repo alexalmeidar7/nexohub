@@ -421,6 +421,13 @@ export default function LocalHouseMixWorkspace(){
         </LocalStationAuth>
       </Suspense>
     </HouseMixWindow>}
-    {serverPages[page]&&page!=="configuracoes"&&<HouseMixWindow title={serverPages[page]} isOpen onClose={goHome} onMinimize={goHome}><ServerReturnNotice/></HouseMixWindow>}
+    {page==="playerconfig"&&<HouseMixWindow title={serverPages[page]} isOpen onClose={goHome} onMinimize={goHome}>
+      <div className="keep-dark-layout"><Suspense fallback={<ModulePageSkeleton variant="form"/>}>
+        <LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>
+          <ConfiguracoesPage section="player" effectiveUserId={mode.config.sourceOwner}/>
+        </LocalStationAuth>
+      </Suspense></div>
+    </HouseMixWindow>}
+    {serverPages[page]&&page!=="configuracoes"&&page!=="playerconfig"&&<HouseMixWindow title={serverPages[page]} isOpen onClose={goHome} onMinimize={goHome}><ServerReturnNotice/></HouseMixWindow>}
   </div>;
 }

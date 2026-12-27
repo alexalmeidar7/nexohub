@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {commercialDomains,operationsDomains,vmixDomains,sorteioDomains,audienceDomains,audienceWindowMonths,listenerFields,listenerRow,adsCategoriesId,promoScreenId,broadcastId,stationProfileRows,stationSettingsRows} from "./commercial-data.mjs";
+import {commercialDomains,operationsDomains,vmixDomains,sorteioDomains,audienceDomains,channelDomains,audienceWindowMonths,listenerFields,listenerRow,adsCategoriesId,promoScreenId,broadcastId,stationProfileRows,stationSettingsRows} from "./commercial-data.mjs";
 
 const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 // A new station may not have a user_settings row yet. Only after a successful, complete read that
@@ -54,7 +54,7 @@ export function cloudReader({origin,apiKey,accessToken,owner,deviceId,request=fe
     return items;
   }
   async function snapshot(identity){
-    const domainTables={...commercialDomains,...operationsDomains,...vmixDomains,...sorteioDomains,
+    const domainTables={...commercialDomains,...operationsDomains,...vmixDomains,...sorteioDomains,...channelDomains,
       "poll-history":"enquetes_agendadas","battle-history":"batalhas_agendadas","quiz-history":"quiz_agendados",
       teleprompters:"teleprompters","studio-images":"cenario_estudio_grupos","studio-web":"cenario_estudio_web",
       "blitz-history":"blitz_promocionais_historico"};

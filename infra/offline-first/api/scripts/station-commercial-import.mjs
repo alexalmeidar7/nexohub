@@ -11,7 +11,7 @@ export async function readCommercialSource(tx, owner) {
     has_schema_privilege(to_regnamespace('nexo_tv_private'),'USAGE')
     AND has_table_privilege(to_regclass('nexo_tv_private.battle_votes_v24'),'SELECT'),false) AS present`;
   const [sceneTvs]=await tx`SELECT to_regclass('public.cenario_estudio_tvs') IS NOT NULL AS present`;
-  for(const [domain,table] of Object.entries({...commercialDomains,...operationsDomains,...vmixDomains,...sorteioDomains,...audienceDomains,ouvintes:"ouvintes","poll-history":"enquetes_agendadas","battle-history":"batalhas_agendadas","quiz-history":"quiz_agendados",teleprompters:"teleprompters",'studio-images':'cenario_estudio_grupos','studio-web':'cenario_estudio_web','blitz-history':'blitz_promocionais_historico'})) {
+  for(const [domain,table] of Object.entries({...commercialDomains,...operationsDomains,...vmixDomains,...sorteioDomains,...audienceDomains,...channelDomains,ouvintes:"ouvintes","poll-history":"enquetes_agendadas","battle-history":"batalhas_agendadas","quiz-history":"quiz_agendados",teleprompters:"teleprompters",'studio-images':'cenario_estudio_grupos','studio-web':'cenario_estudio_web','blitz-history':'blitz_promocionais_historico'})) {
     const [present]=await tx`SELECT to_regclass(${`public.${table}`}) IS NOT NULL AS present`;
     if(!present.present)continue;
     const records=[];let after=null;

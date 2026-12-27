@@ -34,3 +34,4 @@
 !schema/036_local_sorteios.sql
 !schema/037_local_audiencia.sql
 !schema/038_local_change_journal.sql
+!schema/039_local_channels.sql

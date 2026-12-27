@@ -1,7 +1,7 @@
 import { createHash,randomUUID } from 'node:crypto';
 import {
   adsCategoriesId, promoScreenId, broadcastId, commercialDomain, commercialUuid, commercialPatch, commercialMediaFields,presenterImages,
-  localCommercialHash, interactionScreens, commercialImageType, commercialMediaLimit, campaignMediaHashes, campaignMediaType,
+  localCommercialHash, localFirstDomain, commercialImageType, commercialMediaLimit, campaignMediaHashes, campaignMediaType,
 } from './commercial-data.mjs';
 
 const writers = new Set(['owner','admin']);
@@ -187,7 +187,7 @@ export function registerCommercialRoutes(route, db, active, onCommitted, waitFor
         return {rows:rows.slice(0,25),next:rows.length>25?rows[24].id:null,conflicts:0,sourceCount:0,canWrite:canWrite(req.device,account)};
       }
       const [receipt] = await tx`SELECT source_count FROM housemix_commercial_imports WHERE tenant_id=${tenant} AND domain=${domain}`;
-      if (!receipt && !Object.hasOwn(interactionScreens,domain)) return null;
+      if (!receipt && !localFirstDomain(domain)) return null;
       const [conflicts] = await tx`SELECT count(*)::int AS count FROM housemix_commercial_sources WHERE tenant_id=${tenant} AND domain=${domain} AND applied_version IS NULL`;
       const pageSize=['agenda','blitz','clients'].includes(domain)?50:25;
       const rows = await tx`SELECT id,version,data FROM housemix_commercial_records
@@ -262,7 +262,7 @@ export function registerCommercialRoutes(route, db, active, onCommitted, waitFor
       const [receipt] = domain==='presenters'
         ? await tx`SELECT 1 FROM housemix_station_imports WHERE tenant_id=${tenant}`
         : await tx`SELECT 1 FROM housemix_commercial_imports WHERE tenant_id=${tenant} AND domain=${domain}`;
-      if (!receipt && !Object.hasOwn(interactionScreens,domain)) return {status:409,error:'commercial_import_required'};
+      if (!receipt && !localFirstDomain(domain)) return {status:409,error:'commercial_import_required'};
       const [previous] = await tx`SELECT version,inactive,data,sequence::text,
         (domain=${domain} AND id=${id} AND request=${tx.json(request)} AND device_id=${req.device.id} AND operator_subject=${session.user_subject}) AS matches
         FROM housemix_commercial_revisions WHERE tenant_id=${tenant} AND operation_id=${operationId}`;

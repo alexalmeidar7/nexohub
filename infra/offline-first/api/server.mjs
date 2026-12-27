@@ -26,6 +26,8 @@ import { registerLocalBackupRoutes } from "./local-backup-routes.mjs";
 import { startNexoStream } from "./nexo-stream.mjs";
 import { evidencePublisher } from "./nexo-evidence.mjs";
 import { createTelemetry } from "./telemetry.mjs";
+import { startTvPublic } from "./tv-public.mjs";
+import { seedKnownChannels } from "./tv-channel-seed.mjs";
 import { applySchemaUpgrades } from "./schema-upgrades.mjs";
 import { resolveApiHost, resolveLocalDatabase, resolveSnapshotLan } from "./network-config.mjs";
 import { resolveTlsOptions } from "./tls-config.mjs";
@@ -726,6 +728,7 @@ let stopAdsReplay = () => {};
 let stopInteractivityReplay = () => {};
 let stopBlitzExpiry = () => {};
 let stopVmix = async () => {};
+let stopTv = async () => {};
 server.listen(port, host, () => {
   const scheduler = startVmixSchedule(db,process.env).catch(()=>{
     console.error("House Mix vMix scheduler disabled due to invalid configuration");
@@ -733,6 +736,13 @@ server.listen(port, host, () => {
   });
   stopVmix = async () => (await scheduler)();
   console.log(`House Mix local API listening on ${protocol}://${host}:${port}`);
+  // The TV app reads the station through its own read-only listener (the tunnel points here, never at the API).
+  if (programsEnabled && musicEnabled && process.env.HOUSEMIX_TV_PUBLIC !== "false") {
+    seedKnownChannels(db).catch(() => console.warn("House Mix player channels unavailable"));
+    const tv = startTvPublic(db, { port: Number(process.env.HOUSEMIX_TV_PORT || 8791),
+      onError: error => console.warn("House Mix TV data unavailable: " + (error?.code ?? "error")) });
+    stopTv = tv.stop;
+  }
   if (programsEnabled) {
     stopBlitzExpiry = startBlitzExpiry(db, tenant => {
       distribution.publish(tenant, "commercial");
@@ -795,6 +805,7 @@ if (lan) {
 }
 async function shutdown() {
   await stopVmix();
+  await stopTv();
   stopDiscovery();
   stopBackup();
   stopNexo();

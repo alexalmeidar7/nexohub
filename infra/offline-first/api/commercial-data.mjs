@@ -16,6 +16,21 @@ export const listenerRow = row => Object.fromEntries(listenerFields.filter(field
 // Only the last 12 months are imported; the cloud keeps the whole series.
 export const audienceDomains = Object.freeze({ 'audience-history':'audiencia_historico' });
 export const audienceWindowMonths = 12;
+// Player channels (audio, video and catalogs), as the original "Módulo player" screen stores them.
+export const channelDomains = Object.freeze({ channels:'streaming_channels' });
+export const channelImages = ['cover_url','background_url','logo_url'];
+const channelTexts = ['name','url','type','catalog_name','classificacao_etaria','descricao','estudio','horario_inicio','horario_fim','numero_canal'];
+function channelPatch(input) {
+  const entries = Object.entries(input);
+  return entries.length && entries.every(([key, value]) =>
+    ['active','is_hd','is_stereo'].includes(key) ? typeof value === 'boolean' :
+    key === 'sort_order' ? Number.isInteger(value) && value >= 0 && value <= 100000 :
+    key === 'url' ? boundedText(value, 2048, true) && /^https?:\/\/\S+$/i.test(value.trim()) :
+    key === 'name' || key === 'type' ? boundedText(value, 480, true) :
+    channelImages.includes(key) || channelTexts.includes(key) ? value === null || boundedText(value, 8000) : false) ? input : null;
+}
+/** Domains the station may fill in by itself, without an imported copy. */
+export const localFirstDomain = value => Object.hasOwn(interactionScreens, value) || Object.hasOwn(channelDomains, value);
 export const commercialUuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 export const broadcastId = "6b52c014-151a-42da-ae04-180a8498a917";
 export const promoScreenId = '10a90eb3-dcb9-4477-a7cd-82a7749f6f63';
@@ -66,7 +81,7 @@ function interactionPatch(domain, input) {
     /porcentagem$|^resposta_correta$/.test(key) ? value === null || Number.isFinite(value) : value === null || boundedText(value, 4000)))) return null;
   return input;
 }
-export const commercialDomain = value => typeof value === 'string' && (Object.hasOwn(interactionScreens,value) || ['station-profile','station-settings','ouvintes','ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value)||Object.hasOwn(sorteioDomains,value)||Object.hasOwn(audienceDomains,value));
+export const commercialDomain = value => typeof value === 'string' && (Object.hasOwn(interactionScreens,value) || ['station-profile','station-settings','ouvintes','ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value)||Object.hasOwn(sorteioDomains,value)||Object.hasOwn(audienceDomains,value)||Object.hasOwn(channelDomains,value));
 export const presenterImages=['foto','background_url'];
 export const commercialMediaFields = ['imagem_url', 'banner_l_url'];
 export const localCommercialHash = value => typeof value === 'string' ? /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(value)?.[1] : undefined;
@@ -219,6 +234,7 @@ export function vmixPatch(domain,input){
 export function commercialPatch(domain, input) {
   if (!commercialDomain(domain) || !input || typeof input !== 'object' || Array.isArray(input)) return null;
   if (Object.hasOwn(interactionScreens,domain)) return interactionPatch(domain,input);
+  if (domain === 'channels') return channelPatch(input);
   if (domain === 'station-profile') return companyPatch(input);
   if (domain === 'station-settings') return stationSettingsPatch(input);
   if (domain === 'ouvintes') return null; // read-only in Plan A: imported without sensitive fields
