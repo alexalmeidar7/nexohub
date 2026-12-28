@@ -14,6 +14,9 @@ import { toast } from "sonner";
 import { Zap, Plus, Trash2, Link2, Loader2, Image, Type, Check, X as XIcon, ChevronDown, ChevronUp, Pencil, Users, Search, UserPlus, ClipboardPaste, ArrowUp, ArrowDown, CheckCircle2, MessageSquare, FileText, HelpCircle, Video, ImagePlus, Upload, Bot, Save, List, RefreshCw, Megaphone, Newspaper, Calendar } from "lucide-react";
 import NoticiasFontesPopup from "./NoticiasFontesPopup";
 import { decodeHtmlEntities } from "@/lib/textEncoding";
+import { badHeadline, cleanHeadline, fitHeadline, newsSubtitle } from "@/lib/newsText";
+import { localMediaReference, localStation } from "@/lib/localSupabase";
+import { NewsAutoArt, NewsImagePicker, NewsTextHelp } from "./roteiro/NewsHelp";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { getApresentadores, type Apresentador } from "./ApresentadorForm";
@@ -80,6 +83,8 @@ interface NewsItem {
   imagemUrl: string;
   imagemOriginalUrl?: string;
   imagemPngPendente?: boolean;
+  /** The image is the art made here because the site had none: it follows the headline. */
+  imagemArte?: boolean;
   resumo?: string;
   texto_materia?: string; // Journalistic style text for TP
   escalada: boolean;
@@ -291,25 +296,8 @@ function UpdateNewsLinksSection({ blocos, inputStyle, onUpdateBloco, fetchFromLi
           setCurrentLink(processedLinks + 1);
           const link = links[ni];
           const fetched = await fetchFromLink(bi, ni, link);
-          if (fetched && fetched.titulo) {
-            blockItems.push(fetched);
-          } else {
-            let fallbackTitle = "Notícia";
-            try {
-              const pathname = new URL(link).pathname;
-              const slug = pathname.split("/").filter(Boolean).pop() || "";
-              const formatted = slug.replace(/[-_]+/g, " ").replace(/\.(html|php|asp)$/i, "").trim();
-              if (formatted) fallbackTitle = formatted.charAt(0).toUpperCase() + formatted.slice(1);
-            } catch {}
-            blockItems.push({
-              titulo: fallbackTitle,
-              imagemUrl: "",
-              resumo: "",
-              texto_materia: "",
-              link,
-              escalada: false,
-            });
-          }
+          // Without a title it stays empty, for the person to write: the end of the address is never a headline.
+          blockItems.push(fetched || { titulo: "", imagemUrl: "", resumo: "", texto_materia: "", link, escalada: false });
           processedLinks += 1;
         }
 
@@ -1399,16 +1387,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           return "";
         };
         const rawTitle = data.title || getMetaContent("og:title") || getMetaContent("twitter:title") || (html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1] || "").trim();
-        let title = rawTitle.includes("|") ? rawTitle.split("|")[0].trim() : rawTitle;
-        if (title.includes(" - ")) title = title.split(" - ")[0].trim();
-        if (!title && url) {
-          try {
-            const pathname = new URL(url).pathname;
-            const slug = pathname.split("/").filter(Boolean).pop() || "";
-            const formatted = slug.replace(/[-_]+/g, " ").replace(/\.(html|php|asp)$/i, "").trim();
-            if (formatted) title = formatted.charAt(0).toUpperCase() + formatted.slice(1);
-          } catch {}
-        }
+        let title = cleanHeadline(decodeHtmlEntities(rawTitle), getMetaContent("og:site_name"), url);
+        if (badHeadline(title)) title = "";
         const image = data.image || getMetaContent("og:image") || getMetaContent("twitter:image") || "";
         
         // Extract summary/description
@@ -1422,7 +1402,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
         const decodeFull = (v: string) => { let s = v; for (let i = 0; i < 3; i++) { const d = decodeHtmlEntities(s); if (d === s) break; s = d; } return s; };
         
-        const extractedTitle = fitRoteiroText(decodeFull(title || "Notícia"), headlineSettings.titleLimit);
+        const extractedTitle = title ? fitHeadline(decodeFull(title), headlineSettings.titleLimit) : "";
         let extractedImage = decodeFull(image);
         if (extractedImage) {
           try {
@@ -1435,7 +1415,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         }
         const extractedSummary = decodeFull(summary);
         const extractedJournalisticText = data.journalisticText || "";
-        const extractedSubtitle = headlineSettings.subtitleEnabled ? complementarySubtitle(decodeFull(title || "Notícia"), extractedSummary, headlineSettings.subtitleLimit) : "";
+        const extractedSubtitle = headlineSettings.subtitleEnabled ? newsSubtitle(decodeFull(title), extractedSummary, extractedJournalisticText, headlineSettings.subtitleLimit) : "";
 
         const resultItem: NewsItem = {
           titulo: extractedTitle,
@@ -1460,8 +1440,10 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
               updated.titulo = extractedTitle;
             }
             if (headlineSettings.subtitleEnabled && (forceReprocess || !n.subtitulo || n.link !== url)) updated.subtitulo = extractedSubtitle;
-            if (image && (forceReprocess || !n.imagemUrl)) {
+            // The site's photo takes the place of the art made here.
+            if (image && (forceReprocess || !n.imagemUrl || n.imagemArte)) {
               updated.imagemUrl = extractedImage;
+              updated.imagemArte = false;
             }
             if (summary && (forceReprocess || !hasSubstantialText)) {
               updated.resumo = extractedSummary;
@@ -1482,7 +1464,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         }
         
         if (title) toast.success(forceReprocess ? "Matéria reprocessada com sucesso!" : "Dados extraídos do link!"); 
-        else toast.warning("Link carregado, mas não foi possível extrair o título");
+        else toast.warning("Este site não informou o título. Escreva a tarja.");
         return resultItem;
       } else { 
         toast.error("Não foi possível acessar o link"); 
@@ -3072,6 +3054,9 @@ function NoticiaItem({ headlineSettings, onHeadlineSettings, noticia, bi, ni, in
     prevTituloRef.current = noticia.titulo;
   }, [noticia.titulo, collapsed, isFetching, onToggleOpen]);
 
+  // Open or closed, a news item without image receives the art by itself.
+  const autoArt = localStation() && <NewsAutoArt title={noticia.titulo || ""} text={noticia.texto_materia || noticia.resumo || ""} url={noticia.imagemUrl || ""} isArt={Boolean(noticia.imagemArte)} busy={isFetching} failed={imageFailed}
+    onImage={url => { onUpdate(bi, ni, "imagemUrl", url); onUpdate(bi, ni, "imagemArte", true); }}/>;
   if (collapsed && noticia.titulo) {
     return (
       <div
@@ -3082,6 +3067,7 @@ function NoticiaItem({ headlineSettings, onHeadlineSettings, noticia, bi, ni, in
         style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-bg, #ffffff) 80%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 15%, transparent)" }}
         onClick={() => setCollapsed(false)}
       >
+        {autoArt}
         <div className="flex items-center gap-2 flex-1 min-w-0">
           <p className="text-[10px] font-bold uppercase shrink-0" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 50%, transparent)" }}>Notícia {ni + 1}</p>
           <p className="text-[12px] truncate font-bold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>{noticia.titulo}</p>
@@ -3152,9 +3138,11 @@ function NoticiaItem({ headlineSettings, onHeadlineSettings, noticia, bi, ni, in
       </div>
       <div className="w-full min-w-0 max-w-full overflow-hidden">
         <div className="flex items-center gap-1 mb-1"><Type size={10} style={{ color: "var(--layout-icon-color)" }} /><span className="text-[10px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>Título / Tarja</span>{editedFields?.has(`noticia-${bi}-${ni}-titulo`) && <EditedCheck />}</div>
-        <div className="flex gap-2 items-center"><input value={noticia.titulo} maxLength={headlineSettings.titleLimit} onChange={e => onUpdate(bi, ni, "titulo", e.target.value)} placeholder="Título da matéria" className="block flex-1 min-w-0 px-3 py-1.5 rounded-lg text-[11px] outline-none font-bold" style={{ ...inputStyle, fontWeight: 700 }} /><label className="text-[9px] shrink-0">Limite<input aria-label="Limite da manchete" type="number" min={10} max={500} key={headlineSettings.titleLimit} defaultValue={headlineSettings.titleLimit} onBlur={e=>onHeadlineSettings(normalizeHeadlineSettings({...headlineSettings,titleLimit:Number(e.target.value)}))} className="ml-1 w-14 rounded p-1" style={inputStyle}/></label></div>
+        <div className="flex gap-2 items-center"><input value={noticia.titulo} maxLength={headlineSettings.titleLimit} onChange={e => onUpdate(bi, ni, "titulo", e.target.value)} placeholder="Título da matéria" className="block flex-1 min-w-0 px-3 py-1.5 rounded-lg text-[11px] outline-none font-bold" style={{ ...inputStyle, fontWeight: 700 }} /><label className="text-[9px] shrink-0" style={{color:"#475569"}}>Limite<input aria-label="Limite da manchete" type="number" min={10} max={500} key={headlineSettings.titleLimit} defaultValue={headlineSettings.titleLimit} onBlur={e=>onHeadlineSettings(normalizeHeadlineSettings({...headlineSettings,titleLimit:Number(e.target.value)}))} className="ml-1 w-14 rounded p-1" style={inputStyle}/></label></div>
         <p className="text-right text-[9px] text-slate-500">{noticia.titulo.length}/{headlineSettings.titleLimit}</p>
-        {!headlineSettings.subtitleEnabled?<button type="button" className="text-[10px] font-semibold text-blue-600 mt-1" onClick={()=>onHeadlineSettings({...headlineSettings,subtitleEnabled:true})}>+ Inserir subtítulo</button>:<div className="mt-2 space-y-1"><div className="flex items-center justify-between text-[10px] font-semibold"><label>Subtítulo</label><button type="button" className="text-red-600" onClick={()=>onHeadlineSettings({...headlineSettings,subtitleEnabled:false})}>Remover subtítulo de todas</button></div><div className="flex items-center gap-2"><input value={noticia.subtitulo||""} maxLength={headlineSettings.subtitleLimit} onChange={e=>onUpdate(bi,ni,"subtitulo",e.target.value)} placeholder="Complemento da manchete" className="flex-1 min-w-0 rounded-lg px-3 py-1.5 text-[11px]" style={inputStyle}/><label className="text-[9px] shrink-0">Limite<input aria-label="Limite do subtítulo" type="number" min={10} max={500} key={headlineSettings.subtitleLimit} defaultValue={headlineSettings.subtitleLimit} onBlur={e=>onHeadlineSettings(normalizeHeadlineSettings({...headlineSettings,subtitleLimit:Number(e.target.value)}))} className="ml-1 w-14 rounded p-1" style={inputStyle}/></label></div><p className="text-right text-[9px] text-slate-500">{(noticia.subtitulo||"").length}/{headlineSettings.subtitleLimit}</p></div>}
+        {!headlineSettings.subtitleEnabled?<button type="button" className="text-[10px] font-semibold text-blue-600 mt-1" onClick={()=>onHeadlineSettings({...headlineSettings,subtitleEnabled:true})}>+ Inserir subtítulo</button>:<div className="mt-2 space-y-1"><div className="flex items-center justify-between text-[10px] font-semibold"><label style={{color:"#1a1a1a"}}>Subtítulo</label><button type="button" className="text-red-600" onClick={()=>onHeadlineSettings({...headlineSettings,subtitleEnabled:false})}>Remover subtítulo de todas</button></div><div className="flex items-center gap-2"><input value={noticia.subtitulo||""} maxLength={headlineSettings.subtitleLimit} onChange={e=>onUpdate(bi,ni,"subtitulo",e.target.value)} placeholder="Complemento da manchete" className="flex-1 min-w-0 rounded-lg px-3 py-1.5 text-[11px]" style={inputStyle}/><label className="text-[9px] shrink-0" style={{color:"#475569"}}>Limite<input aria-label="Limite do subtítulo" type="number" min={10} max={500} key={headlineSettings.subtitleLimit} defaultValue={headlineSettings.subtitleLimit} onBlur={e=>onHeadlineSettings(normalizeHeadlineSettings({...headlineSettings,subtitleLimit:Number(e.target.value)}))} className="ml-1 w-14 rounded p-1" style={inputStyle}/></label></div><p className="text-right text-[9px] text-slate-500">{(noticia.subtitulo||"").length}/{headlineSettings.subtitleLimit}</p></div>}
+        {localStation() && <NewsTextHelp title={noticia.titulo} subtitle={noticia.subtitulo || ""} text={noticia.texto_materia || noticia.resumo || ""} titleLimit={headlineSettings.titleLimit} subtitleLimit={headlineSettings.subtitleLimit}
+          onChoose={next => { onUpdate(bi, ni, "titulo", fitHeadline(next.title, headlineSettings.titleLimit)); if (next.subtitle && !headlineSettings.subtitleEnabled) onHeadlineSettings({ ...headlineSettings, subtitleEnabled: true }); onUpdate(bi, ni, "subtitulo", fitHeadline(next.subtitle, headlineSettings.subtitleLimit)); }}/>}
       </div>
       <div className="w-full min-w-0 max-w-full overflow-hidden">
         <div className="flex items-center gap-2 mb-1">
@@ -3223,9 +3211,12 @@ function NoticiaItem({ headlineSettings, onHeadlineSettings, noticia, bi, ni, in
         <div className="flex items-center gap-1 mb-1"><Image size={10} style={{ color: "var(--layout-icon-color)" }} /><span className="text-[10px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>URL Imagem</span>{editedFields?.has(`noticia-${bi}-${ni}-imagemUrl`) && <EditedCheck />}</div>
         {imageWarning && <span role="status" className="block mb-1 text-[10px] font-semibold text-red-600">{imageFailed ? "Não foi possível confirmar o PNG. Confira o link ou reabra o roteiro para tentar novamente." : "Imagem ausente ou indisponível."}</span>}
         {imagePending && !imageFailed && noticia.imagemUrl?.trim() && <span role="status" className="block mb-1 text-[10px] text-slate-500">Preparando PNG automaticamente…</span>}
-        <div className="flex min-w-0 items-center gap-2"><input value={noticia.imagemUrl} onChange={e => onUpdate(bi, ni, "imagemUrl", e.target.value)} placeholder="https://..." className="block w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg text-[11px] outline-none" style={{ ...inputStyle, width: "100%", maxWidth: "100%", boxSizing: "border-box" }} />
+        <div className="flex min-w-0 items-center gap-2"><input value={localStation() && localMediaReference(noticia.imagemUrl || "") ? "" : noticia.imagemUrl} onChange={e => { onUpdate(bi, ni, "imagemUrl", e.target.value); if (noticia.imagemArte) onUpdate(bi, ni, "imagemArte", false); }} placeholder={localStation() ? "Cole o endereço de uma imagem" : "https://..."} className="block w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg text-[11px] outline-none" style={{ ...inputStyle, width: "100%", maxWidth: "100%", boxSizing: "border-box" }} />
         </div>
       </div>
+      {autoArt}
+      {localStation() && <NewsImagePicker title={noticia.titulo || ""} text={noticia.texto_materia || noticia.resumo || ""} url={noticia.imagemUrl || ""} isArt={Boolean(noticia.imagemArte)} busy={isFetching}
+        onImage={(url, art) => { onUpdate(bi, ni, "imagemUrl", url); onUpdate(bi, ni, "imagemArte", art); }}/>}
       {noticia.imagemUrl && noticia.imagemUrl.startsWith("http") && <img src={noticia.imagemUrl} alt="" className="w-16 h-10 object-cover rounded" onError={e => (e.currentTarget.style.display = "none")} />}
       <label className="flex items-center gap-2 cursor-pointer select-none">
         <div onClick={() => onUpdate(bi, ni, "escalada", !noticia.escalada)} className="w-4 h-4 rounded border flex items-center justify-center transition-all cursor-pointer" style={{ borderColor: noticia.escalada ? "#268ffa" : "color-mix(in srgb, var(--layout-border-color, #333333) 40%, transparent)", backgroundColor: noticia.escalada ? "#268ffa" : "transparent" }}>

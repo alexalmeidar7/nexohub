@@ -1,5 +1,7 @@
 // Cleaning robot. It reads what the station played (name, duration, how often, names of the programmes) and blocks the
 // exact song only when it is certain. Everything else waits in "Dúvidas". No internet and no outside service.
+import { matchKey } from "./music-match.mjs";
+import { repairStation } from "./name-repair.mjs";
 import { label, validTrack, wordMatcher } from "./music-state.mjs";
 
 const plain = value => label(value).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -11,12 +13,15 @@ const time = seconds => seconds < 90 ? `${seconds} segundos` : `${Math.round(sec
 
 /** song: {artista,musica,seconds,plays,perDay,known}; station: {name,programs[]}. Null = it is a song. */
 export function judge(song, station) {
-  const title = plain(song.musica), artist = plain(song.artista), both = `${artist} ${title}`, s = song.seconds;
+  // A reading of one or two seconds is a fault of the automation, not a duration.
+  const title = plain(song.musica), artist = plain(song.artista), both = `${artist} ${title}`, s = song.seconds < 3 ? 0 : song.seconds;
   const short = s > 0 && s <= 75, music = s > 75 && s <= 720, long = s > 720, unknown = !s;
   const name = plain(station.name), own = name.length > 3 && (artist === name || artist.includes(name) || name.includes(artist) && artist.length > 5);
   const program = station.programs.map(value => [value, plain(value)]).find(([, key]) => key.length > 3 && (title === key || artist === key || key.length > 7 && ` ${both} `.includes(` ${key} `)));
   // A song with a text already confirmed by the station is a song.
   if (song.known && !short) return null;
+  // Nothing this short is a song: openings, jingles and voice inserts.
+  if (s > 0 && s < 20 && !song.known) return { verdict: "bloqueada", reason: `Dura só ${time(s)}` };
   const sure = SURE.find(([word]) => has(both, [word]));
   if (sure) {
     const reason = sure[0].startsWith("bloco") ? "Bloco de programa gravado" : `Tem "${sure[1]}" no nome`;
@@ -85,13 +90,13 @@ export async function cleanStation(db, tenant) {
 export function registerMusicCleaning(route, db, resolveSession, { afterChange = async () => {} } = {}) {
   route("get", "/v1/music/cleaning", async (_req, res, tenant) => {
     const [settings] = await db`SELECT enabled,scanned_at FROM housemix_music_cleaning_settings WHERE tenant_id=${tenant}`;
-    const rows = await db`SELECT artist_key,title_key,artista,musica,verdict,reason FROM housemix_music_cleaning WHERE tenant_id=${tenant} AND verdict<>'liberada' ORDER BY updated_at DESC,artist_key,title_key LIMIT 5000`;
+    const rows = await db`SELECT artist_key,title_key,artista,musica,verdict,reason,cover_url,artist_url FROM housemix_music_cleaning WHERE tenant_id=${tenant} AND verdict<>'liberada' ORDER BY updated_at DESC,artist_key,title_key LIMIT 5000`;
     const terms = await db`SELECT term,version FROM housemix_local_music_blocked WHERE tenant_id=${tenant} AND active ORDER BY term`, songs = terms.length ? await played(db, tenant) : [];
     const words = terms.map(({ term, version }) => { const match = wordMatcher(term), hits = songs.filter(song => match(song.a) || match(song.t)).sort((x, y) => y.plays - x.plays); return { term, version, total: hits.length, songs: hits.slice(0, 6).map(song => ({ artista: song.artista, musica: song.musica })) }; });
     res.json({ enabled: settings?.enabled !== false, scannedAt: settings?.scanned_at ?? null, rows, words });
   });
   route("post", "/v1/music/cleaning", async (req, res, tenant) => {
-    const { op, enabled, artist_key: a, title_key: t } = req.body ?? {};
+    const { op, enabled, artist_key: a, title_key: t, songs } = req.body ?? {};
     const account = await resolveSession(req);
     if (!account || !["owner", "admin", "operator"].includes(account.role)) return res.status(403).json({ error: "music_primary_required" });
     if (op === "enabled" && typeof enabled === "boolean") await db`INSERT INTO housemix_music_cleaning_settings(tenant_id,enabled) VALUES(${tenant},${enabled}) ON CONFLICT(tenant_id) DO UPDATE SET enabled=excluded.enabled`;
@@ -99,6 +104,10 @@ export function registerMusicCleaning(route, db, resolveSession, { afterChange =
       const verdict = op === "block" ? "bloqueada" : "liberada";
       await db`INSERT INTO housemix_music_cleaning(tenant_id,artist_key,title_key,artista,musica,verdict,reason,decided) VALUES(${tenant},${label(a)},${label(t)},${a},${t},${verdict},${op === "block" ? "Bloqueada por você" : ""},true)
         ON CONFLICT(tenant_id,artist_key,title_key) DO UPDATE SET verdict=excluded.verdict,reason=CASE WHEN excluded.verdict='bloqueada' THEN excluded.reason ELSE housemix_music_cleaning.reason END,decided=true,updated_at=now()`;
+    } else if (["block", "release"].includes(op) && Array.isArray(songs) && songs.length > 0 && songs.length <= 5000 && songs.every(song => typeof song?.artist_key === "string" && typeof song?.title_key === "string" && song.artist_key && song.title_key && song.artist_key.length <= 500 && song.title_key.length <= 500)) {
+      // Several songs at once: all of them or none. Only songs already in this window.
+      const verdict = op === "block" ? "bloqueada" : "liberada";
+      await db.begin(async tx => { for (const song of songs) await tx`UPDATE housemix_music_cleaning SET verdict=${verdict},decided=true,updated_at=now(),reason=CASE WHEN ${op === "block"} THEN 'Bloqueada por você' ELSE reason END WHERE tenant_id=${tenant} AND artist_key=${label(song.artist_key)} AND title_key=${label(song.title_key)}`; });
     } else if (op !== "scan") return res.status(400).json({ error: "invalid_cleaning_request" });
     if (op === "scan" || op === "enabled" && enabled) await cleanStation(db, tenant);
     await afterChange(tenant, req.device.id);
@@ -109,7 +118,12 @@ export function registerMusicCleaning(route, db, resolveSession, { afterChange =
 export function startMusicCleaning(db, afterChange = async () => {}) {
   let stopped = false, timer, running;
   const pass = async () => {
-    for (const { id: tenant } of await db`SELECT id FROM tenants WHERE status='active'`) if (!stopped && (await cleanStation(db, tenant)).changed) await afterChange(tenant, null);
+    for (const { id: tenant } of await db`SELECT id FROM tenants WHERE status='active'`) if (!stopped) {
+      // Names that came with the accent already lost are repaired first: the robot and the curiosities read them right.
+      const names = await repairStation(db, tenant, { matchKey }).catch(error => { console.warn("House Mix names: " + (error?.code ?? "error")); return { fixed: 0 }; });
+      if (names.fixed) console.log(`House Mix names repaired: ${names.fixed}, waiting: ${names.left}`);
+      if ((await cleanStation(db, tenant)).changed) await afterChange(tenant, null);
+    }
   };
   const loop = delay => { timer = setTimeout(() => { running = pass().catch(error => console.warn("House Mix cleaning: " + (error?.code ?? "error"))).finally(() => { if (!stopped) loop(3_600_000); }); }, delay); timer.unref?.(); };
   loop(60_000);

@@ -27,7 +27,7 @@ const WRITES = {
   promotions: ["promocoes"], campaigns: ["preroll"], "ads-categories": ["preroll"], broadcast: ["broadcast"], "studio-web": ["cenario"], "studio-images": ["cenario"],
   teleprompters: ["tp"], "promo-screen": ["configtelapromo"], "poll-history": ["enquete"], "battle-history": ["batalha"], "quiz-history": ["quiz"],
   "sorteio-premios": ["sorteios"], "sorteio-sorteios": ["sorteios"], "sorteio-premio-programas": ["sorteios"], ouvintes: ["ouvintes"], channels: ["playerconfig"],
-  "station-content": ["site", "atendimento", "redessociais"], "station-settings": ["previsao", "cenario", "linkbio"],
+  "station-content": ["site", "atendimento", "redessociais"], "station-settings": ["previsao", "cenario", "linkbio", "noticias"],
 };
 export function teamMayWrite(modules, method, path) {
   const has = list => list.some(name => modules.includes(name));
@@ -35,7 +35,8 @@ export function teamMayWrite(modules, method, path) {
   if (/^\/v1\/(?:operators\/(?:login|logout|resume)|telemetry\/|programs\/(?:changes\/checkpoint|blitz-expiry|commercial\/media)$)/.test(path)) return true;
   const domain = /^\/v1\/programs\/commercial\/([a-z-]+)\//.exec(path)?.[1];
   if (domain) return Object.hasOwn(WRITES, domain) && has(WRITES[domain]);
-  if (/^\/v1\/programs\/scripts\//.test(path)) return has(["noticias"]);
+  if (/^\/v1\/programs\/(?:scripts\/|news-text$)/.test(path)) return has(["noticias"]);
+  if (path === "/v1/programs/vmix-clicks") return has(["vmix"]);
   if (/^\/v1\/programs\/teleprompter-/.test(path)) return has(["tp", "noticias"]);
   if (/^\/v1\/programs\/[a-f0-9-]{36}$/i.test(path)) return has(["programas"]);
   if (/^\/v1\/music\//.test(path)) return has(["musica"]);

@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { useVmixCategories, VmixCategoryCreator, VmixCategoryPanel } from "@/components/vmix/VmixCategories";
 import NdiWebrtcMonitor from "@/components/vmix/NdiWebrtcMonitor";
 import VmixNowBar, { categoryName as readableCategory } from "./vmix/VmixNowBar";
+import VmixButtonSizes, { useButtonSizes } from "./vmix/VmixButtonSizes";
 import StudioPreview from "@/components/vmix/StudioPreview";
 
 import {
@@ -172,6 +173,8 @@ interface Programa {
   estudio: string | null;
   apresentador_foto?: string | null;
   apresentador_nome?: string | null;
+  /** Everyone presenting the programme, in the order registered. */
+  apresentadores_lista?: { nome: string; foto?: string | null }[];
 }
 
 /** Normaliza dados legados do banco antes de renderizar a grade do Switcher. */
@@ -911,7 +914,8 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
 
     const [{ data, error }, presenterList] = await Promise.all([
       query.order("horario_inicio"),
-      getApresentadores(ownerId, user.email).catch(() => []),
+      // Local mode: the presenters of the station's own database. The other list only knows the old cloud.
+      vmixData.local ? db.from("apresentadores").select("*").then(({ data }: any) => (data || []) as any[]) : getApresentadores(ownerId, user.email).catch(() => []),
     ]);
     
     if (requestId !== programasRequestRef.current) return;
@@ -929,6 +933,10 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
           program.apresentador_foto =
             resolveSafePresenterPhoto(resolved.foto, resolved.nome, ownerId) || program.apresentador_foto;
         }
+        const ids = [...new Set([...(Array.isArray(row.apresentadores_ids) ? row.apresentadores_ids : []), row.apresentador_id].filter(Boolean))];
+        const everyone = ids.map(id => (presenterList as any[]).find(person => person.id === id)).filter(person => person?.nome)
+          .map(person => ({ nome: String(person.nome), foto: person.foto ? resolveSafePresenterPhoto(person.foto, person.nome, ownerId) || (vmixData.local ? person.foto : null) : null }));
+        program.apresentadores_lista = everyone.length ? everyone : program.apresentador_nome ? [{ nome: program.apresentador_nome, foto: program.apresentador_foto }] : [];
         return program;
       });
       try {
@@ -2310,7 +2318,8 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     const category = getCustomButtonCategory(btn).trim().toLocaleUpperCase("pt-BR");
     try { recordVmixInteraction({
       user_id: userId,
-      locutor_nome: program?.apresentador_nome || null,
+      locutor_nome: program?.apresentadores_lista?.[0]?.nome || program?.apresentador_nome || null,
+      locutores: (program?.apresentadores_lista || []).map((person: { nome: string }) => person.nome),
       user_email: email || null,
       studio_name: studioNameRef.current || null,
       button_id: String(btn.id),
@@ -3113,7 +3122,7 @@ function AudioMonitorButton({
 
   return (
     <div
-      className="vb-tile group/custom relative h-[54px] w-full min-w-0 overflow-hidden rounded-lg transition-all duration-200 hover:brightness-110 sm:h-auto sm:aspect-[3/2]"
+      className="vb-tile vb-meter group/custom relative h-[54px] w-full min-w-0 overflow-hidden rounded-lg transition-all duration-200 hover:brightness-110 sm:h-auto sm:aspect-[3/2]"
       style={{ width: "100%", minWidth: 0, background: "#08090b", border: "1px solid #292a2e", boxSizing: "border-box" }}
       title={`Monitor estéreo L/R do Input ${input}`}
     >
@@ -3656,6 +3665,15 @@ function SwitcherUI({
     return () => document.removeEventListener("pointerdown", closeOnOutside);
   }, [customButtonToolsOpen]);
 
+  const [buttonSizes, setButtonSizes] = useButtonSizes();
+  // Station's logo: takes the place of the cover during the break.
+  const [stationLogo, setStationLogo] = useState("");
+  useEffect(() => {
+    if (!vmixData.local) return;
+    let live = true;
+    void vmixData.client.from("empresa_config").select("*").then(({ data }: any) => { const logo = (data || []).find((row: any) => row.logo)?.logo; if (live && logo) setStationLogo(String(logo)); });
+    return () => { live = false; };
+  }, [vmixData]);
   const [customBtnTextScale, setCustomBtnTextScale] = useState<number>(() => {
     try {
       return Number(localStorage.getItem("vmix_custom_btn_text_scale")) || 1;
@@ -4319,7 +4337,7 @@ function SwitcherUI({
     <div className={isAutomationRoute && !isButtonDevicePreview ? "vmix-b w-full" : "w-full max-w-none mx-0 space-y-4 pb-20"} style={{ color: "#e7e7e7" }}>
       <div className={isAutomationRoute && !isButtonDevicePreview ? "vb-unwrap grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]" : ""}>
       <div className="vb-unwrap min-w-0 space-y-3">
-      {isAutomationRoute && !isButtonDevicePreview && <VmixNowBar previous={previousProgram} current={headerCurrentProgram} next={headerNextProgram} currentName={headerCurrentProgram?.nome || (isPodcastStudio ? "Sem evento no momento" : activeTitle)} currentHours={headerCurrentSchedule?.replace(" - ", " às ")} nextHours={headerNextSchedule?.replace(" - ", " às ")} song={liveTrackData} podcast={isPodcastStudio} progress={currentProgramProgress}/>}
+      {isAutomationRoute && !isButtonDevicePreview && <VmixNowBar previous={previousProgram} current={headerCurrentProgram} next={headerNextProgram} currentName={headerCurrentProgram?.nome || (isPodcastStudio ? "Sem evento no momento" : activeTitle)} currentHours={headerCurrentSchedule?.replace(" - ", " às ")} nextHours={headerNextSchedule?.replace(" - ", " às ")} song={liveTrackData} podcast={isPodcastStudio} progress={currentProgramProgress} logo={stationLogo} userId={user?.id}/>}
       <div className="vb-old min-w-0 rounded-2xl overflow-hidden border border-white/10 shadow-2xl" style={{ backgroundColor: "#151517", display: isButtonDevicePreview ? "none" : undefined }}>
         <div role="region" aria-label="Programação do estúdio" className="grid min-h-[120px] grid-cols-1 gap-2 p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)] sm:gap-0 sm:p-0">
           <div className="group/previous relative flex min-w-0 flex-col justify-center overflow-hidden px-4 py-2 sm:px-6">
@@ -5352,7 +5370,7 @@ function SwitcherUI({
                           <Settings size={14} />
                         </button>
                         {customButtonToolsOpen && (
-                          <div className="absolute right-0 top-full z-[90] mt-2 w-52 rounded-xl border border-white/10 bg-[#17171f] p-2 shadow-2xl">
+                          <div className={`absolute right-0 top-full z-[90] mt-2 ${isAutomationRoute ? "w-[340px]" : "w-52"} rounded-xl border border-white/10 bg-[#17171f] p-2 shadow-2xl`}>
                             <div className="px-2 pb-2 text-[9px] font-black uppercase tracking-widest text-white/45">Ferramentas dos botões</div>
                             <button type="button" onClick={() => { setButtonPointsDraft(Object.fromEntries(Object.entries(buttonPoints).map(([key, value]) => [key, String(value)])) as Record<keyof typeof defaultButtonPoints, string>); setButtonPointsDialogOpen(true); setCustomButtonToolsOpen(false); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[10px] font-bold text-white/80 hover:bg-white/8">
                               <Trophy size={13} /> Definir pontuação
@@ -5403,7 +5421,7 @@ function SwitcherUI({
                               <Upload size={13} /> Importar botões
                             </button>
                             <div className="my-1 border-t border-white/10" />
-                            <button
+                            {isAutomationRoute ? <VmixButtonSizes sizes={buttonSizes} onChange={setButtonSizes}/> : <button
                               type="button"
                               onClick={() => { cycleCustomBtnTextScale(); setCustomButtonToolsOpen(false); }}
                               className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[10px] font-bold text-white/80 hover:bg-white/8"
@@ -5411,7 +5429,7 @@ function SwitcherUI({
                             >
                               <span className="flex items-center gap-2"><span className="font-black">A+</span> Tamanho do texto</span>
                               <span className="text-[9px] tabular-nums text-white/50">{Math.round(customBtnTextScale * 100)}%</span>
-                            </button>
+                            </button>}
                           </div>
                         )}
                         {buttonPointsDialogOpen && (
@@ -5528,6 +5546,7 @@ function SwitcherUI({
                         return (
                           <div
                             key={btn.id}
+                            data-vmix-button={btn.id}
                             className={`vb-tile group/custom relative w-full min-w-0 rounded-lg overflow-hidden transition-colors duration-200 ${isLiveButtonEnabled ? "vmix-hover-ring cursor-pointer" : "cursor-not-allowed grayscale"}${isBtnActive ? " vmix-active-blink" : ""}`}
                             style={{
                               aspectRatio: "3/2",
@@ -5577,7 +5596,8 @@ function SwitcherUI({
                               if (user?.id) {
                                 try { recordVmixInteraction({
                                     user_id: user.id,
-                                    locutor_nome: currentProgram?.apresentador_nome || null,
+                                    locutor_nome: currentProgram?.apresentadores_lista?.[0]?.nome || currentProgram?.apresentador_nome || null,
+                                    locutores: (currentProgram?.apresentadores_lista || []).map(person => person.nome),
                                     user_email: user.email || null,
                                     studio_name: studioName || null,
                                     button_id: String(btn.id),
@@ -5633,11 +5653,11 @@ function SwitcherUI({
                               </div>
                             )}
 
-                            <div className="absolute inset-0 flex flex-col items-center justify-center p-1.5 pt-5 pb-3 gap-1">
-                              <BtnIcon size={Math.round(16 * customBtnTextScale)} style={{ color: textColor, opacity: 0.85 }} />
+                            <div className="vb-face absolute inset-0 flex flex-col items-center justify-center p-1.5 pt-5 pb-3 gap-1">
+                              <BtnIcon size={isAutomationRoute ? Math.round(20 * buttonSizes.icon / 100) : Math.round(16 * customBtnTextScale)} strokeWidth={1.7} style={{ color: textColor, opacity: 0.9, flex: "none" }} />
                               <span
-                                className="font-black uppercase tracking-wider text-center leading-tight"
-                                style={{ color: textColor, fontSize: `${9 * customBtnTextScale}px` }}
+                                className={isAutomationRoute ? "vb-label" : "font-black uppercase tracking-wider text-center leading-tight"}
+                                style={{ color: textColor, fontSize: isAutomationRoute ? `${14 * buttonSizes.text / 100}px` : `${9 * customBtnTextScale}px` }}
                               >{btn.nome}</span>
                             </div>
 

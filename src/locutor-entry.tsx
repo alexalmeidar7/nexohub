@@ -9,6 +9,7 @@ import {Loader2} from 'lucide-react';
 import LocutorSettings from '@/components/promo/LocutorSettings';
 import LocutorAccess from '@/components/promo/LocutorAccess';
 import {getLocalLocutor,type LocalLocutorStatus,type LocalLocutorSession} from '@/lib/localLocutor';
+import './styles/fonts.css';
 import './index.css';
 const Locutor=lazy(()=>import('./pages/Promocoes'));
 const queryClient=new QueryClient();

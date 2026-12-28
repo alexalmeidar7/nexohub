@@ -1,6 +1,7 @@
 import { resolveHmoEntry } from "./lib/hmoEntry";
 import { createRoot } from "react-dom/client";
 
+import "./styles/fonts.css";
 import "./index.css";
 import "./styles/player-tv.css";
 import {

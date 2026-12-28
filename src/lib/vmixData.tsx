@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { LocalProgramsRequest } from "@/hooks/useLocalCommercial";
 import { createLocalTableClient, type LocalTables } from "./localTableClient";
+import { setVmixAuditStation } from "./vmixInteractionAudit";
 
 /** Same id as stationSettingsId in the local API (infra/offline-first/api/commercial-data.mjs). */
 export const STATION_SETTINGS_ID = "70beb01c-ea85-4087-a149-77f61ab2e937";
@@ -19,6 +20,9 @@ export function vmixLocalTables(programs: () => LocalProgram[] | Promise<LocalPr
     custom_vmix_buttons: { domain: "vmix-buttons" },
     preset_commands: { domain: "vmix-presets" },
     agenda_eventos: { domain: "agenda", ignoreWrites: true },
+    // Names and photos of the presenters and the logo of the station, read only.
+    apresentadores: { domain: "presenters", ignoreWrites: true },
+    empresa_config: { domain: "station-profile", ignoreWrites: true },
     // Program data belongs to the Programas tab (its own versions); edits from vMix are not applied here.
     programas: { rows: async () => (await programs()).map(row => ({ ...(row.data ?? row), id: row.id })), ignoreWrites: true },
     // Shortcuts, input mapping and the legacy connection, one record per station.
@@ -36,7 +40,7 @@ async function localPrograms(request: LocalProgramsRequest): Promise<LocalProgra
 export function LocalVmixData({ request, ownerId, children }: {
   request: LocalProgramsRequest; ownerId: string; children: ReactNode;
 }) {
-  const value = useMemo<VmixData>(() => ({
+  const value = useMemo<VmixData>(() => (setVmixAuditStation(request as unknown as Parameters<typeof setVmixAuditStation>[0]), {
     client: createLocalTableClient(request, ownerId, vmixLocalTables(() => localPrograms(request))) as unknown as Client,
     local: true, ownerId,
   }), [request, ownerId]);

@@ -12,6 +12,8 @@ const RSS_TTL = 4 * 60_000;
 const FAILURE_BACKOFF = 5 * 60_000;
 const MAX_BYTES = 1_000_000;
 const PAGE_BYTES = 4_000_000;
+const IMAGE_BYTES = 20_000_000;
+const BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const MAX_TITLES = 30;
 const MAX_FEEDS = 8;
 
@@ -74,17 +76,45 @@ function forecast(data) {
       weather_code: daily.weather_code.slice(0, 2) } : null };
 }
 
+// Many public pages are still written in the old Brazilian encoding: read as they declare, never with lost accents.
+function decodePage(bytes, type = "") {
+  const declared = /charset=["']?([\w-]+)/i.exec(type)?.[1] ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(bytes.subarray(0, 4096).toString("latin1"))?.[1];
+  try { const text = new TextDecoder(declared || "utf-8", { fatal: !declared || /^utf-?8$/i.test(declared) }).decode(bytes); return text; }
+  catch { return new TextDecoder("windows-1252").decode(bytes); }
+}
+function imageKind(bytes) {
+  if (bytes.subarray(0, 4).toString("hex") === "89504e47") return "image/png";
+  if (bytes.subarray(0, 3).toString("hex") === "ffd8ff") return "image/jpeg";
+  if (bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP") return "image/webp";
+  if (/^GIF8/.test(bytes.subarray(0, 4).toString("latin1"))) return "image/gif";
+  return bytes.subarray(4, 8).toString() === "ftyp" && /^avi[fs]/.test(bytes.subarray(8, 12).toString()) ? "image/avif" : null;
+}
+
 function createTickerFeed({ fetch = globalThis.fetch, now = Date.now, timeoutMs = 10_000 } = {}) {
   const entries = new Map();
 
+  // Bytes of a public page or photo. A redirect to a machine of the station's network is refused.
+  async function bytes(url, limit, accept) {
+    let address = url;
+    for (let hop = 0; hop < 6; hop++) {
+      const response = await fetch(address, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual", headers: { accept, "user-agent": BROWSER, "accept-language": "pt-BR,pt;q=0.9", referer: new URL(address).origin + "/" } });
+      const next = response.status >= 300 && response.status < 400 && response.headers.get("location");
+      if (next) { address = pageUrl(new URL(next, address).href); if (!address) throw Error("invalid_page_url"); continue; }
+      return { content: await body(response, limit), type: response.headers.get("content-type") ?? "" };
+    }
+    throw Error("too_many_redirects");
+  }
   async function download(url, limit = MAX_BYTES) {
     const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: "follow",
       headers: { accept: "application/rss+xml, application/atom+xml, application/json, text/xml;q=0.9, */*;q=0.5" } });
+    return (await body(response, limit)).toString("utf8");
+  }
+  async function body(response, limit) {
     if (!response.ok) throw Error(`http_${response.status}`);
     const declared = Number(response.headers.get("content-length"));
     if (declared > limit) throw Error("feed_too_large");
     const reader = response.body?.getReader();
-    if (!reader) return "";
+    if (!reader) return Buffer.alloc(0);
     const chunks = [];
     let size = 0;
     for (;;) {
@@ -94,7 +124,7 @@ function createTickerFeed({ fetch = globalThis.fetch, now = Date.now, timeoutMs 
       if (size > limit) { await reader.cancel().catch(() => {}); throw Error("feed_too_large"); }
       chunks.push(value);
     }
-    return Buffer.concat(chunks).toString("utf8");
+    return Buffer.concat(chunks);
   }
 
   function cached(key, ttl, load) {
@@ -141,8 +171,38 @@ function createTickerFeed({ fetch = globalThis.fetch, now = Date.now, timeoutMs 
     async page(value) {
       const url = pageUrl(value);
       if (!url) return { ok: false, error: "invalid_page_url" };
-      try { return { ok: true, content: await download(url, PAGE_BYTES) }; }
+      try { const page = await bytes(url, PAGE_BYTES, "text/html,application/xhtml+xml,*/*;q=0.8"); return { ok: true, content: decodePage(page.content, page.type) }; }
       catch (error) { return { ok: false, error: String(error?.message || error).slice(0, 120) }; }
+    },
+    // The photo of a news item, to be kept in the station's database.
+    async image(value) {
+      const url = pageUrl(value);
+      if (!url) return { ok: false, error: "invalid_page_url" };
+      try {
+        const { content } = await bytes(url, IMAGE_BYTES, "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8"), mime = imageKind(content);
+        return mime ? { ok: true, mime, bytes: new Uint8Array(content) } : { ok: false, error: "not_an_image" };
+      } catch (error) { return { ok: false, error: String(error?.message || error).slice(0, 120) }; }
+    },
+    // Free photos by subject (Wikimedia Commons, where Agência Brasil's are too): only licenses that ask for nothing but the credit.
+    async photos(value) {
+      const words = typeof value === "string" ? value.replace(/[^\p{L}\p{N} -]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 120) : "";
+      if (!words) return { ok: false, error: "invalid_search" };
+      const strip = text => plainText(String(text ?? "")).slice(0, 90), found = new Map();
+      try {
+        for (const search of [`"Agência Brasil" ${words}`, `${words} Brasil`]) {
+          const query = new URLSearchParams({ action: "query", format: "json", generator: "search", gsrsearch: "filetype:bitmap " + search, gsrnamespace: "6", gsrlimit: "20", prop: "imageinfo",
+            iiprop: "url|size|mime|extmetadata", iiurlwidth: "1920", iiextmetadatafilter: "LicenseShortName|Artist|Restrictions" });
+          const data = JSON.parse((await bytes("https://commons.wikimedia.org/w/api.php?" + query, MAX_BYTES, "application/json")).content.toString("utf8"));
+          for (const page of Object.values(data?.query?.pages ?? {}).sort((a, b) => a.index - b.index)) {
+            const info = page.imageinfo?.[0], license = strip(info?.extmetadata?.LicenseShortName?.value);
+            if (!info?.thumburl || !["image/jpeg", "image/png"].includes(info.mime) || info.width < 1000 || info.width < info.height || !/^(?:cc by \d|cc0|public domain)/i.test(license) || strip(info.extmetadata?.Restrictions?.value)) continue;
+            const author = strip(info.extmetadata?.Artist?.value) || "Wikimedia Commons";
+            found.set(info.thumburl, { url: info.thumburl, credit: /^(?:cc0|public)/i.test(license) ? author : `${author} / ${license}` });
+          }
+          if (found.size >= 6) break;
+        }
+        return { ok: true, photos: [...found.values()].slice(0, 12) };
+      } catch (error) { return { ok: false, error: String(error?.message || error).slice(0, 120) }; }
     },
     rss: value => {
       const url = rssUrl(value);
@@ -156,4 +216,4 @@ function createTickerFeed({ fetch = globalThis.fetch, now = Date.now, timeoutMs 
   };
 }
 
-module.exports = { createTickerFeed, rssTitles, rssUrl };
+module.exports = { createTickerFeed, decodePage, pageUrl, rssTitles, rssUrl };

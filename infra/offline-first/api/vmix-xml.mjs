@@ -33,8 +33,8 @@ export function saoPauloClock(now) {
 
 /**
  * Local image references become /v1/programs/media/<hash>, which the desktop
- * publisher materializes as a PNG file. A PNG URL passes through as in the
- * cloud; anything else would need the cloud converter and is left empty.
+ * publisher materializes as a PNG file. A photo of the internet (Deezer, a site)
+ * keeps its address here, and the publisher saves it as a PNG of this computer.
  * `available` lists the hashes present in the station media store.
  */
 export function vmixImage(value, available) {
@@ -42,39 +42,38 @@ export function vmixImage(value, available) {
   if (!original) return "";
   const hash = localCommercialHash(original);
   if (hash) return !available || available.has(hash) ? `/v1/programs/media/${hash}` : "";
-  return /\.png(?:$|[?#])/i.test(original) ? original : "";
+  return /^https?:\/\//i.test(original) ? original : "";
 }
 
 const inWindow = (row, time) => {
   const start = normTime(row.horario_inicio, "00:00"), end = normTime(row.horario_fim, "23:59");
-  return start <= end ? time >= start && time <= end : time >= start || time <= end;
+  return start <= end ? time >= start && time <= end : time >= start;
 };
 const byText = key => (a, b) => String(b[key] ?? "").localeCompare(String(a[key] ?? "")) || String(a.id ?? "").localeCompare(String(b.id ?? ""));
-const forDay = (rows, field, day, order) => rows.filter(row => row[field] === day).sort(byText(order));
+const forDay = (rows, field, day, order) => rows.filter(row => String(row[field] ?? "").slice(0, 10) === day).sort(byText(order));
 
-export function selectPoll(rows, now) {
+// Today's item in its hours, or yesterday's that goes past midnight.
+function scheduled(rows, field, now, order) {
   const clock = saoPauloClock(now);
-  return forDay(rows, "data_enquete", clock.today, "horario_inicio").find(row => inWindow(row, clock.time)) ||
-    forDay(rows, "data_enquete", clock.yesterday, "horario_inicio").find(row => {
+  return forDay(rows, field, clock.today, order).find(row => inWindow(row, clock.time)) ||
+    forDay(rows, field, clock.yesterday, order).find(row => {
       const start = normTime(row.horario_inicio, "00:00"), end = normTime(row.horario_fim, "23:59");
       return start > end && clock.time <= end;
     }) || null;
 }
+// An old activity left open, without day and hours, never holds the place of the one scheduled for now.
+const inPlace = (live, found) => live?.horario_inicio && live?.horario_fim ? live : found || live || null;
+export const selectPoll = (rows, now) => scheduled(rows, "data_enquete", now, "horario_inicio");
 export function selectBattle(rows, now, order = "horario_inicio") {
-  const clock = saoPauloClock(now);
-  return forDay(rows, "data_batalha", clock.today, order).find(row => inWindow(row, clock.time)) || null;
+  return scheduled(rows, "data_batalha", now, order);
 }
 export function selectQuiz(rows, now, order = "created_at") {
-  const clock = saoPauloClock(now);
-  return forDay(rows, "data_quiz", clock.today, order).find(row => inWindow(row, clock.time)) || null;
+  return scheduled(rows, "data_quiz", now, order);
 }
-const activeGeneralPoll = (rows, now) => {
-  const clock = saoPauloClock(now);
-  return forDay(rows, "data_enquete", clock.today, "horario_inicio").find(row => inWindow(row, clock.time)) || null;
-};
+const activeGeneralPoll = selectPoll;
 
 export function renderEnqueteXml({polls = [], live = null}, now = new Date()) {
-  const poll = live || selectPoll(polls, now);
+  const poll = inPlace(live, selectPoll(polls, now));
   return `<?xml version="1.0" encoding="UTF-8"?>
 <items>
   <enquete>
@@ -92,7 +91,7 @@ export function renderEnqueteXml({polls = [], live = null}, now = new Date()) {
 
 const percent = value => value !== undefined && value !== null ? `${value}%` : "0%";
 export function renderBatalhaXml({battles = [], live = null, stationName = "", available}, now = new Date()) {
-  const battle = live || selectBattle(battles, now);
+  const battle = inPlace(live, selectBattle(battles, now));
   const field = key => battle ? battle[key] ?? "" : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <items>
@@ -119,7 +118,7 @@ const correctText = quiz => {
 const quizFields = ["pergunta", "resposta1", "resposta2", "resposta3", "resposta4", "resposta_correta",
   "resposta_correta_texto", "horario_inicio", "horario_fim", "explicacao", "imagem_resposta"];
 export function renderQuizXml({quizzes = [], live = null, available}, now = new Date()) {
-  const quiz = live || selectQuiz(quizzes, now);
+  const quiz = inPlace(live, selectQuiz(quizzes, now));
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n<items>\n  <dados>\n';
   if (quiz) {
     const values = {
@@ -252,9 +251,9 @@ export function renderGeralXml(state, now = new Date()) {
   const onAir = selectOnAirProgram(programas, now);
   const sponsor = selectRotatingSponsor(logos.filter(row => row.ativo === true && row.excluido === false &&
     row.data_final && row.data_final >= clock.today), onAir?.id || null, now);
-  const battle = live.battle || selectBattle(battles, now, "horario_inicio");
-  const poll = live.poll || activeGeneralPoll(polls, now);
-  const quiz = live.quiz || selectQuiz(quizzes, now, "horario_inicio");
+  const battle = inPlace(live.battle, selectBattle(battles, now, "horario_inicio"));
+  const poll = inPlace(live.poll, activeGeneralPoll(polls, now));
+  const quiz = inPlace(live.quiz, selectQuiz(quizzes, now, "horario_inicio"));
   const next = onAir && programas.length > 1 ? programas[(programas.indexOf(onAir) + 1) % programas.length] : null;
   const presenterOf = program => {
     const id = program && (program.apresentador_id || (program.apresentadores_ids && program.apresentadores_ids[0]));

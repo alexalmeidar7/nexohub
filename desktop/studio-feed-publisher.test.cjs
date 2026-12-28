@@ -36,7 +36,10 @@ test("every studio feed materializes images on disk before replacing the vMix fi
     assert.equal(await fs.readFile(path.join(dir,feed.filename),"utf8"),previous);
     const before=writes;
     await publishStudioFeed(feed,{...options,previous,fetchXml:async()=>source("2")});
-    await assert.rejects(publishStudioFeed(feed,{...options,materialize:async()=>{throw Error("media missing");}}),/media missing/);
+    // The session ended: nothing is written. A photo that cannot be read empties only its field.
+    await assert.rejects(publishStudioFeed(feed,{...options,materialize:async()=>{throw Error("invalid_local_session");}}),/session/);
+    let broken="";await publishStudioFeed(feed,{...options,persist:async(_name,xml)=>{broken=xml;},materialize:async()=>{throw Error("invalid_local_studio_artwork");}});
+    assert.match(broken,/<url><\/url>/);
     await publishStudioFeed(feed,{...options,active:()=>false});
     assert.equal(writes,before);
     assert.equal(await fs.readFile(path.join(dir,feed.filename),"utf8"),previous);

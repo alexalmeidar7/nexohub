@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { LocalProgramsRequest, CommercialDomain } from "@/hooks/useLocalCommercial";
 import { createLocalTableClient, type LocalTables } from "./localTableClient";
+import { setVmixAuditStation } from "./vmixInteractionAudit";
 
 type Client = Pick<typeof supabase, "from" | "channel" | "removeChannel">;
 export type ReportsData = { client: Client; local: boolean };
@@ -34,7 +35,7 @@ async function localPrograms(request: LocalProgramsRequest): Promise<LocalProgra
 
 /** Plano A: the reports page reads the station's local database instead of the cloud. */
 export function LocalReportsData({ request, ownerId, children }: { request: LocalProgramsRequest; ownerId: string; children: ReactNode }) {
-  const value = useMemo<ReportsData>(() => ({
+  const value = useMemo<ReportsData>(() => (setVmixAuditStation(request as unknown as Parameters<typeof setVmixAuditStation>[0]), {
     client: createLocalTableClient(request, ownerId, reportsLocalTables(() => localPrograms(request))) as unknown as Client,
     local: true,
   }), [request, ownerId]);

@@ -34,6 +34,8 @@ import { startMasterSync } from "./master-sync.mjs";
 import { ensureTeam, registerTeamAccess } from "./team-access.mjs";
 import { startOnlineAccess } from "./online-access.mjs";
 import { startMusicCleaning } from "./music-cleaning.mjs";
+import { registerVmixScores } from "./vmix-scores.mjs";
+import { registerNewsText } from "./news-text.mjs";
 import { applySchemaUpgrades } from "./schema-upgrades.mjs";
 import { resolveApiHost, resolveLocalDatabase, resolveSnapshotLan } from "./network-config.mjs";
 import { resolveTlsOptions } from "./tls-config.mjs";
@@ -322,6 +324,8 @@ if (programsLanEnabled && (!lan || !programsEnabled)) {
 }
 if (programsEnabled) {
   if(process.env.HOUSEMIX_PUBLIC_LOCAL_ADS_APPROVED==="true")registerPublicLocalAds(app,db);
+  registerVmixScores(app, db, authenticateDevice, resolveOperatorSession);
+  registerNewsText(app, db, authenticateDevice, resolveOperatorSession, process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {});
   registerProgramRoutes(app, db, authenticateDevice, resolveOperatorSession,
     (tenant, res, ms) => waitForTenantChange(`programs:${tenant}`, res, ms),
     (tenant) => {

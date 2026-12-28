@@ -24,6 +24,13 @@ export const compareVersions = (a: string, b: string) => { const x = a.split("."
 
 // What each version changed, kept in the program: the page also works without internet.
 const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
+  "1.0.134": [
+    "vMix Control: foto e pontos do locutor, capa ao lado da música e tamanho dos botões.",
+    "Páginas minimizadas voltam para a barra de baixo e abrem como você deixou.",
+    "Bloqueadas: marque várias de uma vez e veja todas na lista.",
+    "Roteiro lê mais sites, nunca deixa notícia sem imagem e melhora a tarja e o subtítulo.",
+    "Nomes de músicas antigas com o acento perdido são consertados sozinhos.",
+  ],
   "1.0.133": [
     "Acesso de equipe com chave curta: Locutor, Recepção, Produção, Comercial e OPEC.",
     "House Mix Locutor funciona sem internet, pela rede da rádio.",

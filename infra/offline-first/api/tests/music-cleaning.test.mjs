@@ -17,6 +17,8 @@ test("certain, doubt and song", () => {
   for (const [a, t, s] of [["ORQUESTRA", "TEMA DE ABERTURA", 210], ["VÁRIOS", "MEGAMIX ANOS 80", 840], ["THE XX", "INTRO", 127], ["Fulano", "Maratona", 200], ["Titãs", "Comercial", 190], ["Artista", "Spot", 0]]) assert.equal(v(a, t, s), "duvida", t);
   for (const [a, t, s] of [["Djavan", "Oceano", 240], ["Zé Neto", "Bloco do Eu Sozinho", 200], ["Pink Floyd", "Echoes", 700], ["Cantor", "Bom Diana", 180], ["VHS Beach", "Sunset", 200], ["Legião Urbana", "Tempo Perdido", 0]]) assert.equal(v(a, t, s), null, t);
   assert.equal(v("THE XX", "INTRO", 127, { known: true }), null);
+  // Under 20 seconds is blocked alone; a fault of the reading or a song already confirmed is not.
+  assert.equal(v("991 CANTADAS", "06A 991", 12), "bloqueada"); assert.equal(v("Djavan", "Oceano", 1), null); assert.equal(v("Djavan", "Oceano", 15, { known: true }), "duvida");
 });
 const url = process.env.DATABASE_URL, local = url && ["127.0.0.1", "localhost"].includes(new URL(url).hostname) && new URL(url).pathname.endsWith("_test");
 test("the robot blocks the exact song and never what the person released", { skip: !local }, async t => {

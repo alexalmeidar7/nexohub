@@ -148,7 +148,10 @@ export function registerMusicCatalog(app,db,authenticateDevice,resolveSession,wa
   });
   // Cover and artist of a blocked song, or the station's default images (term null). null removes, absent keeps.
   route("put","/v1/music/blocked-images",async(req,res,tenant)=>{
-    const {term:raw=null,...images}=req.body??{},term=raw===null?null:typeof raw==="string"?label(raw):"";
+    const {term:raw=null,song=null,...images}=req.body??{},term=raw===null?null:typeof raw==="string"?label(raw):"";
+    // A song blocked by the robot has its own images too: it is found by artist and title, not by a word.
+    const named=song&&typeof song.artist_key==="string"&&typeof song.title_key==="string"&&song.artist_key&&song.title_key&&song.artist_key.length<=500&&song.title_key.length<=500?{a:label(song.artist_key),t:label(song.title_key)}:null;
+    if(song&&(!named||term!==null))return res.status(400).json({error:"invalid_blocked_images"});
     const fields=Object.keys(images);
     if(term===""||!fields.length||fields.some(k=>!["cover","artist"].includes(k)||(images[k]!==null&&!localCommercialHash(images[k]))))
       return res.status(400).json({error:"invalid_blocked_images"});
@@ -158,7 +161,12 @@ export function registerMusicCatalog(app,db,authenticateDevice,resolveSession,wa
       const account=await resolveSession(req,tx);
       if(!station||!account||!["owner","admin","operator"].includes(account.role))return {status:403,error:"music_primary_required"};
       for(const value of Object.values(images))if(value&&!(await tx`SELECT 1 FROM housemix_station_media WHERE tenant_id=${tenant} AND sha256=${localCommercialHash(value)}`).length)return {status:409,error:"commercial_media_missing"};
-      if(term===null){
+      if(named){
+        const [row]=await tx`SELECT 1 FROM housemix_music_cleaning WHERE tenant_id=${tenant} AND artist_key=${named.a} AND title_key=${named.t} AND verdict='bloqueada' FOR UPDATE`;
+        if(!row)return {status:404,error:"blocked_term_not_found"};
+        if("cover" in images)await tx`UPDATE housemix_music_cleaning SET cover_url=${images.cover} WHERE tenant_id=${tenant} AND artist_key=${named.a} AND title_key=${named.t}`;
+        if("artist" in images)await tx`UPDATE housemix_music_cleaning SET artist_url=${images.artist} WHERE tenant_id=${tenant} AND artist_key=${named.a} AND title_key=${named.t}`;
+      }else if(term===null){
         await tx`INSERT INTO housemix_local_music_master(tenant_id,secret) VALUES(${tenant},${randomBytes(32).toString("base64url")}) ON CONFLICT DO NOTHING`;
         if("cover" in images)await tx`UPDATE housemix_local_music_master SET default_cover=${images.cover} WHERE tenant_id=${tenant}`;
         if("artist" in images)await tx`UPDATE housemix_local_music_master SET default_artist=${images.artist} WHERE tenant_id=${tenant}`;

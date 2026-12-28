@@ -17,14 +17,19 @@ test("local media becomes a publisher reference only when the object exists", ()
   assert.equal(vmixImage(`/__housemix_program_media/${missing}`, new Set([hash])), "");
   assert.equal(vmixImage("https://cdn.invalid/a.png?x=1"), "https://cdn.invalid/a.png?x=1");
   // Without the cloud converter a non-PNG URL cannot reach the vMix.
-  assert.equal(vmixImage("https://cdn.invalid/a.webp"), "");
+  assert.equal(vmixImage("https://cdn.invalid/a.webp"), "https://cdn.invalid/a.webp");
   assert.equal(vmixImage("data:image/png;base64,AAAA"), "");
 });
 
-test("an activity opened in the HMD takes the place of the imported schedule", () => {
+test("the item scheduled for now comes before an old activity left open without hours", () => {
   const poll = projectLiveActivity({id: "x", kind: "poll", state: "open", title: "Local?", choices: ["Sim", "Não"]}, [], now);
-  const xml = renderEnqueteXml({polls: [{pergunta: "Agendada", resposta1: "a", data_enquete: "2026-12-21",
-    horario_inicio: "14:00", horario_fim: "15:00"}], live: poll}, now);
+  const polls = [{pergunta: "Agendada", resposta1: "a", data_enquete: "2026-12-21", horario_inicio: "14:00", horario_fim: "15:00"}];
+  assert.match(renderEnqueteXml({polls, live: poll}, now), /<pergunta>Agendada<\/pergunta>/);
+  assert.match(renderEnqueteXml({polls, live: {...poll, horario_inicio: "14:00", horario_fim: "15:00"}}, now), /<pergunta>Local\?<\/pergunta>/);
+  const xml = renderEnqueteXml({live: poll}, now);
+  const night = [{artista1_nome: "Noite", data_batalha: "2026-12-20", horario_inicio: "23:00", horario_fim: "02:00"}];
+  assert.match(renderBatalhaXml({battles: night}, new Date("2026-12-21T04:30:00Z")), /Noite/);
+  assert.doesNotMatch(renderBatalhaXml({battles: [{...night[0], data_batalha: "2026-12-21"}]}, new Date("2026-12-21T04:30:00Z")), /Noite/);
   assert.match(xml, /<pergunta>Local\?<\/pergunta>/);
   assert.match(xml, /<resposta2>Não<\/resposta2>/);
   assert.equal(projectLiveActivity({kind: "poll", state: "draft", title: "x", choices: ["a", "b"]}, [], now), null);

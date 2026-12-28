@@ -60,7 +60,7 @@ export async function blockedImages(tx, tenant, artist, title) {
   const a = label(artist), t = label(title);
   const rule = (await tx`SELECT term,cover_url,artist_url FROM housemix_local_music_blocked WHERE tenant_id=${tenant} AND active ORDER BY length(term) DESC,term`)
     .find(row => { const match = wordMatcher(row.term); return match(a) || match(t); }) ??
-    ((await tx`SELECT 1 FROM housemix_music_cleaning WHERE tenant_id=${tenant} AND artist_key=${a} AND title_key=${t} AND verdict='bloqueada'`).length ? { term: null } : null);
+    (await tx`SELECT NULL AS term,cover_url,artist_url FROM housemix_music_cleaning WHERE tenant_id=${tenant} AND artist_key=${a} AND title_key=${t} AND verdict='bloqueada'`)[0] ?? null;
   if (!rule) return null;
   const [defaults] = await tx`SELECT default_cover,default_artist FROM housemix_local_music_master WHERE tenant_id=${tenant}`;
   return { term: rule.term, cover: rule.cover_url || defaults?.default_cover || "", artist: rule.artist_url || defaults?.default_artist || "" };

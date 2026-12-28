@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { validTrack } from "./music-state.mjs";
 import { blockRules } from "./music-cleaning.mjs";
 import { matchKey } from "./music-match.mjs";
+import { isBroken } from "./name-repair.mjs";
 import { applyMasterTexts, CURIOSITY_MS, findCuriosity, publishMusicState } from "./music-texts.mjs";
 import { channelImages, commercialUuid, prepareChannel, stationSettingsId } from "./commercial-data.mjs";
 import { appendCommercialRevision, storeCommercialMedia } from "./commercial-routes.mjs";
@@ -53,7 +54,8 @@ export function createMasterSync(db, { url = MASTER_URL, request = fetch, wake =
     const texts = new Map((await db`SELECT match_key,curiosity,from_master FROM housemix_local_music_texts WHERE tenant_id=${station.id}`).map(row => [row.match_key, row]));
     const pending = new Map();
     const add = (artista, musica) => {
-      if (!validTrack(artista, musica, terms)) return;
+      // A name still without its accent never goes to the other stations.
+      if (isBroken(artista) || isBroken(musica) || !validTrack(artista, musica, terms)) return;
       const key = matchKey(artista, musica), text = texts.get(key);
       if (!key || key.length > 1100 || pending.has(key)) return;
       const own = text && !text.from_master ? text.curiosity : "";
@@ -206,6 +208,15 @@ export function createMasterSync(db, { url = MASTER_URL, request = fetch, wake =
     return result;
   }
   return { run: () => running ??= run().finally(() => { running = null; }) };
+}
+/** One question to Nexo's site in the name of this station (the texts of the news). Null when the station is not there yet. */
+export async function askMaster(db, tenant, route, body, { url = MASTER_URL, request = fetch, timeoutMs = 45_000 } = {}) {
+  const [row] = await db`SELECT m.secret,i.source_owner_id::text AS owner FROM tenants t JOIN housemix_local_music_master m ON m.tenant_id=t.id
+    JOIN housemix_music_imports i ON i.tenant_id=t.id WHERE t.id=${tenant}`;
+  if (!row) return null;
+  const response = await request(`${url}?r=${route}`, { method: "POST", redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+    headers: { "Content-Type": "application/json", "X-Estacao": row.owner.toLowerCase(), "X-Chave": row.secret }, body: JSON.stringify(body) });
+  return { status: response.status, value: await response.json().catch(() => null) };
 }
 export function startMasterSync(db, options = {}, { first = 45_000, every = 600_000 } = {}) {
   const sync = createMasterSync(db, options), tick = () => { void sync.run().catch(options.onError ?? (() => {})); };

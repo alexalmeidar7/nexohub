@@ -267,6 +267,21 @@ CREATE TABLE IF NOT EXISTS housemix_music_cleaning_settings (
   scanned_at timestamptz
 );
 `},
+  {name: "044_local_vmix_scores", independent: true, present: "SELECT to_regclass('housemix_vmix_clicks') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='housemix_music_cleaning' AND column_name='artist_url') AS present", sql: `
+CREATE TABLE IF NOT EXISTS housemix_vmix_clicks (
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+  id uuid NOT NULL,
+  created_at timestamptz NOT NULL,
+  presenters text[] NOT NULL DEFAULT '{}',
+  points numeric NOT NULL CHECK (points BETWEEN 0 AND 9999),
+  data jsonb NOT NULL CHECK (jsonb_typeof(data)='object'),
+  PRIMARY KEY (tenant_id,id)
+);
+CREATE INDEX IF NOT EXISTS housemix_vmix_clicks_time ON housemix_vmix_clicks(tenant_id,created_at DESC);
+-- Own images of a song blocked by the robot, and the names whose accents could not be repaired alone.
+ALTER TABLE housemix_music_cleaning ADD COLUMN IF NOT EXISTS cover_url text;
+ALTER TABLE housemix_music_cleaning ADD COLUMN IF NOT EXISTS artist_url text;
+`},
 ];
 const LOCK = 7262033;
 

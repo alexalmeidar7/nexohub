@@ -406,6 +406,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   const [cleaningOpen, setCleaningOpen] = useState(false);
   const loadCleaned = () => { if (localStation()) void localMusicCall("cleaning").then(value => setCleaned(value as Cleaning)).catch(() => {}); };
   useEffect(() => { loadCleaned(); const timer = setInterval(loadCleaned, 120_000); return () => clearInterval(timer); }, []);
+  const robotSongs = useMemo(() => (cleaned?.rows ?? []).filter(row => row.verdict === "bloqueada"), [cleaned]);
   const robotBlocked = useMemo(() => new Set((cleaned?.rows ?? []).filter(row => row.verdict === "bloqueada").map(row => row.artist_key + "\n" + row.title_key)), [cleaned]);
   const isRobotBlocked = (artist: unknown, title: unknown) => { const plain = (value: unknown) => String(value ?? "").normalize("NFC").trim().toLocaleLowerCase("pt-BR").replace(/\s+/g, " "); return robotBlocked.has(plain(artist) + "\n" + plain(title)); };
   const doubts = cleaned?.rows.filter(row => row.verdict === "duvida").length ?? 0;
@@ -835,6 +836,36 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                   </td>
                   <td />
                 </tr>
+                {robotSongs.map((song, idx) => {
+                  const key = { artist_key: song.artist_key, title_key: song.title_key };
+                  const change = async (values: Record<string, string | null>, done: string) => {
+                    try { await localMusicCall("save-blocked-images", { song: key, ...values }); loadCleaned(); invalidateMusicExceptionsCache(user?.id); toast.success(done); }
+                    catch { toast.error("Não foi possível salvar a imagem"); }
+                  };
+                  const own = async (kind: "capa" | "artista", file: File) => {
+                    const url = await uploadExcecaoImage(file, `robo-${kind}-${crypto.randomUUID()}`).catch(() => null);
+                    if (!url) { toast.error("Erro no upload"); return; }
+                    await change({ [kind === "capa" ? "cover" : "artist"]: url }, kind === "capa" ? "Capa desta música salva!" : "Artista desta música salvo!");
+                  };
+                  const clear = (kind: "capa" | "artista") => change({ [kind === "capa" ? "cover" : "artist"]: null }, "Voltou a usar a imagem padrão");
+                  return <tr key={song.artist_key + "\n" + song.title_key} style={{ background: idx % 2 === 0 ? "transparent" : "rgba(245, 158, 11, 0.03)", color: "#0A2540" }}>
+                    <td style={{ padding: "12px 14px" }} title={song.reason}>
+                      <div style={{ fontWeight: 700, fontSize: 13, overflowWrap: "anywhere" }}>{song.musica.toLocaleUpperCase("pt-BR")}</div>
+                      <div style={{ fontSize: 11, color: "#64748b", overflowWrap: "anywhere" }}>{song.artista.toLocaleUpperCase("pt-BR")}</div>
+                      <span className="mt-1 inline-block rounded-full bg-[#e5eeff] px-2 py-0.5 text-[10px] font-bold text-[#0055ff]">{song.reason === "Bloqueada por você" ? "Você" : "Robô"}</span>
+                    </td>
+                    <td style={{ padding: "12px 14px", textAlign: "center" }}><div className="flex items-start justify-center gap-1">
+                      <BlockedArtSlot kind="capa" own={song.cover_url || null} fallback={defaultCapaUrl} onPick={() => pickImage((f) => void own("capa", f))} onClear={() => void clear("capa")} />
+                      <BlockedArtSlot kind="artista" own={song.artist_url || null} fallback={defaultArtistaUrl} onPick={() => pickImage((f) => void own("artista", f))} onClear={() => void clear("artista")} />
+                    </div></td>
+                    <td style={{ padding: "12px 14px", textAlign: "center" }}>
+                      <Button size="icon" variant="ghost" title="Liberar esta música" aria-label={`Liberar ${song.musica}`} className="h-6 w-6 text-red-400 hover:text-red-600 hover:bg-red-50" onClick={async () => {
+                        try { await localMusicCall("cleaning", { op: "release", ...key }); loadCleaned(); window.dispatchEvent(new Event(MUSIC_EXCEPTIONS_CHANGED)); toast.success("Música liberada. O robô não bloqueia mais."); }
+                        catch { toast.error("Não foi possível liberar"); }
+                      }}><X size={12} /></Button>
+                    </td>
+                  </tr>;
+                })}
                 {excecoes.map((exc, idx) => (
                   <tr 
                     key={exc.id} 
@@ -915,7 +946,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                     </td>
                   </tr>
                 ))}
-                {excecoes.length === 0 && (
+                {excecoes.length + robotSongs.length === 0 && (
                   <tr>
                     <td colSpan={3} style={{ padding: "40px 0", textAlign: "center", opacity: 0.4, fontStyle: "italic" }}>Nenhuma música bloqueada</td>
                   </tr>

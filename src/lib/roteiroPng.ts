@@ -69,6 +69,12 @@ async function drawPng(blob: Blob): Promise<Blob> {
 }
 
 async function downloadAndConvert(url:string):Promise<Blob> {
+  // Local mode: the screens do not open other sites, so the program itself brings the photo.
+  if(localStation()){
+    const answer=await (window.houseMixDesktop?.tickerFeed as unknown as ((kind:string,value:string)=>Promise<{ok:boolean;mime?:string;bytes?:Uint8Array}>)|undefined)?.("image",url);
+    if(!answer?.ok||!answer.bytes)throw new Error("Imagem indisponível");
+    return drawPng(new Blob([new Uint8Array(answer.bytes) as BlobPart],{type:answer.mime}));
+  }
   const routes: (()=>Promise<Blob>)[]=[async()=>fetchImageBlob(url,8000)];
   if(import.meta.env.DEV) routes.push(async()=>fetchImageBlob("/api/roteiro-image?url="+encodeURIComponent(url),12000));
   routes.push(async()=>{

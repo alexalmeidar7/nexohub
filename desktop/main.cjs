@@ -20,6 +20,8 @@ const { createLocalMusicXmlSink } = require("./local-music-xml.cjs");
 const { openLocalJournalReplica } = require("./local-journal-replica.cjs");
 const { createWeatherReplica, weatherReplicaConfig } = require("./weather-replica.cjs");
 const { createTickerFeed } = require("./ticker-feed.cjs");
+const { createArticleReader } = require("./article-reader.cjs");
+const webImages = createTickerFeed(), webPhotos = new Map();
 const { startWeatherFile, localizeWeatherIcons } = require("./weather-file.cjs");
 const { createImageDownloadCoordinator } = require("./image-download-coordinator.cjs");
 const { startNdiBridge } = require("./ndi-bridge.cjs");
@@ -1237,6 +1239,21 @@ function configureDesktopIpc() {
             return target;
           },
           icons:weatherIcons,
+          // Photo of an artist or of a site: saved once in this computer, in the background. A failure is tried again in ten minutes.
+          external(url){
+            const target=path.join(accountAssetsRoot(slug),"imagens","diversas","studio-local","web-"+crypto.createHash("sha256").update(url).digest("hex")+".png");
+            const known=webPhotos.get(target);
+            if(known===true)return target;
+            if(known&&known>Date.now())return null;
+            if(fs.existsSync(target)){webPhotos.set(target,true);return target;}
+            webPhotos.set(target,Date.now()+600_000);
+            void webImages.image(url).then(async photo=>{
+              if(!photo.ok||!active())return;
+              await writePng(target,Buffer.from(photo.bytes),photo.mime);
+              webPhotos.set(target,true);publisher.refresh();
+            }).catch(error=>console.warn("Photo of the XML not saved",String(error?.message??"").slice(0,80)));
+            return null;
+          },
           persist:writeStationXml,
         });
         // tempo.xml: the city of Cidade Tempo, straight from the forecast service. Without internet the last one stays.
@@ -1294,6 +1311,11 @@ function configureDesktopIpc() {
         api.agendaScript(token,value):operation==="script-ticker"?api.scriptTicker(token,value):
         operation==="studio-xml"?api.studioXml(token,value):operation==="studio-scene"?api.studioScene(token,value):operation==="teleprompter"?
         api.teleprompter(token,value):api.interactivityHistory(token,value));
+      if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
+      return result;
+    }
+    if (["vmix-scores", "vmix-clicks", "news-text"].includes(operation)) {
+      const result = await (operation === "vmix-scores" ? api.vmixScores(token) : operation === "vmix-clicks" ? api.vmixClicks(token, value) : api.newsText(token, value));
       if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
       return result;
     }
@@ -1497,7 +1519,8 @@ function configureDesktopIpc() {
     }
     return null;
   });
-  const tickerFeed = createTickerFeed();
+  const tickerFeed = webImages;
+  const readArticle = createArticleReader({ BrowserWindow, session });
   ipcMain.handle("housemix:ticker-feed", (event, kind, value) => {
     if (event.senderFrame !== event.sender.mainFrame || !event.senderFrame.url.startsWith("housemix://desktop/")) {
       throw Error("ticker_feed_unavailable");
@@ -1506,6 +1529,9 @@ function configureDesktopIpc() {
     if (kind === "rss") return tickerFeed.rss(value);
     if (kind === "weather") return tickerFeed.weather(value);
     if (kind === "page") return tickerFeed.page(value);
+    if (kind === "article") return readArticle(value);
+    if (kind === "image") return tickerFeed.image(value);
+    if (kind === "photos") return tickerFeed.photos(value);
     throw Error("invalid_ticker_feed");
   });
   // The site goes from this computer to the station's own server. Only the House Mix screen asks for it.

@@ -210,6 +210,8 @@ export function stationSettingsPatch(input){
     // Cenário Interativo and Link Bio keep their whole form in one field, as the online tables did.
     cenario_config:v=>v===null||(object(v)&&jsonSize(v)<=512*1024),
     link_bio:v=>v===null||(object(v)&&jsonSize(v)<=128*1024),
+    // Photos of the station for the news, by subject: references to images already in the database.
+    news_photos:v=>v===null||(object(v)&&Object.keys(v).length<=20&&Object.values(v).every(list=>Array.isArray(list)&&list.length<=60&&list.every(url=>Boolean(localCommercialHash(url))))),
   });
 }
 const nullableUuid=v=>v===null||commercialUuid(v);

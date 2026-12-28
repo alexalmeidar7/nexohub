@@ -660,7 +660,8 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
   showLocalInteractivity?: boolean;
   browserRequest?: LocalProgramsRequest;
   desktopRequest?: LocalProgramsRequest;
-  renderLocalModule?: (programs:Programa[],primary:boolean)=>React.ReactNode;
+  /** own: the Programas screen itself, so the caller can put it in a window beside the others. */
+  renderLocalModule?: (programs:Programa[],primary:boolean,own:React.ReactNode)=>React.ReactNode;
   onLocalProgramOptions?: (options:{id:string;nome:string;estudio?:string;horario_inicio?:string}[]) => void;
   /** The House Mix login already signed in: Programas opens with that session and never asks again. */
   stationSession?: boolean;
@@ -2010,9 +2011,9 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
         void desktopRequest("logout").catch(()=>setLocalError("A sessão local foi encerrada neste Desktop. A API local não confirmou o encerramento."));
       }}>Sair da sessão operacional</Button>}
       {localMode && localError && <p role="alert">{localError} {!browserRequest&&<Button onClick={() => { void localPrograms?.("logout").catch(() => {}); setLocalLogin(false); stationTried.current = false; }}>Entrar novamente</Button>}</p>}
-      {localMode && localPrograms && renderLocalModule ? renderLocalModule(programas,localMode.primaryConnection === true) :
+      {((own: React.ReactNode) => localMode && localPrograms && renderLocalModule ? renderLocalModule(programas,localMode.primaryConnection === true,own) :
         localMode && localPrograms && showLocalInteractivity ? <LocalInteractivityPanel bridge={localPrograms} primary={localMode.primaryConnection === true} /> :
-        localMode && localPrograms && showLocalCommercial === "citations" ? <TestemunhaisPage effectiveUserId={effectiveUserId} localRequest={localPrograms} localProgramOptions={programas} /> : localMode && localPrograms && showLocalCommercial === "promotions" ? <PromocoesPage effectiveUserId={effectiveUserId} localRequest={localPrograms} /> : localMode && localPrograms && showLocalScripts ? <LocalScripts request={localPrograms} /> : <>
+        localMode && localPrograms && showLocalCommercial === "citations" ? <TestemunhaisPage effectiveUserId={effectiveUserId} localRequest={localPrograms} localProgramOptions={programas} /> : localMode && localPrograms && showLocalCommercial === "promotions" ? <PromocoesPage effectiveUserId={effectiveUserId} localRequest={localPrograms} /> : localMode && localPrograms && showLocalScripts ? <LocalScripts request={localPrograms} /> : own)(<>
       {!stationSession && localMode?.primaryConnection && localPrograms && <LocalOperatorManagement request={localPrograms} />}
       <Dialog open={!!pendingInactivation} onOpenChange={open => { if (!open) setPendingInactivation(null); }}>
         <DialogContent>
@@ -2811,7 +2812,7 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
 
 
 
-      </>}
+      </>)}
     </div>
   );
 }

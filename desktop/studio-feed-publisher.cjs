@@ -17,17 +17,24 @@ const feeds=[
 // The cloud blank sponsor image; offline the vMix cannot load it, so a local transparent PNG replaces it.
 const BLANK_LOGO_URL="https://qazvgmgdidjhbvcuinpy.supabase.co/storage/v1/object/public/xml-files/broadcast/imgblanck.png";
 const assetTag=/(>)(\/v1\/programs\/media\/([a-f0-9]{64})(?:\.png)?)(?=<)/g;
+// Photos kept on the internet: the vMix reads a PNG of this computer, never the site.
+const externalImage=/<([a-z_0-9]*(?:imagem|image|img|foto|capa|logo|thumb|selo)[a-z_0-9]*)>(https?:\/\/[^<]+)<\/\1>/gi;
+const unescapeXml=text=>text.replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,"\"").replace(/&apos;/g,"'").replace(/&amp;/g,"&");
 const comparable=xml=>xml.replace(/<(xml_atualizado_em|atualizado_em|gerado_em)>[^<]*<\/\1>/g,"");
 const escapeXml=text=>text.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 
-async function publishStudioFeed(feed,{fetchXml,materialize,persist,active,previous,exists=async()=>true,blank,icons}){
+async function publishStudioFeed(feed,{fetchXml,materialize,persist,active,previous,exists=async()=>true,blank,icons,external}){
   const xml=await fetchXml(feed.kind);
   if(!new RegExp("^(?:<\\?xml[^?]*\\?>\\s*)?<"+feed.root+">").test(xml) ||
      !xml.trimEnd().endsWith("</"+feed.root+">"))throw Error("invalid_studio_xml");
   const assets=new Map();
   for(const [,,reference,hash] of xml.matchAll(assetTag)){
     if(!active())return;
-    if(!assets.has(reference))assets.set(reference,escapeXml(pathToFileURL(await materialize(hash)).href));
+    // One photo that cannot be read leaves only its own field empty: the rest of the file always goes to the vMix.
+    if(!assets.has(reference))assets.set(reference,await Promise.resolve().then(()=>materialize(hash)).then(file=>escapeXml(pathToFileURL(file).href),error=>{
+      if(!active()||/session|unauthor|revoked|fetch failed|ECONN|timeout/i.test(String(error?.message??error)))throw error;
+      return "";
+    }));
   }
   let localized=xml.replace(assetTag,(_match,prefix,reference)=>prefix+assets.get(reference));
   if(blank&&localized.includes(">"+BLANK_LOGO_URL+"<")){
@@ -35,6 +42,13 @@ async function publishStudioFeed(feed,{fetchXml,materialize,persist,active,previ
     if(!active())return;
     localized=localized.split(">"+BLANK_LOGO_URL+"<").join(">"+local+"<");
   }
+  // Not ready yet: the field goes empty and fills by itself as soon as the photo is saved.
+  if(external)localized=localized.replace(externalImage,(whole,tag,url)=>{
+    const address=unescapeXml(url);
+    if(/\.png(?:$|[?#])/i.test(address))return whole;
+    const file=external(address);
+    return `<${tag}>${file?escapeXml(pathToFileURL(file).href):""}</${tag}>`;
+  });
   if(icons&&localized.includes(">/v1/weather-icon/"))localized=await icons(localized);
   if(!active())return;
   const changed=previous===undefined||comparable(previous)!==comparable(localized);
@@ -42,7 +56,7 @@ async function publishStudioFeed(feed,{fetchXml,materialize,persist,active,previ
   return localized;
 }
 
-function startStudioFeeds({fetchXml,materialize,persist,exists,active,blank,icons,onError=()=>{}}){
+function startStudioFeeds({fetchXml,materialize,persist,exists,active,blank,icons,external,onError=()=>{}}){
   let stopped=false,running=false,queued=false,timer;
   const state=feeds.map(feed=>({feed,due:0,failures:0,previous:undefined}));
   // Items to write again even if unchanged (the station's XML folders changed).
@@ -55,7 +69,7 @@ function startStudioFeeds({fetchXml,materialize,persist,exists,active,blank,icon
       if(item.due>Date.now()||!isActive())continue;
       if(rewrite.delete(item))item.previous=undefined;
       try{
-        item.previous=await publishStudioFeed(item.feed,{fetchXml,materialize,persist,exists,blank,icons,active:isActive,previous:item.previous});
+        item.previous=await publishStudioFeed(item.feed,{fetchXml,materialize,persist,exists,blank,icons,external,active:isActive,previous:item.previous});
         item.failures=0;
       }catch(error){
         item.failures++;

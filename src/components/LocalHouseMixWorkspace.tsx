@@ -23,6 +23,9 @@ import {supabase} from "@/integrations/supabase/client";
 import {LocalStationAuth} from "@/hooks/useAuth";
 import {installLocalSupabase} from "@/lib/localSupabase";
 import {STATION_SETTINGS_ID} from "@/lib/vmixData";
+import {createPortal} from "react-dom";
+import WindowDock from "./WindowDock";
+import type {MusicReaderStatus} from "./MusicaNoAr";
 import {writeMusicData} from "@/lib/musicStorageKeys";
 import {getTrackCoverSync} from "@/lib/musicCoverResolver";
 import {LocalReportsData} from "@/lib/reportsData";
@@ -31,6 +34,8 @@ import {initGlobalNotifications} from "@/lib/notify";
 // Saved, changed, deleted, refused: every screen tells it in the badge beside the database status.
 initGlobalNotifications();
 const ProgramaForm=lazy(()=>import("./ProgramaForm"));
+const TestemunhaisPage=lazy(()=>import("./TestemunhaisPage"));
+const PromocoesPage=lazy(()=>import("./PromocoesPage"));
 const AgendaPage=lazy(()=>import("./AgendaPage"));
 const ClientesPage=lazy(()=>import("./ClientesPage"));
 const BlitzPage=lazy(()=>import("./BlitzPage"));
@@ -250,6 +255,12 @@ export default function LocalHouseMixWorkspace(){
   const desktop=window.houseMixDesktop;
   const request=useMemo(()=>desktop&&createDesktopRequest(desktop),[desktop]);
   const [page,setPage]=useState("dashboard");
+  // Pages opened and not closed: a minimized one stays exactly as it was left, waiting in the dock of the home.
+  const [minimized,setMinimized]=useState<string[]>([]);
+  const [windows,setWindows]=useState<HTMLDivElement|null>(null);
+  // "Abrir acessos" (Downloads) opens Configurações at the keys, even when it was minimized somewhere else.
+  const [settingsTurn,setSettingsTurn]=useState(0);
+  const [readerStatus,setReaderStatus]=useState<MusicReaderStatus|null>(null);
   const [preview,setPreview]=useState<string>();
   const observeMusic=useCallback((notify:(snapshot:LocalMusicSnapshot|null)=>void)=>{
     let live=true,received=false;
@@ -369,9 +380,17 @@ export default function LocalHouseMixWorkspace(){
   if(mode.kind!=="local")return <main className="p-6"><h1 className="font-semibold">House Mix</h1><p role="status">{mode.kind==="pending"?"Verificando configuração…":"Este computador ainda não foi configurado."}</p>
     {desktop && mode.kind!=="pending" && <PairWorkstation desktop={desktop}/>}</main>;
   const local=localPages[page];
-  const module=local?.module;
-  const goHome=()=>{setPreview(undefined);setPage("dashboard");};
-  const navigate=(next:string)=>{setPreview(undefined);setPage(allowed&&!allowed.has(next)?"dashboard":next==="vmix"||next==="musica"||next==="dashboard"||localPages[next]||serverPages[next]?next:"dashboard");};
+  const waiting=minimized.filter(name=>name!==page&&(!allowed||allowed.has(name)));
+  const opened=[...waiting,...(page!=="dashboard"&&page!=="vmix"?[page]:[])];
+  const close=(name:string)=>{setMinimized(list=>list.filter(item=>item!==name));if(name==="cenario")setPreview(undefined);setPage(current=>current===name?"dashboard":current);};
+  const minimize=()=>{if(page!=="dashboard"&&page!=="vmix")setMinimized(list=>[...list.filter(item=>item!==page),page]);setPage("dashboard");};
+  // Another page of the menu: the one that was open goes to the dock, nothing typed is lost.
+  const navigate=(next:string)=>{
+    const target=allowed&&!allowed.has(next)?"dashboard":next==="vmix"||next==="musica"||next==="dashboard"||localPages[next]||serverPages[next]?next:"dashboard";
+    if(target===page)return;
+    setMinimized(list=>[...list.filter(item=>item!==page&&item!==target),...(page!=="dashboard"&&page!=="vmix"?[page]:[])]);
+    setPage(target);
+  };
   const programsReady=programState==="ready"&&request;
   return <div data-app-shell className="h-screen flex flex-col animate-fade-in overflow-hidden relative"
     style={{backgroundColor:"#080d18",backgroundImage:page==="dashboard"?"radial-gradient(ellipse at 15% 0%, rgba(0,101,249,0.22), transparent 42%), radial-gradient(ellipse at 100% 100%, rgba(0,66,163,0.18), transparent 45%)":"none"}}>
@@ -385,17 +404,17 @@ export default function LocalHouseMixWorkspace(){
       <HouseMixHeader currentPage={page} onNavigate={navigate} onLogout={signOut} userEmail={email} desktopDeviceBadge={team?TEAM_NAMES[team.profile].name:badge}
         stationId={mode.config.sourceOwner} allowedPages={allowed} onlyAllowed={Boolean(allowed)} showBots={false} localAgenda={localAgenda}
         onOpenVmix={()=>void desktop?.openLocalVmixControl?.()}
-        pageTitle={page!=="dashboard"?pageTitles[page]:undefined} onGoBack={goHome}/>
+        pageTitle={page!=="dashboard"?pageTitles[page]:undefined} onGoBack={minimize}/>
     </div>
     <div className="flex-1 flex flex-col min-w-0 h-full overflow-y-auto relative z-20"/>
 
     {/* Reads the automation file, keeps the plays in the local database and writes musica.xml (no screen of its own). */}
     <div hidden aria-hidden><LocalMusicPanel operational expectedOwner={mode.config.sourceOwner} autoStart stationSession={stationSession} onReady={onMusicReady}/></div>
     {/* Música no Ar: the online screen, always mounted as online. */}
-    <HouseMixWindow title="HOUSE MIX – MÚSICA NO AR" isOpen={page==="musica"} onClose={goHome} onMinimize={goHome}>
+    <HouseMixWindow title="HOUSE MIX – MÚSICA NO AR" isOpen={page==="musica"} onClose={()=>close("musica")} onMinimize={minimize}>
       {musicReady&&<div className="text-slate-900"><Suspense fallback={<ModulePageSkeleton variant="form"/>}>
         <LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>
-          <MusicaNoAr effectiveUserId={mode.config.sourceOwner} autoStartReader/>
+          <MusicaNoAr effectiveUserId={mode.config.sourceOwner} autoStartReader onReaderStatus={setReaderStatus}/>
         </LocalStationAuth>
       </Suspense></div>}
     </HouseMixWindow>
@@ -409,14 +428,14 @@ export default function LocalHouseMixWorkspace(){
       </Suspense>
     </div>}
 
-    {/* One Programas session for every module that uses it (always mounted, opened in its own window). */}
-    {programsReady&&<HouseMixWindow title={local?.title??"HOUSE MIX – CADASTRO DE PROGRAMAS"} wide={local?.wide} isOpen={Boolean(local)} onClose={goHome} onMinimize={goHome}>
+    <div ref={setWindows} className="contents"/>
+    {/* One Programas session for every module that uses it. Each open module has its own window, and stays there while minimized.
+        This window only shows while that session is being opened. */}
+    {programsReady&&<HouseMixWindow title={local?.title??"HOUSE MIX – CADASTRO DE PROGRAMAS"} isOpen={Boolean(local)&&!programLogins} onClose={()=>close(page)} onMinimize={minimize}>
       <div className="text-slate-900"><Suspense fallback={<ModulePageSkeleton variant="form"/>}>
         <ProgramaForm effectiveUserId={mode.config.sourceOwner} desktopRequest={request} stationSession={stationSession}
-          showLocalCommercial={module==="citations"||module==="promotions"?module:undefined}
-          renderLocalModule={
-            !module||module==="programs"||module==="citations"||module==="promotions"
-              ? undefined : programs=>{
+          renderLocalModule={(programs,_primary,own)=>{
+              const screen=(module:LocalModule)=>{
                 const scoped={effectiveUserId:mode.config.sourceOwner,localRequest:request};
                 const online={effectiveUserId:mode.config.sourceOwner};
                 const original=(screen:ReactNode)=><LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>{screen}</LocalStationAuth>;
@@ -450,31 +469,27 @@ export default function LocalHouseMixWorkspace(){
                     <RelatoriosPage effectiveUserId={mode.config.sourceOwner}/>
                   </LocalReportsData>;
                   case "promo-screen": return <DesktopPromoScreen request={request} owner={mode.config.sourceOwner} slug={mode.config.slug??""}/>;
+                  case "programs": return own;
+                  case "citations": return <TestemunhaisPage effectiveUserId={mode.config.sourceOwner} localRequest={request} localProgramOptions={programs}/>;
+                  case "promotions": return <PromocoesPage effectiveUserId={mode.config.sourceOwner} localRequest={request}/>;
                   default: return null;
                 }
-              }}/>
+              };
+              return windows&&createPortal(opened.filter(name=>localPages[name]).map(name=><HouseMixWindow key={name} title={localPages[name].title} wide={localPages[name].wide} isOpen={page===name} onClose={()=>close(name)} onMinimize={minimize}>
+                <div className="w-full space-y-8 text-slate-900" style={{fontFamily:"'Montserrat', sans-serif"}}><Suspense fallback={<ModulePageSkeleton variant="form"/>}>{screen(localPages[name].module)}</Suspense></div>
+              </HouseMixWindow>),windows);
+            }}/>
       </Suspense></div>
     </HouseMixWindow>}
 
-    {page==="configuracoes"&&<HouseMixWindow title={serverPages[page]} isOpen onClose={goHome} onMinimize={goHome}>
-      <Suspense fallback={<ModulePageSkeleton variant="form"/>}>
+    {opened.filter(name=>serverPages[name]).map(name=><HouseMixWindow key={name==="configuracoes"?name+settingsTurn:name} title={serverPages[name]} wide={["cortevideo","nexoplugins","linkbio","site","chatbot"].includes(name)} isOpen={page===name} onClose={()=>close(name)} onMinimize={minimize}>
+      {name==="configuracoes"||name==="playerconfig"||ownPages[name]?<div className={name==="playerconfig"?"keep-dark-layout":name==="configuracoes"?undefined:"text-slate-900"}><Suspense fallback={<ModulePageSkeleton variant="form"/>}>
         <LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>
-          <ConfiguracoesPage section="empresa" isSuperAdmin={false} effectiveUserId={mode.config.sourceOwner}/>
+          {name==="configuracoes"?<ConfiguracoesPage section="empresa" isSuperAdmin={false} effectiveUserId={mode.config.sourceOwner}/>:
+            name==="playerconfig"?<ConfiguracoesPage section="player" effectiveUserId={mode.config.sourceOwner}/>:ownPages[name](mode.config.sourceOwner,next=>{if(next==="configuracoes")setSettingsTurn(turn=>turn+1);navigate(next);})}
         </LocalStationAuth>
-      </Suspense>
-    </HouseMixWindow>}
-    {page==="playerconfig"&&<HouseMixWindow title={serverPages[page]} isOpen onClose={goHome} onMinimize={goHome}>
-      <div className="keep-dark-layout"><Suspense fallback={<ModulePageSkeleton variant="form"/>}>
-        <LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>
-          <ConfiguracoesPage section="player" effectiveUserId={mode.config.sourceOwner}/>
-        </LocalStationAuth>
-      </Suspense></div>
-    </HouseMixWindow>}
-    {ownPages[page]&&<HouseMixWindow title={serverPages[page]} wide={page==="cortevideo"||page==="nexoplugins"||page==="linkbio"||page==="site"||page==="chatbot"} isOpen onClose={goHome} onMinimize={goHome}>
-      <div className="text-slate-900"><Suspense fallback={<ModulePageSkeleton variant="form"/>}>
-        <LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>{ownPages[page](mode.config.sourceOwner,navigate)}</LocalStationAuth>
-      </Suspense></div>
-    </HouseMixWindow>}
-    {serverPages[page]&&!ownPages[page]&&page!=="configuracoes"&&page!=="playerconfig"&&<HouseMixWindow title={serverPages[page]} isOpen onClose={goHome} onMinimize={goHome}><ServerReturnNotice/></HouseMixWindow>}
+      </Suspense></div>:<ServerReturnNotice/>}
+    </HouseMixWindow>)}
+    {page==="dashboard"&&<WindowDock pages={waiting} music={readerStatus} onOpen={navigate} onClose={close}/>}
   </div>;
 }

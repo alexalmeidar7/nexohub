@@ -329,6 +329,14 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       if (domain !== "programs" || (campaign !== undefined && !scriptId(campaign))) throw new Error("invalid_campaign_id");
       return request("/v1/programs/ads-report" + (campaign ? "?campaign="+encodeURIComponent(campaign) : ""), {token});
     },
+    // Points of the presenters (vMix Control) and the texts suggested for a news item.
+    vmixScores(token) { if (domain !== "programs") throw new Error("invalid_local_domain"); return request("/v1/programs/vmix-scores", {token}); },
+    vmixClicks(token, value) {
+      if (domain !== "programs") throw new Error("invalid_local_domain");
+      if (Array.isArray(value?.rows)) return request("/v1/programs/vmix-clicks", {method:"POST",token,body:{rows:value.rows.slice(0,100)}});
+      return request("/v1/programs/vmix-clicks?"+new URLSearchParams({from:String(value?.from??""),to:String(value?.to??"")}), {token,timeoutMs:20000});
+    },
+    newsText(token, value) { if (domain !== "programs") throw new Error("invalid_local_domain"); return request("/v1/programs/news-text", {method:"POST",token,body:value,timeoutMs:50000}); },
     blitzHistory(token) {
       if (domain !== "programs") throw new Error("invalid_local_domain");
       return request("/v1/programs/blitz-history", {token});

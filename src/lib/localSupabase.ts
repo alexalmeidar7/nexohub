@@ -126,6 +126,8 @@ type Station = { owner: string; slug: string };
 let station: Station | null = null;
 /** The station of this computer in local mode (null online). */
 export const localStation = () => station;
+let stationRequest: LocalProgramsRequest | null = null;
+export const localStationRequest = () => stationRequest;
 
 /** Programs, presenters and company of the station, for the "no ar" of the Link Bio preview. */
 async function onAirData(local: ReturnType<typeof createLocalTableClient>) {
@@ -139,6 +141,7 @@ export function installLocalSupabase(client: Client, request: LocalProgramsReque
   const local = createLocalTableClient(request, target.owner, tables);
   const cloudFrom = client.from as (this: unknown, table: string) => unknown;
   station = target;
+  stationRequest = request;
   client.from = (table: string) => table in tables ? local.from(table) : cloudFrom.call(client, table);
   const uploads = new Map<string, string>();
   const bucket = (name: string) => name === VIDEO_BUCKET ? videoBucket : ({

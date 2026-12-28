@@ -35,7 +35,9 @@ export default function LocalVmixControlWindow(){
     };
     const show=(value:unknown)=>{
       const state=(value as {state?:{playable?:boolean;musica?:string;artista?:string}}|null)?.state;
-      if(!live||!state?.playable||!state.musica)return;
+      if(!live||!state)return;
+      // Commercial break or a blocked song: the bar shows the station's logo and "Intervalo".
+      if(!state.playable||!state.musica){current="";publish("BREAK","BREAK","");return;}
       const titulo=state.musica,artista=state.artista??"",key=titulo+"\n"+artista;
       const cached=getTrackCoverSync(titulo,artista)??"";
       publish(titulo,artista,cached);

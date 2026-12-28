@@ -1,3 +1,4 @@
+import { badHeadline, cleanHeadline, headlineFrom } from "./newsText";
 import { invokeWeatherFunction } from "./weatherService";
 
 /**
@@ -18,11 +19,18 @@ export async function localFunction(name: string, body: Record<string, unknown>)
   }
   if (name === "fetch-rss") {
     if (typeof body.url !== "string" || !body.url) return fail(NO_AI);
+    // The page as a person sees it, in a hidden window: title, whole text and the photo of the article.
+    const read0 = await (feed as unknown as ((kind: string, value: string) => Promise<{ ok: boolean; title?: string; site?: string; description?: string; text?: string; images?: string[] }>) | undefined)?.("article", body.url).catch(() => null);
+    if (read0?.ok && (read0.title || (read0.text?.length ?? 0) > 200)) {
+      const title = headlineFrom(cleanHeadline(read0.title ?? "", read0.site, body.url), read0.text ?? "");
+      return { data: { ok: true, content: "", title, description: read0.description ?? "", summary: read0.description || (read0.text ?? "").split("\n")[0].slice(0, 300), image: read0.images?.[0] ?? "", journalisticText: read0.text || null }, error: null };
+    }
     const page = await feed?.("page", body.url);
     if (!page?.ok || !page.content) return fail("Não foi possível abrir esse link. Confira o endereço e a internet.");
     const meta = new DOMParser().parseFromString(page.content, "text/html");
     const read = (...names: string[]) => names.map(key => meta.querySelector(`meta[property="${key}"],meta[name="${key}"]`)?.getAttribute("content")?.trim()).find(Boolean) ?? "";
-    return { data: { ok: true, content: page.content, description: read("og:description", "twitter:description", "description"), summary: null, journalisticText: null }, error: null };
+    const title = cleanHeadline(read("og:title", "twitter:title") || meta.querySelector("h1")?.textContent || meta.title || "", read("og:site_name"), body.url);
+    return { data: { ok: true, content: page.content, title: badHeadline(title) ? "" : title, image: read("og:image", "twitter:image"), description: read("og:description", "twitter:description", "description"), summary: null, journalisticText: null }, error: null };
   }
   // No link shortener without the server: the message keeps the full links.
   if (name === "format-whatsapp") return { data: { shortened: Array.isArray(body.urls) ? body.urls : [] }, error: null };

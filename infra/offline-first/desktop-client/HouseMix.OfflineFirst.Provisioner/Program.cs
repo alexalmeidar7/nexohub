@@ -307,7 +307,8 @@ internal static class Program
             "040_local_music_master.sql",
             "041_local_station_content.sql",
             "042_local_team_access.sql",
-            "043_local_music_cleaning.sql"
+            "043_local_music_cleaning.sql",
+            "044_local_vmix_scores.sql"
         })
         {
             var path = Path.Combine(schemaDirectory, fileName);
