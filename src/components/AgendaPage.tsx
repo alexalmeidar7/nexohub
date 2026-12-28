@@ -1760,6 +1760,8 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
     setFormPeriodoInicio("");
     setFormPeriodoFim("");
     setEditingId(null);
+    horarioDigitado.current = false;
+    editandoRef.current = null;
     setEventModalTab("detalhes");
     setShowVideoInput(false);
     setGuestSearchInput("");
@@ -1776,8 +1778,6 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
       end.setMonth(end.getMonth() + 3);
       setFormPeriodoInicio(formPeriodoInicio || start);
       setFormPeriodoFim(formPeriodoFim || format(end, "yyyy-MM-dd"));
-      setPendingRecorrencia(value);
-      setPeriodoDialogOpen(true);
     } else {
       setFormPeriodoInicio("");
       setFormPeriodoFim("");
@@ -1797,8 +1797,13 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
     setDialogOpen(true);
   };
 
+  // The programme fills its own time only while nobody typed one.
+  const horarioDigitado = useRef(false);
+  const editandoRef = useRef<{ evt: Evento; dateStr: string } | null>(null);
   const startEdit = useCallback((evt: Evento, occurrenceDateStr?: string) => {
     setEditingId(evt.id);
+    horarioDigitado.current = true;
+    editandoRef.current = { evt, dateStr: occurrenceDateStr || evt.data };
     editVersion.current=localVersions.current.get(evt.id);
     const targetDateStr = occurrenceDateStr || evt.data;
     setFormData(targetDateStr ? new Date(targetDateStr + "T12:00:00") : new Date());
@@ -1858,8 +1863,7 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
     let matchedClient = clientesList.find(c => c.user_id === evt.programa?.user_id || c.id === evt.programa?.user_id);
     if (!matchedClient && evt.local) {
       matchedClient = clientesList.find(c =>
-        evt.local!.toUpperCase().includes(c.nome_empresarial.toUpperCase()) ||
-        evt.local!.toUpperCase().includes(c.nome.toUpperCase())
+        [c.nome_empresarial, c.nome].some(nome => !!nome?.trim() && evt.local!.toUpperCase().includes(nome.trim().toUpperCase()))
       );
     }
     if (!matchedClient && (evt as any).user_id) {
@@ -1872,7 +1876,7 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
     const currentEventColor = evt.cor || getStoredEventColor(evt.id) || (evt.programa_id ? getStoredEventColor(`prog_${evt.programa_id}`) : null) || "#0055ff";
     setSelectedEventColor(currentEventColor);
     setDialogOpen(true);
-  }, [clientesList]);
+  }, [clientesList, displayProgramas]);
 
   const handleSave = async () => {
     const eventDate = formData ?? selectedDate ?? new Date();
@@ -2574,6 +2578,8 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
   }, [startEdit]);
 
   const selectedPrograma = programas.find((p) => p.id === formProgramaId);
+  const repeticaoInvalida = formRecorrencia === "unico" ? "" : formRecorrencia === "programa_semanal" && !formDiasSemana.length ? "Escolha ao menos um dia da semana."
+    : formPeriodoInicio && formPeriodoFim && formPeriodoFim < formPeriodoInicio ? "A data final precisa ser depois da inicial." : "";
 
   const pastMonths = useMemo(() => {
     const months = new Set<string>();
@@ -3558,40 +3564,77 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
             closeButtonClassName="top-5 right-5"
             className="max-w-3xl w-full p-0 flex flex-col bg-white border border-slate-200/90 rounded-3xl shadow-[0_25px_70px_rgba(0,0,0,0.22)] overflow-hidden font-sans max-h-[92vh]"
           >
-            {/* Top Bar: Title input (with border), Salvar Button, Close (X) */}
-            <div className="px-6 pr-16 py-4 border-b border-slate-100 flex items-center justify-between gap-4 bg-white shrink-0 relative">
-              <div className="flex-1 min-w-0">
-                <input
-                  type="text"
-                  value={formTitulo}
-                  onChange={(e) => setFormTitulo(e.target.value)}
-                  placeholder="Adicionar título"
-                  autoFocus
-                  className="w-full text-base sm:text-lg font-bold text-[#0055ff] placeholder:text-[#0055ff]/50 placeholder:font-bold bg-slate-50/70 hover:bg-slate-50 focus:bg-white border-2 border-slate-200 hover:border-[#0055ff]/40 focus:border-[#0055ff] rounded-2xl outline-none transition-all px-4 py-2.5 shadow-xs focus:ring-4 focus:ring-[#0055ff]/10"
-                />
-              </div>
-
-              <button
-                type="button"
-                onClick={handleSave}
-                disabled={savingEvent}
-                className="h-10 px-7 rounded-full text-sm font-bold bg-[#0055ff] hover:bg-[#0047e1] text-white transition-all shadow-sm flex items-center gap-2 active:scale-95 shrink-0 disabled:opacity-60 cursor-pointer"
-              >
-                {savingEvent ? (
-                  <>
-                    <Loader2 className="animate-spin" size={16} />
-                    <span>Salvando...</span>
-                  </>
-                ) : (
-                  <span>Salvar</span>
-                )}
-              </button>
+            {/* Ordem: quando, onde, o quê. Salvar fica no rodapé. */}
+            <div className="flex items-center border-b border-slate-100 px-7 py-5 shrink-0">
+              <DialogTitle className="m-0 text-lg font-extrabold tracking-tight text-[#0a2540]">{editingId ? "Editar evento" : "Novo evento"}</DialogTitle>
             </div>
 
-            {/* Scrollable Form Body */}
-            <div className="overflow-y-auto flex-1 p-6 space-y-6">
+            <div className="agenda-evento overflow-y-auto flex-1 px-7 py-5 space-y-[18px]">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1.35fr_.8fr_.8fr_1.35fr]">
+                <div className="space-y-1.5 min-w-0">
+                  <label className="text-xs font-bold text-slate-700">Data</label>
+                  <Popover open={datePickerOpen} onOpenChange={setDatePickerOpen}>
+                    <PopoverTrigger asChild>
+                      <button type="button" data-nexo-skip className="flex h-[42px] w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-[13px] font-semibold text-[#0a2540] hover:bg-white">
+                        <span className="truncate">{format(formData ?? selectedDate ?? new Date(), "dd 'de' MMM. 'de' yyyy", { locale: ptBR })}</span>
+                        <CalendarIcon size={15} className="shrink-0 text-[#0055ff]" />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-0 rounded-2xl border border-slate-100 shadow-2xl bg-white z-[120]" align="start">
+                      <Calendar
+                        mode="single"
+                        selected={formData ?? selectedDate ?? new Date()}
+                        onSelect={(d) => { if (d) { setFormData(d); setDatePickerOpen(false); } }}
+                        locale={ptBR}
+                        className="p-3 pointer-events-auto"
+                      />
+                    </PopoverContent>
+                  </Popover>
+                </div>
+                {([["Início", formHorarioGravacao, setFormHorarioGravacao], ["Fim", formHorarioGravacaoFim, setFormHorarioGravacaoFim]] as const).map(([nome, valor, mudar]) => (
+                  <div key={nome} className="space-y-1.5 min-w-0">
+                    <label className="text-xs font-bold text-slate-700" htmlFor={`evento-${nome}`}>{nome}</label>
+                    <input id={`evento-${nome}`} type="time" value={valor} onChange={(e) => { horarioDigitado.current = true; mudar(e.target.value); }}
+                      className="agenda-campo h-[42px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-[13px] font-semibold text-[#0a2540] outline-none focus:border-[#0055ff]" />
+                  </div>
+                ))}
+                <div className="space-y-1.5 min-w-0">
+                  <label className="text-xs font-bold text-slate-700">Frequência</label>
+                  <Select value={formRecorrencia} onValueChange={handleRecorrenciaChange}>
+                    <SelectTrigger className="h-[42px] text-[13px] font-semibold bg-slate-50 border-slate-200 rounded-xl w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent className="rounded-2xl border border-slate-100 shadow-xl bg-white">
+                      <SelectItem value="unico">Não se repete</SelectItem>
+                      <SelectItem value="programa_semanal">Toda semana</SelectItem>
+                      {formRecorrencia === "semanal" && <SelectItem value="semanal">Mesmo dia da semana</SelectItem>}
+                      <SelectItem value="mensal">Todo mês</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {formRecorrencia !== "unico" && (
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-3 !mt-3">
+                  {formRecorrencia === "programa_semanal" && (
+                    <div className="flex items-center gap-1.5" role="group" aria-label="Dias em que se repete">
+                      {DIAS_DA_SEMANA.map((d) => {
+                        const ligado = formDiasSemana.includes(d.id);
+                        return <button key={d.id} type="button" title={d.label} aria-label={d.label} aria-pressed={ligado} onClick={() => toggleDiaSemana(d.id)}
+                          className={`h-[34px] w-[34px] rounded-full text-xs font-bold transition-colors ${ligado ? "bg-[#0055ff] text-white" : "bg-slate-100 text-slate-500 hover:bg-slate-200"}`}>{d.label.charAt(0).toUpperCase()}</button>;
+                      })}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                    <span>de</span>
+                    <DateInput aria-label="Repete a partir de" value={formPeriodoInicio} onChange={(e) => setFormPeriodoInicio(e.target.value)} className="agenda-campo h-[34px] w-[132px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-[#0a2540]" />
+                    <span>até</span>
+                    <DateInput aria-label="Repete até" value={formPeriodoFim} min={formPeriodoInicio || undefined} onChange={(e) => setFormPeriodoFim(e.target.value)} className="agenda-campo h-[34px] w-[132px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-[#0a2540]" />
+                  </div>
+                  {repeticaoInvalida && <p role="alert" className="w-full text-xs font-semibold text-red-600">{repeticaoInvalida}</p>}
+                </div>
+              )}
+
               {/* Seleção de estúdio e programa vinculados ao evento */}
-              <div className="grid grid-cols-1 sm:grid-cols-[minmax(180px,0.8fr)_minmax(0,2fr)] gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_1.7fr] gap-3">
               <div className="space-y-1.5 min-w-0">
                 <label className="text-xs font-bold text-slate-700">Estúdio</label>
                 <Select value={formEstudioFilter} onValueChange={(val) => {
@@ -3599,7 +3642,7 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
                   const current = displayProgramas.find(p => String(p.id) === String(formProgramaId));
                   if (val !== "todos" && current && (current.estudio || "").trim().toLocaleLowerCase("pt-BR") !== val.trim().toLocaleLowerCase("pt-BR")) setFormProgramaId("");
                 }}>
-                  <SelectTrigger className="h-10 text-xs font-medium bg-slate-50 border-slate-200 rounded-xl w-full"><SelectValue placeholder="Selecione o estúdio" /></SelectTrigger>
+                  <SelectTrigger className="h-[42px] text-[13px] font-semibold bg-slate-50 border-slate-200 rounded-xl w-full"><SelectValue placeholder="Selecione o estúdio" /></SelectTrigger>
                   <SelectContent className="rounded-2xl border border-slate-100 shadow-xl bg-white max-h-64">
                     <SelectItem value="todos">Todos os estúdios</SelectItem>
                     {studioOptions.map(studio => <SelectItem key={studio} value={studio}>{studio}</SelectItem>)}
@@ -3609,11 +3652,6 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
               <div className="space-y-1.5 min-w-0">
                 <label className="text-xs font-bold text-slate-700 flex items-center justify-between">
                   <span>Programa</span>
-                  {formProgramaId && (
-                    <span className="text-[10px] font-semibold text-[#0055ff] truncate max-w-[200px]">
-                      {displayProgramas.find(p => String(p.id) === String(formProgramaId))?.nome}
-                    </span>
-                  )}
                 </label>
                 <Select
                   value={formProgramaId}
@@ -3627,17 +3665,17 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
                       if (prog.estudio) {
                         setFormEstudio(prog.estudio);
                       }
-                      if (prog.horario_inicio) {
+                      if (prog.horario_inicio && !horarioDigitado.current) {
                         setFormHorarioGravacao(prog.horario_inicio.slice(0, 5));
                       }
-                      if (prog.horario_fim) {
+                      if (prog.horario_fim && !horarioDigitado.current) {
                         setFormHorarioGravacaoFim(prog.horario_fim.slice(0, 5));
                       }
                       setFormLocal(prog.estudio ? `${prog.estudio} - ${prog.nome}` : prog.nome);
                     }
                   }}
                 >
-                  <SelectTrigger className="h-10 text-xs font-medium bg-slate-50 border-slate-200 rounded-xl w-full">
+                  <SelectTrigger className="h-[42px] text-[13px] font-semibold bg-slate-50 border-slate-200 rounded-xl w-full">
                     <SelectValue placeholder={filteredDisplayProgramas.length === 0 ? "Nenhum programa neste estúdio" : "Selecione o Programa..."} />
                   </SelectTrigger>
                   <SelectContent className="rounded-2xl border border-slate-100 shadow-xl bg-white max-h-64">
@@ -3711,95 +3749,13 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
                     </div>
                   </div>
                 )}
-              {/* Date & Time Row (Chips / Pills) */}
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 flex-wrap">
-                  {/* Start Date Popover Chip */}
-                  <Popover open={datePickerOpen} onOpenChange={setDatePickerOpen}>
-                    <PopoverTrigger asChild>
-                      <button
-                        type="button"
-                        className="h-9 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
-                      >
-                        <CalendarIcon size={14} className="text-slate-500" />
-                        <span>
-                          {format(formData ?? selectedDate ?? new Date(), "dd 'de' MMM. 'de' yyyy", { locale: ptBR })}
-                        </span>
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0 rounded-2xl border border-slate-100 shadow-2xl bg-white z-[120]" align="start">
-                      <Calendar
-                        mode="single"
-                        selected={formData ?? selectedDate ?? new Date()}
-                        onSelect={(d) => { if (d) { setFormData(d); setDatePickerOpen(false); } }}
-                        locale={ptBR}
-                        className="p-3 pointer-events-auto"
-                      />
-                    </PopoverContent>
-                  </Popover>
-
-                  {/* Start Time Chip */}
-                  {!formDiaInteiro && (
-                    <>
-                      <input
-                        type="time"
-                        value={formHorarioGravacao}
-                        onChange={(e) => setFormHorarioGravacao(e.target.value)}
-                        className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold outline-none focus:ring-2 focus:ring-[#0055ff]/20 transition-colors"
-                      />
-
-                      <span className="text-xs font-medium text-slate-400">até</span>
-
-                      {/* End Time Chip */}
-                      <input
-                        type="time"
-                        value={formHorarioGravacaoFim}
-                        onChange={(e) => setFormHorarioGravacaoFim(e.target.value)}
-                        className="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold outline-none focus:ring-2 focus:ring-[#0055ff]/20 transition-colors"
-                      />
-                    </>
-                  )}
-
-                  <span className="text-xs font-medium text-[#0055ff] ml-1">
-                    Fuso horário (GMT-03:00)
-                  </span>
-                </div>
-
-                {/* Second subrow: Frequência + Recorrência */}
-                <div className="flex items-center gap-4 flex-wrap">
-                  <span className="text-xs font-semibold text-slate-700">Frequência</span>
-
-                  <Select value={formRecorrencia} onValueChange={handleRecorrenciaChange}>
-                    <SelectTrigger className="h-8 w-auto min-w-[150px] text-xs font-semibold bg-slate-100 hover:bg-slate-200 border-none rounded-full px-3.5 text-slate-700 shadow-none gap-2">
-                      <SelectValue placeholder="Recorrência" />
-                    </SelectTrigger>
-                    <SelectContent className="rounded-2xl border border-slate-100 shadow-xl bg-white">
-                      <SelectItem value="unico">Não se repete</SelectItem>
-                      <SelectItem value="semanal">Semanalmente</SelectItem>
-                      <SelectItem value="mensal">Mensalmente</SelectItem>
-                      <SelectItem value="programa_semanal">Selecione</SelectItem>
-                    </SelectContent>
-                  </Select>
-
-                  {formRecorrencia !== "unico" && (formPeriodoInicio || formPeriodoFim) && (
-                    <button
-                      type="button"
-                      onClick={() => { setPendingRecorrencia(formRecorrencia); setPeriodoDialogOpen(true); }}
-                      className="text-[11px] font-semibold text-[#0055ff] hover:underline cursor-pointer"
-                    >
-                      Período: {formPeriodoInicio ? format(new Date(formPeriodoInicio + "T12:00:00"), "dd/MM/yy") : "?"} → {formPeriodoFim ? format(new Date(formPeriodoFim + "T12:00:00"), "dd/MM/yy") : "?"}
-                      {formRecorrencia === "programa_semanal" && formDiasSemana.length > 0 && formDiasSemana.length < 7 && (
-                        <span className="ml-1 text-slate-500 font-normal">
-                          ({DIAS_DA_SEMANA.filter(d => formDiasSemana.includes(d.id)).map(d => d.label).join(", ")})
-                        </span>
-                      )}
-                    </button>
-                  )}
-                </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700" htmlFor="evento-titulo">Título</label>
+                <input id="evento-titulo" type="text" value={formTitulo} onChange={(e) => setFormTitulo(e.target.value)} placeholder="Adicionar título" maxLength={100}
+                  className="agenda-campo h-[46px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-base font-bold text-[#0a2540] outline-none placeholder:text-slate-400 focus:border-[#0055ff] focus:bg-white" />
               </div>
-
               {/* Tabs Bar (Detalhes do evento | Materiais & Artes) */}
-              <div className="flex items-center gap-6 border-b border-slate-200 text-xs font-bold pt-2">
+              <div className="flex items-center gap-6 border-b border-slate-200 text-[13px] font-bold pt-1">
                 <button
                   type="button"
                   onClick={() => setEventModalTab("detalhes")}
@@ -3807,7 +3763,7 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
                     eventModalTab === "detalhes" ? "text-[#0055ff]" : "text-slate-500 hover:text-slate-800"
                   }`}
                 >
-                  Detalhes do evento
+                  Detalhes
                   {eventModalTab === "detalhes" && (
                     <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#0055ff] rounded-full" />
                   )}
@@ -3865,109 +3821,43 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
 
               {/* Tab 1: Detalhes do Evento */}
               {eventModalTab === "detalhes" && (
-                <div className="space-y-4">
-                    {/* Notificação, Tipo do Evento, Status e Cor */}
-                    <div className="p-3 bg-slate-50/80 rounded-xl border border-slate-200/80 space-y-3">
-                      <div className="flex items-center justify-between gap-3 flex-wrap">
-                        {/* Status */}
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-slate-600">Status:</span>
-                          <Select value={formStatus} onValueChange={setFormStatus}>
-                            <SelectTrigger className="h-8 text-xs font-semibold bg-white border-slate-200 rounded-xl w-[120px]">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent className="rounded-2xl border border-slate-100 shadow-xl bg-white">
-                              <SelectItem value="ativo">Ativo</SelectItem>
-                              <SelectItem value="concluido">Concluído</SelectItem>
-                              <SelectItem value="cancelado">Cancelado</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-
-                        {/* Controles de Tipo do Evento (Ao Vivo / Gravação) e Seletor de Cor */}
-                        <TooltipProvider delayDuration={100}>
-                          <div className="flex items-center gap-2">
-                            {/* Botões redondos de Tipo do Evento (Ao Vivo & Gravação) */}
-                            <div className="flex items-center gap-1.5 p-0.5 bg-slate-200/50 rounded-full border border-slate-200/80">
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <button
-                                    type="button"
-                                    onClick={() => setFormTipoEvento("live")}
-                                    className={`w-6 h-6 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                                      formTipoEvento === "live"
-                                        ? "bg-rose-500 text-white shadow-sm ring-2 ring-offset-1 ring-rose-400 scale-105"
-                                        : "bg-white text-slate-400 hover:text-rose-500 hover:border-rose-200 border border-slate-200"
-                                    }`}
-                                  >
-                                    <Radio size={12} strokeWidth={2.5} />
-                                  </button>
-                                </TooltipTrigger>
-                                <TooltipContent className="text-xs bg-slate-900 text-white py-1 px-2.5 rounded-lg font-semibold shadow-xl z-50">
-                                  Ao Vivo
-                                </TooltipContent>
-                              </Tooltip>
-
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <button
-                                    type="button"
-                                    onClick={() => setFormTipoEvento("gravacao")}
-                                    className={`w-6 h-6 rounded-full flex items-center justify-center transition-all cursor-pointer ${
-                                      formTipoEvento === "gravacao"
-                                        ? "bg-purple-600 text-white shadow-sm ring-2 ring-offset-1 ring-purple-400 scale-105"
-                                        : "bg-white text-slate-400 hover:text-purple-600 hover:border-purple-200 border border-slate-200"
-                                    }`}
-                                  >
-                                    <Video size={12} strokeWidth={2.5} />
-                                  </button>
-                                </TooltipTrigger>
-                                <TooltipContent className="text-xs bg-slate-900 text-white py-1 px-2.5 rounded-lg font-semibold shadow-xl z-50">
-                                  Gravação
-                                </TooltipContent>
-                              </Tooltip>
-                            </div>
-
-                            {/* Separador vertical sutil */}
-                            <div className="h-4 w-px bg-slate-200 mx-0.5" />
-
-                            {/* Bolinhas de Cor */}
-                            <div className="flex items-center gap-1.5 p-0.5 bg-slate-200/50 rounded-full border border-slate-200/80">
-                              {[
-                                { color: "#0055ff", label: "Azul" },
-                                { color: "#ef4444", label: "Vermelho" },
-                                { color: "#10b981", label: "Verde" },
-                                { color: "#8b5cf6", label: "Roxo" },
-                                { color: "#f59e0b", label: "Amarelo" },
-                                { color: "#00BFF0", label: "Ciano" },
-                              ].map((c) => (
-                                <Tooltip key={c.color}>
-                                  <TooltipTrigger asChild>
-                                    <button
-                                      type="button"
-                                      onClick={() => setSelectedEventColor(c.color)}
-                                      className={`w-6 h-6 rounded-full transition-all cursor-pointer flex items-center justify-center ${
-                                        selectedEventColor === c.color
-                                          ? "scale-110 ring-2 ring-offset-1 ring-slate-500 shadow-sm"
-                                          : "opacity-80 hover:opacity-100 hover:scale-105"
-                                      }`}
-                                      style={{ backgroundColor: c.color }}
-                                    />
-                                  </TooltipTrigger>
-                                  <TooltipContent className="text-xs bg-slate-900 text-white py-1 px-2.5 rounded-lg font-semibold shadow-xl z-50">
-                                    Cor {c.label}
-                                  </TooltipContent>
-                                </Tooltip>
-                              ))}
-                            </div>
-                          </div>
-                        </TooltipProvider>
+                <div className="space-y-[18px]">
+                  <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+                    <div className="space-y-1.5">
+                      <span className="block text-xs font-bold text-slate-700">Tipo</span>
+                      <div className="flex h-[42px] rounded-xl bg-slate-100 p-1" role="group" aria-label="Tipo do evento">
+                        {([["live", "Ao vivo"], ["gravacao", "Gravação"]] as const).map(([valor, nome]) => (
+                          <button key={valor} type="button" data-nexo-skip aria-pressed={formTipoEvento === valor} onClick={() => setFormTipoEvento(valor)}
+                            className={`flex items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-bold ${formTipoEvento === valor ? "bg-white text-[#0a2540] shadow-sm" : "text-slate-500 hover:text-slate-800"}`}>
+                            {valor === "live" ? <span className={`h-2 w-2 rounded-full ${formTipoEvento === valor ? "bg-red-500" : "bg-slate-400"}`} /> : <Video size={15} />}{nome}
+                          </button>
+                        ))}
                       </div>
                     </div>
-
+                    <div className="space-y-1.5">
+                      <span className="block text-xs font-bold text-slate-700">Status</span>
+                      <Select value={formStatus} onValueChange={setFormStatus}>
+                        <SelectTrigger aria-label="Status" className="h-[42px] w-[150px] text-[13px] font-semibold bg-slate-50 border-slate-200 rounded-xl"><SelectValue /></SelectTrigger>
+                        <SelectContent className="rounded-2xl border border-slate-100 shadow-xl bg-white">
+                          <SelectItem value="ativo">Ativo</SelectItem>
+                          <SelectItem value="concluido">Concluído</SelectItem>
+                          <SelectItem value="cancelado">Cancelado</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <span className="block text-xs font-bold text-slate-700">Cor na agenda</span>
+                      <div className="flex h-[42px] items-center gap-2.5">
+                        {[["#0055ff", "Azul"], ["#ef4444", "Vermelho"], ["#10b981", "Verde"], ["#8b5cf6", "Roxo"], ["#f59e0b", "Amarelo"], ["#00BFF0", "Ciano"]].map(([cor, nome]) => (
+                          <button key={cor} type="button" title={nome} aria-label={`Cor ${nome}`} aria-pressed={selectedEventColor === cor} onClick={() => setSelectedEventColor(cor)}
+                            className="h-6 w-6 rounded-full" style={{ backgroundColor: cor, outline: selectedEventColor === cor ? "2.5px solid #0a2540" : "none", outlineOffset: 2 }} />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
                     {/* Descrição com Toolbar */}
                     <div className="space-y-1.5 pt-1">
-                      <label className="text-xs font-bold text-slate-700">Descrição / Observações / Pauta</label>
+                      <label className="text-xs font-bold text-slate-700">Descrição, observações ou pauta</label>
                       <div className="border border-slate-200 rounded-2xl overflow-hidden bg-slate-50 focus-within:bg-white focus-within:border-[#0055ff] transition-all">
                         {/* Mini Formatting Toolbar */}
                         <div className="px-3 py-1.5 border-b border-slate-200/80 bg-slate-100/70 flex items-center gap-1 text-slate-600">
@@ -4017,22 +3907,11 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
                         <Textarea
                           value={formDescricao}
                           onChange={(e) => setFormDescricao(e.target.value)}
-                          placeholder="Adicionar uma descrição, pauta ou observações do evento..."
+                          placeholder="Escreva aqui o que a equipe precisa saber"
                           rows={4}
                           className="w-full text-xs p-3 bg-transparent border-0 shadow-none focus-visible:ring-0 resize-none"
                         />
                       </div>
-                    </div>
-                    <div className="flex justify-end pt-2">
-                      <button
-                        type="button"
-                        onClick={handleCreateRoteiroFromEvento}
-                        disabled={creatingRoteiro || !formProgramaId || !formData}
-                        className="inline-flex items-center gap-2 rounded-xl bg-[#0055ff] px-4 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#0042A3] disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {creatingRoteiro ? <Loader2 size={14} className="animate-spin" /> : <ScrollText size={14} />}
-                        {creatingRoteiro ? "Abrindo roteiro..." : roteiroJaExiste ? "Abrir roteiro do programa" : "Criar roteiro do programa"}
-                      </button>
                     </div>
                 </div>
               )}
@@ -4099,6 +3978,18 @@ export default function AgendaPage({ effectiveUserId,localRequest }: {
 
                 </div>
               )}
+            </div>
+
+            <div className="flex items-center gap-2.5 border-t border-slate-100 bg-slate-50/60 px-7 py-4 shrink-0">
+              {editingId && (
+                <button type="button" data-nexo-skip onClick={() => { const alvo = editandoRef.current; if (!alvo) return; setDialogOpen(false); resetForm(); void requestDelete(alvo.evt, alvo.dateStr); }}
+                  className="flex h-[42px] items-center gap-2 rounded-full px-2 text-[13px] font-bold text-[#d11a3c] hover:underline"><Trash2 size={16} />Excluir evento</button>
+              )}
+              <span className="flex-1" />
+              <button type="button" onClick={() => { resetForm(); setDialogOpen(false); }} className="h-[42px] rounded-full border border-slate-300 bg-white px-6 text-[13px] font-bold text-slate-700 hover:bg-slate-50">Cancelar</button>
+              <button type="button" onClick={handleSave} disabled={savingEvent || !!repeticaoInvalida} className="flex h-[42px] items-center gap-2 rounded-full bg-[#0055ff] px-9 text-[13px] font-bold text-white hover:bg-[#0047e1] disabled:opacity-60">
+                {savingEvent && <Loader2 className="animate-spin" size={16} />}{savingEvent ? "Salvando..." : "Salvar"}
+              </button>
             </div>
           </DialogContent>
         </Dialog>

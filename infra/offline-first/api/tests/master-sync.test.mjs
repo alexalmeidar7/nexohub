@@ -79,6 +79,19 @@ test("stations send each song once and receive the shared text", { skip: !(local
     assert.equal(page.config.logo_url, `${base}/imagens/${sha}.png`); assert.equal(page.config.user_id, a.owner);
     assert.equal((await fetch(page.config.logo_url)).status, 200);
     hits.length = 0; await sync.run(); assert.ok(!hits.includes("linkbio") && !hits.includes("imagem"));
+    // Player channels from the backup: only what is missing comes in, once, with the images kept in the station.
+    const art = (await manage({ acao: "imagem", base64: png.toString("base64"), para: "tv" })).url, [own, gone, fresh, bare] = [1, 2, 3, 4].map(() => randomUUID());
+    const canal = (id, url, extra = {}) => ({ id, name: "Canal " + url.slice(-1), url, type: "video_live", active: true, cover_url: "", background_url: null, logo_url: "", numero_canal: "1", sort_order: 0, is_hd: null, ...extra });
+    const put = (id, data, inactive = false) => db`INSERT INTO housemix_commercial_records(tenant_id,domain,id,version,inactive,data) VALUES(${b.id},'channels',${id},1,${inactive},${db.json(data)})`;
+    await put(own, { name: "Meu nome", url: "https://x/1", type: "video_live", active: true, logo_url: "https://y/logo.png" }); await put(gone, { name: "Apagado", url: "https://x/2", type: "video_live" }, true); await put(bare, { name: "Sem capa", url: "https://x/4", type: "video_live", active: true });
+    await manage({ acao: "canais", dono: b.owner, nome: "Rádio B", canais: [canal(own, "https://x/9"), canal(gone, "https://x/2"), canal(fresh, "https://x/3", { cover_url: art, logo_url: "https://z/l.png" }), canal(bare, "https://x/8", { cover_url: art }), canal(randomUUID(), "https://x/1")] });
+    await sync.run(); assert.deepEqual(errors, []);
+    const channels = new Map((await db`SELECT id,version,inactive,data FROM housemix_commercial_records WHERE tenant_id=${b.id} AND domain='channels'`).map(r => [r.id, r]));
+    assert.equal(channels.size, 4); assert.equal(channels.get(own).data.name, "Meu nome"); assert.equal(channels.get(gone).inactive, true);
+    assert.equal(channels.get(fresh).data.cover_url, "/__housemix_program_media/" + sha); assert.equal(channels.get(fresh).data.logo_url, "https://z/l.png");
+    assert.deepEqual([channels.get(bare).data.url, channels.get(bare).data.cover_url, channels.get(bare).version], ["https://x/4", "/__housemix_program_media/" + sha, 2]);
+    await createMasterSync(db, { url: base + "/index.php", onError: e => errors.push(e.message) }).run(); assert.deepEqual(errors, []);
+    assert.equal((await db`SELECT count(*)::int AS n FROM housemix_commercial_revisions WHERE tenant_id=${b.id} AND domain='channels'`)[0].n, 2);
     // Offline: the station keeps working and tries again later.
     const off = createMasterSync(db, { url: "http://127.0.0.1:1/", onError: () => {} }); assert.equal((await off.run())[a.id], "erro");
     // A wrong key never gets in, and never locks the right one out.

@@ -58,6 +58,9 @@ const PrevisaoTempo=lazy(()=>import("./PrevisaoTempo"));
 const CortesVideoPage=lazy(()=>import("./CortesVideoPage"));
 const NexoPluginsPage=lazy(()=>import("./NexoPluginsPage"));
 const LinkBioPage=lazy(()=>import("./LinkBioPage"));
+const SitePage=lazy(()=>import("./site/SitePage"));
+const SocialMediaPage=lazy(()=>import("./SocialMediaPage"));
+const ChatbotHome=lazy(()=>import("./ChatbotHome"));
 const LocalAudienceHistory=lazy(()=>import("./LocalAudienceHistory"));
 const RelatoriosPage=lazy(()=>import("./RelatoriosPage"));
 const FloatingMiniPlayer=lazy(()=>import("./FloatingMiniPlayer"));
@@ -97,6 +100,7 @@ const serverPages:Record<string,string>={
 const ownPages:Record<string,(owner:string)=>ReactNode>={
   ouvintes:owner=><OuvintesPage effectiveUserId={owner}/>,previsao:owner=><PrevisaoTempo effectiveUserId={owner}/>,
   cortevideo:()=><CortesVideoPage/>,nexoplugins:()=><NexoPluginsPage/>,linkbio:owner=><LinkBioPage effectiveUserId={owner}/>,
+  site:owner=><SitePage effectiveUserId={owner}/>,redessociais:()=><SocialMediaPage/>,chatbot:()=><ChatbotHome/>,
 };
 const pageTitles:Record<string,string>={programas:"Cadastro de Programas",apresentadores:"Cadastro de Participantes",agenda:"Agenda",
   noticias:"Roteiro de Programa",clientes:"Cadastro de Clientes",blitz:"Blitz Promocionais",logos:"Comercial — Logos",
@@ -451,7 +455,7 @@ export default function LocalHouseMixWorkspace(){
         </LocalStationAuth>
       </Suspense></div>
     </HouseMixWindow>}
-    {ownPages[page]&&<HouseMixWindow title={serverPages[page]} wide={page==="cortevideo"||page==="linkbio"} isOpen onClose={goHome} onMinimize={goHome}>
+    {ownPages[page]&&<HouseMixWindow title={serverPages[page]} wide={page==="cortevideo"||page==="linkbio"||page==="site"||page==="chatbot"} isOpen onClose={goHome} onMinimize={goHome}>
       <div className="text-slate-900"><Suspense fallback={<ModulePageSkeleton variant="form"/>}>
         <LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>{ownPages[page](mode.config.sourceOwner)}</LocalStationAuth>
       </Suspense></div>

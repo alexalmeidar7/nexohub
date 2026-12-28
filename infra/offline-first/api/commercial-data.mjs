@@ -29,8 +29,22 @@ function channelPatch(input) {
     key === 'name' || key === 'type' ? boundedText(value, 480, true) :
     channelImages.includes(key) || channelTexts.includes(key) ? value === null || boundedText(value, 8000) : false) ? input : null;
 }
+/** A complete channel from the old cloud, with only the fields of the screen. */
+export function prepareChannel(row) {
+  const fields = ['active','is_hd','is_stereo','sort_order','url','name','type', ...channelImages, ...channelTexts];
+  return channelPatch(Object.fromEntries(fields.filter(field => row?.[field] !== undefined && (row[field] !== null || channelImages.includes(field) || channelTexts.includes(field)))
+    .map(field => [field, row[field]])));
+}
+// Site (settings, news, categories, banners, server and history) and WhatsApp (flows, contacts, campaigns): one record each.
+export const contentDomains = Object.freeze({ 'station-content':'site_config' });
+export const contentKinds = ['site_config','site_noticias','site_categorias','site_banners','site_deploy_config','site_deploy_history','wa_flows','wa_contacts','wa_messages','wa_broadcasts'];
+function contentPatch(input) {
+  const { kind, row } = input;
+  return Object.keys(input).length === 2 && contentKinds.includes(kind) && row && typeof row === 'object' && !Array.isArray(row) &&
+    JSON.stringify(row).length <= 131072 ? { kind, row } : null;
+}
 /** Domains the station may fill in by itself, without an imported copy. */
-export const localFirstDomain = value => Object.hasOwn(interactionScreens, value) || Object.hasOwn(channelDomains, value);
+export const localFirstDomain = value => Object.hasOwn(interactionScreens, value) || Object.hasOwn(channelDomains, value) || Object.hasOwn(contentDomains, value);
 export const commercialUuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
 export const broadcastId = "6b52c014-151a-42da-ae04-180a8498a917";
 export const promoScreenId = '10a90eb3-dcb9-4477-a7cd-82a7749f6f63';
@@ -81,7 +95,7 @@ function interactionPatch(domain, input) {
     /porcentagem$|^resposta_correta$/.test(key) ? value === null || Number.isFinite(value) : value === null || boundedText(value, 4000)))) return null;
   return input;
 }
-export const commercialDomain = value => typeof value === 'string' && (Object.hasOwn(interactionScreens,value) || ['station-profile','station-settings','ouvintes','ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value)||Object.hasOwn(sorteioDomains,value)||Object.hasOwn(audienceDomains,value)||Object.hasOwn(channelDomains,value));
+export const commercialDomain = value => typeof value === 'string' && (Object.hasOwn(interactionScreens,value) || ['station-profile','station-settings','ouvintes','ads-categories','presenters','promo-screen','broadcast','studio-web','studio-images','teleprompters'].includes(value) || Object.hasOwn(commercialDomains, value)||Object.hasOwn(operationsDomains,value)||Object.hasOwn(vmixDomains,value)||Object.hasOwn(sorteioDomains,value)||Object.hasOwn(audienceDomains,value)||Object.hasOwn(channelDomains,value)||Object.hasOwn(contentDomains,value));
 export const presenterImages=['foto','background_url'];
 export const commercialMediaFields = ['imagem_url', 'banner_l_url'];
 export const localCommercialHash = value => typeof value === 'string' ? /^\/__housemix_program_media\/([a-f0-9]{64})$/.exec(value)?.[1] : undefined;
@@ -252,6 +266,7 @@ export function commercialPatch(domain, input) {
   if (!commercialDomain(domain) || !input || typeof input !== 'object' || Array.isArray(input)) return null;
   if (Object.hasOwn(interactionScreens,domain)) return interactionPatch(domain,input);
   if (domain === 'channels') return channelPatch(input);
+  if (domain === 'station-content') return contentPatch(input);
   if (domain === 'station-profile') return companyPatch(input);
   if (domain === 'station-settings') return stationSettingsPatch(input);
   if (domain === 'ouvintes') return listenerPatch(input);

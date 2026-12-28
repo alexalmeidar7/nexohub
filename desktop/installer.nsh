@@ -35,7 +35,17 @@
   DetailPrint "House Mix: fechando o House Mix aberto em segundo plano..."
   nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /IM "House Mix Desktop.exe" /T /F'
   Pop $0
-  nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -Command "Get-Process | Where-Object { $$_.Path -and $$_.Path.StartsWith('$INSTDIR\resources\runtime', [System.StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue"`
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\installer-close.ps1" "${PROJECT_DIR}\desktop\installer-close.ps1"
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\installer-close.ps1" -Folder "$INSTDIR"'
   Pop $0
-  Sleep 3000
+  Sleep 1000
+  !ifndef BUILD_UNINSTALLER
+    ; An entry left by an old installation of this user, pointing to this same folder, would call the old uninstaller
+    ; over it. The program is replaced in place, so that entry is not used.
+    ReadRegStr $0 HKEY_CURRENT_USER "${INSTALL_REGISTRY_KEY}" InstallLocation
+    ${If} $0 == $INSTDIR
+      DeleteRegValue HKEY_CURRENT_USER "${UNINSTALL_REGISTRY_KEY}" UninstallString
+    ${EndIf}
+  !endif
 !macroend

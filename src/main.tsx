@@ -96,15 +96,17 @@ window.addEventListener("unhandledrejection", (event) => {
 const root = createRoot(document.getElementById("root")!);
 // Desktop main window only (the vMix control window keeps its own indicators):
 // decorative loops rest while vMix has the focus, so the shared GPU stays free.
-if ((window as { houseMixDesktop?: unknown }).houseMixDesktop && !window.location.pathname.startsWith("/vmix-control")) {
+if ((window as { houseMixDesktop?: unknown }).houseMixDesktop && !(window as { __houseMixScene?: boolean }).__houseMixScene && !window.location.pathname.startsWith("/vmix-control")) {
   void import("./lib/unfocusedAnimationPause").then(({ installUnfocusedAnimationPause }) => installUnfocusedAnimationPause()).catch(() => {});
 }
 const isProgramsHomologation = window.location.protocol === "housemix:" &&
   new URLSearchParams(window.location.search).get("app") === "programs-homologation";
 const isMusicHomologation = window.location.protocol === "housemix:" &&
   new URLSearchParams(window.location.search).get("app") === "music-homologation";
-const isLocalWorkspace = window.location.protocol === "housemix:" &&
-  new URLSearchParams(window.location.search).get("app") === "local-workspace";
+// The scene page opened in the vMix: this computer's own address, with the same bridge (desktop/scene-server.cjs).
+const isScenePage = (window as { __houseMixScene?: boolean }).__houseMixScene === true;
+const isLocalWorkspace = isScenePage || (window.location.protocol === "housemix:" &&
+  new URLSearchParams(window.location.search).get("app") === "local-workspace");
 const isAuthorityAdmin = window.location.protocol==="https:" && window.location.pathname==="/housemix-contingencia" && String(import.meta.env.VITE_HOUSEMIX_AUTHORITY_ADMIN_ENABLED)==="true";
 const localHmoEntry = resolveHmoEntry(window.location, String(import.meta.env.VITE_HOUSEMIX_LOCAL_HMO_ENABLED)==="true");
 const listenerPath=/^\/housemix-votar\/([a-z0-9][a-z0-9-]{1,62})$/.exec(window.location.pathname);
@@ -127,9 +129,13 @@ else if (isLocalWorkspace && window.location.pathname.startsWith("/vmix-control"
     .then(([{default:Window},{MemoryRouter}])=>root.render(<MemoryRouter><Window/></MemoryRouter>))
     .catch(()=>root.render(<p>Não foi possível abrir o vMix Control.</p>));
 }
-else if (isLocalWorkspace && /^\/cenario-tela(?:-full)?$/.test(window.location.pathname)) {
+else if (isLocalWorkspace && !isScenePage && window.location.pathname === "/cenario-relay") {
+  const desktop = window.houseMixDesktop as unknown as { sceneRelay: Parameters<typeof import("./lib/sceneRelay").startSceneRelay>[0] };
+  void import("./lib/sceneRelay").then(({ startSceneRelay }) => startSceneRelay(desktop.sceneRelay, desktop as never));
+}
+else if (isLocalWorkspace && /^\/cenario(?:-horizontal|-tela(?:-full)?)?\/?$/.test(window.location.pathname)) {
   void Promise.all([import("./components/LocalScenarioWindow"),import("react-router-dom")])
-    .then(([{default:Screen},{MemoryRouter}])=>root.render(<MemoryRouter initialEntries={[window.location.pathname+window.location.search]}><Screen full={window.location.pathname.endsWith("-full")}/></MemoryRouter>))
+    .then(([{default:Screen},{MemoryRouter}])=>root.render(<MemoryRouter initialEntries={[window.location.pathname+window.location.search]}><Screen full={/-(?:full|horizontal)\/?$/.test(window.location.pathname)}/></MemoryRouter>))
     .catch(()=>root.render(<p>Não foi possível abrir a tela do cenário.</p>));
 }
 else if (isLocalWorkspace) {

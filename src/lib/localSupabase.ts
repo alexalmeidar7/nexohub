@@ -1,6 +1,7 @@
 import type { LocalProgramsRequest } from "@/hooks/useLocalCommercial";
 import { LocalChannel, localFunction, VIDEO_BUCKET, videoBucket } from "./localServices";
 import { localMusicTables } from "./localMusicTables";
+import { accountFunction, sitePublish, siteTables } from "./localSite";
 import { createLocalTableClient, type LocalRecord, type LocalTables } from "./localTableClient";
 
 /**
@@ -112,6 +113,8 @@ export function stationTables(request: LocalProgramsRequest, settingsId: string)
     sub_users: { rows: () => [], ignoreWrites: true },
     // Info Music: last played, songs without a text, saved curiosities and blocked songs.
     ...localMusicTables(),
+    // Gestor de Site and WhatsApp.
+    ...siteTables(request),
     xml_upload_history: here, prompt_templates: here, programa_automacoes: here, custom_news_sites: here,
     selected_news: here, selected_cotacoes: here, escalada_news: here,
     news_cache: { rows: () => [], ignoreWrites: true },
@@ -162,10 +165,18 @@ export function installLocalSupabase(client: Client, request: LocalProgramsReque
     error: { message: "Sem internet, a senha é trocada na tela de entrada, em “Esqueci a senha local”." } });
   // The local server already renders these XML files from the saved rows.
   // As with storage, the functions getter builds a new object on every read.
-  const invoke = async (name: string, options?: unknown) => name === "public-player-data" ? onAirData(local) : /^serve-xml-(?:enquete|batalha|quiz)$/.test(name)
-    ? { data: { ok: true }, error: null } : localFunction(name, ((options as { body?: Record<string, unknown> } | undefined)?.body) ?? {});
+  const imageType = async (sha: string) => {
+    const value = await request("media", sha), kind = /^data:image\/(png|jpeg|webp|gif);/.exec(typeof value === "string" ? value : "")?.[1];
+    if (!kind) throw new Error("Uma imagem do site não foi encontrada no banco da rádio.");
+    return kind === "jpeg" ? "jpg" : kind;
+  };
+  const input = (options: unknown) => ((options as { body?: Record<string, unknown> } | undefined)?.body) ?? {};
+  const invoke = async (name: string, options?: unknown) => name === "public-player-data" ? onAirData(local) :
+    name === "site-publish" ? sitePublish(local, input(options), imageType) : /^(?:whatsapp-|social-integrations)/.test(name) ? accountFunction(local, name, input(options)) : /^serve-xml-(?:enquete|batalha|quiz)$/.test(name)
+    ? { data: { ok: true }, error: null } : localFunction(name, input(options));
   Object.defineProperty(client, "functions", { configurable: true, value: { invoke } });
   // Live channels: between the windows of this computer.
   client.channel = (name: string, options?: ConstructorParameters<typeof LocalChannel>[1]) => new LocalChannel(name, options);
+  Object.defineProperty(client, "realtime", { configurable: true, value: { channel: (name: string) => new LocalChannel(name) } });
   client.removeChannel = (channel: LocalChannel) => channel.unsubscribe();
 }

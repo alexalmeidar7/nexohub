@@ -18,7 +18,8 @@ function banco(string $pasta): PDO {
     CREATE INDEX IF NOT EXISTS musicas_seq ON musicas(seq); CREATE INDEX IF NOT EXISTS musicas_grupo ON musicas(grupo); CREATE INDEX IF NOT EXISTS musicas_oficial ON musicas(oficial);
     CREATE TABLE IF NOT EXISTS tocadas(estacao TEXT NOT NULL,chave TEXT NOT NULL,vezes INTEGER NOT NULL,PRIMARY KEY(estacao,chave));
     CREATE TABLE IF NOT EXISTS diferentes(a TEXT NOT NULL,b TEXT NOT NULL,PRIMARY KEY(a,b));
-    CREATE TABLE IF NOT EXISTS linkbio(slug TEXT PRIMARY KEY,dono TEXT NOT NULL UNIQUE,config TEXT NOT NULL,dados TEXT NOT NULL,publicado INTEGER NOT NULL,mudou TEXT NOT NULL)");
+    CREATE TABLE IF NOT EXISTS linkbio(slug TEXT PRIMARY KEY,dono TEXT NOT NULL UNIQUE,config TEXT NOT NULL,dados TEXT NOT NULL,publicado INTEGER NOT NULL,mudou TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS canais(dono TEXT PRIMARY KEY,nome TEXT NOT NULL,dados TEXT NOT NULL,mudou TEXT NOT NULL)");
   return $db;
 }
 function q(PDO $db, string $sql, array $v = []): PDOStatement { $s = $db->prepare($sql); $s->execute($v); return $s; }
@@ -58,16 +59,16 @@ function conferirOficial(PDO $db, int $limite): void {
     foreach (q($db, 'SELECT chave FROM musicas WHERE (chave=? OR oficial=?) AND chave<>?', [$oficial, $oficial, $m['chave']])->fetchAll() as $o) if (!saoDiferentes($db, $m['chave'], $o['chave'])) juntar($db, $m['chave'], $o['chave']);
   }
 }
-function imagem(string $bytes, string $destino): string {
+function imagem(string $bytes, string $destino, int $largura = 1000): string {
   $tipo = str_starts_with($bytes, "\x89PNG\r\n\x1a\n") ? 'png' : (str_starts_with($bytes, "\xFF\xD8\xFF") ? 'jpg' : (str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP' ? 'webp' : ''));
   if ($tipo === '' || strlen($bytes) > NX_IMAGEM) sair(400, ['erro' => 'imagem_invalida']);
   if (!is_dir($destino)) mkdir($destino, 0755, true);
-  $id = hash('sha256', $bytes);
+  $id = hash('sha256', $bytes) . ($largura === 1000 ? '' : '-' . $largura);
   // Phones open this page: a large photo is stored at the size it is shown, keeping the transparency.
   if (function_exists('imagewebp') && strlen($bytes) > 200000 && ($m = @getimagesizefromstring($bytes)) && $m[0] * $m[1] < 40000000) {
     if (is_file("$destino/$id.webp")) return NX_PUBLICO . "/imagens/$id.webp";
     @ini_set('memory_limit', '512M');
-    if ($g = @imagecreatefromstring($bytes)) { imagepalettetotruecolor($g); if ($m[0] > 1000) { imagealphablending($g, false); $x = imagescale($g, 1000); if ($x) $g = $x; } imagealphablending($g, false); imagesavealpha($g, true);
+    if ($g = @imagecreatefromstring($bytes)) { imagepalettetotruecolor($g); if ($m[0] > $largura) { imagealphablending($g, false); $x = imagescale($g, $largura); if ($x) $g = $x; } imagealphablending($g, false); imagesavealpha($g, true);
       ob_start(); imagewebp($g, null, 86); $w = ob_get_clean(); if ($w !== false && strlen($w) > 100 && strlen($w) < strlen($bytes)) { $bytes = $w; $tipo = 'webp'; } }
   }
   $nome = $id . '.' . $tipo; if (!is_file("$destino/$nome")) { file_put_contents("$destino/$nome.tmp", $bytes); rename("$destino/$nome.tmp", "$destino/$nome"); }
@@ -77,7 +78,7 @@ function gravarLinkBio(PDO $db, string $dono, array $c): array {
   $slug = texto($c['slug'] ?? '', 40); $config = $c['config'] ?? null; $dados = $c['dados'] ?? null;
   if (!preg_match('/^[a-z0-9][a-z0-9-]{2,39}$/', $slug) || !is_array($config) || !is_array($dados)) sair(400, ['erro' => 'linkbio_invalido']);
   $j = json_encode($config, JSON_UNESCAPED_UNICODE); $d = json_encode($dados, JSON_UNESCAPED_UNICODE);
-  if (strlen($j) > 131072 || strlen($d) > 2097152) sair(413, ['erro' => 'linkbio_grande']);
+  if (strlen($j) > 1048576 || strlen($d) > 2097152) sair(413, ['erro' => 'linkbio_grande']);
   $outro = q($db, 'SELECT dono FROM linkbio WHERE slug=?', [$slug])->fetchColumn(); if ($outro && $outro !== $dono) sair(409, ['erro' => 'endereco_em_uso']);
   // The pop-up ads are not edited in the station yet: the ones already there stay.
   if (!isset($dados['anuncios'])) { $antes = q($db, 'SELECT dados FROM linkbio WHERE dono=?', [$dono])->fetchColumn(); $a = $antes ? (json_decode($antes, true)['anuncios'] ?? []) : []; if ($a) { $dados['anuncios'] = $a; $d = json_encode($dados, JSON_UNESCAPED_UNICODE); } }
@@ -107,7 +108,10 @@ try {
     elseif ($acao === 'diferentes') q($db, 'INSERT OR IGNORE INTO diferentes VALUES(?,?)', par((string) $c['a'], (string) $c['b']));
     elseif ($acao === 'separar') { $m = q($db, 'SELECT grupo FROM musicas WHERE chave=?', [(string) $c['chave']])->fetchColumn(); $resto = $m ? q($db, 'SELECT chave FROM musicas WHERE grupo=? AND chave<>?', [$m, $c['chave']])->fetchAll() : [];
       if ($resto) { q($db, "INSERT INTO grupos(texto,mudou) VALUES('',?)", [agora()]); $n = (int) $db->lastInsertId(); q($db, 'UPDATE musicas SET grupo=? WHERE chave=?', [$n, $c['chave']]); foreach ($resto as $o) q($db, 'INSERT OR IGNORE INTO diferentes VALUES(?,?)', par((string) $c['chave'], $o['chave'])); avisar($db, $n); } }
-    elseif ($acao === 'imagem') { $db->exec('COMMIT'); sair(200, ['url' => imagem(base64_decode((string) ($c['base64'] ?? ''), true) ?: '', __DIR__ . '/imagens')]); }
+    elseif ($acao === 'imagem') { $db->exec('COMMIT'); sair(200, ['url' => imagem(base64_decode((string) ($c['base64'] ?? ''), true) ?: '', __DIR__ . '/imagens', ($c['para'] ?? '') === 'tv' ? 1920 : 1000)]); }
+    elseif ($acao === 'canais') { $l = $c['canais'] ?? null; $j = is_array($l) ? json_encode(array_values($l), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : '';
+      if (!uuid($c['dono'] ?? '') || !is_array($l) || count($l) > 500 || $j === false || strlen($j) > 2097152) { $db->exec('ROLLBACK'); sair(400, ['erro' => 'canais_invalidos']); }
+      q($db, 'INSERT INTO canais VALUES(?,?,?,?) ON CONFLICT(dono) DO UPDATE SET nome=excluded.nome,dados=excluded.dados,mudou=excluded.mudou', [$c['dono'], texto($c['nome'] ?? '', 120), $j, agora()]); }
     elseif ($acao === 'linkbio') { if (!uuid($c['dono'] ?? '')) { $db->exec('ROLLBACK'); sair(400, ['erro' => 'dono_invalido']); }
       // A page the station already published from the House Mix is never replaced by the older copy.
       if (q($db, 'SELECT 1 FROM linkbio WHERE dono=?', [$c['dono']])->fetchColumn()) { $db->exec('COMMIT'); sair(200, ['ok' => true, 'mantido' => true]); } $x = gravarLinkBio($db, $c['dono'], $c); $db->exec('COMMIT'); sair(200, $x); }
@@ -135,6 +139,8 @@ try {
   if (!$e || !hash_equals($e['chave'], $h)) sair(401, ['erro' => 'estacao_invalida']);
   if ($e['situacao'] !== 'autorizada') sair(403, ['erro' => 'estacao_nao_autorizada']);
   if ($r === 'meu-linkbio') { $l = q($db, 'SELECT slug,config FROM linkbio WHERE dono=?', [$id])->fetch(); sair(200, ['config' => $l ? ['slug' => $l['slug']] + json_decode($l['config'], true) : null]); }
+  // The player channels the station had in the old cloud, from the backup. The station adds only what it does not have.
+  if ($r === 'meus-canais') sair(200, ['canais' => json_decode((string) (q($db, 'SELECT dados FROM canais WHERE dono=?', [$id])->fetchColumn() ?: '[]'), true)]);
   if ($r === 'novas') { $d = max(0, (int) ($_GET['desde'] ?? 0)); $l = q($db, 'SELECT m.seq,m.chave,g.texto FROM musicas m JOIN grupos g ON g.id=m.grupo WHERE m.seq>? ORDER BY m.seq LIMIT 500', [$d])->fetchAll();
     sair(200, ['linhas' => $l, 'ate' => $l ? (int) end($l)['seq'] : $d, 'mais' => count($l) === 500]); }
   if ($r === 'musicas' && $metodo === 'POST') {

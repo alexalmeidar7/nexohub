@@ -7,6 +7,7 @@ import {
 import { type LinkBioConfig, type LinkBioOnAir, normalizeLinkBioWhatsApp, normalizeLinkBioUrl, normalizeLinkBioButtons, resolveLinkBioButtonOrder, type LinkBioCustomIcon } from "@/lib/linkBio";
 
 import { linkBioImageCandidates } from "@/lib/linkBioImages";
+import { localMediaReference } from "@/lib/localSupabase";
 
 export const LINK_BIO_ICON_MAP: Record<LinkBioCustomIcon, typeof Globe2> = { link: LinkIcon, youtube: Youtube, instagram: Instagram, facebook: Facebook, globe: Globe2, music: Music, headphones: Headphones, gift: Gift, calendar: Calendar, map: MapPin, phone: Phone, mail: Mail, message: MessageCircle, shopping: ShoppingBag, star: Star, play: PlayCircle };
 interface Props {
@@ -171,6 +172,8 @@ export default function LinkBioVisual({ config, onAir: liveOnAir, preview = fals
   const appEnabled = Boolean(appStore || googlePlay);
   const hasSocial = Boolean(safeLink(config.instagram_url) || safeLink(config.facebook_url) || safeLink(config.youtube_url)) || preview;
   const name = config.station_name || "A sua rádio";
+  // In the House Mix the logo is an image of the station's database; on the public page it is already an address of the site.
+  const logo = config.logo_url ? safeLink(config.logo_url) || localMediaReference(config.logo_url) || (preview && config.logo_url.startsWith("data:image/png;base64,") ? config.logo_url : "") : "";
   const customButtons = normalizeLinkBioButtons(config.custom_buttons);
   const buttonOrder = resolveLinkBioButtonOrder(config.button_order, customButtons);
   const buttonStyle = { background: config.button_color, textColor: config.button_text_color, circleColor: config.icon_background_color, iconColor: config.icon_color, preview };
@@ -202,8 +205,8 @@ export default function LinkBioVisual({ config, onAir: liveOnAir, preview = fals
   100% { transform: translate3d(0,5px,0); opacity: 0; }
 } @media (prefers-reduced-motion: reduce) { [style*="linkBioPortraitSmoothV6"], [style*="linkBioNameSmoothV6"] { animation: none !important; } }`}</style>
         <div className="mx-auto flex min-h-[110px] w-[74%] items-center justify-center sm:min-h-[100px] linkBioLogoV11 shrink-0" style={{ marginBottom: 8 }}>
-          {config.logo_url && (safeLink(config.logo_url) || (preview && config.logo_url.startsWith("data:image/png;base64,"))) ? (
-            <img src={preview && config.logo_url.startsWith("data:image/png;base64,") ? config.logo_url : safeLink(config.logo_url)} loading="eager" alt={"Logo " + name}
+          {logo ? (
+            <img src={logo} loading="eager" alt={"Logo " + name}
               className="max-h-24 w-auto max-w-full object-contain drop-shadow-[0_12px_12px_rgba(0,0,0,0.25)]"/>
           ) : (
             <div className="flex items-center gap-2 text-center text-3xl font-black text-white">
@@ -212,24 +215,24 @@ export default function LinkBioVisual({ config, onAir: liveOnAir, preview = fals
           )}
         </div>
         {/* Hero mirrors the approved reference: presenter cutout at left, live show at right. */}
-        <section className="relative overflow-hidden mb-[-4px] h-[235px] shrink-0 sm:h-[263px]" aria-label="Programa no ar">
+        <section className="relative overflow-hidden mb-[-4px] h-[305px] shrink-0 sm:h-[342px]" aria-label="Programa no ar">
           {schedule.length > 1 && <>
-            <button type="button" aria-label="Programa anterior" disabled={Boolean(pendingProgram)} onClick={() => moveProgram(-1)} className="absolute left-0 top-1/2 z-30 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white hover:bg-black/70 focus-visible:ring-2 focus-visible:ring-white"><ChevronLeft size={20}/></button>
-            <button type="button" aria-label="Próximo programa" disabled={Boolean(pendingProgram)} onClick={() => moveProgram(1)} className="absolute right-0 top-1/2 z-30 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white hover:bg-black/70 focus-visible:ring-2 focus-visible:ring-white"><ChevronRight size={20}/></button>
+            <button type="button" aria-label="Programa anterior" disabled={Boolean(pendingProgram)} onClick={() => moveProgram(-1)} className="absolute left-0 top-[27%] z-30 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white hover:bg-black/70 focus-visible:ring-2 focus-visible:ring-white"><ChevronLeft size={20}/></button>
+            <button type="button" aria-label="Próximo programa" disabled={Boolean(pendingProgram)} onClick={() => moveProgram(1)} className="absolute right-0 top-[27%] z-30 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white hover:bg-black/70 focus-visible:ring-2 focus-visible:ring-white"><ChevronRight size={20}/></button>
           </>}
-          <div key={onAir?.scheduleId || onAir?.programName || "station"} className={"linkBioProgramV9 absolute inset-y-0 overflow-hidden " + (pendingProgram ? "linkBioProgramExitV9" : "linkBioProgramEnterV9")} style={{ left: schedule.length > 1 ? 38 : 0, right: schedule.length > 1 ? 38 : 0, "--bio-direction": pendingProgram?.direction || programDirection } as import("react").CSSProperties}>
+          <div key={onAir?.scheduleId || onAir?.programName || "station"} className={"linkBioProgramV9 absolute inset-y-0 overflow-hidden " + (pendingProgram ? "linkBioProgramExitV9" : "linkBioProgramEnterV9")} style={{ left: 0, right: 0, "--bio-direction": pendingProgram?.direction || programDirection } as import("react").CSSProperties}>
           {activePresenter?.photo && (
             <img
               key={rosterKey + index}
               src={activePresenter.photo}
               alt={activePresenter.name ? "Foto de " + activePresenter.name : "Apresentador no ar"}
               loading="eager"
-              className="pointer-events-none absolute bottom-0 left-0 z-0 h-[96%] w-[58.8%] object-contain object-bottom"
+              className="pointer-events-none absolute bottom-0 left-[-3%] z-0 h-[96%] w-[62%] object-contain object-bottom"
               style={{ filter: "drop-shadow(0 12px 28px rgba(0,0,0,0.16))", animation: rotating ? "linkBioPortraitSmoothV6 4s linear both" : undefined }}
             />
           )}
-          <div className={"absolute inset-y-0 right-0 z-10 flex w-[58%] flex-col justify-center pb-2 pl-1 " +
-            (!activePresenter?.photo ? "!w-full items-center pl-0 text-center" : "")}>
+          <div className={"absolute inset-y-0 right-0 z-10 flex w-[47%] flex-col justify-center pb-0 pl-0 pt-[104px] " +
+            (!activePresenter?.photo ? "!w-full items-center !pt-0 text-center" : "")}>
             <div className="mb-1 text-[clamp(13px,3.6vw,17px)] font-black tracking-tight sm:mb-1" style={{ color: config.button_color }}>
               <LinkBioFitLabelV10 label={onAir ? (onAir.isLive === false ? (onAir.hasEndedV10 ? "já foi" : "hoje na " + name) : "agora no ar:") : "nossa programação"}/>
             </div>

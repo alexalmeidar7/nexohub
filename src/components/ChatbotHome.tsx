@@ -10,6 +10,7 @@ import { findClientAccountByEmail, findClientAccountById } from "@/lib/clientAut
 import { toast } from "@/hooks/use-toast";
 import { confirmDialog } from "@/lib/confirmDialog";
 import SupportTab from "./SupportTab";
+import { localStation } from "@/lib/localSupabase";
 import { createOwnedRealtimeChannel } from "@/lib/ownedRealtimeChannel";
 
 const isUuid = (str?: string | null): boolean => !!str && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
@@ -96,9 +97,9 @@ export default function ChatbotHome() {
 }
 
 /* ------------------------- INBOX ------------------------- */
-const DEMO_CONTACTS_STORAGE_KEY = "nexohub_chatbot_contacts_v1";
+const DEMO_CONTACTS_STORAGE_KEY = localStation() ? "housemix:local-chatbot-contacts" : "nexohub_chatbot_contacts_v1";
 
-const DEFAULT_DEMO_CONTACTS: Contact[] = [
+const DEFAULT_DEMO_CONTACTS: Contact[] = localStation() ? [] : [
   {
     id: "demo-contact-1",
     phone: "5567999887766",
@@ -772,7 +773,7 @@ export function SettingsTab({ userId }: { userId: string }) {
           <p><strong className="text-[#0055ff]">4.</strong> As mensagens novas aparecerão na Caixa de Entrada após a ativação.</p>
         </div>}
         {!canConfigure && <p className="mb-4 text-xs text-amber-700">Somente a conta principal da emissora pode vincular ou desconectar o número.</p>}
-        {!status?.ready && !loading && <p className="mb-4 text-xs text-amber-700">O cadastro oficial da Meta ainda está em configuração. O botão será liberado quando estiver disponível.</p>}
+        {!status?.ready && !loading && <p className="mb-4 text-xs text-amber-700">{localStation() ? "Falta ligar o House Mix ao cadastro oficial da Nexo na Meta. Enquanto isso, você já pode preparar automações e campanhas; elas ficam salvas como rascunho." : "O cadastro oficial da Meta ainda está em configuração. O botão será liberado quando estiver disponível."}</p>}
         {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-xs text-red-700">{error}</p>}
         <div className="flex flex-wrap gap-2">
           {!status?.connected && !status?.pending_activation &&

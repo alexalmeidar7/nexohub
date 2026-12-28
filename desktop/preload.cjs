@@ -35,6 +35,17 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     return () => activitySubscribers.delete(callback);
   },
   isDesktop: true,
+  // Only the hidden window that answers the scene page of the vMix uses this (desktop/scene-server.cjs).
+  sceneRelay: Object.freeze({
+    onRequest: callback => {
+      const listener = (_event, request) => callback(request);
+      ipcRenderer.on("housemix:scene-request", listener);
+      ipcRenderer.send("housemix:scene-ready");
+      return () => ipcRenderer.removeListener("housemix:scene-request", listener);
+    },
+    reply: (id, ok, value) => ipcRenderer.send("housemix:scene-reply", id, ok, value),
+    push: message => ipcRenderer.send("housemix:scene-push", message),
+  }),
   canProvisionLocalServer: () => ipcRenderer.invoke("housemix:can-provision-server"),
   provisionLocalServer: station => ipcRenderer.invoke("housemix:provision-server", station),
   canPairWorkstation: recovery => ipcRenderer.invoke("housemix:can-pair-workstation", recovery === true),
@@ -106,6 +117,7 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     ipcRenderer.invoke("housemix:local-transcripts-append", stationId, text, start, end),
   fetchVmixApi: (base, apiPath, username, password) => ipcRenderer.invoke("housemix:vmix-api", base, apiPath, username, password),
   runVmixBatch: (base, paths, username, password) => ipcRenderer.invoke("housemix:vmix-batch", base, paths, username, password),
+  sitePublish: value => ipcRenderer.invoke("housemix:site-publish", value),
   tickerFeed: (kind, value) => ipcRenderer.invoke("housemix:ticker-feed", kind, value),
   serverSchedulesVmix: process.env.HOUSEMIX_VMIX_SCHEDULER === "true",
   platform: process.platform,

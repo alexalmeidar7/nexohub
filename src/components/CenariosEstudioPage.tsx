@@ -1,3 +1,4 @@
+import StudioTvWall, { useArtSize, wallArtFit, wallArtSize } from "@/components/StudioTvWall";
 import {useLocalCommercial,type LocalProgramsRequest} from "@/hooks/useLocalCommercial";
 import { POSITIVA_USER_ID } from "@/lib/clientAuthAccounts";
 import { notifyLocalOnAir } from "@/lib/desktopLocalOnAir";
@@ -690,8 +691,8 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
       {grupos
         .filter((g) => editingIds.has(g.id))
         .map((grupo) => (
+          <div key={grupo.id} id={"cenario-editor-" + grupo.id} className="scroll-mt-4">
           <GrupoCard
-            key={grupo.id}
             grupo={grupo}
             localRequest={localRequest}
             programas={programas}
@@ -713,6 +714,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
             }}
             saving={savingId === grupo.id}
           />
+          </div>
         ))}
 
       {/* The gallery is image-first, with discovery controls separate from editing. */}
@@ -782,7 +784,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
                   const editing = editingIds.has(t.id);
                   const edit = () => {
                     setEditingIds(previous => new Set(previous).add(t.id));
-                    requestAnimationFrame(() => scrollToForm());
+                    requestAnimationFrame(() => scrollToForm(document.getElementById("cenario-editor-" + t.id)));
                   };
                   return (
                     <article key={t.id}
@@ -797,18 +799,8 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
                         edit();
                         toast.info("Vínculo adicionado. Salve as alterações para confirmar.");
                       }}>
-                      <div className="relative aspect-video overflow-hidden bg-slate-950">
-                        <div className="absolute inset-0 grid gap-[2px] p-2"
-                          style={{
-                            gridTemplateColumns: "repeat(" + t.cols + ",minmax(0,1fr))",
-                            gridTemplateRows: "repeat(" + t.rows + ",minmax(0,1fr))",
-                          }}>
-                          <StudioGallerySlices group={t} reference={art} request={localRequest}/>
-                        </div>
-                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-black/50 to-transparent"/>
-                        <span className="absolute bottom-3 left-3 rounded-md bg-black/60 px-2.5 py-1 text-[10px] font-bold tracking-wide text-white">
-                          <Monitor size={12} className="mr-1 inline-block align-[-2px]"/> {t.cols} × {t.rows} · {t.rows * t.cols} TV{t.rows * t.cols !== 1 ? "s" : ""}
-                        </span>
+                      <div className="relative h-[210px] overflow-hidden px-5 py-[18px]" style={{ background: "linear-gradient(#edf2f9,#dbe4f0)" }}>
+                        <StudioGalleryWall group={t} reference={art} request={localRequest}/>
                         {onAir && <span className="absolute right-3 top-3 rounded-full bg-[#0055ff] px-3 py-1 text-[10px] font-extrabold text-white">
                           <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-white"/> NO AR
                         </span>}
@@ -820,7 +812,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
                         <div className="min-w-0">
                           <h5 className="truncate text-sm font-extrabold text-slate-900" title={t.nome}>{t.nome}</h5>
                           <p className="mt-1 text-[11px] text-slate-500">
-                            {linked.length ? linked.length + " programa" + (linked.length > 1 ? "s" : "") + " vinculado" + (linked.length > 1 ? "s" : "") : "Nenhum programa vinculado"}
+                            {t.rows * t.cols} TV{t.rows * t.cols !== 1 ? "s" : ""} · {linked.length ? linked.length + " programa" + (linked.length > 1 ? "s" : "") + " vinculado" + (linked.length > 1 ? "s" : "") : "nenhum programa vinculado"}
                           </p>
                         </div>
                         <div className="flex min-h-7 flex-wrap content-start gap-1.5">
@@ -917,11 +909,9 @@ function useStudioArtwork(request?:LocalProgramsRequest,reference?:string) {
   return resolved;
 }
 
-function StudioGallerySlices({group,reference,request}:{group:Grupo;reference:string;request?:LocalProgramsRequest}){
+function StudioGalleryWall({group,reference,request}:{group:Grupo;reference:string;request?:LocalProgramsRequest}){
   const art=useStudioArtwork(request,reference);
-  return <>{Array.from({length:group.rows*group.cols},(_,i)=>
-    <TvSlice key={i} posicao={i} row={Math.floor(i/group.cols)} col={i%group.cols}
-      rows={group.rows} cols={group.cols} imageUrl={request?art:reference}/>)}</>;
+  return <StudioTvWall cols={group.cols} rows={group.rows} imageUrl={request?art:reference}/>;
 }
 
 /* ─── Grupo Card ─── */
@@ -940,11 +930,13 @@ interface GrupoCardProps {
 
 function GrupoCard({ grupo,localRequest, programas, onChange, onSave, onToggleProgram, onSetArte, onRemoveArte, onCancel, saving }: GrupoCardProps) {
   const total = grupo.rows * grupo.cols;
-  const cells = Array.from({ length: total }, (_, i) => i);
   const arte = grupo.tvs.find((t) => t.posicao === 0);
   const localArt=useStudioArtwork(localRequest,arte?.imagem_url);
   const arteUrl = arte?._localPreview || (localRequest ? localArt : arte?.imagem_url) || "";
   const inputId = `arte-upload-${grupo.id}`;
+  const artSize = useArtSize(arteUrl);
+  const rightSize = wallArtSize(grupo.cols, grupo.rows);
+  const artFits = wallArtFit(grupo.cols, grupo.rows, artSize).fits;
 
   return (
     <Card className="overflow-hidden rounded-2xl border-0 bg-white shadow-none" style={{ color: "var(--layout-page-text, #0d0446)" }}>
@@ -1073,96 +1065,31 @@ function GrupoCard({ grupo,localRequest, programas, onChange, onSave, onTogglePr
             </div>
 
             <div 
-              className="relative flex min-h-[260px] items-center justify-center overflow-hidden rounded-xl bg-slate-950 transition-colors"
-              style={{}}
+              className="relative flex h-[300px] items-center justify-center overflow-hidden rounded-xl"
+              style={{ background: "linear-gradient(#edf2f9,#dbe4f0)" }}
             >
               {!arteUrl ? (
                 <label htmlFor={inputId} className="cursor-pointer flex flex-col items-center gap-3 p-12 text-center group">
-                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10 text-white transition-transform duration-300 group-hover:scale-105">
-                    <ImageIcon className="h-8 w-8 opacity-20" />
+                  <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-[#0055ff] transition-transform duration-300 group-hover:scale-105">
+                    <ImageIcon className="h-8 w-8" />
                   </div>
                   <div>
-                    <span className="block text-sm font-bold text-white">Adicione a arte principal do cenário</span>
-                    <span className="mt-1 block text-xs text-slate-400">PNG ou JPG · proporção de acordo com o painel de TVs</span>
+                    <span className="block text-sm font-bold text-slate-900">Adicione a arte principal do cenário</span>
+                    <span className="mt-1 block text-xs text-slate-500">PNG ou JPG · {rightSize.width} × {rightSize.height} para {total} TV{total !== 1 ? "s" : ""}</span>
                   </div>
                 </label>
               ) : (
-                <div 
-                  className="w-full p-4 md:p-8"
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: `repeat(${grupo.cols}, 1fr)`,
-                    gridTemplateRows: `repeat(${grupo.rows}, 1fr)`,
-                    gap: '8px',
-                    aspectRatio: `${grupo.cols * 16} / ${grupo.rows * 9}`,
-                    maxWidth: '100%'
-                  }}
-                >
-                  {cells.map((pos) => {
-                    const row = Math.floor(pos / grupo.cols);
-                    const col = pos % grupo.cols;
-                    return (
-                      <TvSlice
-                        key={pos}
-                        posicao={pos}
-                        row={row}
-                        col={col}
-                        rows={grupo.rows}
-                        cols={grupo.cols}
-                        imageUrl={arteUrl}
-                      />
-                    );
-                  })}
-                </div>
+                <div className="h-full w-full px-6 py-5 md:px-10"><StudioTvWall cols={grupo.cols} rows={grupo.rows} imageUrl={arteUrl} gap={12}/></div>
               )}
             </div>
+            {arteUrl && artSize && !artFits && (
+              <p role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800">
+                Esta arte tem {artSize.width} × {artSize.height} e não preenche as TVs. Para {total} TV{total !== 1 ? "s" : ""}, o tamanho certo é {rightSize.width} × {rightSize.height}.
+              </p>
+            )}
           </div>
         </div>
       </div>
     </Card>
-  );
-}
-
-/* ─── TV Slice (single artwork divided proportionally) ─── */
-function TvSlice({
-  posicao,
-  row,
-  col,
-  rows,
-  cols,
-  imageUrl,
-}: {
-  posicao: number;
-  row: number;
-  col: number;
-  rows: number;
-  cols: number;
-  imageUrl: string;
-}) {
-  // Use background-size = (cols*100%) x (rows*100%) and background-position so each cell shows its slice.
-  const bgSizeX = cols * 100;
-  const bgSizeY = rows * 100;
-  const posX = cols > 1 ? (col / (cols - 1)) * 100 : 50;
-  const posY = rows > 1 ? (row / (rows - 1)) * 100 : 50;
-  return (
-    <div className="relative">
-      <div
-        className="absolute inset-0 rounded-md overflow-hidden shadow-inner"
-        style={{
-          backgroundImage: `url(${imageUrl})`,
-          backgroundSize: `${bgSizeX}% ${bgSizeY}%`,
-          backgroundPosition: `${posX}% ${posY}%`,
-          backgroundRepeat: "no-repeat",
-          border: "2px solid color-mix(in srgb, var(--layout-page-text, #0d0446) 25%, transparent)",
-        }}
-      >
-        <span
-          className="absolute top-1 left-1 text-[9px] font-mono px-1.5 py-0.5 rounded"
-          style={{ background: "rgba(0,0,0,0.7)", color: "#fff" }}
-        >
-          #{posicao + 1}
-        </span>
-      </div>
-    </div>
   );
 }

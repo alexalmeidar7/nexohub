@@ -37,15 +37,25 @@ try {
   if (!await has("link_bio_pages")) throw Error("link_bio_pages not found in the backup");
   const pages = (await db`SELECT to_jsonb(t) AS row FROM public.link_bio_pages t`).map(r => r.row);
   const root = path.resolve(args.storage), sent = new Map(), missing = [];
-  const image = async value => {
+  const image = async (value, para) => {
+    // Some records carried the whole image inside the text: it becomes a file of the site, like the others.
+    const inside = /^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$/.exec(typeof value === "string" ? value : "")?.[1];
+    if (inside) {
+      if (sent.has(value)) return sent.get(value);
+      let link = "";
+      if (inside.length < 5_600_000) try { link = (await manage({ acao: "imagem", base64: inside.replace(/\s/g, ""), ...(para ? { para } : {}) })).url; } catch (error) { if (!/site 400/.test(error.message)) throw error; }
+      if (!link) missing.push("imagem dentro do cadastro");
+      sent.set(value, link); return link;
+    }
     const m = /^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/(?:public|authenticated|sign)\/([^/?#]+)\/([^?#]+)/.exec(typeof value === "string" ? value : "");
     if (!m) return value;
     const file = path.join(root, decodeURIComponent(m[1]), ...decodeURIComponent(m[2]).split("/"));
-    if (sent.has(file)) return sent.get(file);
+    const once = file + "|" + (para ?? "");
+    if (sent.has(once)) return sent.get(once);
     let link = "";
-    if (file.startsWith(root + path.sep) && fs.existsSync(file) && fs.statSync(file).size <= 4_000_000) try { link = (await manage({ acao: "imagem", base64: fs.readFileSync(file).toString("base64") })).url; } catch (error) { if (!/site 400/.test(error.message)) throw error; }
+    if (file.startsWith(root + path.sep) && fs.existsSync(file) && fs.statSync(file).size <= 4_000_000) try { link = (await manage({ acao: "imagem", base64: fs.readFileSync(file).toString("base64"), ...(para ? { para } : {}) })).url; } catch (error) { if (!/site 400/.test(error.message)) throw error; }
     if (!link) missing.push(path.basename(file));
-    sent.set(file, link); return link;
+    sent.set(once, link); return link;
   };
   const walk = async v => { if (typeof v === "string") return image(v); if (Array.isArray(v)) { const r = []; for (const i of v) r.push(await walk(i)); return r; } if (v && typeof v === "object") { const r = {}; for (const [k, i] of Object.entries(v)) r[k] = await walk(i); return r; } return v; };
   const only = (row, fields) => Object.fromEntries(fields.map(f => [f, row[f] ?? null])), today = new Date().toISOString().slice(0, 10);
@@ -65,6 +75,25 @@ try {
       good++;
     } catch (error) { console.log(`  FALTOU  /b/${config.slug}   motivo: ${error.message}`); process.exitCode = 2; }
   }
+  // Player channels (video, audio and catalogs) of every radio.
+  if (await has("streaming_channels")) {
+    const owners = (await db`SELECT user_id::text AS id,count(*)::int AS n FROM public.streaming_channels WHERE user_id IS NOT NULL GROUP BY 1 ORDER BY 1`), fields = ["id", "name", "url", "type", "active", "cover_url", "background_url", "logo_url", "numero_canal", "catalog_name", "is_hd", "is_stereo", "classificacao_etaria", "horario_inicio", "horario_fim", "descricao", "estudio", "sort_order"];
+    console.log("  Canais do player:");
+    for (const { id, n } of owners) {
+      const [company] = await rows("empresa_config", id), nome = company?.nome ?? "radio " + id.slice(0, 8);
+      try {
+        const canais = [];
+        for (const row of await rows("streaming_channels", id)) {
+          const channel = only(row, fields);
+          for (const field of ["cover_url", "background_url", "logo_url"]) channel[field] = await image(channel[field], "tv") || "";
+          if (/^https?:\/\/\S+$/i.test(channel.url ?? "") && channel.name) canais.push(channel);
+        }
+        await manage({ acao: "canais", dono: id, nome, canais });
+        const how = type => canais.filter(c => String(c.type).startsWith(type)).length;
+        console.log(`  OK      ${nome}: ${how("video")} de video, ${how("audio")} de audio, ${how("catalog")} de catalogo${canais.length < n ? `   (${n - canais.length} sem endereco no backup)` : ""}`);
+      } catch (error) { console.log(`  FALTOU  ${nome}   motivo: ${error.message}`); process.exitCode = 2; }
+    }
+  } else { console.log("  Canais do player: nao estao no backup."); process.exitCode = 2; }
   console.log(`  Paginas: ${good} de ${pages.length}. Imagens enviadas: ${[...sent.values()].filter(Boolean).length}. Imagens que faltam no backup: ${missing.length}.`);
 } finally {
   await db?.end();

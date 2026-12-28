@@ -134,22 +134,26 @@ export default function SiteDeployPanel({ effectiveUserId }: { effectiveUserId: 
             <option value="sftp" disabled>SFTP (em breve)</option>
           </select>
         )}
-        {F("Porta", <Input type="number" value={cfg.port} onChange={(e) => setCfg({ ...cfg, port: Number(e.target.value) })} className="h-9" />)}
+        {F("Porta", <Input type="number" value={cfg.port} onChange={(e) => setCfg({ ...cfg, port: Number(e.target.value) })} className="h-9" style={{ textTransform: "none", letterSpacing: "normal" }} />)}
       </div>
 
-      {F("Host", <Input placeholder="ftp.meusite.com.br" value={cfg.host} onChange={(e) => setCfg({ ...cfg, host: e.target.value })} className="h-9" />)}
+      {F("Host", <Input placeholder="ftp.meusite.com.br" value={cfg.host} onChange={(e) => setCfg({ ...cfg, host: e.target.value })} className="h-9" style={{ textTransform: "none", letterSpacing: "normal" }} />)}
 
       <div className="grid grid-cols-2 gap-2">
-        {F("Usuário", <Input value={cfg.username} onChange={(e) => setCfg({ ...cfg, username: e.target.value })} className="h-9" />)}
-        {F("Senha", <Input type="password" value={cfg.password} onChange={(e) => setCfg({ ...cfg, password: e.target.value })} className="h-9" />)}
+        {F("Usuário", <Input value={cfg.username} onChange={(e) => setCfg({ ...cfg, username: e.target.value })} className="h-9" style={{ textTransform: "none", letterSpacing: "normal" }} />)}
+        {F("Senha", <Input type="password" value={cfg.password} onChange={(e) => setCfg({ ...cfg, password: e.target.value })} className="h-9" style={{ textTransform: "none", letterSpacing: "normal" }} />)}
       </div>
 
-      {F("Pasta remota", <Input placeholder="/public_html" value={cfg.remote_path} onChange={(e) => setCfg({ ...cfg, remote_path: e.target.value })} className="h-9" />)}
+      {F("Pasta remota", <Input placeholder="/public_html" value={cfg.remote_path} onChange={(e) => setCfg({ ...cfg, remote_path: e.target.value })} className="h-9" style={{ textTransform: "none", letterSpacing: "normal" }} />)}
 
       <label className="flex items-center gap-2 text-xs cursor-pointer">
         <input type="checkbox" checked={cfg.auto_publish} onChange={(e) => setCfg({ ...cfg, auto_publish: e.target.checked })} />
         Publicar automaticamente ao alterar notícias ou configurações
       </label>
+
+      <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        Publicar troca a página inicial (index.html) dessa pasta. Se já existir um site ali, a página atual fica guardada no servidor como index-antes-do-house-mix.html.
+      </p>
 
       <div className="grid grid-cols-3 gap-2 pt-2">
         <Button size="sm" variant="outline" onClick={save} disabled={saving} className="gap-1.5">

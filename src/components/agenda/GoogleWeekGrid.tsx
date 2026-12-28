@@ -91,7 +91,8 @@ function GoogleWeekGridComponent<T>({
   getFeriadoNome,
 }: Props<T>) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const didScroll = useRef(false);
+  const fimRef = useRef<HTMLDivElement>(null);
+  const posicionada = useRef("");
 
   const hours = useMemo(
     () => Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i),
@@ -109,23 +110,27 @@ function GoogleWeekGridComponent<T>({
     [weekDays, toGridEvent, externalEvents],
   );
 
-  const firstEventStartMin = useMemo(() => {
-    const focusDate = selectedDate ?? now;
-    const focusedDay = laidOut.find((day) => isSameDay(day.date, focusDate));
-    const firstEvent = focusedDay?.items.reduce<GridEvent | null>(
-      (earliest, item) => !earliest || item.ev.startMin < earliest.startMin ? item.ev : earliest,
-      null,
-    );
-    return firstEvent?.startMin ?? null;
-  }, [laidOut, selectedDate, now]);
+  // Opens on the first event of the week on the screen (all days share the same hours), right below the dates.
+  const semana = weekDays[0]?.dateStr ?? "";
+  const primeiroDaSemana = useMemo(() => {
+    const inicios = laidOut.flatMap((day) => day.items.filter(({ ev }) => ev.subtitle !== "Dia inteiro").map(({ ev }) => ev.startMin));
+    return inicios.length ? Math.min(...inicios) : null;
+  }, [laidOut]);
 
   useEffect(() => {
-    if (didScroll.current || !scrollRef.current || firstEventStartMin === null) return;
-    didScroll.current = true;
-    const eventTop = ((firstEventStartMin - START_HOUR * 60) / 60) * HOUR_H;
-    // Deixa o primeiro evento inteiro visível logo abaixo do cabeçalho fixo.
-    scrollRef.current.scrollTop = Math.max(0, eventTop - 12);
-  }, [firstEventStartMin]);
+    const area = scrollRef.current;
+    if (!area) return;
+    // Once per week, and again only when a week that looked empty receives its events.
+    const estado = `${semana}:${primeiroDaSemana === null ? "vazia" : "eventos"}`;
+    if (posicionada.current === estado || posicionada.current === `${semana}:eventos`) return;
+    posicionada.current = estado;
+    const agora = new Date(), minuto = primeiroDaSemana ?? Math.max(START_HOUR * 60, (agora.getHours() - 1) * 60);
+    const destino = Math.max(0, ((minuto - START_HOUR * 60) / 60) * HOUR_H - 6);
+    // A first event at night also reaches the top: the page gains the space it lacks below the last hour.
+    const fim = fimRef.current, cabecalho = area.firstElementChild?.clientHeight ?? 0;
+    if (fim) fim.style.height = `${primeiroDaSemana === null ? 0 : Math.max(0, destino + area.clientHeight - cabecalho - (END_HOUR - START_HOUR) * HOUR_H)}px`;
+    area.scrollTop = destino;
+  }, [semana, primeiroDaSemana]);
 
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const nowTop = ((nowMin - START_HOUR * 60) / 60) * HOUR_H;
@@ -348,6 +353,7 @@ function GoogleWeekGridComponent<T>({
             );
           })}
         </div>
+        <div ref={fimRef} aria-hidden/>
       </div>
     </div>
   );

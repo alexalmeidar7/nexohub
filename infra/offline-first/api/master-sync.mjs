@@ -4,8 +4,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { validTrack } from "./music-state.mjs";
 import { matchKey } from "./music-match.mjs";
 import { applyMasterTexts, CURIOSITY_MS, findCuriosity, publishMusicState } from "./music-texts.mjs";
-import { stationSettingsId } from "./commercial-data.mjs";
-import { appendCommercialRevision } from "./commercial-routes.mjs";
+import { channelImages, commercialUuid, prepareChannel, stationSettingsId } from "./commercial-data.mjs";
+import { appendCommercialRevision, storeCommercialMedia } from "./commercial-routes.mjs";
 
 export const MASTER_URL = "https://housemix.nexobrasil.net/nexo-master/index.php";
 const MEDIA = /^(?:housemix:\/\/desktop)?\/__housemix_program_media\/([a-f0-9]{64})(?:\?.*)?$/;
@@ -83,6 +83,45 @@ export function createMasterSync(db, { url = MASTER_URL, request = fetch, wake =
     for (let n = 0; n < rows.length; n += 2000) await call(station, "tocadas", { body: { linhas: rows.slice(n, n + 2000) } });
     await db`UPDATE housemix_local_music_master SET counted_on=${today} WHERE tenant_id=${station.id}`;
   }
+  // Player channels of the old cloud: each one comes in once. What the station already has, or once deleted, stays as it is.
+  const channelsDone = new Set();
+  async function channels(station) {
+    if (channelsDone.has(station.id)) return;
+    const { canais } = await call(station, "meus-canais");
+    if (!Array.isArray(canais)) throw new Error("master_invalid_answer");
+    if (!canais.length) return;
+    const known = await db`SELECT r.id,r.inactive,r.data,EXISTS(SELECT 1 FROM housemix_commercial_revisions v WHERE v.tenant_id=r.tenant_id AND v.domain='channels' AND v.id=r.id
+      AND v.request->>'kind'='channels_restore') AS restored FROM housemix_commercial_records r WHERE r.tenant_id=${station.id} AND r.domain='channels'`;
+    // A channel the station has without any image (the ones that came with 1.0.123) receives the images, once.
+    const missing = canais.filter(row => row && commercialUuid(row.id)).map(row => ({ ...row, have: known.find(have => have.id === row.id) }))
+      .filter(row => row.have ? !row.have.inactive && !row.have.restored && channelImages.every(field => !row.have.data[field]) && channelImages.some(field => row[field])
+        : !known.some(have => !have.inactive && have.data.url === row.url));
+    const site = new URL(url).origin;
+    for (const { id, have, ...row } of missing) {
+      const files = [];
+      for (const field of channelImages) {
+        if (!row[field]) { row[field] = ""; continue; }
+        if (new URL(row[field]).origin !== site) continue;
+        const response = await request(row[field], { redirect: "error", signal: AbortSignal.timeout(30_000) });
+        const mime = (response.headers.get("content-type") ?? "").split(";")[0], content = Buffer.from(await response.arrayBuffer());
+        if (!response.ok || !/^image\/(png|jpeg|webp)$/.test(mime) || !content.length || content.length > 12_582_912) throw new Error("master_channel_image");
+        files.push([sha(content), mime, content]);
+        row[field] = "/__housemix_program_media/" + sha(content);
+      }
+      const data = prepareChannel(have ? { ...have.data, ...Object.fromEntries(channelImages.map(field => [field, row[field]])) } : row);
+      if (!data) continue;
+      await db.begin(async tx => {
+        await tx`SELECT id FROM tenants WHERE id=${station.id} FOR UPDATE`;
+        const [device] = await tx`SELECT id FROM local_devices WHERE tenant_id=${station.id} AND status='active' AND device_role='primary_server' ORDER BY created_at,id LIMIT 1`;
+        const [now] = await tx`SELECT version FROM housemix_commercial_records WHERE tenant_id=${station.id} AND domain='channels' AND id=${id}`;
+        if (!device || (now?.version ?? 0) !== (have ? now?.version : 0)) return;
+        for (const file of files) await storeCommercialMedia(tx, station.id, ...file);
+        await appendCommercialRevision(tx, { tenant: station.id, domain: "channels", id, version: (now?.version ?? 0) + 1, device: device.id, subject: station.owner,
+          operationId: randomUUID(), inactive: false, data, request: { kind: "channels_restore" } });
+      });
+    }
+    channelsDone.add(station.id);
+  }
   async function page(station) {
     const [settings] = await db`SELECT version,data FROM housemix_commercial_records WHERE tenant_id=${station.id} AND domain='station-settings' AND id=${stationSettingsId} AND NOT inactive`;
     if (!settings?.data?.link_bio) {
@@ -156,6 +195,7 @@ export function createMasterSync(db, { url = MASTER_URL, request = fetch, wake =
           await pull(station);
           await push(station, played);
           await counts(station, played);
+          await channels(station);
           await page(station);
         }
       } catch (error) { status = "erro"; onError(error); }

@@ -64,6 +64,7 @@ interface Window {
       ok?: boolean;
     }) => void) => () => void;
     fetchVmixApi?: (base: string, path: string, username?: string, password?: string) => Promise<string>;
+    sitePublish?: (value: Record<string, unknown>) => Promise<unknown>;
     tickerFeed?: {
       (kind: "quotes"): Promise<{ ok: boolean; stale?: boolean; error?: string; usd?: { bid: number; pctChange: number } | null; eur?: { bid: number; pctChange: number } | null }>;
       (kind: "page", url: string): Promise<{ ok: boolean; error?: string; content?: string }>;

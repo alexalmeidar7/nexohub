@@ -1408,6 +1408,11 @@ function configureDesktopIpc() {
     if (kind === "page") return tickerFeed.page(value);
     throw Error("invalid_ticker_feed");
   });
+  // The site goes from this computer to the station's own server. Only the House Mix screen asks for it.
+  ipcMain.handle("housemix:site-publish", (event, value) => {
+    if (event.senderFrame !== event.sender.mainFrame || !event.senderFrame.url.startsWith("housemix://desktop/") || !localMediaReader || !value || typeof value !== "object") throw Error("site_publish_unavailable");
+    return require("./site-publish.cjs").publishSite(value, sha => localMediaReader(sha));
+  });
   ipcMain.handle("housemix:vmix-api", (_event, base, apiPath, username, password) => fetchVmixApi(base, apiPath, username, password));
   ipcMain.handle("housemix:vmix-batch", (event, base, paths, username, password) => {
     if (drainingVmix || installingDownloadedUpdate || isQuitting ||
@@ -1499,6 +1504,50 @@ function configureDesktopStartup() {
 
 // All scheduled times use the WINDOWS COMPUTER'S LOCAL TIMEZONE.
 const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+// The page of the Cenário Interativo for the vMix of this computer, answered by a hidden window of the program.
+let sceneServer = null, sceneWindow = null, sceneReady = null, sceneListener = () => {};
+const sceneCalls = new Map();
+function sceneRelayWindow() {
+  if (sceneWindow && !sceneWindow.isDestroyed()) return sceneReady;
+  const options = createWindowOptions(path.join(__dirname, "preload.cjs"));
+  const win = sceneWindow = new BrowserWindow({ ...options, show: false, width: 400, height: 300, skipTaskbar: true });
+  sceneReady = new Promise((resolve, reject) => {
+    const late = setTimeout(() => reject(new Error("scene_relay_timeout")), 30_000);
+    win.webContents.ipc.once("housemix:scene-ready", () => { clearTimeout(late); resolve(win); });
+  });
+  sceneReady.catch(() => { if (!win.isDestroyed()) win.destroy(); });
+  win.webContents.ipc.on("housemix:scene-reply", (_event, id, ok, value) => { const call = sceneCalls.get(id); if (!call) return; sceneCalls.delete(id); clearTimeout(call.late); if (ok) call.resolve(value); else call.reject(new Error(String(value))); });
+  win.webContents.ipc.on("housemix:scene-push", (_event, message) => sceneListener(message));
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("render-process-gone", () => { if (!win.isDestroyed()) win.destroy(); });
+  win.on("closed", () => { if (sceneWindow === win) { sceneWindow = null; sceneReady = null; } for (const [id, call] of sceneCalls) { sceneCalls.delete(id); clearTimeout(call.late); call.reject(new Error("scene_relay_closed")); } });
+  void win.loadURL("housemix://desktop/cenario-relay?app=local-workspace").catch(() => {});
+  return sceneReady;
+}
+function startScenePage() {
+  if (sceneServer || isLocutor || !localWorkspace) return;
+  const { createSceneServer } = require("./scene-server.cjs");
+  sceneServer = createSceneServer({ dist: path.join(app.getAppPath(), "dist"), log: writeLocalServerLog,
+    relay: {
+      onMessage: listener => { sceneListener = listener; },
+      call: async (method, args) => {
+        const win = await sceneRelayWindow(), id = crypto.randomUUID();
+        return new Promise((resolve, reject) => {
+          const late = setTimeout(() => { sceneCalls.delete(id); reject(new Error("scene_relay_timeout")); }, 30_000);
+          sceneCalls.set(id, { resolve, reject, late });
+          win.webContents.send("housemix:scene-request", { id, method, args });
+        });
+      },
+    },
+    media: {
+      image: sha => localMediaReader(sha),
+      local: async name => {
+        const [slug, ...rest] = name.split("/"), png = await ensurePngFile(cachedImagePath(slug, rest.join("/")));
+        return png ? { mime: "image/png", bytes: await fs.promises.readFile(png) } : null;
+      },
+    } });
+}
+function stopScenePage() { sceneServer?.stop(); sceneServer = null; if (sceneWindow && !sceneWindow.isDestroyed()) sceneWindow.destroy(); }
 function isTrustedDesktopRenderer(event) {
   const url = event?.sender?.getURL?.() || "";
   return url === "housemix://desktop/" || url.startsWith("housemix://desktop/");
@@ -1793,7 +1842,7 @@ function createMainWindow() {
   };
   if (opening && !opening.finished()) openingShow = showMain;
   mainWindow.once("ready-to-show", () => { if (openingShow) opening.windowReady(); else showMain(); });
-  mainWindow.on("closed", () => { mainWindow = null; });
+  mainWindow.on("closed", () => { mainWindow = null; stopScenePage(); });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith("housemix://desktop/")) {
@@ -1991,6 +2040,7 @@ app.whenReady().then(async () => {
       openingWaits?.({ runtime: Boolean(primarySession), secondary: Boolean(pairedWorkstation), music: Boolean(localSession) });
       if (pairedWorkstation && opening) void findPrincipal();
       createMainWindow();
+      startScenePage();
       // The station updates from the public releases (GitHub) in local mode too; nothing goes to the cloud.
       if (!isLocutor) { configureAutoUpdater(); scheduleDesktopUpdates(); }
       return;
@@ -2011,7 +2061,7 @@ app.whenReady().then(async () => {
     if (startupOAuthCallback) forwardPlayerOAuthCallback(startupOAuthCallback);
     scheduleDesktopUpdates();
     app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().filter(win => win !== imageDecoder).length === 0) createMainWindow();
+      if (BrowserWindow.getAllWindows().filter(win => win !== imageDecoder && win !== sceneWindow).length === 0) createMainWindow();
     });
   } catch {
     dialog.showErrorBox(
@@ -2033,6 +2083,7 @@ app.on("before-quit", (event) => {
     return;
   }
   weatherReplica?.stop();
+  stopScenePage();
   clearInterval(planAReminder);
   ndiBridge?.stop();
   localMusicSources?.close();
