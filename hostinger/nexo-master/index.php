@@ -1,0 +1,157 @@
+<?php
+// Tabela master do House Mix: curiosidades das musicas (uma vez para todas as radios) e paginas do Link Bio.
+declare(strict_types=1);
+require __DIR__ . '/nome.php';
+ini_set('display_errors', '0');
+const NX_TEXTO = 16000; const NX_IMAGEM = 12582912;
+define('NX_PUBLICO', getenv('NX_PUBLICO') ?: 'https://housemix.nexobrasil.net/nexo-master');
+$pasta = getenv('NX_DADOS') ?: __DIR__ . '/dados';
+function sair(int $codigo, array $corpo): never { http_response_code($codigo); header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store'); echo json_encode($corpo, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE); exit; }
+function banco(string $pasta): PDO {
+  static $db = null; if ($db) return $db;
+  if (!is_dir($pasta)) { mkdir($pasta, 0750, true); file_put_contents($pasta . '/.htaccess', "Require all denied\n"); }
+  $db = new PDO('sqlite:' . $pasta . '/master.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_TIMEOUT => 10]);
+  $db->exec('PRAGMA busy_timeout=10000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON');
+  $db->exec("CREATE TABLE IF NOT EXISTS estacoes(id TEXT PRIMARY KEY,nome TEXT NOT NULL,chave TEXT NOT NULL,situacao TEXT NOT NULL DEFAULT 'pendente',visto TEXT,nova TEXT);
+    CREATE TABLE IF NOT EXISTS grupos(id INTEGER PRIMARY KEY AUTOINCREMENT,texto TEXT NOT NULL DEFAULT '',mudou TEXT);
+    CREATE TABLE IF NOT EXISTS musicas(chave TEXT PRIMARY KEY,artista TEXT NOT NULL,musica TEXT NOT NULL,grupo INTEGER NOT NULL REFERENCES grupos(id),seq INTEGER NOT NULL DEFAULT 0,oficial TEXT,criada TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS musicas_seq ON musicas(seq); CREATE INDEX IF NOT EXISTS musicas_grupo ON musicas(grupo); CREATE INDEX IF NOT EXISTS musicas_oficial ON musicas(oficial);
+    CREATE TABLE IF NOT EXISTS tocadas(estacao TEXT NOT NULL,chave TEXT NOT NULL,vezes INTEGER NOT NULL,PRIMARY KEY(estacao,chave));
+    CREATE TABLE IF NOT EXISTS diferentes(a TEXT NOT NULL,b TEXT NOT NULL,PRIMARY KEY(a,b));
+    CREATE TABLE IF NOT EXISTS linkbio(slug TEXT PRIMARY KEY,dono TEXT NOT NULL UNIQUE,config TEXT NOT NULL,dados TEXT NOT NULL,publicado INTEGER NOT NULL,mudou TEXT NOT NULL)");
+  return $db;
+}
+function q(PDO $db, string $sql, array $v = []): PDOStatement { $s = $db->prepare($sql); $s->execute($v); return $s; }
+function agora(): string { return gmdate('Y-m-d\TH:i:s\Z'); }
+function uuid($v): bool { return is_string($v) && preg_match('/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/', $v) === 1; }
+function texto($v, int $max): string { return is_string($v) ? trim(mb_substr(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/u', '', mb_scrub($v, 'UTF-8')) ?? '', 0, $max)) : ''; }
+function corpo(): array { $b = file_get_contents('php://input', false, null, 0, 6291456); $j = json_decode($b ?: '', true); if (!is_array($j)) sair(400, ['erro' => 'pedido_invalido']); return $j; }
+function proxima(PDO $db): int { return 1 + (int) q($db, 'SELECT coalesce(max(seq),0) FROM musicas')->fetchColumn(); }
+// The whole group goes again to the stations: every way of writing the song receives the text.
+function avisar(PDO $db, int $grupo): void { $n = proxima($db); foreach (q($db, 'SELECT chave FROM musicas WHERE grupo=? ORDER BY chave', [$grupo])->fetchAll() as $m) q($db, 'UPDATE musicas SET seq=? WHERE chave=?', [$n++, $m['chave']]); }
+function juntar(PDO $db, string $a, string $b): void {
+  $x = q($db, 'SELECT m.grupo,g.texto,g.mudou FROM musicas m JOIN grupos g ON g.id=m.grupo WHERE m.chave=?', [$a])->fetch();
+  $y = q($db, 'SELECT m.grupo,g.texto,g.mudou FROM musicas m JOIN grupos g ON g.id=m.grupo WHERE m.chave=?', [$b])->fetch();
+  if (!$x || !$y || $x['grupo'] === $y['grupo']) return;
+  [$fica, $sai] = $x['texto'] === '' && $y['texto'] !== '' ? [$y, $x] : [$x, $y];
+  q($db, 'UPDATE musicas SET grupo=? WHERE grupo=?', [$fica['grupo'], $sai['grupo']]);
+  q($db, 'DELETE FROM grupos WHERE id=?', [$sai['grupo']]);
+  if ($fica['texto'] !== '') avisar($db, (int) $fica['grupo']);
+}
+function par(string $a, string $b): array { return strcmp($a, $b) < 0 ? [$a, $b] : [$b, $a]; }
+function saoDiferentes(PDO $db, string $a, string $b): bool { return (bool) q($db, 'SELECT 1 FROM diferentes WHERE a=? AND b=?', par($a, $b))->fetchColumn(); }
+function parecido(string $a, string $b): float { $m = max(strlen($a), strlen($b)); return $m === 0 || $m > 250 ? 0.0 : 1 - levenshtein($a, $b) / $m; }
+// Level 2: the official name in Apple's public catalog. Only joins when the artist is the same and the title is close.
+function conferirOficial(PDO $db, int $limite): void {
+  $fonte = getenv('NX_CATALOGO') ?: 'https://itunes.apple.com/search';
+  foreach (q($db, 'SELECT chave,artista,musica FROM musicas WHERE oficial IS NULL ORDER BY criada LIMIT ' . $limite)->fetchAll() as $m) {
+    $r = @file_get_contents($fonte . '?media=music&entity=song&country=BR&limit=5&term=' . rawurlencode($m['artista'] . ' ' . $m['musica']), false, stream_context_create(['http' => ['timeout' => 4]]));
+    if ($r === false) return;
+    $oficial = ''; [$a, $t] = explode('|', nx_base($m['chave']), 2);
+    foreach ((json_decode($r, true)['results'] ?? []) as $s) {
+      $c = nx_base(nx_chave((string) ($s['artistName'] ?? ''), (string) ($s['trackName'] ?? ''))); if ($c === '') continue; [$oa, $ot] = explode('|', $c, 2);
+      $comum = array_intersect(explode('+', $a), explode('+', $oa));
+      if (($comum || parecido($a, $oa) >= 0.85) && parecido($t, $ot) >= 0.8) { $oficial = $c; break; }
+    }
+    q($db, 'UPDATE musicas SET oficial=? WHERE chave=?', [$oficial, $m['chave']]);
+    if ($oficial === '') continue;
+    foreach (q($db, 'SELECT chave FROM musicas WHERE (chave=? OR oficial=?) AND chave<>?', [$oficial, $oficial, $m['chave']])->fetchAll() as $o) if (!saoDiferentes($db, $m['chave'], $o['chave'])) juntar($db, $m['chave'], $o['chave']);
+  }
+}
+function imagem(string $bytes, string $destino): string {
+  $tipo = str_starts_with($bytes, "\x89PNG\r\n\x1a\n") ? 'png' : (str_starts_with($bytes, "\xFF\xD8\xFF") ? 'jpg' : (str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP' ? 'webp' : ''));
+  if ($tipo === '' || strlen($bytes) > NX_IMAGEM) sair(400, ['erro' => 'imagem_invalida']);
+  if (!is_dir($destino)) mkdir($destino, 0755, true);
+  $id = hash('sha256', $bytes);
+  // Phones open this page: a large photo is stored at the size it is shown, keeping the transparency.
+  if (function_exists('imagewebp') && strlen($bytes) > 200000 && ($m = @getimagesizefromstring($bytes)) && $m[0] * $m[1] < 40000000) {
+    if (is_file("$destino/$id.webp")) return NX_PUBLICO . "/imagens/$id.webp";
+    @ini_set('memory_limit', '512M');
+    if ($g = @imagecreatefromstring($bytes)) { imagepalettetotruecolor($g); if ($m[0] > 1000) { imagealphablending($g, false); $x = imagescale($g, 1000); if ($x) $g = $x; } imagealphablending($g, false); imagesavealpha($g, true);
+      ob_start(); imagewebp($g, null, 86); $w = ob_get_clean(); if ($w !== false && strlen($w) > 100 && strlen($w) < strlen($bytes)) { $bytes = $w; $tipo = 'webp'; } }
+  }
+  $nome = $id . '.' . $tipo; if (!is_file("$destino/$nome")) { file_put_contents("$destino/$nome.tmp", $bytes); rename("$destino/$nome.tmp", "$destino/$nome"); }
+  return NX_PUBLICO . '/imagens/' . $nome;
+}
+function gravarLinkBio(PDO $db, string $dono, array $c): array {
+  $slug = texto($c['slug'] ?? '', 40); $config = $c['config'] ?? null; $dados = $c['dados'] ?? null;
+  if (!preg_match('/^[a-z0-9][a-z0-9-]{2,39}$/', $slug) || !is_array($config) || !is_array($dados)) sair(400, ['erro' => 'linkbio_invalido']);
+  $j = json_encode($config, JSON_UNESCAPED_UNICODE); $d = json_encode($dados, JSON_UNESCAPED_UNICODE);
+  if (strlen($j) > 131072 || strlen($d) > 2097152) sair(413, ['erro' => 'linkbio_grande']);
+  $outro = q($db, 'SELECT dono FROM linkbio WHERE slug=?', [$slug])->fetchColumn(); if ($outro && $outro !== $dono) sair(409, ['erro' => 'endereco_em_uso']);
+  // The pop-up ads are not edited in the station yet: the ones already there stay.
+  if (!isset($dados['anuncios'])) { $antes = q($db, 'SELECT dados FROM linkbio WHERE dono=?', [$dono])->fetchColumn(); $a = $antes ? (json_decode($antes, true)['anuncios'] ?? []) : []; if ($a) { $dados['anuncios'] = $a; $d = json_encode($dados, JSON_UNESCAPED_UNICODE); } }
+  q($db, 'DELETE FROM linkbio WHERE dono=?', [$dono]);
+  q($db, 'INSERT INTO linkbio VALUES(?,?,?,?,?,?)', [$slug, $dono, $j, $d, !empty($config['published']) ? 1 : 0, agora()]);
+  return ['ok' => true, 'slug' => $slug];
+}
+$r = $_GET['r'] ?? ''; $metodo = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+if ($r === '' && $metodo === 'GET') { header('Content-Type: text/html; charset=utf-8'); header('Cache-Control: no-store'); header("Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"); readfile(__DIR__ . '/gestao.html'); exit; }
+try {
+  if ($r === 'saude') { banco($pasta); sair(200, ['ok' => true, 'php' => PHP_VERSION, 'admin' => is_file(__DIR__ . '/admin.hash') || (bool) getenv('NX_ADMIN')]); }
+  $db = banco($pasta);
+  if ($r === 'linkbio' && $metodo === 'GET') {
+    header('Access-Control-Allow-Origin: *');
+    $l = q($db, 'SELECT * FROM linkbio WHERE slug=? AND publicado=1', [(string) ($_GET['slug'] ?? '')])->fetch();
+    if (!$l) sair(404, ['erro' => 'nao_encontrado']);
+    sair(200, ['config' => ['slug' => $l['slug']] + json_decode($l['config'], true), 'dados' => json_decode($l['dados'], true), 'mudou' => $l['mudou']]);
+  }
+  if ($r === 'admin') {
+    $certo = getenv('NX_ADMIN') ?: trim((string) @file_get_contents(__DIR__ . '/admin.hash'));
+    if (strlen($certo) !== 64 || !hash_equals($certo, hash('sha256', (string) ($_SERVER['HTTP_X_ADMIN'] ?? '')))) { usleep(400000); sair(403, ['erro' => 'chave_invalida']); }
+    $c = $metodo === 'POST' ? corpo() : []; $acao = $c['acao'] ?? 'lista';
+    $db->exec('BEGIN IMMEDIATE');
+    if ($acao === 'estacao') q($db, 'UPDATE estacoes SET situacao=?,chave=coalesce(CASE WHEN ?=1 THEN nova END,chave),nova=NULL WHERE id=?', [($c['situacao'] ?? '') === 'autorizada' ? 'autorizada' : 'bloqueada', ($c['situacao'] ?? '') === 'autorizada' ? 1 : 0, (string) $c['id']]);
+    elseif ($acao === 'texto') { $g = q($db, 'SELECT grupo FROM musicas WHERE chave=?', [(string) $c['chave']])->fetchColumn(); if (!$g) { $db->exec('ROLLBACK'); sair(404, ['erro' => 'musica_nao_encontrada']); } q($db, 'UPDATE grupos SET texto=?,mudou=? WHERE id=?', [texto($c['texto'] ?? '', NX_TEXTO), agora(), $g]); avisar($db, (int) $g); }
+    elseif ($acao === 'juntar') juntar($db, (string) $c['a'], (string) $c['b']);
+    elseif ($acao === 'diferentes') q($db, 'INSERT OR IGNORE INTO diferentes VALUES(?,?)', par((string) $c['a'], (string) $c['b']));
+    elseif ($acao === 'separar') { $m = q($db, 'SELECT grupo FROM musicas WHERE chave=?', [(string) $c['chave']])->fetchColumn(); $resto = $m ? q($db, 'SELECT chave FROM musicas WHERE grupo=? AND chave<>?', [$m, $c['chave']])->fetchAll() : [];
+      if ($resto) { q($db, "INSERT INTO grupos(texto,mudou) VALUES('',?)", [agora()]); $n = (int) $db->lastInsertId(); q($db, 'UPDATE musicas SET grupo=? WHERE chave=?', [$n, $c['chave']]); foreach ($resto as $o) q($db, 'INSERT OR IGNORE INTO diferentes VALUES(?,?)', par((string) $c['chave'], $o['chave'])); avisar($db, $n); } }
+    elseif ($acao === 'imagem') { $db->exec('COMMIT'); sair(200, ['url' => imagem(base64_decode((string) ($c['base64'] ?? ''), true) ?: '', __DIR__ . '/imagens')]); }
+    elseif ($acao === 'linkbio') { if (!uuid($c['dono'] ?? '')) { $db->exec('ROLLBACK'); sair(400, ['erro' => 'dono_invalido']); }
+      // A page the station already published from the House Mix is never replaced by the older copy.
+      if (q($db, 'SELECT 1 FROM linkbio WHERE dono=?', [$c['dono']])->fetchColumn()) { $db->exec('COMMIT'); sair(200, ['ok' => true, 'mantido' => true]); } $x = gravarLinkBio($db, $c['dono'], $c); $db->exec('COMMIT'); sair(200, $x); }
+    $db->exec('COMMIT');
+    if ($acao !== 'lista') sair(200, ['ok' => true]);
+    sair(200, ['estacoes' => q($db, "SELECT id,nome,CASE WHEN nova IS NOT NULL THEN 'pendente' ELSE situacao END AS situacao,visto FROM estacoes ORDER BY nome")->fetchAll(),
+      'musicas' => q($db, "SELECT m.chave,m.artista,m.musica,m.grupo,g.texto,coalesce((SELECT sum(vezes) FROM tocadas t WHERE t.chave=m.chave),0) AS vezes,(SELECT group_concat(e.nome,', ') FROM tocadas t JOIN estacoes e ON e.id=t.estacao WHERE t.chave=m.chave) AS radios FROM musicas m JOIN grupos g ON g.id=m.grupo ORDER BY vezes DESC,m.criada DESC")->fetchAll(),
+      'diferentes' => q($db, 'SELECT a,b FROM diferentes')->fetchAll(), 'linkbio' => q($db, 'SELECT slug,publicado,mudou FROM linkbio ORDER BY slug')->fetchAll()]);
+  }
+  // Stations: each one has its own key, and only talks after being authorized in the management page.
+  $id = (string) ($_SERVER['HTTP_X_ESTACAO'] ?? ''); $chave = (string) ($_SERVER['HTTP_X_CHAVE'] ?? '');
+  if (!uuid($id) || strlen($chave) < 40 || strlen($chave) > 128) sair(401, ['erro' => 'estacao_invalida']);
+  $h = hash('sha256', $chave); $e = q($db, 'SELECT * FROM estacoes WHERE id=?', [$id])->fetch();
+  if ($r === 'estacao' && $metodo === 'POST') {
+    $nome = texto(corpo()['nome'] ?? '', 120) ?: 'Rádio';
+    if (!$e) { if ((int) q($db, "SELECT count(*) FROM estacoes WHERE situacao='pendente'")->fetchColumn() >= 50) sair(429, ['erro' => 'muitos_pedidos']); q($db, "INSERT INTO estacoes(id,nome,chave,visto) VALUES(?,?,?,?)", [$id, $nome, $h, agora()]); sair(200, ['situacao' => 'pendente']); }
+    if (!hash_equals($e['chave'], $h)) {
+      // Same station on a new installation: the new key waits for the approval again.
+      if ($e['situacao'] === 'bloqueada') sair(403, ['erro' => 'estacao_bloqueada']);
+      q($db, 'UPDATE estacoes SET nova=? WHERE id=?', [$h, $id]);
+      sair(200, ['situacao' => 'chave_trocada']);
+    }
+    q($db, 'UPDATE estacoes SET nome=?,visto=? WHERE id=?', [$nome, agora(), $id]); sair(200, ['situacao' => $e['situacao']]);
+  }
+  if (!$e || !hash_equals($e['chave'], $h)) sair(401, ['erro' => 'estacao_invalida']);
+  if ($e['situacao'] !== 'autorizada') sair(403, ['erro' => 'estacao_nao_autorizada']);
+  if ($r === 'meu-linkbio') { $l = q($db, 'SELECT slug,config FROM linkbio WHERE dono=?', [$id])->fetch(); sair(200, ['config' => $l ? ['slug' => $l['slug']] + json_decode($l['config'], true) : null]); }
+  if ($r === 'novas') { $d = max(0, (int) ($_GET['desde'] ?? 0)); $l = q($db, 'SELECT m.seq,m.chave,g.texto FROM musicas m JOIN grupos g ON g.id=m.grupo WHERE m.seq>? ORDER BY m.seq LIMIT 500', [$d])->fetchAll();
+    sair(200, ['linhas' => $l, 'ate' => $l ? (int) end($l)['seq'] : $d, 'mais' => count($l) === 500]); }
+  if ($r === 'musicas' && $metodo === 'POST') {
+    $l = corpo()['linhas'] ?? null; if (!is_array($l) || count($l) > 500) sair(400, ['erro' => 'pedido_invalido']);
+    $db->exec('BEGIN IMMEDIATE'); $novas = 0;
+    foreach ($l as $m) {
+      $a = texto($m['artista'] ?? '', 500); $t = texto($m['musica'] ?? '', 500); $x = texto($m['texto'] ?? '', NX_TEXTO); $k = nx_chave($a, $t); if ($k === '') continue;
+      $g = q($db, 'SELECT m.grupo,g.texto FROM musicas m JOIN grupos g ON g.id=m.grupo WHERE m.chave=?', [$k])->fetch();
+      if (!$g) { q($db, 'INSERT INTO grupos(texto,mudou) VALUES(?,?)', [$x, agora()]); $n = (int) $db->lastInsertId(); q($db, 'INSERT INTO musicas(chave,artista,musica,grupo,seq,criada) VALUES(?,?,?,?,?,?)', [$k, $a, $t, $n, $x === '' ? 0 : proxima($db), agora()]); $novas++;
+        $b = nx_base($k); foreach (q($db, "SELECT chave FROM musicas WHERE chave<>? AND (chave=? OR chave LIKE ? ESCAPE '!')", [$k, $b, strtr($b, ['!' => '!!', '%' => '!%', '_' => '!_']) . '~%'])->fetchAll() as $o) if (!saoDiferentes($db, $k, $o['chave'])) juntar($db, $k, $o['chave']); }
+      // A text written by a station only fills what was empty; the one from the master is never replaced.
+      elseif ($x !== '' && $g['texto'] === '') { q($db, 'UPDATE grupos SET texto=?,mudou=? WHERE id=?', [$x, agora(), $g['grupo']]); avisar($db, (int) $g['grupo']); }
+    }
+    $db->exec('COMMIT'); conferirOficial($db, 4); sair(200, ['ok' => true, 'novas' => $novas]);
+  }
+  if ($r === 'tocadas' && $metodo === 'POST') { $l = corpo()['linhas'] ?? []; $db->exec('BEGIN IMMEDIATE'); foreach (array_slice(is_array($l) ? $l : [], 0, 3000) as $m) { $k = nx_chave(texto($m['artista'] ?? '', 500), texto($m['musica'] ?? '', 500)); if ($k !== '') q($db, 'INSERT INTO tocadas VALUES(?,?,?) ON CONFLICT(estacao,chave) DO UPDATE SET vezes=excluded.vezes', [$id, $k, max(1, min(1000000, (int) ($m['vezes'] ?? 1)))]); } $db->exec('COMMIT'); conferirOficial($db, 10); sair(200, ['ok' => true]); }
+  if ($r === 'imagem' && $metodo === 'POST') sair(200, ['url' => imagem((string) file_get_contents('php://input', false, null, 0, NX_IMAGEM + 1), __DIR__ . '/imagens')]);
+  if ($r === 'linkbio' && $metodo === 'POST') { $c = corpo(); $db->exec('BEGIN IMMEDIATE'); $x = gravarLinkBio($db, $id, $c); $db->exec('COMMIT'); sair(200, $x); }
+  sair(404, ['erro' => 'nao_encontrado']);
+} catch (Throwable $erro) { error_log('nexo-master: ' . $erro->getMessage()); sair(500, ['erro' => 'falha_no_servidor']); }

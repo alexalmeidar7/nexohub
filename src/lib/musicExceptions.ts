@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { localStation } from "@/lib/localSupabase";
 
 export interface MusicException {
   id: string;
@@ -57,7 +58,7 @@ export function syncQueuedMusicExceptionTerms(id: string): Promise<void> {
   const active = pendingSync.get(id);
   if (active) return active;
   const terms = [...new Set(readList<string>(pendingKey(id)).map(normalizeMusicExceptionTerm).filter(Boolean))];
-  if (!terms.length || !navigator.onLine) return Promise.resolve();
+  if (!terms.length || (!navigator.onLine && !localStation())) return Promise.resolve();
   const sync = (async () => {
     const { error } = await supabase.from("infomusic_excecoes")
       .upsert(terms.map(termo => ({ user_id: id, termo })), { onConflict: "user_id,termo", ignoreDuplicates: true });

@@ -2337,3 +2337,8 @@ input.player-chat-entry-input:not([type="checkbox"]):not([type="radio"]):not([ty
 /* Lovable sync checkpoint: PR #72 integrated on 2026-10-19. */
 
 /* Lovable sync checkpoint: PR #73 integrated on 2026-10-18. */
+
+/* Capa das músicas bloqueadas: quadrada, para não confundir com a foto do artista (redonda). */
+html body button.blocked-art-cover.blocked-art-cover.blocked-art-cover.blocked-art-cover {
+  border-radius: 9px !important;
+}

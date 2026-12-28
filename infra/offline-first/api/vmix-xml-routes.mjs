@@ -1,4 +1,4 @@
-import {label} from "./music-state.mjs";
+import {findCuriosity} from "./music-texts.mjs";
 import {renderLogosXml} from "./logos-xml.mjs";
 import {
   projectLiveActivity, renderBatalhaXml, renderEnqueteXml, renderGeralXml, renderQuizXml, renderTclockShowsXml,
@@ -60,10 +60,9 @@ const loaders = {
     const [state] = await tx`SELECT data FROM housemix_local_music_state WHERE tenant_id=${tenant}`;
     const data = state?.data;
     if (data?.playable && data.musica) {
-      const [stored] = await tx`SELECT curiosity FROM housemix_local_music_curiosities
-        WHERE tenant_id=${tenant} AND artist_key=${label(data.artista)} AND title_key=${label(data.musica)}`;
+      const stored = data.curiosity ? "" : await findCuriosity(tx, tenant, data.artista, data.musica);
       return {music: {musica: data.musica, artista: data.artista, capa: data.cover || "", artista_img_url: ""},
-        curiosity: data.curiosity || stored?.curiosity || ""};
+        curiosity: data.curiosity || stored};
     }
     const [play] = await tx`SELECT musica,artista FROM housemix_local_music_plays WHERE tenant_id=${tenant}
       ORDER BY start_ms DESC LIMIT 1`;

@@ -23,6 +23,9 @@
     RewriteRule ^ - [E=Cache-Control:no-cache]
   </IfModule>
   RewriteBase /
+  # nexo-master:inicio (Link Bio das radios, sem depender da nuvem)
+  RewriteRule ^b/([A-Za-z0-9-]{3,40})/?$ nexo-master/b.php?slug=$1 [L]
+  # nexo-master:fim
   # Direct mobile pairing links must always reach the SPA.
   RewriteRule ^(positiva|positivafm|interativa|interativafm)/pair/?$ index.html [L,QSA]
 
@@ -139,6 +142,10 @@
   # Missing static modules must never be rewritten to the SPA.
   RewriteRule ^assets/ - [R=404,L]
   RewriteRule \.(js|mjs|css|wasm|map)$ - [R=404,L]
+
+  # nexo-master:curto (endereco curto; o que nao e Link Bio abre o site como antes)
+  RewriteCond %{QUERY_STRING} !(^|&)so=1
+  RewriteRule ^([A-Za-z0-9][A-Za-z0-9-]{2,39})/?$ nexo-master/b.php?slug=$1&so=1 [L]
 
   # 3. Single Page Application (SPA) routing fallback
   RewriteRule ^ index.html [L]

@@ -12,6 +12,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip";
 import { Sparkles, Loader2, Trash2, RefreshCw, Ban, Save, Send, Music, Search, X, AlertTriangle, CheckCircle2, HelpCircle, Plus, Download, Upload, ImagePlus, Settings } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import BlockedArtSlot from "@/components/BlockedArtSlot";
+import { localStation } from "@/lib/localSupabase";
+import { localBlockedDefaults, localMusicCall } from "@/lib/localMusicTables";
+import { createLocalCuriosityImport, prepareLocalCuriosityImport } from "@/lib/localCuriosityImport";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import { normalizeMusicExceptionTerm, formatMusicExceptionTerms, splitMusicExceptionTerms, MUSIC_EXCEPTIONS_CHANGED, fetchAllMusicExceptions, invalidateMusicExceptionsCache, includePendingMusicExceptions, matchesMusicException, queueMusicExceptionTerms, readCachedMusicExceptions, storeCachedMusicExceptions, syncQueuedMusicExceptionTerms } from "@/lib/musicExceptions";
@@ -143,7 +147,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
 
   // Efeito para busca automática sequencial
   useEffect(() => {
-    if (!aiEnabled || isFetchingRef.current || !user) return;
+    if (!aiEnabled || isFetchingRef.current || !user || localStation()) return;
     
     // Controle de velocidade: verifica se passou tempo suficiente desde a última requisição
     const now = Date.now();
@@ -288,6 +292,8 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     ]);
     if (revision === exceptionsLoadRevision.current) {
       const exceptions = exceptionsRes.error ? readCachedMusicExceptions(owner) : (exceptionsRes.data || []);
+      // The station's database may still be answering its first request: the list is asked again, never left empty.
+      if (exceptionsRes.error && localStation()) setTimeout(() => { if (revision === exceptionsLoadRevision.current) void loadExcecoes(); }, 3000);
       if (!exceptionsRes.error) storeCachedMusicExceptions(owner, exceptions);
       setExcecoes(includePendingMusicExceptions(owner, exceptions));
     }
@@ -296,8 +302,9 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     setLoadingAllCuriosities(false);
 
     const data = settingsRes.data as any;
-    setDefaultCapaUrl(data?.infomusic_excecoes_capa_url || null);
-    setDefaultArtistaUrl(data?.infomusic_excecoes_artista_url || null);
+    const local = localStation() ? await localBlockedDefaults().catch(() => null) : null;
+    setDefaultCapaUrl(local?.cover || data?.infomusic_excecoes_capa_url || null);
+    setDefaultArtistaUrl(local?.artist || data?.infomusic_excecoes_artista_url || null);
     setAiEnabled(data?.infomusic_ai_enabled !== false);
 
     setMonthlyQuota(prev => ({ ...prev, count: data?.infomusic_ai_monthly_count || 0 }));
@@ -334,7 +341,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       const url = await uploadExcecaoImage(file, `excecao-geral-${kind}`);
       if (!url) return;
       const column = kind === "capa" ? "infomusic_excecoes_capa_url" : "infomusic_excecoes_artista_url";
-      const { error } = await supabase
+      const { error } = localStation() ? await localMusicCall("save-blocked-images", { term: null, [kind === "capa" ? "cover" : "artist"]: url }).then(() => ({ error: null })) : await supabase
         .from("user_settings")
         .upsert({ user_id: user.id, [column]: url } as any, { onConflict: "user_id" });
       if (error) throw error;
@@ -342,7 +349,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       try {
         invalidateMusicExceptionsCache(effectiveUserId || user.id);
       } catch {}
-      toast.success(kind === "capa" ? "Capa geral das exceções salva!" : "Foto geral do artista salva!");
+      toast.success(kind === "capa" ? "Capa padrão salva!" : "Artista padrão salvo!");
     } catch (e) {
       console.error(e);
       toast.error("Erro no upload da imagem geral");
@@ -352,7 +359,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   const clearDefaultExcecaoImage = async (kind: "capa" | "artista") => {
     if (!user) return;
     const column = kind === "capa" ? "infomusic_excecoes_capa_url" : "infomusic_excecoes_artista_url";
-    const { error } = await supabase
+    const { error } = localStation() ? await localMusicCall("save-blocked-images", { term: null, [kind === "capa" ? "cover" : "artist"]: null }).then(() => ({ error: null }), error => ({ error })) : await supabase
       .from("user_settings")
       .upsert({ user_id: user.id, [column]: null } as any, { onConflict: "user_id" });
     if (error) { toast.error("Erro ao remover imagem"); return; }
@@ -360,7 +367,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     try {
       invalidateMusicExceptionsCache(effectiveUserId || user.id);
     } catch {}
-    toast.success("Imagem geral removida");
+    toast.success("Imagem padrão removida");
   };
 
 
@@ -497,6 +504,12 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     try{
       const XLSX=await import('xlsx');const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});const sheet=wb.Sheets[wb.SheetNames[0]];if(!sheet)throw Error('Planilha vazia');
       const {items}=parseCuriositySheet(XLSX.utils.sheet_to_json<Record<string,unknown>>(sheet,{defval:''}));if(!items.length){toast.info('Nenhuma curiosidade válida encontrada.');return;}
+      if(localStation()){
+        const job=createLocalCuriosityImport(prepareLocalCuriosityImport(XLSX.utils.sheet_to_json<Record<string,unknown>>(sheet,{defval:''})).rows);
+        const progress=()=>{const state=job.status();done=state.inserted;setImportProgress(`Importando ${state.processed} de ${state.total}…`);};progress();
+        await job.run(batch=>localMusicCall('import-curiosities',batch),progress);
+        setImportComplete(job.status().inserted);setImportProgress('');return;
+      }
       const existing=await fetchAllInfomusic<InfoMusicRow>(async(from,to)=>{const r=await supabase.from('infomusic').select('*').eq('user_id',owner).order('created_at',{ascending:false}).order('id',{ascending:false}).range(from,to);if(r.error)throw r.error;return r;},500);
       const shared=await loadCuriosityCatalog(owner);const known=new Set([...existing,...shared].filter(r=>r.curiosidade?.trim()).map(r=>importTrackKey(r.artista,r.musica)));
       const byKey=new Map<string,InfoMusicRow>();for(const row of existing){const key=importTrackKey(row.artista,row.musica);if(!byKey.has(key))byKey.set(key,row);}
@@ -774,7 +787,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                       ++exceptionsLoadRevision.current;
                       if(terms.length)queueMusicExceptionTerms(owner,terms);
                       setExcecoes(current=>includePendingMusicExceptions(owner,current));
-                      if(navigator.onLine){
+                      if(navigator.onLine||localStation()){
                         try { await syncQueuedMusicExceptionTerms(owner); ++exceptionsLoadRevision.current; setExcecoes(current=>includePendingMusicExceptions(owner,[...readCachedMusicExceptions(owner),...current])); await loadExcecoes(); window.dispatchEvent(new Event(MUSIC_EXCEPTIONS_CHANGED)); toast.success("Palavras-chave confirmadas no banco"); }
                         catch(error){ console.warn("[InfoMusic] Regras aguardando sincronização",error); toast.warning("Palavras salvas localmente. Sincronização online pendente."); }
                       } else {toast.success("Palavras salvas neste dispositivo (offline)");}
@@ -785,76 +798,6 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                 </DialogContent>
               </Dialog>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-[9px] font-black uppercase tracking-wider text-gray-400">Imagens gerais</span>
-              {/* Capa geral da lista */}
-              <div className="flex items-center gap-1">
-                {defaultCapaUrl ? (
-                  <button
-                    type="button"
-                    title="Capa geral da lista (clique para trocar)"
-                    onClick={() => pickImage((f) => void saveDefaultExcecaoImage("capa", f))}
-                    className="relative h-7 w-7 rounded-md overflow-hidden border-2 border-amber-300 shadow-sm"
-                  >
-                    <img src={defaultCapaUrl} alt="Capa geral das exceções" className="h-full w-full object-cover" />
-                  </button>
-                ) : (
-                  <Button
-                    size="icon"
-                    variant="outline"
-                    className="h-6 w-6 text-amber-600 border-amber-200 hover:bg-amber-50 rounded-full bg-white/50"
-                    title="Cadastrar capa geral (vale para toda a lista de exceções)"
-                    onClick={() => pickImage((f) => void saveDefaultExcecaoImage("capa", f))}
-                  >
-                    <ImagePlus size={10} />
-                  </Button>
-                )}
-                {defaultCapaUrl && (
-                  <button
-                    type="button"
-                    className="text-gray-300 hover:text-red-500"
-                    title="Remover capa geral"
-                    onClick={() => void clearDefaultExcecaoImage("capa")}
-                  >
-                    <X size={10} />
-                  </button>
-                )}
-              </div>
-
-              {/* Artista geral da lista */}
-              <div className="flex items-center gap-1">
-                {defaultArtistaUrl ? (
-                  <button
-                    type="button"
-                    title="Foto geral do artista (clique para trocar)"
-                    onClick={() => pickImage((f) => void saveDefaultExcecaoImage("artista", f))}
-                    className="relative h-7 w-7 rounded-md overflow-hidden border-2 border-blue-300 shadow-sm"
-                  >
-                    <img src={defaultArtistaUrl} alt="Artista geral das exceções" className="h-full w-full object-cover" />
-                  </button>
-                ) : (
-                  <Button
-                    size="icon"
-                    variant="outline"
-                    className="h-6 w-6 text-blue-600 border-blue-200 hover:bg-blue-50 rounded-full bg-white/50"
-                    title="Cadastrar foto de artista geral (vale para toda a lista de exceções)"
-                    onClick={() => pickImage((f) => void saveDefaultExcecaoImage("artista", f))}
-                  >
-                    <Plus size={10} />
-                  </Button>
-                )}
-                {defaultArtistaUrl && (
-                  <button
-                    type="button"
-                    className="text-gray-300 hover:text-red-500"
-                    title="Remover foto geral do artista"
-                    onClick={() => void clearDefaultExcecaoImage("artista")}
-                  >
-                    <X size={10} />
-                  </button>
-                )}
-              </div>
-            </div>
           </div>
 
           <div style={{ overflowX: "auto", borderRadius: 16, border: "1px solid #E5F5FB", flex: 1, backgroundColor: "rgba(255, 255, 255, 0.3)" }}>
@@ -862,11 +805,24 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
               <thead>
                 <tr style={{ background: "#F59E0B", color: "#FFFFFF" }}>
                   <th style={{ padding: "12px 14px", textAlign: "left", fontWeight: 800, letterSpacing: 1.2, textTransform: "uppercase", fontSize: 10, whiteSpace: "nowrap" }}>Termo</th>
-                  <th style={{ padding: "12px 14px", textAlign: "center", fontWeight: 800, letterSpacing: 1.2, textTransform: "uppercase", fontSize: 10, whiteSpace: "nowrap", width: 60 }}>Imagens</th>
+                  <th style={{ padding: "12px 14px", textAlign: "center", fontWeight: 800, letterSpacing: 1.2, textTransform: "uppercase", fontSize: 10, whiteSpace: "nowrap", width: 120 }}>Imagens</th>
                   <th style={{ padding: "12px 14px", textAlign: "center", fontWeight: 800, letterSpacing: 1.2, textTransform: "uppercase", fontSize: 10, whiteSpace: "nowrap", width: 60 }}>Ação</th>
                 </tr>
               </thead>
               <tbody>
+                <tr style={{ background: "#EEF4FF", color: "#0A2540" }}>
+                  <td style={{ padding: "12px 14px" }}>
+                    <div style={{ fontWeight: 800, fontSize: 13 }}>Imagem padrão</div>
+                    <div style={{ fontSize: 11, color: "#64748b" }}>Vale para toda música sem imagem própria</div>
+                  </td>
+                  <td style={{ padding: "12px 14px" }}>
+                    <div className="flex items-start justify-center gap-1">
+                      <BlockedArtSlot kind="capa" isDefault own={defaultCapaUrl} onPick={() => pickImage((f) => void saveDefaultExcecaoImage("capa", f))} onClear={() => void clearDefaultExcecaoImage("capa")} />
+                      <BlockedArtSlot kind="artista" isDefault own={defaultArtistaUrl} onPick={() => pickImage((f) => void saveDefaultExcecaoImage("artista", f))} onClear={() => void clearDefaultExcecaoImage("artista")} />
+                    </div>
+                  </td>
+                  <td />
+                </tr>
                 {excecoes.map((exc, idx) => (
                   <tr 
                     key={exc.id} 
@@ -880,8 +836,6 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                       {(() => {
                         const ownCapa = exc.capa_url || null;
                         const ownArtista = (exc as any).artista_url || null;
-                        const effCapa = ownCapa || defaultCapaUrl;
-                        const effArtista = ownArtista || defaultArtistaUrl;
                         const saveOwn = async (kind: "capa" | "artista", file: File) => {
                           try {
                             const url = await uploadExcecaoImage(file, `excecao-${kind}-${exc.id}`);
@@ -898,7 +852,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                             if (!data?.id) throw new Error("O banco não confirmou a atualização da imagem.");
                             invalidateMusicExceptionsCache(user?.id);
                             loadExcecoes();
-                            toast.success(kind === "capa" ? "Capa específica atualizada!" : "Foto específica do artista atualizada!");
+                            toast.success(kind === "capa" ? "Capa desta música salva!" : "Artista desta música salvo!");
                           } catch {
                             toast.error("Erro no upload");
                           }
@@ -915,47 +869,12 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                           if (error || !data?.id) { toast.error(error?.message || "O banco não confirmou a remoção."); return; }
                           invalidateMusicExceptionsCache(user?.id);
                           loadExcecoes();
-                          toast.success("Voltou a usar a imagem geral da lista");
+                          toast.success("Voltou a usar a imagem padrão");
                         };
-                        const Slot = ({ kind, own, eff, color }: { kind: "capa" | "artista"; own: string | null; eff: string | null; color: string }) => (
-                          <div className="flex flex-col items-center gap-0.5">
-                            <button
-                              type="button"
-                              onClick={() => pickImage((f) => void saveOwn(kind, f))}
-                              title={own
-                                ? `Imagem específica desta ${kind === "capa" ? "capa" : "foto de artista"} (clique para trocar)`
-                                : eff
-                                  ? "Usando a imagem geral da lista (clique para cadastrar uma específica)"
-                                  : `Cadastrar ${kind === "capa" ? "capa" : "foto do artista"}`}
-                              className="relative h-8 w-8 rounded-md overflow-hidden border-2 flex items-center justify-center bg-white/70"
-                              style={{ borderColor: own ? color : eff ? `${color}55` : "#E5E7EB", opacity: own ? 1 : eff ? 0.75 : 1 }}
-                            >
-                              {eff ? (
-                                <img src={eff} alt="" className="h-full w-full object-cover" />
-                              ) : kind === "capa" ? (
-                                <ImagePlus size={12} className="text-gray-400" />
-                              ) : (
-                                <Plus size={12} className="text-gray-400" />
-                              )}
-                            </button>
-                            {own ? (
-                              <button
-                                type="button"
-                                className="text-[8px] font-black uppercase text-gray-300 hover:text-red-500"
-                                onClick={() => void clearOwn(kind)}
-                                title="Remover imagem específica e voltar à imagem geral"
-                              >
-                                própria ✕
-                              </button>
-                            ) : (
-                              <span className="text-[8px] font-black uppercase text-gray-300">{eff ? "geral" : "—"}</span>
-                            )}
-                          </div>
-                        );
                         return (
-                          <div className="flex items-start justify-center gap-2">
-                            <Slot kind="capa" own={ownCapa} eff={effCapa} color="#F59E0B" />
-                            <Slot kind="artista" own={ownArtista} eff={effArtista} color="#3B82F6" />
+                          <div className="flex items-start justify-center gap-1">
+                            <BlockedArtSlot kind="capa" own={ownCapa} fallback={defaultCapaUrl} onPick={() => pickImage((f) => void saveOwn("capa", f))} onClear={() => void clearOwn("capa")} />
+                            <BlockedArtSlot kind="artista" own={ownArtista} fallback={defaultArtistaUrl} onPick={() => pickImage((f) => void saveOwn("artista", f))} onClear={() => void clearOwn("artista")} />
                           </div>
                         );
                       })()}
@@ -986,7 +905,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                 ))}
                 {excecoes.length === 0 && (
                   <tr>
-                    <td colSpan={2} style={{ padding: "40px 0", textAlign: "center", opacity: 0.4, fontStyle: "italic" }}>Nenhuma música bloqueada</td>
+                    <td colSpan={3} style={{ padding: "40px 0", textAlign: "center", opacity: 0.4, fontStyle: "italic" }}>Nenhuma música bloqueada</td>
                   </tr>
                 )}
               </tbody>
@@ -1138,10 +1057,10 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                   }}
                 >
                   <td style={{ padding: "12px 14px", whiteSpace: "nowrap", opacity: 0.7, fontWeight: 500 }}>
-                    {new Date(r.created_at).toLocaleDateString("pt-BR")}
+                    {r.created_at ? new Date(r.created_at).toLocaleDateString("pt-BR") : "—"}
                   </td>
                   <td style={{ padding: "12px 14px", whiteSpace: "nowrap", opacity: 0.7, fontWeight: 500 }}>
-                    {new Date(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {r.created_at ? new Date(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "—"}
                   </td>
                   <td style={{ padding: "12px 14px" }}>
                     <div style={{ fontWeight: 700, fontSize: 13 }}>{r.musica}</div>
@@ -1160,6 +1079,11 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
                         className="h-7 px-2 text-[10px] font-bold text-[#0055ff] hover:bg-blue-50 border border-[#0055ff]/20"
                         onClick={async () => {
                           if (!user) return;
+                          if (localStation()) {
+                            try { await localMusicCall("show-curiosity", { curiosidade: r.curiosidade }); toast.success("Curiosidade enviada ao XML!"); }
+                            catch (e) { toast.error(/no_song_on_air/.test(String(e)) ? "Não há música no ar agora. Tente de novo quando a próxima começar." : "Não foi possível enviar ao XML."); }
+                            return;
+                          }
                           try {
                             await mergeUserDashboardItems(effectiveUserId || user.id, {
                               music_curiosity_manual: r.curiosidade,

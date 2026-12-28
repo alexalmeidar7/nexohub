@@ -1,0 +1,13 @@
+Options -Indexes
+DirectoryIndex index.php
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^dados(/|$) - [F,L]
+  RewriteRule \.(sqlite|sqlite-wal|sqlite-shm|hash)$ - [F,L]
+</IfModule>
+<FilesMatch "\.(sqlite|hash|txt)$">
+  Require all denied
+</FilesMatch>
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+</IfModule>

@@ -10,6 +10,10 @@ on:
         description: "Digite exatamente DEPLOY para autorizar a publicação no site"
         required: true
         type: string
+      admin_hash:
+        description: "Somente release/hostinger-master: SHA-256 da chave da gestao (nunca a chave)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -21,7 +25,7 @@ concurrency:
 jobs:
   deploy:
     # Desktop-only releases still run validation and publish the HMD installer.
-    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[hmd-only]') }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/release/hostinger-master') && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[hmd-only]')) }}
     runs-on: ubuntu-latest
     environment:
       name: production
@@ -91,3 +95,29 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/ci/hostinger_ftp_target.py public
+
+  # Tabela master e Link Bio: envia so a pasta nexo-master. O resto do site fica como esta.
+  master:
+    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/hostinger-master') && inputs.confirm_deploy == 'DEPLOY' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolver e validar destino FTP
+        id: ftpdir
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_SERVER_DIR: ${{ secrets.FTP_SERVER_DIR }}
+        run: python3 scripts/ci/hostinger_ftp_target.py resolve
+      - name: Enviar a tabela master e o Link Bio
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_SERVER_DIR: ${{ steps.ftpdir.outputs.server_dir }}
+          ADMIN_HASH: ${{ inputs.admin_hash }}
+        run: python3 -u scripts/ci/hostinger_master_deploy.py

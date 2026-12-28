@@ -42,9 +42,11 @@ export default function LocalMusicHomologation({operational=false,expectedOwner,
       // The file is chosen in the Música no Ar screen: start reading as soon as it is.
       else if(autoStart)timer=setTimeout(check,3000);
     }).catch(e=>{if(mounted)setError(message(e));});
-    check();onReady?.();
+    check();
     return()=>{mounted=false;clearTimeout(timer);};
-  },[config,login,desktop,autoStart,onReady]);
+  },[config,login,desktop,autoStart]);
+  // The Música no Ar screen opens on every computer; only the principal reads the automation file.
+  useEffect(()=>{if(login)onReady?.();},[login,onReady]);
   useEffect(()=>{
     if(!config||!login?.writer||!reader||!desktop?.readLocalMusicSource||!desktop.localMusic)return;
     const storageKey=(operational?"housemix:music-operational:observation:":"housemix:music-homologation:observation:")+config.owner+":"+config.sourceOwner;

@@ -1,5 +1,6 @@
 import type { LocalProgramsRequest } from "@/hooks/useLocalCommercial";
 import { LocalChannel, localFunction, VIDEO_BUCKET, videoBucket } from "./localServices";
+import { localMusicTables } from "./localMusicTables";
 import { createLocalTableClient, type LocalRecord, type LocalTables } from "./localTableClient";
 
 /**
@@ -109,7 +110,8 @@ export function stationTables(request: LocalProgramsRequest, settingsId: string)
       },
     } },
     sub_users: { rows: () => [], ignoreWrites: true },
-    musicas_tocadas: { rows: () => [], ignoreWrites: true },
+    // Info Music: last played, songs without a text, saved curiosities and blocked songs.
+    ...localMusicTables(),
     xml_upload_history: here, prompt_templates: here, programa_automacoes: here, custom_news_sites: here,
     selected_news: here, selected_cotacoes: here, escalada_news: here,
     news_cache: { rows: () => [], ignoreWrites: true },

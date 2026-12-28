@@ -36,7 +36,7 @@ function createLocalMusicApi(env, fetchRequest=fetch) {
     renew:env.HOUSEMIX_PRIMARY_SESSION_RENEWAL_APPROVED==="true"&&api.loopback?api.renew:null,
     read:async token=>projectMusic(await api.read(token)),
     distributionStatus:api.distributionStatus,
-    binding:api.binding,catalog:api.catalog,saveCuriosity:api.saveCuriosity,saveBlocked:api.saveBlocked,importCuriosities:api.importCuriosities,
+    binding:api.binding,catalog:api.catalog,saveCuriosity:api.saveCuriosity,saveBlocked:api.saveBlocked,saveBlockedImages:api.saveBlockedImages,showCuriosity:api.showCuriosity,importCuriosities:api.importCuriosities,
     write:api.write,
     replay:(token,operation)=>api.write(token,operation,true),
     watch:(token,replica,onSnapshot,onError)=>api.watch(token,replica,state=>onSnapshot(projectMusic(state)),onError),

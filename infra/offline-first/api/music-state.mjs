@@ -18,7 +18,10 @@ export function validateMusicInput(input,now=Date.now()) {
   if(!!artista.trim()!==!!musica.trim())return null;
   return {start_ms,artista:artista.trim(),musica:musica.trim(),duration_seconds,cover};
 }
-export function musicTransition(previous,input,terms,curiosity,now=Date.now()) {
+// The curiosity stays for the whole song; the next song replaces it.
+const CURIOSITY_MS=12*60*60*1000;
+// blocked: {cover,artist} of a blocked song (its name never leaves this state).
+export function musicTransition(previous,input,terms,curiosity,now=Date.now(),blocked=null) {
   if(previous&&input.start_ms<previous.start_ms)return {error:"stale_music_start"};
   const playable=validTrack(input.artista,input.musica,terms);
   const identity=createHash("sha256").update(JSON.stringify([label(input.artista),label(input.musica)])).digest("hex");
@@ -29,6 +32,8 @@ export function musicTransition(previous,input,terms,curiosity,now=Date.now()) {
   const explicitBreak=breaks.has(label(input.artista))||breaks.has(label(input.musica));
   const state={...input,identity,playable,public_break:explicitBreak,public_break_duration:explicitBreak?input.duration_seconds:0,artista:playable?input.artista:"",musica:playable?input.musica:"",
     cover:playable?input.cover:"",duration_seconds:playable?input.duration_seconds:0,curiosity:text,
-    curiosity_expires_ms:text?(fresh?now+20000:previous.curiosity_expires_ms):null};
+    curiosity_expires_ms:text?(fresh?now+CURIOSITY_MS:previous.curiosity_expires_ms):null};
+  const images=!playable&&!explicitBreak?blocked:null;
+  if(images&&(images.cover||images.artist))state.blocked_images={cover:images.cover||"",artist:images.artist||""};
   return {state,recordPlay:playable&&fresh};
 }

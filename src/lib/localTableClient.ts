@@ -111,6 +111,7 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
     private filters: Filter[] = [];
     private sort: { column: string; ascending: boolean }[] = [];
     private max?: number;
+    private skip = 0;
     private one?: "single" | "maybe";
     private action: "select" | "insert" | "update" | "upsert" | "delete" = "select";
     private payload?: unknown;
@@ -134,6 +135,7 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
     not(column: string, op: Filter["op"], value: unknown) { this.filters.push({ column, op, value, not: true }); return this; }
     order(column: string, options?: { ascending?: boolean }) { this.sort.push({ column, ascending: options?.ascending !== false }); return this; }
     limit(count: number) { this.max = count; return this; }
+    range(from: number, to: number) { this.skip = from; this.max = Math.max(0, to - from + 1); return this; }
     maybeSingle() { this.one = "maybe"; return this; }
     single() { this.one = "single"; return this; }
     private match(row: Row) {
@@ -174,7 +176,7 @@ export function createLocalTableClient(request: LocalProgramsRequest, owner: str
         const rows = [...current];
         for (const { column, ascending } of [...this.sort].reverse())
           rows.sort((a, b) => String(a[column] ?? "").localeCompare(String(b[column] ?? ""), "pt-BR", { numeric: true }) * (ascending ? 1 : -1));
-        return this.shape(this.max === undefined ? rows : rows.slice(0, this.max));
+        return this.shape(this.max === undefined ? rows : rows.slice(this.skip, this.skip + this.max));
       }
       const written: Row[] = [];
       if (this.action === "insert" || this.action === "upsert") {

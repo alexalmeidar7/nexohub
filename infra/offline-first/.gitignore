@@ -35,3 +35,4 @@
 !schema/037_local_audiencia.sql
 !schema/038_local_change_journal.sql
 !schema/039_local_channels.sql
+!schema/040_local_music_master.sql

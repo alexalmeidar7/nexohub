@@ -70,6 +70,8 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     owner: owner.toLowerCase(),
     get serverHostname() { return origin?.hostname; },
     localWriterAllowed, loopback,
+    // Any answer means the computer with the station's database was found.
+    async ping() { await sendWithRecovery("/health", "GET", () => ({ method: "GET", redirect: "error", signal: AbortSignal.timeout(5000) })); return true; },
     async session(credentials) {
       const { email, password, resume, remember } = credentials ?? {};
       // The station session from the single House Mix login: a new module session, no e-mail or password asked again.
@@ -286,6 +288,14 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     saveBlocked(token, edit) {
       if (domain !== "music" || !localWriterAllowed) throw new Error("music_lan_read_only");
       return request("/v1/music/blocked", {method:"PUT",token,body:edit});
+    },
+    saveBlockedImages(token, edit) {
+      if (domain !== "music" || !localWriterAllowed) throw new Error("music_lan_read_only");
+      return request("/v1/music/blocked-images", {method:"PUT",token,body:edit});
+    },
+    showCuriosity(token, edit) {
+      if (domain !== "music" || !localWriterAllowed) throw new Error("music_lan_read_only");
+      return request("/v1/music/curiosity-now", {method:"PUT",token,body:edit});
     },
     importCuriosities(token, rows) {
       if (domain !== "music" || !localWriterAllowed) throw new Error("music_lan_read_only");

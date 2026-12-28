@@ -159,7 +159,7 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
   }
   // Once per computer: images that came in the copy but were left without a link (online addresses ending in "?t=…").
   async function relinkMedia(){
-    const done=path.join(root,"media-relink-1.json");
+    const done=path.join(root,"media-relink-2.json");
     if(fs.existsSync(done)||!fs.existsSync(profileFile))return null;
     const saved=load(),s=stateOf(root);
     if(!saved?.archiveId||!s.media)return null;

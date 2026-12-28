@@ -120,6 +120,30 @@ let updateCheckInFlight = false;
 let updateDownloaded = false;
 let updateCheckTimer = null;
 let latestUpdateStatus = { status: "idle" };
+// The opening and updating screens. They only tell what is happening: any problem with them shows the House Mix as before.
+let openingScreen = null, opening = null, openingShow = null, updateScreen = null, updateNotes = "";
+function startOpening() {
+  if (isLocutor || isProgramsHomologation || (!app.isPackaged && process.env.HOUSEMIX_SPLASH !== "true")) return;
+  try {
+    const { createSplash, createOpening } = require("./splash.cjs");
+    const end = () => { const screen = openingScreen; openingScreen = null; try { openingShow?.(); } catch {} setTimeout(() => screen?.close(), 150); };
+    let latest = null;
+    openingScreen = createSplash({ BrowserWindow, kind: "opening", icon: path.join(__dirname, "assets", "house-mix.ico"),
+      onRetry: () => { opening?.retrying(); if (latest === "TL-01") mainWindow?.webContents.reload(); else if (pairedWorkstation) void findPrincipal(); else void localRuntime.repairNow().catch(() => {}); },
+      onClose: () => app.quit(), onGone: () => { openingScreen = null; opening?.finish(); } });
+    const show = next => { latest = next.erro ? /Código (\S+)$/.exec(next.t)?.[1] ?? null : null; openingScreen?.set(next); };
+    // What this computer has to wait for is known a moment later (which kind of computer it is).
+    show({ v: "v. " + app.getVersion(), k: "agora:", t: "iniciando o House Mix...", erro: false });
+    openingWaits = options => { opening = createOpening({ version: app.getVersion(), show, done: end, ...options }); opening.server(localRuntime.detail()); opening.refresh(); };
+  } catch (error) { openingScreen?.close(); openingScreen = null; opening = null; writeLocalServerLog("opening screen unavailable reason=" + String(error?.message ?? "").replace(/[^A-Za-z0-9_ .-]/g, "").slice(0, 80)); }
+}
+let openingWaits = null;
+/** The secondary asks for the principal until it answers; the screen shows it after 25 s. */
+async function findPrincipal() {
+  for (let n = 0; n < 400 && opening && !opening.finished(); n++) {
+    try { await createLocalProgramApi(workstationEnvironment(pairedWorkstation, process.env)).ping(); opening?.principal(); return; } catch { await new Promise(done => setTimeout(done, 3000)); }
+  }
+}
 let updateInstallTimer = null;
 let installingDownloadedUpdate = false;
 let localMusicSources = null;
@@ -552,6 +576,7 @@ function configureDesktopIpc() {
   let lastLocalMusic = null;
   const forwardLocalMusic = payload => {
     lastLocalMusic = payload;
+    if (payload) opening?.song();
     for (const win of BrowserWindow.getAllWindows()) {
       if (isVmixControlWindow(win)) try { win.webContents.send("housemix:local-music-update", payload); } catch {}
     }
@@ -937,14 +962,15 @@ function configureDesktopIpc() {
   });
   ipcMain.handle("housemix:install-update", async (event) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
-        !isTrustedDesktopRenderer(event) || !updateDownloaded || installingDownloadedUpdate) return false;
+        !isTrustedDesktopRenderer(event) || installingDownloadedUpdate || updateScreen) return false;
+    if (!updateDownloaded && latestUpdateStatus.status !== "available") return false;
     const version = latestUpdateStatus.version;
     const { response } = await dialog.showMessageBox(mainWindow, {
-      type: "question", buttons: ["Agora não", "Instalar e reiniciar"], defaultId: 0, cancelId: 0,
-      message: "Instalar a versão " + version + " do House Mix Desktop?",
-      detail: "O aplicativo será reiniciado. Escolha um horário seguro para a emissora."
+      type: "question", buttons: ["Agora não", "Atualizar agora"], defaultId: 0, cancelId: 0,
+      message: "Atualizar o House Mix para a versão " + version + "?",
+      detail: "Você continua trabalhando enquanto baixa. Quando terminar, o House Mix fecha, instala e abre de novo. Escolha um horário seguro para a emissora."
     });
-    return response === 1 && version === latestUpdateStatus.version && installDownloadedUpdate();
+    return response === 1 && version === latestUpdateStatus.version && updateWithScreen();
   });
   ipcMain.handle("housemix:assets-init", (_event, slug) => ensureAccountLocalAssetFolders(slug));
   const programSessions = new WeakMap();
@@ -1298,7 +1324,11 @@ function configureDesktopIpc() {
         : undefined, operationalMusic && localWorkspace ? createTrackArtwork({
           cacheImage: (url, hint) => { const folder = stationXmlFolders()[0]; return folder ? cacheImageFileUrl(url, hint, folder) : null; },
           onReady: () => { void sink.refresh().catch(() => {}); },
-        }) : undefined);
+        }) : undefined, operationalMusic && localWorkspace ? async images => {
+          const folder = stationXmlFolders()[0];
+          const file = value => folder && value ? localMediaFilesXml(value, folder) : "";
+          return { cover: await file(images.cover), artist: await file(images.artist) };
+        } : undefined);
       const rewriteMusic = () => { void sink.refresh().then(result => { if (result) send("housemix:local-music-xml-status", {path:result.path,ok:true}); }, () => {}); };
       if (operationalMusic && localWorkspace) localXmlRefresh.add(rewriteMusic);
       const runtime = createLocalMusicRuntime({ api, directory,
@@ -1338,6 +1368,8 @@ function configureDesktopIpc() {
     if (operation === "enqueue") return previous.runtime.enqueue(value);
     if (operation === "catalog") return previous.runtime.catalog(value);
     if (operation === "save-blocked") return previous.runtime.saveBlocked(value);
+    if (operation === "save-blocked-images") return previous.runtime.saveBlockedImages(value);
+    if (operation === "show-curiosity") return previous.runtime.showCuriosity(value);
     if (operation === "import-curiosities") return previous.runtime.importCuriosities(value);
     if (operation === "save-curiosity") return previous.runtime.saveCuriosity(value);
     if (operation === "flush") return previous.runtime.flush();
@@ -1488,6 +1520,33 @@ function isVmixControlWindow(win) {
       (url.pathname === "/vmix-control" || url.pathname.startsWith("/vmix-control/"));
   } catch { return false; }
 }
+/** Downloads (when needed) and installs, on the updating screen. A failed download leaves the House Mix working. */
+async function updateWithScreen() {
+  let splash = null;
+  try {
+    splash = require("./splash.cjs");
+    updateScreen = splash.createSplash({ BrowserWindow, kind: "updating", icon: path.join(__dirname, "assets", "house-mix.ico"),
+      onRetry: () => { updateScreen?.close(); updateScreen = null; void updateWithScreen(); }, onClose: () => { updateScreen?.close(); updateScreen = null; }, onGone: () => { updateScreen = null; } });
+    updateScreen.set(splash.downloadState(latestUpdateStatus.version, updateNotes));
+  } catch { updateScreen = null; }
+  const version = latestUpdateStatus.version, status = next => { latestUpdateStatus = next; if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("housemix:update-status", next); };
+  const failed = (reason, code) => {
+    updateScreen?.set({ d: "não terminou", k: reason, t: "O House Mix continua funcionando na versão atual. Código " + code, erro: true });
+    return false;
+  };
+  if (!updateDownloaded) {
+    status({ status: "downloading", version, percent: 0 });
+    try { await desktopAutoUpdater.downloadUpdate(); } catch (error) {
+      writeLocalServerLog("update download failed reason=" + String(error?.code ?? error?.message ?? "").replace(/[^A-Za-z0-9_ .-]/g, "").slice(0, 80));
+      status({ status: "available", version, percent: 0 });
+      return failed("o download parou. Confira a internet", "AT-01");
+    }
+    for (let n = 0; n < 50 && !updateDownloaded; n++) await new Promise(done => setTimeout(done, 100));
+  }
+  updateScreen?.set({ d: "fechando o House Mix / 100%", p: 100, k: "agora:", t: "guardando o que está aberto...", erro: false });
+  const installed = await installDownloadedUpdate();
+  return installed || failed("não foi possível começar a instalação", "AT-06");
+}
 async function installDownloadedUpdate() {
   if(activation?.isBusy())return false;
   if (!updateDownloaded || !desktopAutoUpdater || installingDownloadedUpdate) return false;
@@ -1506,6 +1565,8 @@ async function installDownloadedUpdate() {
       isQuitting = true;
       await localRuntime.quit().catch(() => {});
     }
+    // The House Mix closes now: this screen follows the install until the new version opens.
+    if (!isLocutor) require("./update-progress.cjs").startInstallScreen({ exe: app.getPath("exe"), version: latestUpdateStatus.version });
     // NSIS: silent install AND restart House Mix automatically afterwards.
     desktopAutoUpdater.quitAndInstall(true, true);
     return true;
@@ -1611,7 +1672,8 @@ function configureAutoUpdater() {
   try {
     ({ autoUpdater: desktopAutoUpdater } = require("electron-updater"));
     if (isLocutor) desktopAutoUpdater.channel = "locutor";
-    desktopAutoUpdater.autoDownload = true;
+    // The download starts when the operator asks for the update, and is followed on its own screen.
+    desktopAutoUpdater.autoDownload = isLocutor;
     // Install only when explicitly requested, not on normal exit.
     desktopAutoUpdater.autoInstallOnAppQuit = false;
     desktopAutoUpdater.autoRunAppAfterInstall = true;
@@ -1620,12 +1682,15 @@ function configureAutoUpdater() {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("housemix:update-status", status);
     };
     desktopAutoUpdater.on("checking-for-update", () => publishStatus({ status: "checking" }));
-    desktopAutoUpdater.on("update-available", (info) => { updateDownloaded = false; publishStatus({ status: "available", version: info.version, percent: 0 }); });
-    desktopAutoUpdater.on("download-progress", (progress) => publishStatus({
-      ...latestUpdateStatus,
-      status: "downloading",
-      percent: Math.max(0, Math.min(100, Math.round(progress.percent || 0)))
-    }));
+    desktopAutoUpdater.on("update-available", (info) => {
+      if (updateDownloaded || latestUpdateStatus.status === "downloading") return;
+      updateNotes = info.releaseNotes ?? "";
+      publishStatus({ status: "available", version: info.version, percent: 0 });
+    });
+    desktopAutoUpdater.on("download-progress", (progress) => {
+      publishStatus({ ...latestUpdateStatus, status: "downloading", percent: Math.max(0, Math.min(100, Math.round(progress.percent || 0))) });
+      try { updateScreen?.set(require("./splash.cjs").downloadState(latestUpdateStatus.version, updateNotes, progress)); } catch {}
+    });
     desktopAutoUpdater.on("update-not-available", () => publishStatus({ status: "idle" }));
     desktopAutoUpdater.on("error", () => {
       if (latestUpdateStatus.status !== "downloaded") publishStatus({ status: "idle" });
@@ -1718,12 +1783,16 @@ function createMainWindow() {
     mainWindow.webContents.send("housemix:player-oauth-callback", pendingPlayerOAuthCallback);
     pendingPlayerOAuthCallback = null;
   });
-  mainWindow.once("ready-to-show", () => {
-    mainWindow.maximize(); mainWindow.show();
+  const showMain = () => {
+    openingShow = null;
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.maximize(); mainWindow.show(); mainWindow.focus();
     if (takeVmixUpdateRestore(app.getPath("userData"), app.getVersion())) {
       setTimeout(() => openRestoredVmixControl(), 700);
     }
-  });
+  };
+  if (opening && !opening.finished()) openingShow = showMain;
+  mainWindow.once("ready-to-show", () => { if (openingShow) opening.windowReady(); else showMain(); });
   mainWindow.on("closed", () => { mainWindow = null; });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -1801,6 +1870,7 @@ const startLocalRuntime = () => localRuntime.start();
 function publishLocalServerStatus(status, detail) {
   if (detail?.phase === "failed") localServerProblem = { code: detail.code, message: detail.message, cause: detail.cause, at: detail.at };
   else if (detail?.phase === "ready" || detail?.phase === "inactive") localServerProblem = null;
+  opening?.server(detail);
   if (!mainWindow || mainWindow.isDestroyed()) return;
   mainWindow.webContents.send("housemix:local-server-status", status);
   mainWindow.webContents.send("housemix:local-server-detail", detail);
@@ -1871,6 +1941,7 @@ function startWeatherReplica() {
 
 app.whenReady().then(async () => {
   try {
+    startOpening();
     if (app.isPackaged && (!isProgramsHomologation || localWorkspace) && !isLocutor && process.platform === "win32" && safeStorage.isEncryptionAvailable()) {
       workstationPairing = createWorkstationPairing({ filename: path.join(app.getPath("userData"), "workstation-pairing.enc"), encryption: safeStorage });
       const profile = await workstationPairing.load();
@@ -1917,6 +1988,8 @@ app.whenReady().then(async () => {
       await registerRendererProtocol();
       if (!pairedWorkstation) void startLocalRuntime();
       if (!isLocutor) ndiBridge = startNdiBridge({ executablePath: path.join(app.isPackaged ? process.resourcesPath : __dirname, "runtime", "ndi-bridge", "NexoHubBridge.exe") });
+      openingWaits?.({ runtime: Boolean(primarySession), secondary: Boolean(pairedWorkstation), music: Boolean(localSession) });
+      if (pairedWorkstation && opening) void findPrincipal();
       createMainWindow();
       // The station updates from the public releases (GitHub) in local mode too; nothing goes to the cloud.
       if (!isLocutor) { configureAutoUpdater(); scheduleDesktopUpdates(); }
@@ -1931,6 +2004,7 @@ app.whenReady().then(async () => {
     if (!isLocutor) void startLocalRuntime();
     startWeatherReplica();
     if (!isLocutor) ndiBridge = startNdiBridge({ executablePath: path.join(app.isPackaged ? process.resourcesPath : __dirname, "runtime", "ndi-bridge", "NexoHubBridge.exe") });
+    openingWaits?.({});
     createMainWindow();
     if (activation) watchPlanASchedule();
     const startupOAuthCallback = process.argv.find((arg) => arg.startsWith("housemix://desktop/oauth-callback"));

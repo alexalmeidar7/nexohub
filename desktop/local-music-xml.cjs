@@ -15,7 +15,8 @@ function renderLocalMusicXml(snapshot,now=Date.now(),art=null){
   const xml='<?xml version="1.0" encoding="UTF-8"?>\n<items>\n  <dados>\n'+
     Object.entries(fields).map(([key,value])=>"    <"+key+">"+esc(value)+"</"+key+">").join("\n")+"\n  </dados>\n</items>";
   if(!validReplicaXml("musica.xml",xml))throw Error("invalid_music_xml_contract");
-  if(!playable||!art)return xml;
+  // A blocked song shows only its images: the name stays blank.
+  if((!playable&&!state?.blocked_images)||!art)return xml;
   // Album cover and artist photo: only PNG files already saved on this computer.
   const file=value=>typeof value==="string"&&/^file:\/\/\/[^\s<>"']+\.png$/i.test(value)?value:"";
   return xml.replace("<musica_capa></musica_capa>",()=>"<musica_capa>"+esc(file(art.cover))+"</musica_capa>")
@@ -23,7 +24,7 @@ function renderLocalMusicXml(snapshot,now=Date.now(),art=null){
 }
 // approvedTarget: one musica.xml path, or a function giving the current list of paths (the station's
 // online folders, radiofm and radiofm991, once known). Every path gets the same file.
-function createLocalMusicXmlSink(directory,scope,approvedTarget,artwork){
+function createLocalMusicXmlSink(directory,scope,approvedTarget,artwork,blocked){
   if(typeof scope!=="string"||!/^[a-f0-9]{64}$/.test(scope))throw Error("invalid_music_xml_scope");
   const check=filename=>{
     if(typeof filename!=="string"||!path.isAbsolute(filename)||path.basename(filename)!=="musica.xml")throw Error("invalid_music_xml_target");
@@ -46,7 +47,7 @@ function createLocalMusicXmlSink(directory,scope,approvedTarget,artwork){
         const files=targets();
         if(cursor<latest)return {path:files[0],changed:false};
         const state=snapshot.state;
-        const xml=renderLocalMusicXml(snapshot,Date.now(),artwork&&state?.playable?artwork(state.musica,state.artista):null);
+        const xml=renderLocalMusicXml(snapshot,Date.now(),artwork&&state?.playable?artwork(state.musica,state.artista):state?.blocked_images&&blocked?await blocked(state.blocked_images).catch(()=>null):null);
         let first;
         for(const filename of files){
           await fs.mkdir(path.dirname(filename),{recursive:true});

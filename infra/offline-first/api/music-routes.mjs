@@ -1,4 +1,5 @@
 import { validateMusicInput,musicTransition,label,validTrack } from "./music-state.mjs";
+import { blockedImages,findCuriosity } from "./music-texts.mjs";
 import { validCursor } from "./program-routes.mjs";
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const loadMusicEvents=(db,tenant,after)=>db`
@@ -67,9 +68,10 @@ export function registerMusicRoutes(app,db,authenticateDevice,resolveSession,wak
       }
       const [current]=await tx`SELECT sequence::text,data FROM housemix_local_music_state WHERE tenant_id=${tenant}`;
       const blocked=await tx`SELECT term FROM housemix_local_music_blocked WHERE tenant_id=${tenant} AND active`;
-      const [catalog]=await tx`SELECT curiosity FROM housemix_local_music_curiosities WHERE tenant_id=${tenant} AND artist_key=${label(input.artista)} AND title_key=${label(input.musica)}`;
+      const curiosity=await findCuriosity(tx,tenant,input.artista,input.musica);
+      const images=await blockedImages(tx,tenant,input.artista,input.musica);
       const terms=blocked.map(row=>row.term);
-      const transition=musicTransition(current?.data,input,terms,catalog?.curiosity);
+      const transition=musicTransition(current?.data,input,terms,curiosity,Date.now(),images);
       // Only durable replay may recover a missed older play. It cannot roll the
       // current state backwards, resurrect a blocked track or overwrite history.
       const historical=replay&&transition.error==="stale_music_start";

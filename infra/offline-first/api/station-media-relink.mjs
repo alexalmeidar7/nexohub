@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { commercialImageType } from "./commercial-data.mjs";
 import { appendCommercialRevision, storeCommercialMedia } from "./commercial-routes.mjs";
+import { label } from "./music-state.mjs";
 import { appendProgramEvent } from "./program-journal.mjs";
 
 const objectPath = /^https:\/\/[a-z0-9]+\.supabase\.co\/storage\/v1\/object\/(public|authenticated|sign)\/([^?#\s]+)(?:\?[^#\s]*)?$/;
@@ -69,6 +70,15 @@ export async function relinkStationMedia(tx, { tenant, device, subject, readObje
     await tx`UPDATE housemix_local_programs SET version=${row.version + 1},data=${tx.json(data)} WHERE tenant_id=${tenant} AND id=${row.id}`;
     await appendProgramEvent(tx, { tenant, id: row.id, device, subject, operation: randomUUID(), version: row.version + 1, data });
     count("programs");
+  }
+  // Covers and artists of the blocked songs came in the original records, not in the table the House Mix uses.
+  for (const { record } of await tx`SELECT record FROM housemix_music_source_rows WHERE tenant_id=${tenant} AND kind='blocked'
+      AND record::text LIKE '%/storage/v1/object/%' ORDER BY id`) {
+    const term = label(record.termo), [cover, artist] = [await walk(record.capa_url ?? null), await walk(record.artista_url ?? null)].map(value => typeof value === "string" && value.startsWith("/__housemix") ? value : null);
+    if (!term || (!cover && !artist)) continue;
+    const updated = await tx`UPDATE housemix_local_music_blocked SET cover_url=coalesce(cover_url,${cover}),artist_url=coalesce(artist_url,${artist})
+      WHERE tenant_id=${tenant} AND term=${term} AND ((cover_url IS NULL AND ${cover}::text IS NOT NULL) OR (artist_url IS NULL AND ${artist}::text IS NOT NULL)) RETURNING term`;
+    if (updated.length) count("blocked");
   }
   result.missing = missing.size;
   return result;

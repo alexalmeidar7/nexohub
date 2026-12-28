@@ -8,11 +8,15 @@ test("play identity, repeat, blocking and stale updates",()=>{
   assert.equal(first.recordPlay,true);
   assert.equal(first.state.curiosity,"Curiosidade");
   assert.equal(musicTransition(first.state,song,[],"Different",now+1000).recordPlay,false);
-  assert.equal(musicTransition(first.state,song,[],"Different",now+21000).state.curiosity,"");
+  assert.equal(musicTransition(first.state,song,[],"Different",now+170000).state.curiosity,"Curiosidade","stays for the whole song");
   assert.equal(musicTransition(first.state,{...song,start_ms:now-1},[],null,now).error,"stale_music_start");
   assert.equal(musicTransition(first.state,{...song,musica:"Outra"},[],null,now).error,"music_start_conflict");
   const blocked=musicTransition(first.state,{...song,start_ms:now+1000},["ARTISTA"],"Not allowed",now+1000);
-  assert.equal(blocked.recordPlay,false);assert.equal(blocked.state.musica,"");assert.equal(blocked.state.curiosity,"");
+  assert.equal(blocked.recordPlay,false);assert.equal(blocked.state.blocked_images,undefined);
+  const masked=musicTransition(first.state,{...song,start_ms:now+1000},["ARTISTA"],"",now+1000,{cover:"/c",artist:""});
+  assert.deepEqual(masked.state.blocked_images,{cover:"/c",artist:""});assert.equal(masked.state.artista,"");
+  assert.equal(musicTransition(first.state,{...song,start_ms:now+1000,artista:"BREAK",musica:"BREAK"},[],"",now+1000,{cover:"/c",artist:""}).state.blocked_images,undefined);
+  assert.equal(blocked.state.musica,"");assert.equal(blocked.state.curiosity,"");
   assert.equal(musicTransition(blocked.state,{...song,start_ms:now+2000},[],null,now+2000).recordPlay,true);
   assert.equal(validateMusicInput({...song,start_ms:now+5001},now),null);
   assert.equal(validateMusicInput({...song,cover:"file:///private"},now),null);

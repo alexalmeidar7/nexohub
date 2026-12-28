@@ -16,7 +16,7 @@ function programRoute(method, path) {
   if (method === "GET") return stationReads.test(path);
   return method === "POST" && sessionPosts.has(path) || stationWrites[method]?.test(path) === true;
 }
-const musicWrites = { PUT: new Set(["/v1/music/curiosities", "/v1/music/blocked"]), POST: new Set(["/v1/music/curiosities/import"]) };
+const musicWrites = { PUT: new Set(["/v1/music/curiosities", "/v1/music/blocked", "/v1/music/blocked-images", "/v1/music/curiosity-now"]), POST: new Set(["/v1/music/curiosities/import"]) };
 // A full House Mix reads its XML feeds every few seconds and opens whole screens at once.
 const requestsPerMinute = 3000;
 

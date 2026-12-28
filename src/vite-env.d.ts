@@ -44,7 +44,7 @@ interface Window {
     restartDesktop?: () => Promise<boolean>;
     onPlanADue?: (callback: () => void) => () => void;
     onLocalServerProblem?: (callback: (problem: HouseMixLocalServerProblem | null) => void) => () => void;
-    localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush" | "catalog" | "save-curiosity" | "save-blocked" | "import-curiosities" | "distribution-status" | "last", value?: unknown) => Promise<unknown>;
+    localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush" | "catalog" | "save-curiosity" | "save-blocked" | "save-blocked-images" | "show-curiosity" | "import-curiosities" | "distribution-status" | "last", value?: unknown) => Promise<unknown>;
     onLocalMusic?: (callback: (snapshot: unknown) => void) => () => void;
     onLocalMusicXmlStatus?: (callback: (status: {path:string;ok:boolean}) => void) => () => void;
     onLocalMusicStatus?: (callback: (status: unknown) => void) => () => void;

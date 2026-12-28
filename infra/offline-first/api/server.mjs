@@ -29,6 +29,8 @@ import { createTelemetry } from "./telemetry.mjs";
 import { startTvPublic } from "./tv-public.mjs";
 import { seedKnownChannels } from "./tv-channel-seed.mjs";
 import { storeEmbeddedLogos } from "./station-logo.mjs";
+import { fillTexts } from "./music-texts.mjs";
+import { startMasterSync } from "./master-sync.mjs";
 import { applySchemaUpgrades } from "./schema-upgrades.mjs";
 import { resolveApiHost, resolveLocalDatabase, resolveSnapshotLan } from "./network-config.mjs";
 import { resolveTlsOptions } from "./tls-config.mjs";
@@ -768,6 +770,7 @@ let stopNexo=()=>{};
 let stopAdsReplay = () => {};
 let stopInteractivityReplay = () => {};
 let stopBlitzExpiry = () => {};
+let stopMaster = () => {};
 let stopVmix = async () => {};
 let stopTv = async () => {};
 server.listen(port, host, () => {
@@ -783,6 +786,14 @@ server.listen(port, host, () => {
     const tv = startTvPublic(db, { port: Number(process.env.HOUSEMIX_TV_PORT || 8791),
       onError: error => console.warn("House Mix TV data unavailable: " + (error?.code ?? "error")) });
     stopTv = tv.stop;
+  }
+  if (programsEnabled && musicEnabled) {
+    // Curiosities shared by all stations and the public Link Bio page. Only the principal runs this server.
+    fillTexts(db).catch(() => console.warn("House Mix music texts not prepared")).then(() => {
+      if (process.env.HOUSEMIX_MASTER === "false") return;
+      stopMaster = startMasterSync(db, { ...(process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {}), wake: wakeMusic,
+        onError: error => console.warn("House Mix master table: " + String(error?.message ?? error).replace(/[^A-Za-z0-9_ .-]/g, "").slice(0, 80)) }).stop;
+    });
   }
   if (programsEnabled) {
     storeEmbeddedLogos(db).catch(() => console.warn("House Mix station logo not moved to the image store"));
@@ -858,6 +869,7 @@ async function shutdown() {
   stopAdsReplay();
   stopInteractivityReplay();
   stopBlitzExpiry();
+  stopMaster();
   musicRealtime?.close();
   lanMusicRealtime?.close();
   commercialRealtime?.close();

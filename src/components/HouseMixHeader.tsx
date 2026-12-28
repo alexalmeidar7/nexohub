@@ -1467,13 +1467,13 @@ export default function HouseMixHeader({
               </span>
               <button
                 type="button"
-                disabled={updateStatus.status !== "downloaded"}
+                disabled={updateStatus.status === "downloading"}
                 onClick={() => {
-                  if (updateStatus.status === "downloaded") void window.houseMixDesktop?.installUpdate();
+                  if (updateStatus.status !== "downloading") void window.houseMixDesktop?.installUpdate();
                 }}
                 className="rounded-full bg-blue-800/80 px-3 py-1 text-[10px] font-bold whitespace-nowrap transition hover:bg-blue-900 disabled:cursor-wait disabled:opacity-70"
               >
-                {updateStatus.status === "available" ? "download automático" : updateStatus.status === "downloaded" ? "Instalar agora" : "baixando..."}
+                {updateStatus.status === "downloading" ? "baixando..." : "Atualizar agora"}
               </button>
             </div>
           )}
