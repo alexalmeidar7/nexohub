@@ -20,21 +20,38 @@ export default function NexoPluginsPage({ onOpenAccess }: { onOpenAccess?: () =>
   const [busy, setBusy] = useState(false);
   const reload = useCallback(() => versions?.({ op: "list" }).then(value => setComputer(value as Computer), () => {}), [versions]);
   useEffect(() => { void reload(); }, [reload]);
+  // Asked again while the page is open (it may stay minimized for days), and soon after a failure.
   useEffect(() => {
-    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 12_000);
-    let active = true;
-    fetch(HMD_RELEASES_API, { headers: { Accept: "application/vnd.github+json" }, signal: controller.signal })
-      .then(async response => { if (!response.ok) throw new Error("releases"); const list = parseDesktopReleases(await response.json()); if (active) setReleases(list); })
-      .catch(() => { if (active) setReleases([]); }).finally(() => clearTimeout(timeout));
-    return () => { active = false; clearTimeout(timeout); controller.abort(); };
+    let active = true, timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      let next = 300_000;
+      try {
+        const response = await fetch(HMD_RELEASES_API, { headers: { Accept: "application/vnd.github+json" }, cache: "no-cache", signal: AbortSignal.timeout(12_000) });
+        if (!response.ok) throw new Error("releases");
+        const list = parseDesktopReleases(await response.json()); if (active) setReleases(list);
+      } catch { next = 60_000; if (active) setReleases(before => before ?? []); }
+      if (active) timer = setTimeout(() => void ask(), next);
+    };
+    void ask();
+    return () => { active = false; clearTimeout(timer); };
   }, []);
-  const newest = releases?.[0], current = computer?.current ?? newest?.version ?? "", published = releases?.find(item => item.version === current);
-  const newer = Boolean(computer && newest && compareVersions(newest.version, computer.current) > 0);
-  const shown = computer ? published : newest, keptNow = computer?.kept.some(item => item.version === current);
+  // The program's own search for updates: the same version that the notice at the top offers.
+  const [offer, setOffer] = useState<{ status: string; version?: string; percent?: number } | null>(null);
+  useEffect(() => {
+    const desktop = window.houseMixDesktop; if (!versions || !desktop?.getUpdateStatus) return;
+    let live = true; void desktop.getUpdateStatus().then(value => { if (live) setOffer(value); }, () => {});
+    const off = desktop.onUpdateStatus?.(value => setOffer(value)); return () => { live = false; off?.(); };
+  }, [versions]);
+  const offered = offer?.version && ["available", "downloading", "downloaded"].includes(offer.status) ? offer.version : "";
+  const newest = releases?.[0], installed = computer?.current ?? "";
+  const next = computer ? [newest?.version ?? "", offered].filter(item => item && compareVersions(item, installed) > 0).sort(compareVersions).pop() ?? "" : "";
+  // A newer version comes first, in large; without one, the version of this computer.
+  const current = next || installed || newest?.version || "", shown = releases?.find(item => item.version === current), keptNow = computer?.kept.some(item => item.version === current);
   const changes = shown?.changes.length ? shown.changes : knownChanges(current);
   // Two others: the ones kept in this computer first, then the published ones.
   const others = [...(computer?.kept ?? []).map(item => ({ version: item.version, date: item.savedAt, kept: true, url: "" })),
-    ...(releases ?? []).filter(item => !computer?.kept.some(kept => kept.version === item.version)).map(item => ({ version: item.version, date: item.publishedAt, kept: false, url: item.downloadUrl }))]
+    ...(next && !computer?.kept.some(item => item.version === installed) ? [{ version: installed, date: "", kept: true, url: "" }] : []),
+    ...(releases ?? []).filter(item => item.version !== installed && !computer?.kept.some(kept => kept.version === item.version)).map(item => ({ version: item.version, date: item.publishedAt, kept: false, url: item.downloadUrl }))]
     .filter(item => item.version !== current).sort((a, b) => compareVersions(b.version, a.version)).slice(0, 2);
   const locutores = (releases ?? []).filter(item => item.locutorDownloadUrl), locutor = locutores[0];
   const change = async () => {
@@ -50,9 +67,10 @@ export default function NexoPluginsPage({ onOpenAccess }: { onOpenAccess?: () =>
       <div ref={colored("background", "#0055ff")} className="keep-white flex min-h-[380px] flex-col px-8 py-8 text-white">
         <h2 ref={colored("color", "#fff")} className="text-[30px] font-extrabold leading-[1.1] tracking-[-.5px]">House Mix Desktop</h2><p ref={colored("color", "#fff")} className="mt-1.5 text-[15px]">O sistema completo da rádio.</p>
         <p ref={colored("color", "#fff")} className="mt-auto text-[56px] font-extrabold leading-none tracking-[-2px]">{current || "…"}</p>
-        <p ref={colored("color", "#fff")} className="mb-6 mt-2 text-[15px]">{computer ? `Instalada neste computador.${newer ? ` Existe a ${newest!.version}.` : releases?.length ? " É a mais nova." : ""}` : releases ? "Versão mais nova." : "Consultando…"}</p>
+        <p ref={colored("color", "#fff")} className="mb-6 mt-2 text-[15px]">{next ? `Versão nova. Neste computador está a ${installed}.` : computer ? `Instalada neste computador.${releases?.length ? " É a mais nova." : ""}` : releases ? "Versão mais nova." : "Consultando…"}</p>
         <div className="flex flex-wrap gap-2.5">
-          <button type="button" ref={element => { asTyped(element); colored("color", "#0055ff")(element); colored("background", "#fff")(element); }} className={white} disabled={!shown && !keptNow}
+          {offered === current && next && <button type="button" ref={element => { asTyped(element); colored("color", "#0055ff")(element); colored("background", "#fff")(element); }} className={white} disabled={offer?.status === "downloading"} onClick={() => void window.houseMixDesktop?.installUpdate()}>{offer?.status === "downloading" ? `Baixando ${offer.percent ?? 0}%` : "Atualizar agora"}</button>}
+          <button type="button" ref={element => { asTyped(element); const second = Boolean(next && offered === current); colored("color", second ? "#fff" : "#0055ff")(element); colored("background", second ? "rgba(255,255,255,.16)" : "#fff")(element); }} className={white} disabled={!shown && !keptNow}
             onClick={() => keptNow ? void versions!({ op: "save", version: current }).then(saved => { if (saved) toast.success("Instalador salvo."); }, () => toast.error("Não foi possível salvar o instalador.")) : shown && open(shown.downloadUrl)}>Baixar instalador</button>
           {shown && <button type="button" ref={element => { asTyped(element); colored("background", "rgba(255,255,255,.16)")(element); }} className={soft} onClick={() => copy(shown.downloadUrl)}>Copiar link</button>}</div>
       </div>
@@ -61,8 +79,8 @@ export default function NexoPluginsPage({ onOpenAccess }: { onOpenAccess?: () =>
         {changes.length ? <ul className="mb-6 mt-2.5 list-disc space-y-1.5 pl-5 text-[14.5px] leading-relaxed text-slate-700">{changes.map(item => <li key={item}>{item}</li>)}</ul> : <p className="mb-6 mt-2.5 text-sm text-slate-600">{releases ? "Sem notas para esta versão." : "Consultando…"}</p>}
         <h3 className="text-base font-extrabold">Outras versões</h3>
         {!others.length && <p className="mt-2 text-sm text-slate-600">Aparecem aqui a partir da próxima atualização. O House Mix guarda sempre as duas anteriores neste computador.</p>}
-        {others.map(item => <div key={item.version} className="mt-3 flex flex-wrap items-center gap-4 border-t border-slate-200 pt-3"><b className="w-24 text-lg font-extrabold">{item.version}</b><span className="min-w-[160px] flex-1 text-[13.5px] text-slate-600">{day(item.date)}, {item.kept ? "guardada neste computador" : "disponível na internet"}</span>
-          {item.kept ? <button type="button" ref={asTyped} className={small} onClick={() => setAsking(item.version)}>{compareVersions(item.version, current) < 0 ? "Voltar para esta" : "Ir para esta"}</button> : <button type="button" ref={asTyped} className={small} onClick={() => open(item.url)}>Baixar</button>}</div>)}
+        {others.map(item => <div key={item.version} className="mt-3 flex flex-wrap items-center gap-4 border-t border-slate-200 pt-3"><b className="w-24 text-lg font-extrabold">{item.version}</b><span className="min-w-[160px] flex-1 text-[13.5px] text-slate-600">{item.version === installed ? "Instalada neste computador" : `${day(item.date)}, ${item.kept ? "guardada neste computador" : "disponível na internet"}`}</span>
+          {item.version === installed ? null : item.kept ? <button type="button" ref={asTyped} className={small} onClick={() => setAsking(item.version)}>{compareVersions(item.version, installed) < 0 ? "Voltar para esta" : "Ir para esta"}</button> : <button type="button" ref={asTyped} className={small} onClick={() => open(item.url)}>Baixar</button>}</div>)}
         {others.length > 0 && <p className="mt-4 text-[13px] text-slate-600">Voltar de versão não apaga nada do banco da rádio.</p>}
       </div>
     </article>
@@ -82,7 +100,7 @@ export default function NexoPluginsPage({ onOpenAccess }: { onOpenAccess?: () =>
       </div>
     </article>
     {asking && createPortal(<div role="dialog" aria-modal="true" aria-label={`Trocar para a versão ${asking}`} className="fixed inset-0 z-[10000] grid place-items-center bg-[#050914]/70 p-6 text-[#0a2540]"><div className="w-full max-w-[560px] rounded-3xl bg-white px-8 py-7">
-      <h3 className="mb-2 text-xl font-extrabold">{compareVersions(asking, current) < 0 ? "Voltar" : "Ir"} para a versão {asking}?</h3><p className="mb-5 text-[15px] text-slate-700">O House Mix fecha, instala a {asking} e abre de novo. Os dados da rádio continuam como estão.{compareVersions(asking, current) < 0 ? " A atualização automática fica pausada até você ligar de novo." : ""}</p>
-      <div className="flex flex-wrap gap-2.5"><button type="button" disabled={busy} className="inline-flex items-center gap-2 rounded-full bg-[#0055ff] px-6 py-3 text-sm font-extrabold text-white disabled:opacity-60" onClick={() => void change()}>{busy && <Loader2 size={15} className="animate-spin"/>}{compareVersions(asking, current) < 0 ? "Voltar" : "Ir"} para a {asking}</button><button type="button" disabled={busy} className="rounded-full bg-[#eaf0fa] px-6 py-3 text-sm font-extrabold" onClick={() => setAsking("")}>Cancelar</button></div></div></div>, document.body)}
+      <h3 className="mb-2 text-xl font-extrabold">{compareVersions(asking, installed) < 0 ? "Voltar" : "Ir"} para a versão {asking}?</h3><p className="mb-5 text-[15px] text-slate-700">O House Mix fecha, instala a {asking} e abre de novo. Os dados da rádio continuam como estão.{compareVersions(asking, installed) < 0 ? " A atualização automática fica pausada até você ligar de novo." : ""}</p>
+      <div className="flex flex-wrap gap-2.5"><button type="button" disabled={busy} className="inline-flex items-center gap-2 rounded-full bg-[#0055ff] px-6 py-3 text-sm font-extrabold text-white disabled:opacity-60" onClick={() => void change()}>{busy && <Loader2 size={15} className="animate-spin"/>}{compareVersions(asking, installed) < 0 ? "Voltar" : "Ir"} para a {asking}</button><button type="button" disabled={busy} className="rounded-full bg-[#eaf0fa] px-6 py-3 text-sm font-extrabold" onClick={() => setAsking("")}>Cancelar</button></div></div></div>, document.body)}
   </section>;
 }

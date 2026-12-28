@@ -28,7 +28,7 @@ const { startNdiBridge } = require("./ndi-bridge.cjs");
 const { localModeRequestAllowed, localMediaHash, createLocalMediaReader, createTrackArtwork } = require("./local-mode-media.cjs");
 const { fetchVmixApi, createVmixRunner } = require("./vmix-api.cjs");
 const vmixRunner = createVmixRunner();
-let drainingVmix = false;
+let drainingVmix = false, vmixGone = false, openAgain = false;
 // The station's local session (remembered token only, never the password), kept encrypted by Windows (DPAPI).
 let localSession = null, localSessionRemember = true;
 const localSessionFile = () => path.join(app.getPath("userData"), "local-session.bin");
@@ -120,6 +120,7 @@ let localMediaReader = null;
 let isQuitting = false;
 let desktopAutoUpdater = null;
 let updateCheckInFlight = false;
+let askingUpdate = false;
 let updateDownloaded = false;
 let updateCheckTimer = null;
 let latestUpdateStatus = { status: "idle" };
@@ -174,10 +175,13 @@ if (hasSingleInstanceLock) {
   app.on("second-instance", (_event, commandLine) => {
     const callbackUrl = commandLine.find((arg) => arg.startsWith("housemix://desktop/oauth-callback"));
     if (callbackUrl) forwardPlayerOAuthCallback(callbackUrl);
-    if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.houseMixClosing) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
-    }
+    } else if (isQuitting || drainingVmix) {
+      // Opened again while the previous one still closes the database: it opens by itself as soon as that ends.
+      openAgain = true;
+    } else if (app.isReady() && (!opening || opening.finished())) createMainWindow();
   });
   app.on("open-url", (event, callbackUrl) => {
     event.preventDefault();
@@ -1066,12 +1070,17 @@ function configureDesktopIpc() {
         !isTrustedDesktopRenderer(event) || installingDownloadedUpdate || updateScreen) return false;
     if (!updateDownloaded && latestUpdateStatus.status !== "available") return false;
     const version = latestUpdateStatus.version;
+    // Closing this question gives the focus back to the window, and that used to start a new search in the middle: the answer was lost.
+    askingUpdate = true;
     const { response } = await dialog.showMessageBox(mainWindow, {
       type: "question", buttons: ["Agora não", "Atualizar agora"], defaultId: 0, cancelId: 0,
       message: "Atualizar o House Mix para a versão " + version + "?",
       detail: "Você continua trabalhando enquanto baixa. Quando terminar, o House Mix fecha, instala e abre de novo. Escolha um horário seguro para a emissora."
-    });
-    return response === 1 && version === latestUpdateStatus.version && updateWithScreen();
+    }).finally(() => { setTimeout(() => { askingUpdate = false; }, 3000); });
+    if (response !== 1 || updateScreen || installingDownloadedUpdate) return false;
+    if (!latestUpdateStatus.version) latestUpdateStatus = { status: updateDownloaded ? "downloaded" : "available", version, percent: 0 };
+    writeLocalServerLog("update asked version=" + latestUpdateStatus.version);
+    return updateWithScreen();
   });
   ipcMain.handle("housemix:assets-init", (_event, slug) => ensureAccountLocalAssetFolders(slug));
   const programSessions = new WeakMap();
@@ -1726,7 +1735,7 @@ async function installDownloadedUpdate() {
   if(activation?.isBusy())return false;
   if (!updateDownloaded || !desktopAutoUpdater || installingDownloadedUpdate) return false;
   installingDownloadedUpdate = true;
-  await vmixRunner.drain();
+  await Promise.race([vmixRunner.drain(), new Promise(done => setTimeout(done, 8000))]);
   if (updateInstallTimer) clearTimeout(updateInstallTimer);
   if (updateCheckTimer) clearInterval(updateCheckTimer);
   // Do not persist passwords or login tokens. The existing Electron session and
@@ -1743,6 +1752,7 @@ async function installDownloadedUpdate() {
     // The House Mix closes now: this screen follows the install until the new version opens.
     if (!isLocutor) require("./update-progress.cjs").startInstallScreen({ exe: app.getPath("exe"), version: latestUpdateStatus.version });
     // NSIS: silent install AND restart House Mix automatically afterwards.
+    writeLocalServerLog("update installer started version=" + latestUpdateStatus.version);
     desktopAutoUpdater.quitAndInstall(true, true);
     return true;
   } catch {
@@ -1751,16 +1761,27 @@ async function installDownloadedUpdate() {
     return false;
   }
 }
+// The X always closes. A busy or frozen page used to hold the window open, and the recovery below even brought it back:
+// the window leaves the screen at once and, if the page does not finish in a moment, it is ended.
+function closeAtOnce(win) {
+  if (win.houseMixClosing || win.isDestroyed()) return;
+  win.houseMixClosing = true;
+  const started = Date.now();
+  win.hide();
+  const late = setTimeout(() => { if (!win.isDestroyed()) { writeLocalServerLog("window did not answer the close, ended"); win.destroy(); } }, 1500);
+  win.once("closed", () => { clearTimeout(late); if (Date.now() - started > 1000) writeLocalServerLog(`window closed after ${Date.now() - started} ms`); });
+}
 // Recover only local application windows, without restarting the native host.
 function superviseDesktopRenderer(win, initialUrl) {
   const wc = win.webContents;
+  win.on("close", event => { if (!event.defaultPrevented) closeAtOnce(win); });
   let lastUrl = initialUrl;
   let retryTimer = null;
   let stableTimer = null;
   let hangTimer = null;
   let attempts = 0;
   const local = (url) => typeof url === "string" && url.startsWith("housemix://desktop/");
-  const active = () => !isQuitting && !installingDownloadedUpdate && !win.isDestroyed() && !wc.isDestroyed();
+  const active = () => !win.houseMixClosing && !isQuitting && !installingDownloadedUpdate && !win.isDestroyed() && !wc.isDestroyed();
   const log = (reason) => {
     try {
       fs.appendFileSync(path.join(app.getPath("userData"), "renderer-recovery.log"),
@@ -1866,7 +1887,8 @@ function configureAutoUpdater() {
       latestUpdateStatus = status;
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("housemix:update-status", status);
     };
-    desktopAutoUpdater.on("checking-for-update", () => publishStatus({ status: "checking" }));
+    // An update already offered stays on the screen while a new search runs, or fails without internet.
+    desktopAutoUpdater.on("checking-for-update", () => { if (!["available", "downloading", "downloaded"].includes(latestUpdateStatus.status)) publishStatus({ status: "checking" }); });
     desktopAutoUpdater.on("update-available", (info) => {
       if (updateDownloaded || latestUpdateStatus.status === "downloading") return;
       updateNotes = info.releaseNotes ?? "";
@@ -1878,7 +1900,7 @@ function configureAutoUpdater() {
     });
     desktopAutoUpdater.on("update-not-available", () => publishStatus({ status: "idle" }));
     desktopAutoUpdater.on("error", () => {
-      if (latestUpdateStatus.status !== "downloaded") publishStatus({ status: "idle" });
+      if (!["available", "downloading", "downloaded"].includes(latestUpdateStatus.status)) publishStatus({ status: "idle" });
     });
     desktopAutoUpdater.on("update-downloaded", (info) => {
       updateDownloaded = true;
@@ -1891,7 +1913,7 @@ function configureAutoUpdater() {
 }
 
 async function checkForDesktopUpdate() {
-  if (!app.isPackaged || !desktopAutoUpdater || updateCheckInFlight || updateDownloaded) return;
+  if (!app.isPackaged || !desktopAutoUpdater || updateCheckInFlight || updateDownloaded || askingUpdate || updateScreen || latestUpdateStatus.status === "downloading") return;
   if (require("./versions.cjs").paused(app.getPath("userData"))) return;
 
   updateCheckInFlight = true;
@@ -2209,11 +2231,12 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", (event) => {
   if(activation?.isBusy()){event.preventDefault();return;}
-  if (vmixRunner.busy()) {
+  if (vmixRunner.busy() && !vmixGone) {
     event.preventDefault();
     if (!drainingVmix) {
       drainingVmix = true;
-      void vmixRunner.drain().then(() => app.quit());
+      // A vMix that does not answer never holds the House Mix open.
+      void Promise.race([vmixRunner.drain(), new Promise(done => setTimeout(done, 8000))]).then(() => { vmixGone = true; app.quit(); });
     }
     return;
   }
@@ -2228,9 +2251,14 @@ app.on("before-quit", (event) => {
   if (isQuitting || !localRuntime.active()) return;
   event.preventDefault();
   isQuitting = true;
+  // Without a window there is nothing to wait for on the screen: whatever happens, the program ends.
+  setTimeout(() => { writeLocalServerLog("program ended after waiting for the local server"); app.exit(0); }, 40_000).unref();
   void localRuntime.quit().finally(() => app.quit());
 });
 
+// When this process itself stops answering, nothing closes or saves: the log keeps how long, to find the cause.
+{ let last = Date.now(); setInterval(() => { const late = Date.now() - last - 1000; last = Date.now(); if (late > 1500 && late < 600_000) writeLocalServerLog(`program busy for ${late} ms`); }, 1000).unref(); }
+app.on("will-quit", () => { if (openAgain && !installingDownloadedUpdate) { app.relaunch(); } });
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });

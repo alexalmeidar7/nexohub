@@ -24,6 +24,16 @@ export const compareVersions = (a: string, b: string) => { const x = a.split("."
 
 // What each version changed, kept in the program: the page also works without internet.
 const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
+  "1.0.136": [
+    "O botão Atualizar agora volta a funcionar.",
+    "House Mix e vMix Control fecham na hora.",
+    "Esta página mostra a versão nova assim que ela sai.",
+  ],
+  "1.0.135": [
+    "House Mix Online de volta: use fora da rádio, no celular ou no computador.",
+    "Cada aparelho só entra depois de autorizado no computador principal.",
+    "Liga e desliga em Configurações, Computadores e acesso de equipe.",
+  ],
   "1.0.134": [
     "vMix Control: foto e pontos do locutor, capa ao lado da música e tamanho dos botões.",
     "Páginas minimizadas voltam para a barra de baixo e abrem como você deixou.",
