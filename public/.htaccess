@@ -25,6 +25,8 @@
   RewriteBase /
   # nexo-master:inicio (Link Bio das radios, sem depender da nuvem)
   RewriteRule ^b/([A-Za-z0-9-]{3,40})/?$ nexo-master/b.php?slug=$1 [L]
+  # A entrada do site abre o House Mix Online, que usa o banco de cada radio.
+  RewriteRule ^(?:login/?)?$ /online/ [R=302,L]
   # nexo-master:fim
   # Direct mobile pairing links must always reach the SPA.
   RewriteRule ^(positiva|positivafm|interativa|interativafm)/pair/?$ index.html [L,QSA]

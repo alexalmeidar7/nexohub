@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { BriefcaseBusiness, Check, Clapperboard, Headphones, ListChecks, Loader2, Mic, Smartphone, X, type LucideIcon } from "lucide-react";
+import { BriefcaseBusiness, Check, Clapperboard, Headphones, ListChecks, Loader2, Mic, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
+import OnlineSection from "./OnlineSection";
 import LocalStationComputers from "./LocalStationComputers";
 import { accessMessage, TEAM_MODULES, TEAM_NAMES, teamSummary, type TeamCard, type TeamList, type TeamProfile } from "@/lib/teamAccess";
 
@@ -24,7 +25,7 @@ export default function TeamAccessSection({ team, link, scrollHere = false }: { 
   useEffect(() => {
     void reload();
     void team({ op: "network" }).then(value => setOpen((value as { open: boolean }).open), () => {});
-    const timer = window.setInterval(() => void reload(), 15_000);
+    const timer = window.setInterval(() => void reload(), 6_000);
     return () => window.clearInterval(timer);
   }, [reload, team]);
   const act = async (name: string, value: Parameters<typeof team>[0], done: string) => {
@@ -69,14 +70,7 @@ export default function TeamAccessSection({ team, link, scrollHere = false }: { 
             <button type="button" onClick={() => setChoosing(card)} className="rounded-full bg-[#eaf0fa] px-5 py-2.5 text-[13px] font-bold text-[#0a2540] hover:bg-[#dbe6f7]">Escolher funções</button></footer>
         </article>; })}</div>
     </section>
-    {list && (list.onlineEnabled || list.devices.length > 0) && <section aria-label="House Mix online">
-      <h3 ref={asTyped} className="scroll-mt-4 text-lg font-extrabold">House Mix online</h3><p className="mb-4 text-sm text-slate-600">Celulares e computadores de fora da rádio só entram depois que você autoriza.</p>
-      {!list.devices.length && <p className="rounded-2xl bg-white p-5 text-sm text-slate-600">Nenhum aparelho pediu acesso ainda.</p>}
-      <div className="space-y-2">{list.devices.map(item => <div key={item.id} className="flex flex-wrap items-center gap-3 rounded-2xl bg-white px-5 py-3.5">
-        <Smartphone size={20} className="shrink-0 text-[#0055ff]"/><div className="min-w-[180px] flex-1"><strong className="block text-sm">{item.label}</strong><span ref={asTyped} className="text-[13px] text-slate-600">{item.email}</span></div>
-        {item.waiting ? <button type="button" disabled={Boolean(busy)} onClick={() => void act("approve", { op: "approve", id: item.id }, "Aparelho autorizado.")} className="rounded-full bg-[#0055ff] px-5 py-2 text-[13px] font-bold text-white">Autorizar</button> : <span className="text-[13px] font-semibold text-emerald-700">Autorizado</span>}
-        <button type="button" ref={asTyped} disabled={Boolean(busy)} className={link2} onClick={() => void act("remove", { op: "remove", id: item.id }, "Aparelho removido.")}>{item.waiting ? "Recusar" : "Remover"}</button></div>)}</div>
-    </section>}
+    {list && <OnlineSection list={list} busy={busy} act={act}/>}
     {choosing && <ChooseModules card={choosing} onClose={() => setChoosing(null)} onSave={async modules => { if (await act("modules", { op: "modules", profile: choosing.profile, modules }, "Funções salvas.")) setChoosing(null); }}/>}
   </div>;
 }

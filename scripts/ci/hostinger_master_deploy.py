@@ -1,4 +1,4 @@
-"""Publish hostinger/nexo-master only. Nothing is deleted and the rest of the site is not touched.
+"""Publish hostinger/nexo-master and the House Mix Online (hostinger/online) only. Nothing is deleted and the rest of the site is not touched.
 
 The routes (.htaccess) are added last, and only after PHP and SQLite answered on the real server.
 """
@@ -15,6 +15,7 @@ from ftplib import error_perm
 from hostinger_ftp_target import open_ftp, close_ftp
 
 ROOT = Path("hostinger/nexo-master").resolve()
+ONLINE = Path("hostinger/online").resolve()
 REMOTE = os.environ["FTP_SERVER_DIR"].rstrip("/") or "."
 PUBLIC = os.environ.get("PUBLIC_SITE", "https://housemix.nexobrasil.net")
 LONG = re.compile(r"  # nexo-master:inicio.*?# nexo-master:fim\n", re.S)
@@ -46,7 +47,7 @@ def main():
         ftp.cwd(REMOTE)
         base = ftp.pwd()
 
-        def store(relative, data):
+        def store(relative, data, once=False):
             ftp.cwd(base)
             *folders, name = relative.split("/")
             for folder in folders:
@@ -55,6 +56,14 @@ def main():
                 except error_perm:
                     ftp.mkd(folder)
                     ftp.cwd(folder)
+            ftp.voidcmd("TYPE I")
+            if once:
+                # The name carries the content: the same name and size is the same file.
+                try:
+                    if ftp.size(name) == len(data):
+                        return
+                except error_perm:
+                    pass
             ftp.storbinary(f"STOR {name}", io.BytesIO(data))
             ftp.voidcmd("TYPE I")
             if ftp.size(name) != len(data):
@@ -85,18 +94,40 @@ def main():
                 if exc.code in (403, 404):
                     continue
             sys.exit(f"::error::{secret} ficou aberto na internet. As rotas nao foram ligadas.")
+        # House Mix Online: the pieces first, the page last. Until it answers, the site's entrance stays as it was.
+        if not (ONLINE / "index.html").is_file():
+            sys.exit("::error::O House Mix Online nao foi gerado.")
+        pieces = sorted((p for p in ONLINE.rglob("*") if p.is_file()), key=lambda p: (p.name == "index.html", str(p)))
+        for path in pieces:
+            relative = path.relative_to(ONLINE).as_posix()
+            store("online/" + relative, path.read_bytes(), once=relative.startswith("assets/"))
+        for attempt in range(6):
+            try:
+                if "House Mix Online" in get(f"online/?t={time.time_ns()}")[1]:
+                    break
+            except Exception as exc:
+                print(f"Conferindo: {type(exc).__name__}", flush=True)
+            time.sleep(4)
+        else:
+            sys.exit("::error::A pagina do House Mix Online nao abriu. A entrada do site continua como estava.")
+        print(f"House Mix Online no ar ({len(pieces)} arquivos).", flush=True)
+        try:
+            get("nexo-master/dados/cloudflare.json")
+            sys.exit("::error::A pasta fechada do site ficou aberta na internet.")
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (403, 404):
+                raise
         ftp.cwd(base)
         current = io.BytesIO()
         ftp.retrbinary("RETR .htaccess", current.write)
         before = current.getvalue()
         after = merge_routes(before.decode("utf-8"), Path("public/.htaccess").read_text("utf-8")).encode()
         if after != before:
-            home = get("index.html")[0]
             store("nexo-master/htaccess-anterior.txt", before)
             store(".htaccess", after)
             time.sleep(3)
             try:
-                if get(f"?t={time.time_ns()}")[0] != home or get(f"login?t={time.time_ns()}")[0] != 200:
+                if any("House Mix Online" not in get(f"{place}?t={time.time_ns()}")[1] for place in ("", "login")) or get(f"nexo-master/index.php?r=saude&t={time.time_ns()}")[0] != 200:
                     raise RuntimeError("resposta diferente")
             except Exception as exc:
                 store(".htaccess", before)

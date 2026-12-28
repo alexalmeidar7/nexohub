@@ -48,6 +48,23 @@ for(const [,path] of pins){
 const pinned=new Set(pins.map(([,p])=>p));
 for(const top of ["node","ndi-bridge"])for(const f of walk(join(runtime,top)))assert(pinned.has(rel(runtime,f)),"unpinned file: "+f);
 
+// 2b. The official Cloudflare program (House Mix Online), checked against the fingerprint GitHub publishes for that file.
+const tunnel=join(runtime,"tunnel"),tunnelExe=join(tunnel,"housemix-tunel.exe");
+rmSync(tunnel,{recursive:true,force:true});mkdirSync(tunnel,{recursive:true});
+{
+  let last;
+  for(let turn=1;turn<=4&&!exists(tunnelExe);turn++)try{
+    const ask=async(url,ms)=>{const r=await fetch(url,{headers:{"user-agent":"housemix-build"},signal:AbortSignal.timeout(ms)});assert(r.ok,"HTTP "+r.status);return r;};
+    const release=await (await ask("https://api.github.com/repos/cloudflare/cloudflared/releases/latest",30_000)).json();
+    const asset=release.assets.find(a=>a.name==="cloudflared-windows-amd64.exe");
+    assert(/^sha256:[0-9a-f]{64}$/.test(asset?.digest??"")&&asset.browser_download_url.startsWith("https://github.com/cloudflare/cloudflared/"),"cloudflared release");
+    const bytes=Buffer.from(await (await ask(asset.browser_download_url,600_000)).arrayBuffer());
+    assert.equal(sha256(bytes),asset.digest.slice(7),"cloudflared fingerprint");
+    write(tunnelExe,bytes);console.log("Cloudflare tunnel",release.tag_name,bytes.length);
+  }catch(error){last=error;console.log("Tunnel program, try "+turn+": "+error.message);await new Promise(done=>setTimeout(done,5000*turn));}
+  assert(exists(tunnelExe),"could not download the Cloudflare program: "+last?.message);
+}
+
 // 3. Web bundle in the official mode (catalogue removed, privacy check in vite-plugins/privateStationData.ts).
 rmSync("dist",{recursive:true,force:true});
 run(process.execPath,["node_modules/vite/bin/vite.js","build","--mode","hmd-r5","--base=/"]);

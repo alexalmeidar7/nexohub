@@ -9,7 +9,7 @@ type HouseMixBrandLogoProps = {
 
 /** Marca específica da edição instalada ou online do House Mix. */
 export default function HouseMixBrandLogo({ className = "", variant = "light", desktop }: HouseMixBrandLogoProps) {
-  const isDesktop = desktop ?? (typeof window !== "undefined" && Boolean(window.houseMixDesktop));
+  const isDesktop = desktop ?? (typeof window !== "undefined" && Boolean(window.houseMixDesktop) && !(window as { __houseMixOnline?: boolean }).__houseMixOnline);
 
   return (
     <img

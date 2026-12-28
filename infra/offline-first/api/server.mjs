@@ -32,7 +32,8 @@ import { storeEmbeddedLogos } from "./station-logo.mjs";
 import { fillTexts, hideBlockedOnAir } from "./music-texts.mjs";
 import { startMasterSync } from "./master-sync.mjs";
 import { ensureTeam, registerTeamAccess } from "./team-access.mjs";
-import { startOnlineAccess } from "./online-access.mjs";
+import { createOnlineStation } from "./online-tunnel.mjs";
+import { registerFeedRoute } from "./feed-route.mjs";
 import { startMusicCleaning } from "./music-cleaning.mjs";
 import { registerVmixScores } from "./vmix-scores.mjs";
 import { registerNewsText } from "./news-text.mjs";
@@ -223,7 +224,11 @@ async function authenticateDevice(req, res, next) {
 
 const resolveOperatorSession = registerLocalOperatorRoutes(app, db, authenticateDevice);
 await ensureTeam(db).catch(() => console.warn("House Mix team access not prepared"));
+// House Mix Online: off until the owner turns it on, in the principal.
+const online = process.env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS === "true" && process.env.HOUSEMIX_ENABLE_LOCAL_MUSIC === "true" && process.env.HOUSEMIX_ONLINE !== "false" ? createOnlineStation(db, app, {
+  ...(process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {}), onError: reason => console.warn("House Mix online: " + reason) }) : null;
 registerTeamAccess(app, db, authenticateDevice, resolveOperatorSession, {
+  online,
   certificate: lanTls?.cert ? crypto.createHash("sha256").update(new crypto.X509Certificate(lanTls.cert).raw).digest("hex") : null,
   isOnline: (tenant, id) => distribution.devices(tenant).includes(id),
 });
@@ -325,6 +330,7 @@ if (programsLanEnabled && (!lan || !programsEnabled)) {
 if (programsEnabled) {
   if(process.env.HOUSEMIX_PUBLIC_LOCAL_ADS_APPROVED==="true")registerPublicLocalAds(app,db);
   registerVmixScores(app, db, authenticateDevice, resolveOperatorSession);
+  registerFeedRoute(app, authenticateDevice, resolveOperatorSession);
   registerNewsText(app, db, authenticateDevice, resolveOperatorSession, process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {});
   registerProgramRoutes(app, db, authenticateDevice, resolveOperatorSession,
     (tenant, res, ms) => waitForTenantChange(`programs:${tenant}`, res, ms),
@@ -804,10 +810,7 @@ server.listen(port, host, () => {
       onError: error => console.warn("House Mix TV data unavailable: " + (error?.code ?? "error")) });
     stopTv = tv.stop;
   }
-  // The House Mix from outside: only after the station's tunnel is tested and approved.
-  if (programsEnabled && musicEnabled && process.env.HOUSEMIX_ONLINE_APPROVED === "true") {
-    stopOnline = startOnlineAccess(db, app, { port: Number(process.env.HOUSEMIX_ONLINE_PORT || 8793), onError: error => console.warn("House Mix online unavailable: " + (error?.code ?? "error")) }).stop;
-  }
+  if (online) { stopOnline = online.stop; void online.start().catch(() => console.warn("House Mix online not started")); }
   if (programsEnabled && musicEnabled) {
     stopCleaning = startMusicCleaning(db, async tenant => { if (await hideBlockedOnAir(db, tenant, null)) wakeMusic(tenant); }).stop;
     // Curiosities shared by all stations and the public Link Bio page. Only the principal runs this server.

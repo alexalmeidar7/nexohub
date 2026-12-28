@@ -1,5 +1,5 @@
-// The House Mix opened from outside the station (housemix.nexobrasil.net), through the station's tunnel. Turned off
-// until HOUSEMIX_ONLINE_APPROVED=true. It listens only on this computer: the tunnel is the one that reaches it.
+// The House Mix opened from outside the station (housemix.nexobrasil.net), through the station's tunnel. It only exists
+// while the owner keeps it on (online-tunnel.mjs) and listens only on this computer: the tunnel is the one that reaches it.
 // Each phone or computer waits for the owner's authorization once; then it signs in like any computer of the station,
 // tied to that account. The vMix is never commanded from here.
 import { createServer } from "node:http";
@@ -11,11 +11,28 @@ export const ONLINE_ORIGIN = "https://housemix.nexobrasil.net";
 const hash = value => createHash("sha256").update(value, "utf8").digest();
 const outside = path => /^\/v1\/(?:devices|operators\/(?:provision|manage|revoke|renew)|telemetry|team\/(?:hello|join))(?:\/|$)/.test(path) || /^\/v1\/programs\/commercial\/vmix-/.test(path);
 
-export function createOnlineAccess(db, app, { origin = ONLINE_ORIGIN, now = Date.now } = {}) {
-  const tries = new Map(), budget = new Map();
+export function createOnlineAccess(db, app, { origin = process.env.HOUSEMIX_ONLINE_ORIGIN || ONLINE_ORIGIN, now = Date.now } = {}) {
+  const tries = new Map(), budget = new Map(), seen = new Map();
   const count = (map, who, limit, period) => { const list = (map.get(who) ?? []).filter(at => at > now() - period); map.set(who, list); if (map.size > 5000) map.clear(); return list.length >= limit; };
   const answer = (res, status, value) => { res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }); res.end(JSON.stringify(value)); };
   const read = req => new Promise((resolve, reject) => { let text = ""; req.setEncoding("utf8"); req.on("data", part => { text += part; if (text.length > 4096) { reject(new Error("large")); req.destroy(); } }); req.on("end", () => { try { resolve(JSON.parse(text)); } catch { reject(new Error("json")); } }); req.on("error", reject); });
+  // The page asks this while it waits: only the device's own key, never the password again.
+  async function stateOf(key) {
+    const [device] = await db`SELECT d.status FROM local_devices d JOIN housemix_device_access b ON b.tenant_id=d.tenant_id AND b.device_id=d.id AND b.kind='online' WHERE d.device_key_hash=${hash(key)}`;
+    return !device || device.status === "revoked" ? "refused" : device.status === "active" ? "authorized" : "waiting";
+  }
+  async function ask(req, res) {
+    const { device_key: key } = await read(req);
+    if (!/^[A-Za-z0-9_-]{43}$/.test(key ?? "")) return answer(res, 400, { error: "invalid_online_request" });
+    return answer(res, 200, { state: await stateOf(key) });
+  }
+  const mark = authorization => {
+    const key = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization ?? "")?.[1];
+    if (!key || seen.get(key) > now() - 60_000) return;
+    if (seen.size > 500) seen.clear();
+    seen.set(key, now());
+    db`UPDATE housemix_device_access b SET last_seen_at=now() FROM local_devices d WHERE d.tenant_id=b.tenant_id AND d.id=b.device_id AND b.kind='online' AND d.status='active' AND d.device_key_hash=${hash(key)}`.then(result => { if (!result.count) seen.delete(key); }, () => seen.delete(key));
+  };
   async function enter(req, res, who) {
     const { email, password, device_key: key, label } = await read(req);
     if (typeof email !== "string" || email.length > 254 || typeof password !== "string" || !password || password.length > 256 || !/^[A-Za-z0-9_-]{43}$/.test(key ?? "") || typeof label !== "string" || !label.trim() || label.length > 80 || /[\p{Cc}\p{Cf}]/u.test(label)) return answer(res, 400, { error: "invalid_online_request" });
@@ -35,7 +52,9 @@ export function createOnlineAccess(db, app, { origin = ONLINE_ORIGIN, now = Date
       await tx`INSERT INTO housemix_device_access(tenant_id,device_id,kind,user_subject) VALUES(${station.id},${created.id},'online',${account.user_subject})`;
       return "waiting";
     });
-    return answer(res, state === "refused" ? 403 : 200, { state });
+    if (state === "refused") return answer(res, 403, { state });
+    const [about] = await db`SELECT coalesce(p.data->>'nome',t.display_name) AS name FROM tenants t LEFT JOIN housemix_commercial_records p ON p.tenant_id=t.id AND p.domain='station-profile' AND NOT p.inactive WHERE t.id=${station.id} LIMIT 1`;
+    return answer(res, 200, { state, station: about?.name ?? "" });
   }
   const server = createServer((req, res) => {
     const path = req.url?.split("?", 1)[0] ?? "", from = req.headers.origin;
@@ -47,8 +66,10 @@ export function createOnlineAccess(db, app, { origin = ONLINE_ORIGIN, now = Date
     if (count(budget, who, 1200, 60_000)) return answer(res, 429, { error: "online_busy" });
     budget.get(who).push(now());
     if (req.method === "POST" && path === "/v1/online/enter") return void enter(req, res, who).catch(() => { if (!res.headersSent) answer(res, 400, { error: "invalid_online_request" }); });
+    if (req.method === "POST" && path === "/v1/online/state") return void ask(req, res).catch(() => { if (!res.headersSent) answer(res, 503, { error: "online_unavailable" }); });
     if (outside(path) || !stationRoute(req.method, path)) return answer(res, 404, { error: "not_found" });
     delete req.headers.origin;
+    mark(req.headers.authorization);
     app(req, res);
   });
   server.requestTimeout = 60_000; server.headersTimeout = 10_000; server.maxConnections = 256;

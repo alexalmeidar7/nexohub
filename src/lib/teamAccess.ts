@@ -1,8 +1,8 @@
 // The team accesses of the station (offline House Mix): what each function may open and what it is called.
 export type TeamProfile = "locutor" | "recepcao" | "producao" | "comercial" | "opec";
-export type TeamDevice = { id: string; label: string; online: boolean; since: string };
+export type TeamDevice = { id: string; label: string; online: boolean; since: string; used?: string | null };
 export type TeamCard = { profile: TeamProfile; email: string; key: string; modules: string[]; computers: TeamDevice[] };
-export type TeamList = { onlineEnabled: boolean; profiles: TeamCard[]; devices: (TeamDevice & { email: string | null; waiting: boolean })[] };
+export type TeamList = { online: { enabled: boolean; state: "off" | "starting" | "on" | "error"; reason: string | null; host: string | null } | null; profiles: TeamCard[]; devices: (TeamDevice & { email: string | null; waiting: boolean })[] };
 
 export const TEAM_NAMES: Record<TeamProfile, { name: string; about: string; color: string }> = {
   locutor: { name: "Locutor", about: "Estúdio e no ar", color: "#7C3AED" },
@@ -29,6 +29,8 @@ export function teamSummary(modules: string[], shown = 5) {
 /** Screens of the House Mix that a team access opens. */
 export const teamPages = (modules: string[]) => new Set([...modules.map(key => key === "atendimento" ? "chatbot" : key)]);
 export const isTeamEmail = (value: string) => /^(?:locutor|recepcao|producao|comercial|opec)\.[a-z0-9]{1,63}@housemix\.net$/.test(value.trim().toLowerCase());
+/** The function of a team e-mail; null for the station's own login. */
+export const teamOf = (email: string | null | undefined) => email && isTeamEmail(email) ? email.trim().toLowerCase().split(".")[0] as TeamProfile : null;
 /** Typed key as K7M4-P2X9. */
 export function formatTeamKey(value: string) {
   const text = value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);

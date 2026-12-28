@@ -111,9 +111,13 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       if (domain !== "programs") throw new Error("invalid_team_request");
       if (op === "me") return request("/v1/team/me", { token });
       if (op === "list") return request("/v1/team", { token });
-      if (op === "approve" || op === "remove") {
+      if (op === "online") {
+        if (typeof value.open !== "boolean") throw new Error("invalid_team_request");
+        return request("/v1/team/online", { method: "PUT", token, body: { enabled: value.open } });
+      }
+      if (op === "approve" || op === "remove" || op === "refuse") {
         if (!scriptId(id)) throw new Error("invalid_team_request");
-        return request(`/v1/team/devices/${id}/${op}`, { method: "POST", token, body: {} });
+        return request(`/v1/team/devices/${id}/${op === "refuse" ? "remove" : op}`, { method: "POST", token, body: {} });
       }
       if (!/^(?:locutor|recepcao|producao|comercial|opec)$/.test(profile ?? "")) throw new Error("invalid_team_request");
       if (op === "key") return request(`/v1/team/${profile}/key`, { method: "POST", token, body: {} });

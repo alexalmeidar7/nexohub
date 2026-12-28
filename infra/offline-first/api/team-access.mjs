@@ -36,6 +36,7 @@ export function teamMayWrite(modules, method, path) {
   const domain = /^\/v1\/programs\/commercial\/([a-z-]+)\//.exec(path)?.[1];
   if (domain) return Object.hasOwn(WRITES, domain) && has(WRITES[domain]);
   if (/^\/v1\/programs\/(?:scripts\/|news-text$)/.test(path)) return has(["noticias"]);
+  if (path === "/v1/programs/feed") return has(["noticias", "broadcast", "cenario", "previsao"]);
   if (path === "/v1/programs/vmix-clicks") return has(["vmix"]);
   if (/^\/v1\/programs\/teleprompter-/.test(path)) return has(["tp", "noticias"]);
   if (/^\/v1\/programs\/[a-f0-9-]{36}$/i.test(path)) return has(["programas"]);
@@ -62,7 +63,7 @@ export const normalizeKey = value => String(value ?? "").toUpperCase().replace(/
 export const deriveKey = (key, salt) => scrypt(normalizeKey(key), Buffer.from(salt, "hex"), 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
 export const transcript = ({ nonce, certificate, email, deviceKey, label }) => ["housemix-equipe-1", nonce, certificate, email, sha(deviceKey), label];
 
-export function registerTeamAccess(app, db, authenticateDevice, resolveSession, { certificate = null, now = Date.now, isOnline = () => false } = {}) {
+export function registerTeamAccess(app, db, authenticateDevice, resolveSession, { certificate = null, now = Date.now, isOnline = () => false, online = null } = {}) {
   const nonces = new Map(), failures = new Map(), secrets = new Map();
   const locked = who => { const list = (failures.get(who) ?? []).filter(at => at > now() - 600_000); failures.set(who, list); return list.length >= 8; };
   const failed = who => failures.get(who)?.push(now());
@@ -151,14 +152,18 @@ export function registerTeamAccess(app, db, authenticateDevice, resolveSession, 
     // A station loaded after the server started gets its accesses now.
     await ensureTeam(db);
     const rows = await db`SELECT a.profile,a.access_key,a.modules,o.email FROM housemix_team_access a JOIN local_operator_accounts o ON o.tenant_id=a.tenant_id AND o.user_subject='equipe:'||a.profile WHERE a.tenant_id=${tenant}`;
-    const devices = await db`SELECT d.id,d.label,d.status,d.created_at,b.kind,b.user_subject,o.email FROM housemix_device_access b JOIN local_devices d ON d.tenant_id=b.tenant_id AND d.id=b.device_id
+    const devices = await db`SELECT d.id,d.label,d.status,d.created_at,b.last_seen_at,b.kind,b.user_subject,o.email FROM housemix_device_access b JOIN local_devices d ON d.tenant_id=b.tenant_id AND d.id=b.device_id
       LEFT JOIN local_operator_accounts o ON o.tenant_id=b.tenant_id AND o.user_subject=b.user_subject WHERE b.tenant_id=${tenant} AND d.status<>'revoked' ORDER BY d.created_at LIMIT 200`;
     const seen = row => ({ id: row.id, label: row.label, online: isOnline(tenant, row.id), since: row.created_at });
     const order = Object.keys(TEAM);
-    return res.json({ onlineEnabled: process.env.HOUSEMIX_ONLINE_APPROVED === "true",
+    return res.json({ online: online ? await online.status(tenant) : null,
       profiles: rows.sort((a, b) => order.indexOf(a.profile) - order.indexOf(b.profile)).map(row => ({ profile: row.profile, email: row.email, key: row.access_key.slice(0, 4) + "-" + row.access_key.slice(4), modules: row.modules,
         computers: devices.filter(d => d.kind === "team" && d.user_subject === teamSubject(row.profile)).map(seen) })),
-      devices: devices.filter(d => d.kind === "online").map(d => ({ ...seen(d), email: d.email, waiting: d.status === "pending" })) });
+      devices: devices.filter(d => d.kind === "online").map(d => ({ ...seen(d), email: d.email, waiting: d.status === "pending", used: d.last_seen_at })) });
+  }));
+  app.put("/v1/team/online", ...owner(async (req, res, tenant) => {
+    if (!online || typeof req.body?.enabled !== "boolean") return res.status(400).json({ error: "invalid_online_request" });
+    return res.json(await online.set(tenant, req.body.enabled));
   }));
   app.put("/v1/team/:profile", ...owner(async (req, res, tenant) => {
     const { modules } = req.body ?? {};

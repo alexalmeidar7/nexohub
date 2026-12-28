@@ -282,6 +282,10 @@ CREATE INDEX IF NOT EXISTS housemix_vmix_clicks_time ON housemix_vmix_clicks(ten
 ALTER TABLE housemix_music_cleaning ADD COLUMN IF NOT EXISTS cover_url text;
 ALTER TABLE housemix_music_cleaning ADD COLUMN IF NOT EXISTS artist_url text;
 `},
+  {name: "045_local_online", independent: true, present: "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='housemix_local_music_master' AND column_name='online_enabled') AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='housemix_device_access' AND column_name='last_seen_at') AS present", sql: `
+ALTER TABLE housemix_local_music_master ADD COLUMN IF NOT EXISTS online_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE housemix_device_access ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
+`},
 ];
 const LOCK = 7262033;
 

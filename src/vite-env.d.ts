@@ -33,7 +33,7 @@ interface Window {
     provisionLocalServer?: (station: string) => Promise<boolean>;
     canPairWorkstation?: (recovery?: boolean) => Promise<boolean>;
     pairWorkstation?: (code: string) => Promise<boolean>;
-    teamAccess?: (value: { op: "me" | "list" | "network" | "key" | "modules" | "approve" | "remove"; profile?: string; modules?: string[]; id?: string; open?: boolean }) => Promise<unknown>;
+    teamAccess?: (value: { op: "me" | "list" | "network" | "key" | "modules" | "approve" | "remove" | "refuse" | "online"; profile?: string; modules?: string[]; id?: string; open?: boolean }) => Promise<unknown>;
     teamJoin?: (value: { email: string; password: string; key: string }) => Promise<boolean>;
     stationLink?: (operation: "list" | "create" | "unlink" | { revoke: string }) => Promise<unknown>;
     getLocalServerStatus?: () => Promise<HouseMixLocalServerStatus>;

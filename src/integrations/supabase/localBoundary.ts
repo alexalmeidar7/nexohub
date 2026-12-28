@@ -6,7 +6,7 @@ export function isLocalDesktop(location: Pick<Location, "protocol" | "hostname" 
 }
 
 export const localDesktop = import.meta.env.MODE === "offline-pilot" ||
-  (typeof window !== "undefined" && (isLocalDesktop(window.location) ||
+  (typeof window !== "undefined" && ((window as { __houseMixOnline?: boolean }).__houseMixOnline === true || isLocalDesktop(window.location) ||
     window.location.protocol==="https:" && /^\/housemix-votar\/[a-z0-9][a-z0-9-]{1,62}$/.test(window.location.pathname)));
 export const rejectCloudRequest = async (): Promise<Response> => {
   throw new Error("cloud_unavailable_in_local_hmo");

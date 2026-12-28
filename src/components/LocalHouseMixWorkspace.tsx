@@ -25,6 +25,8 @@ import {installLocalSupabase} from "@/lib/localSupabase";
 import {STATION_SETTINGS_ID} from "@/lib/vmixData";
 import {createPortal} from "react-dom";
 import WindowDock from "./WindowDock";
+import OnlineApproval from "./OnlineApproval";
+import OnlineMobileHome from "./OnlineMobileHome";
 import type {MusicReaderStatus} from "./MusicaNoAr";
 import {writeMusicData} from "@/lib/musicStorageKeys";
 import {getTrackCoverSync} from "@/lib/musicCoverResolver";
@@ -108,6 +110,14 @@ const ownPages:Record<string,(owner:string,open:(page:string)=>void)=>ReactNode>
   cortevideo:()=><CortesVideoPage/>,nexoplugins:(_owner,open)=><NexoPluginsPage onOpenAccess={()=>{sessionStorage.setItem("housemix:abrir-acessos","1");open("configuracoes");}}/>,linkbio:owner=><LinkBioPage effectiveUserId={owner}/>,
   site:owner=><SitePage effectiveUserId={owner}/>,redessociais:()=><SocialMediaPage/>,chatbot:()=><ChatbotHome/>,
 };
+// House Mix Online (the same screens in a browser, outside the station): what depends on the station's computer stays there.
+const isOnline=()=>(window as {__houseMixOnline?:boolean}).__houseMixOnline===true;
+const stationOnly=new Set(["vmix","nexoplugins","configuracoes","site","cortevideo","playerconfig"]);
+function usePhone(){
+  const query="(max-width:819px)",[phone,setPhone]=useState(()=>isOnline()&&window.matchMedia(query).matches);
+  useEffect(()=>{if(!isOnline())return;const media=window.matchMedia(query),change=()=>setPhone(media.matches);media.addEventListener("change",change);return()=>media.removeEventListener("change",change);},[]);
+  return phone;
+}
 const pageTitles:Record<string,string>={programas:"Cadastro de Programas",apresentadores:"Cadastro de Participantes",agenda:"Agenda",
   noticias:"Roteiro de Programa",clientes:"Cadastro de Clientes",blitz:"Blitz Promocionais",logos:"Comercial — Logos",
   testemunhais:"Comercial — Citações",promocoes:"Comercial — Promoções",preroll:"ADS",broadcast:"vMix — Broadcast",cenario:"vMix — Cenários",
@@ -359,6 +369,7 @@ export default function LocalHouseMixWorkspace(){
     void window.houseMixDesktop?.localPrograms?.("status").then(value=>{if(live)setBadge((value as {badge?:string|null}|null)?.badge??null);}).catch(()=>{});
     return()=>{live=false;};
   },[programLogins]);
+  const stationName=(window as {__houseMixStation?:string}).__houseMixStation??"House Mix";
   const signOut=useCallback(()=>{void desktop?.localAccount?.("sign-out").finally(()=>setAccount("signed-out"));},[desktop]);
 
   // A team access (Locutor, Recepção…) sees only its functions; the server refuses the others too.
@@ -373,7 +384,11 @@ export default function LocalHouseMixWorkspace(){
     return()=>{live=false;window.clearInterval(timer);};
   },[desktop,programLogins]);
   const boundTeam=/^(locutor|recepcao|producao|comercial|opec)\.[a-z0-9]+@housemix\.net$/.test(email);
-  const allowed=useMemo(()=>team?teamPages(team.modules):boundTeam?new Set<string>():null,[team,boundTeam]);
+  const allowed=useMemo(()=>{
+    const pages=team?teamPages(team.modules):boundTeam?new Set<string>():isOnline()?new Set([...Object.keys(localPages),...Object.keys(serverPages),"musica"]):null;
+    return pages&&isOnline()?new Set([...pages].filter(name=>!stationOnly.has(name))):pages;
+  },[team,boundTeam]);
+  const phone=usePhone();
 
   if(account==="checking")return <div className="min-h-screen" style={{backgroundColor:"#080d18"}}/>;
   if(account==="signed-out")return <LoginScreen onLocalSignIn={refreshAccount}/>;
@@ -394,18 +409,20 @@ export default function LocalHouseMixWorkspace(){
   const programsReady=programState==="ready"&&request;
   return <div data-app-shell className="h-screen flex flex-col animate-fade-in overflow-hidden relative"
     style={{backgroundColor:"#080d18",backgroundImage:page==="dashboard"?"radial-gradient(ellipse at 15% 0%, rgba(0,101,249,0.22), transparent 42%), radial-gradient(ellipse at 100% 100%, rgba(0,66,163,0.18), transparent 45%)":"none"}}>
-    <Suspense fallback={null}>
+    {!allowed&&badge==="P"&&desktop?.teamAccess&&<OnlineApproval team={desktop.teamAccess}/>}
+    {phone&&page==="dashboard"&&<OnlineMobileHome station={stationName} access={team?TEAM_NAMES[team.profile].name:boundTeam?"":"Login da rádio"} pages={allowed??new Set()} onOpen={navigate} onSignOut={signOut}/>}
+    {!phone&&<><Suspense fallback={null}>
       <FloatingMiniPlayer isBehindPages={page!=="dashboard"} effectiveUserId={mode.config.sourceOwner}/>
     </Suspense>
     <Suspense fallback={null}>
       <FloatingOnAirPresenter isBehindPages={page!=="dashboard"} effectiveUserId={mode.config.sourceOwner}/>
-    </Suspense>
-    <div className="relative z-50">
-      <HouseMixHeader currentPage={page} onNavigate={navigate} onLogout={signOut} userEmail={email} desktopDeviceBadge={team?TEAM_NAMES[team.profile].name:badge}
+    </Suspense></>}
+    {!phone&&<div className="relative z-50">
+      <HouseMixHeader currentPage={page} onNavigate={navigate} onLogout={signOut} userEmail={email} desktopDeviceBadge={team?TEAM_NAMES[team.profile].name:isOnline()?"Online":badge}
         stationId={mode.config.sourceOwner} allowedPages={allowed} onlyAllowed={Boolean(allowed)} showBots={false} localAgenda={localAgenda}
         onOpenVmix={()=>void desktop?.openLocalVmixControl?.()}
         pageTitle={page!=="dashboard"?pageTitles[page]:undefined} onGoBack={minimize}/>
-    </div>
+    </div>}
     <div className="flex-1 flex flex-col min-w-0 h-full overflow-y-auto relative z-20"/>
 
     {/* Reads the automation file, keeps the plays in the local database and writes musica.xml (no screen of its own). */}
@@ -490,6 +507,6 @@ export default function LocalHouseMixWorkspace(){
         </LocalStationAuth>
       </Suspense></div>:<ServerReturnNotice/>}
     </HouseMixWindow>)}
-    {page==="dashboard"&&<WindowDock pages={waiting} music={readerStatus} onOpen={navigate} onClose={close}/>}
+    {page==="dashboard"&&!phone&&<WindowDock pages={waiting} music={readerStatus} onOpen={navigate} onClose={close}/>}
   </div>;
 }

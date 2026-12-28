@@ -100,7 +100,7 @@ jobs:
   master:
     if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/release/hostinger-master') && inputs.confirm_deploy == 'DEPLOY' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     environment:
       name: production
     steps:
@@ -113,7 +113,12 @@ jobs:
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
           FTP_SERVER_DIR: ${{ secrets.FTP_SERVER_DIR }}
         run: python3 scripts/ci/hostinger_ftp_target.py resolve
-      - name: Enviar a tabela master e o Link Bio
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Gerar o House Mix Online
+        run: npm ci --no-audit --no-fund --ignore-scripts && npx vite build -c vite.online.config.ts
+      - name: Enviar a tabela master, o Link Bio e o House Mix Online
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
