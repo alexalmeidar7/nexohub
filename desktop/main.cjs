@@ -12,6 +12,7 @@ const { createRuntimeRepair } = require("./local-runtime-repair.cjs");
 const stationLink = require("./station-link.cjs");
 const { createStationMediaCache } = require("./station-media-cache.cjs");
 const { createWorkstationPairing, workstationEnvironment } = require("./workstation-pairing.cjs");
+const { joinTeam } = require("./team-link.cjs");
 const { createLocalProgramApi } = require("./local-program-api.cjs");
 const { createLocalMusicApi } = require("./local-music-api.cjs");
 const { createLocalMusicRuntime } = require("./local-music-runtime.cjs");
@@ -564,7 +565,7 @@ function configureDesktopIpc() {
       BrowserWindow.getAllWindows().find(isVmixControlWindow);
     if (existing) {
       if (existing.isMinimized()) existing.restore();
-      existing.show(); existing.setAlwaysOnTop(true, "floating"); existing.focus();
+      existing.show(); keepVmixControlAbove(existing); existing.focus();
       return true;
     }
     openRestoredVmixControl();
@@ -602,7 +603,7 @@ function configureDesktopIpc() {
     requireSetupRenderer(event);
     // A secondary has no database: the same login screen signs in to the principal's, over the station network.
     if(pairedWorkstation&&event.sender===mainWindow?.webContents){
-      if(operation==="status")return {available:true,secondary:true,keyCheck:false,signedIn:!!localSession,email:localSession?.email??null,local:true};
+      if(operation==="status")return {available:true,secondary:true,team:pairedWorkstation.team??null,keyCheck:false,signedIn:!!localSession,email:localSession?.email??null,local:true};
       if(operation==="sign-out"){clearLocalSession();return {ok:true};}
       if(operation!=="sign-in")throw Error("secondary-reset");
       localSessionRemember=args?.remember!==false;
@@ -616,6 +617,7 @@ function configureDesktopIpc() {
         writeLocalServerLog(`secondary login failed reason=${String(error?.code??code).replace(/[^A-Za-z0-9_.-]/g,"").slice(0,60)}`);
         if(code==="local_login_locked")throw Error("local-login-locked");
         if(code==="invalid_credentials"||code==="invalid_local_credentials")throw Error("local-login");
+        if(code==="team_other_access")throw Error("secondary-other-access");
         if(code==="invalid_device_credentials")throw Error("secondary-revoked");
         throw Error("secondary-unreachable");
       }
@@ -698,6 +700,33 @@ function configureDesktopIpc() {
       provisioning = false;
     }
   });
+  // Opens the station's network in this computer (the principal), so other computers can be linked to it.
+  async function openStationNetwork(parent) {
+    const certificatePath = path.join(localRuntimeRoot(), "station-lan-certificate.pem");
+    // Creates the station identity, or replaces one that no computer can trust; otherwise nothing changes.
+    if (app.isPackaged || !fs.existsSync(certificatePath)) await prepareStationLan();
+    const entry = await fs.promises.lstat(certificatePath);
+    if (!entry.isFile() || entry.size > 16_384) throw new Error("invalid_station_certificate");
+    const certificate = await fs.promises.readFile(certificatePath, "utf8");
+    let address = await stationLink.openAddress(certificate);
+    if (!address) {
+      const closed = process.platform === "win32" ? await stationLink.publicNetworks().catch(() => []) : [];
+      if (closed.length) {
+        const confirmation = await dialog.showMessageBox(parent, {
+          type: "question", title: "Rede da rádio",
+          message: "O Windows marcou a rede deste computador como pública e por isso bloqueia o outro computador. Marcar como rede particular?",
+          detail: "O Windows vai pedir a permissão de administrador. Confirme só se esta for a rede da rádio.",
+          buttons: ["Marcar como particular", "Cancelar"], defaultId: 1, cancelId: 1,
+        });
+        if (confirmation.response !== 0) throw new Error("station_link_network_public");
+        await stationLink.makeNetworksPrivate(closed).catch(() => { throw new Error("station_link_network_public"); });
+      }
+      // The local server checks the network every 30 seconds and opens it by itself.
+      address = await stationLink.waitForAddress(certificate);
+    }
+    if (!address) throw new Error("station_link_network_closed");
+    return { certificate, address };
+  }
   ipcMain.handle("housemix:station-link", async (event, operation) => {
     requireSetupRenderer(event);
     if (!localWorkspace || event.sender !== mainWindow?.webContents) throw new Error("station_link_unavailable");
@@ -730,29 +759,7 @@ function configureDesktopIpc() {
     if (linking) throw new Error("station_link_busy");
     linking = true;
     try {
-      const certificatePath = path.join(localRuntimeRoot(), "station-lan-certificate.pem");
-      // Creates the station identity, or replaces one that no computer can trust; otherwise nothing changes.
-      if (app.isPackaged || !fs.existsSync(certificatePath)) await prepareStationLan();
-      const entry = await fs.promises.lstat(certificatePath);
-      if (!entry.isFile() || entry.size > 16_384) throw new Error("invalid_station_certificate");
-      const certificate = await fs.promises.readFile(certificatePath, "utf8");
-      let address = await stationLink.openAddress(certificate);
-      if (!address) {
-        const closed = process.platform === "win32" ? await stationLink.publicNetworks().catch(() => []) : [];
-        if (closed.length) {
-          const confirmation = await dialog.showMessageBox(parent, {
-            type: "question", title: "Rede da rádio",
-            message: "O Windows marcou a rede deste computador como pública e por isso bloqueia o outro computador. Marcar como rede particular?",
-            detail: "O Windows vai pedir a permissão de administrador. Confirme só se esta for a rede da rádio.",
-            buttons: ["Marcar como particular", "Cancelar"], defaultId: 1, cancelId: 1,
-          });
-          if (confirmation.response !== 0) throw new Error("station_link_network_public");
-          await stationLink.makeNetworksPrivate(closed).catch(() => { throw new Error("station_link_network_public"); });
-        }
-        // The local server checks the network every 30 seconds and opens it by itself.
-        address = await stationLink.waitForAddress(certificate);
-      }
-      if (!address) throw new Error("station_link_network_closed");
+      const { certificate, address } = await openStationNetwork(parent);
       // The server may have restarted to open the network: a fresh session signs the invite.
       const session = await api.session({ resume: localSession?.resume });
       const invite = await api.inviteWorkstation(session.token).finally(() => void api.logout(session.token).catch(() => {}));
@@ -763,6 +770,64 @@ function configureDesktopIpc() {
       writeLocalServerLog(`station link failed reason=${String(error?.code ?? error?.message ?? "unknown").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60)}`);
       throw error;
     } finally { linking = false; }
+  });
+  ipcMain.handle("housemix:team-access", async (event, value) => {
+    requireSetupRenderer(event);
+    if (!localWorkspace || event.sender !== mainWindow?.webContents) throw new Error("team_unavailable");
+    const api = createLocalProgramApi(localEnv), token = programSessions.get(event.sender);
+    if (!api || !token) throw new Error("invalid_local_session");
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    if (value?.op === "network") {
+      // Only the principal opens the network; from a secondary it is already open.
+      if (!api.loopback) return { open: true };
+      const file = path.join(localRuntimeRoot(), "station-lan-certificate.pem");
+      if (value.open !== true) return { open: fs.existsSync(file) && Boolean(await stationLink.openAddress(await fs.promises.readFile(file, "utf8")).catch(() => null)) };
+      if (linking) throw new Error("station_link_busy");
+      linking = true;
+      try { await openStationNetwork(parent); return { open: true }; } finally { linking = false; }
+    }
+    const question = value?.op === "key" ? { message: "Gerar outra chave para este acesso?", detail: "A chave atual deixa de valer para computadores novos. Os que já estão ligados continuam abrindo normalmente.", yes: "Gerar outra" }
+      : value?.op === "remove" ? { message: "Remover o acesso deste aparelho?", detail: "Ele deixa de abrir o House Mix desta rádio. Nenhum dado é apagado.", yes: "Remover" } : null;
+    if (question) {
+      const { response } = await dialog.showMessageBox(parent, { type: "question", title: "Acesso de equipe", message: question.message, detail: question.detail, buttons: [question.yes, "Cancelar"], defaultId: 1, cancelId: 1 });
+      if (response !== 0) return false;
+    }
+    return api.team(token, value);
+  });
+  // First access of a team computer: e-mail, password and the station's short key. It becomes a secondary tied to
+  // that access and opens signed in.
+  ipcMain.handle("housemix:team-join", async (event, args) => {
+    requireSetupRenderer(event);
+    if (!workstationPairing || provisioning || event.sender !== mainWindow?.webContents) throw new Error("workstation_pairing_unavailable");
+    provisioning = true;
+    try {
+      const parent = BrowserWindow.fromWebContents(event.sender);
+      if (!pairedWorkstation && hasProvisionedDatabase(process.env) && (await activation?.handle(mainWindow, "local-account").catch(() => null))?.available) {
+        const { response } = await dialog.showMessageBox(parent, { type: "question", title: "Acesso de equipe",
+          message: "Este computador já tem o banco de uma rádio. Usar o banco do computador principal no lugar dele?",
+          detail: "Nada é apagado: o banco deste computador fica guardado.", buttons: ["Usar o banco do principal", "Cancelar"], defaultId: 1, cancelId: 1 });
+        if (response !== 0) return false;
+      }
+      const label = require("node:os").hostname().replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 120) || "Computador da equipe";
+      let result, profile;
+      try {
+        profile = await joinTeam({ email: args?.email, key: args?.key, label });
+        const api = createLocalProgramApi(workstationEnvironment(profile, process.env));
+        await workstationPairing.adopt(profile);
+        // The key is spent only once: with a wrong password the computer stays linked and asks only for the password.
+        result = await api.session({ email: args.email, password: args?.password, remember: true }).catch(error => { writeLocalServerLog("team login failed reason=" + String(error?.message ?? "").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60)); return null; });
+        if (result?.token) void api.logout(result.token).catch(() => {});
+      } catch (error) {
+        writeLocalServerLog("team link failed reason=" + String(error?.code ?? error?.message ?? "unknown").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60));
+        throw error;
+      }
+      clearLocalSession();
+      localSessionRemember = true;
+      if (typeof result?.resume === "string") writeLocalSession({ resume: result.resume, email: result.user?.email ?? args.email }, false);
+      if (!pairedWorkstation) await stopLocalRuntime()?.catch?.(() => {});
+      setTimeout(() => { app.relaunch(); app.exit(0); }, 500);
+      return true;
+    } finally { provisioning = false; }
   });
   ipcMain.handle("housemix:can-provision-server", event => {
     requireSetupRenderer(event);
@@ -958,6 +1023,40 @@ function configureDesktopIpc() {
       return true;
     } catch {
       return false;
+    }
+  });
+  // Downloads: the installers kept in this computer, going back to one of them and the automatic update switch.
+  ipcMain.handle("housemix:versions", async (event, value) => {
+    requireSetupRenderer(event);
+    const versions = require("./versions.cjs"), folder = versions.folderOf(app.getPath("exe")), data = app.getPath("userData");
+    if (value?.op === "list") return { current: app.getVersion(), kept: versions.stored(folder), paused: versions.paused(data) };
+    if (value?.op === "resume") { versions.setPaused(data, false); void checkForDesktopUpdate(); return true; }
+    const file = versions.fileOf(folder, String(value?.version ?? ""));
+    if (!file) throw new Error("version_not_kept");
+    if (value.op === "save") {
+      const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), { title: "Salvar o instalador", defaultPath: path.join(app.getPath("downloads"), path.basename(file)), filters: [{ name: "Instalador", extensions: ["exe"] }] });
+      if (canceled || !filePath) return false;
+      await fs.promises.copyFile(file, filePath);
+      return true;
+    }
+    if (value.op !== "change" || value.version === app.getVersion()) throw new Error("invalid_version_operation");
+    if (process.platform !== "win32" || !app.isPackaged || activation?.isBusy() || installingDownloadedUpdate) throw new Error("version_change_unavailable");
+    installingDownloadedUpdate = true;
+    const wasPaused = versions.paused(data);
+    try {
+      await vmixRunner.drain();
+      try { saveVmixUpdateRestore(data, value.version, BrowserWindow.getAllWindows().some(isVmixControlWindow)); } catch { /* the vMix Control opens by hand */ }
+      if (versions.compare(value.version, app.getVersion()) < 0) versions.setPaused(data, true);
+      if (localRuntime.active() && !isQuitting) { isQuitting = true; await localRuntime.quit().catch(() => {}); }
+      require("./update-progress.cjs").startInstallScreen({ exe: app.getPath("exe"), version: value.version });
+      await versions.runInstaller(file);
+      isQuitting = true;
+      setTimeout(() => app.quit(), 400);
+      return true;
+    } catch (error) {
+      installingDownloadedUpdate = false; isQuitting = false; versions.setPaused(data, wasPaused);
+      writeLocalServerLog(`version change failed reason=${String(error?.code ?? error?.message ?? "unknown").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60)}`);
+      throw new Error("version_change_failed");
     }
   });
   ipcMain.handle("housemix:install-update", async (event) => {
@@ -1368,6 +1467,7 @@ function configureDesktopIpc() {
     if (operation === "enqueue") return previous.runtime.enqueue(value);
     if (operation === "catalog") return previous.runtime.catalog(value);
     if (operation === "save-blocked") return previous.runtime.saveBlocked(value);
+    if (operation === "cleaning") return previous.runtime.cleaning(value);
     if (operation === "save-blocked-images") return previous.runtime.saveBlockedImages(value);
     if (operation === "show-curiosity") return previous.runtime.showCuriosity(value);
     if (operation === "import-curiosities") return previous.runtime.importCuriosities(value);
@@ -1682,6 +1782,18 @@ function superviseDesktopRenderer(win, initialUrl) {
   });
 }
 
+// A restored vMix Control stays above the HMD. Maximized, it would hide the vMix itself: then it is a normal window.
+function keepVmixControlAbove(win) { win.setAlwaysOnTop(!win.isMaximized(), "floating"); }
+// Opens filling the screen where the HMD is.
+function openVmixControlMaximized(win) {
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow !== win) {
+    const { x, y } = require("electron").screen.getDisplayMatching(mainWindow.getBounds()).workArea;
+    win.setPosition(x, y);
+  }
+  for (const change of ["maximize", "unmaximize"]) win.on(change, () => keepVmixControlAbove(win));
+  win.maximize(); win.show(); keepVmixControlAbove(win); win.focus();
+}
+
 // The vMix Control window being opened, before its address is loaded (one window only).
 let openingVmixControl = null;
 function openRestoredVmixControl() {
@@ -1695,8 +1807,6 @@ function openRestoredVmixControl() {
   openingVmixControl = win;
   win.on("closed", () => { if (openingVmixControl === win) openingVmixControl = null; });
   auxiliaryWindows.add(win);
-  // The vMix Control should remain above HMD on the restored desktop.
-  win.setAlwaysOnTop(true, "floating");
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (isAllowedExternalUrl(url)) void shell.openExternal(url);
     return { action: "deny" };
@@ -1706,7 +1816,7 @@ function openRestoredVmixControl() {
     event.preventDefault();
     if (isAllowedExternalUrl(url)) void shell.openExternal(url);
   });
-  win.once("ready-to-show", () => { win.show(); win.focus(); });
+  win.once("ready-to-show", () => openVmixControlMaximized(win));
   // Local mode: same VmixControl screen, fed by the station's database and the single local login.
   const entry = localWorkspace ? "housemix://desktop/vmix-control/automation?app=local-workspace" :
     "housemix://desktop/vmix-control/automation?resumeVmix=1";
@@ -1756,6 +1866,7 @@ function configureAutoUpdater() {
 
 async function checkForDesktopUpdate() {
   if (!app.isPackaged || !desktopAutoUpdater || updateCheckInFlight || updateDownloaded) return;
+  if (require("./versions.cjs").paused(app.getPath("userData"))) return;
 
   updateCheckInFlight = true;
   try {
@@ -1870,10 +1981,8 @@ function createMainWindow() {
       event.preventDefault();
       if (isAllowedExternalUrl(targetUrl)) void shell.openExternal(targetUrl);
     });
-    if (isVmixControlWindow(child)) child.setAlwaysOnTop(true, "floating");
     child.once("ready-to-show", () => {
-      child.show();
-      if (isVmixControlWindow(child)) { child.setAlwaysOnTop(true, "floating"); child.focus(); }
+      if (isVmixControlWindow(child)) openVmixControlMaximized(child); else child.show();
     });
   });
 

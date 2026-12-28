@@ -13,6 +13,7 @@ import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/comp
 import { Sparkles, Loader2, Trash2, RefreshCw, Ban, Save, Send, Music, Search, X, AlertTriangle, CheckCircle2, HelpCircle, Plus, Download, Upload, ImagePlus, Settings } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import BlockedArtSlot from "@/components/BlockedArtSlot";
+import BlockedMusicWindow, { type Cleaning } from "@/components/BlockedMusicWindow";
 import { localStation } from "@/lib/localSupabase";
 import { localBlockedDefaults, localMusicCall } from "@/lib/localMusicTables";
 import { createLocalCuriosityImport, prepareLocalCuriosityImport } from "@/lib/localCuriosityImport";
@@ -400,6 +401,15 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
   },[user?.id,effectiveUserId]);
   useEffect(()=>{if(music?.titulo||music?.artista){const t=setTimeout(()=>void load(),750);return()=>clearTimeout(t);}},[music?.titulo,music?.artista]);
 
+  // Exact songs blocked by the cleaning robot leave every list, like the registered words.
+  const [cleaned, setCleaned] = useState<Cleaning | null>(null);
+  const [cleaningOpen, setCleaningOpen] = useState(false);
+  const loadCleaned = () => { if (localStation()) void localMusicCall("cleaning").then(value => setCleaned(value as Cleaning)).catch(() => {}); };
+  useEffect(() => { loadCleaned(); const timer = setInterval(loadCleaned, 120_000); return () => clearInterval(timer); }, []);
+  const robotBlocked = useMemo(() => new Set((cleaned?.rows ?? []).filter(row => row.verdict === "bloqueada").map(row => row.artist_key + "\n" + row.title_key)), [cleaned]);
+  const isRobotBlocked = (artist: unknown, title: unknown) => { const plain = (value: unknown) => String(value ?? "").normalize("NFC").trim().toLocaleLowerCase("pt-BR").replace(/\s+/g, " "); return robotBlocked.has(plain(artist) + "\n" + plain(title)); };
+  const doubts = cleaned?.rows.filter(row => row.verdict === "duvida").length ?? 0;
+
   const catalogReady=catalogReadyOwner===(effectiveUserId||user?.id||"")&&!!catalogReadyOwner;
   const pendingCuriosityRows = useMemo(() => {
     if(!catalogReady)return [];
@@ -407,14 +417,14 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
     const pending = new Map<string, InfoMusicRow>();
     for (const r of [...rows, ...playedCatalog.map(h => ({ ...h, id: "history:" + h.id, curiosidade: h.curiosidade || "", expires_at: "" }))]) {
       const key = trackKey(r);
-      if (!validMusic(r.musica,r.artista,excecoes) || known.has(key) || pending.has(key)) continue;
+      if (!validMusic(r.musica,r.artista,excecoes) || isRobotBlocked(r.artista,r.musica) || known.has(key) || pending.has(key)) continue;
       pending.set(key, r);
     }
     return Array.from(pending.values());
-  }, [rows, playedCatalog, allCuriosities, excecoes,catalogReady]);
+  }, [rows, playedCatalog, allCuriosities, excecoes,catalogReady,robotBlocked]);
 
   const filteredHistoryRows = useMemo(() => {
-    let list = historyRows.filter(r => !matchesMusicException(excecoes, r.artista, r.musica));
+    let list = historyRows.filter(r => !matchesMusicException(excecoes, r.artista, r.musica) && !isRobotBlocked(r.artista, r.musica));
     if (filterField === "sem_curiosidade") {
       list = list.filter(r => !r.curiosidade || !r.curiosidade.trim());
     } else if (filterField === "artista") {
@@ -427,7 +437,7 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
       r.musica.toLowerCase().includes(s) || 
       (r.curiosidade || "").toLowerCase().includes(s)
     );
-  }, [historyRows, search, filterField, excecoes]);
+  }, [historyRows, search, filterField, excecoes, robotBlocked]);
 
   const filteredRows = useMemo(() => {
     let list = rows;
@@ -770,8 +780,10 @@ export default function InfoMusicSection({ music, effectiveUserId, curiosidade, 
           <div className="flex items-center justify-between flex-shrink-0 h-10">
             <div className="flex items-center gap-2">
               <div className="w-1 h-4 bg-amber-500 rounded-full" />
-              <h4 className="text-xs font-black uppercase tracking-wider">BLOQUEADAS ({excecoes.length})</h4>
-              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={() => { setBlockDirty(false); setBlockTerms(formatMusicExceptionTerms(excecoes)); setBlockDialog(true); }}><Settings size={16} /></button>
+              <h4 className="text-xs font-black uppercase tracking-wider">BLOQUEADAS ({excecoes.length + robotBlocked.size})</h4>
+              <button type="button" title="Configurar bloqueio automático" aria-label="Configurar bloqueio automático" onClick={() => { if (localStation()) { setCleaningOpen(true); return; } setBlockDirty(false); setBlockTerms(formatMusicExceptionTerms(excecoes)); setBlockDialog(true); }}><Settings size={16} /></button>
+              {doubts > 0 && <button type="button" onClick={() => setCleaningOpen(true)} className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900">{doubts} {doubts === 1 ? "dúvida" : "dúvidas"}</button>}
+              {cleaningOpen && <BlockedMusicWindow onClose={() => setCleaningOpen(false)} onChanged={() => { loadCleaned(); invalidateMusicExceptionsCache(user?.id); void loadExcecoes(); window.dispatchEvent(new Event(MUSIC_EXCEPTIONS_CHANGED)); }}/>}
               <Dialog open={blockDialog} onOpenChange={open=>{if(!blockSaving)setBlockDialog(open);}}>
                 <DialogContent overlayClassName="bg-transparent" style={{top:"50%",maxWidth:"min(760px, 94vw)"}} className="-translate-y-1/2 bg-white text-slate-900">
                   <DialogHeader><DialogTitle>Bloqueio automático ({excecoes.length} termos)</DialogTitle></DialogHeader>

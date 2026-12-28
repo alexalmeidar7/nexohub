@@ -29,8 +29,11 @@ import { createTelemetry } from "./telemetry.mjs";
 import { startTvPublic } from "./tv-public.mjs";
 import { seedKnownChannels } from "./tv-channel-seed.mjs";
 import { storeEmbeddedLogos } from "./station-logo.mjs";
-import { fillTexts } from "./music-texts.mjs";
+import { fillTexts, hideBlockedOnAir } from "./music-texts.mjs";
 import { startMasterSync } from "./master-sync.mjs";
+import { ensureTeam, registerTeamAccess } from "./team-access.mjs";
+import { startOnlineAccess } from "./online-access.mjs";
+import { startMusicCleaning } from "./music-cleaning.mjs";
 import { applySchemaUpgrades } from "./schema-upgrades.mjs";
 import { resolveApiHost, resolveLocalDatabase, resolveSnapshotLan } from "./network-config.mjs";
 import { resolveTlsOptions } from "./tls-config.mjs";
@@ -217,6 +220,11 @@ async function authenticateDevice(req, res, next) {
 }
 
 const resolveOperatorSession = registerLocalOperatorRoutes(app, db, authenticateDevice);
+await ensureTeam(db).catch(() => console.warn("House Mix team access not prepared"));
+registerTeamAccess(app, db, authenticateDevice, resolveOperatorSession, {
+  certificate: lanTls?.cert ? crypto.createHash("sha256").update(new crypto.X509Certificate(lanTls.cert).raw).digest("hex") : null,
+  isOnline: (tenant, id) => distribution.devices(tenant).includes(id),
+});
 telemetry.register(app, authenticateDevice);
 if(process.env.HOUSEMIX_HMO_GOOGLE_CLIENT_ID)registerLocalGoogleCalendar(app,db,authenticateDevice,resolveOperatorSession,{
   origin:process.env.HOUSEMIX_HMO_BROWSER_ORIGIN,clientId:process.env.HOUSEMIX_HMO_GOOGLE_CLIENT_ID,
@@ -244,7 +252,8 @@ app.get("/v1/devices/station", authenticateDevice, async (req, res) => {
   try {
     if (!await resolveOperatorSession(req)) return res.status(401).json({ error: "invalid_local_session" });
     const rows = await db`SELECT id, label, device_role FROM local_devices WHERE tenant_id = ${req.device.tenant_id}
-      AND status = 'active' AND device_role IN ('primary_server','workstation') ORDER BY device_role, created_at, id`;
+      AND status = 'active' AND device_role IN ('primary_server','workstation')
+      AND NOT EXISTS (SELECT 1 FROM housemix_device_access b WHERE b.tenant_id = local_devices.tenant_id AND b.device_id = local_devices.id) ORDER BY device_role, created_at, id`;
     const online = new Set(distribution.devices(req.device.tenant_id));
     let rank = 0;
     return res.json({ computers: rows.map(row => ({ id: row.id, label: row.label, primary: row.device_role === "primary_server",
@@ -338,7 +347,8 @@ app.get("/v1/distribution", authenticateDevice, async (req, res) => {
              (SELECT count(*)::int FROM housemix_station_media WHERE tenant_id = ${tenant}) AS files
     `;
     const devices = await db`SELECT id, label, device_role FROM local_devices WHERE tenant_id = ${tenant}
-      AND status = 'active' AND device_role IN ('primary_server','workstation') ORDER BY device_role, created_at, id`;
+      AND status = 'active' AND device_role IN ('primary_server','workstation')
+      AND NOT EXISTS (SELECT 1 FROM housemix_device_access b WHERE b.tenant_id = local_devices.tenant_id AND b.device_id = local_devices.id) ORDER BY device_role, created_at, id`;
     const online = new Set(distribution.devices(tenant));
     let rank = 0;
     const computers = devices.map(row => ({ label: row.label, badge: row.device_role === "primary_server" ? "P" : "S" + ++rank,
@@ -423,7 +433,8 @@ app.get("/v1/me", authenticateDevice, async (req, res) => {
   if (req.device.device_role === "workstation") {
     try {
       const linked = await db`SELECT id FROM local_devices WHERE tenant_id = ${req.device.tenant_id}
-        AND device_role = 'workstation' AND status = 'active' ORDER BY created_at, id`;
+        AND device_role = 'workstation' AND status = 'active'
+        AND NOT EXISTS (SELECT 1 FROM housemix_device_access b WHERE b.tenant_id = local_devices.tenant_id AND b.device_id = local_devices.id) ORDER BY created_at, id`;
       const rank = linked.findIndex(row => row.id === req.device.id);
       if (rank >= 0) badge = "S" + (rank + 1);
     } catch { /* The badge never stops the connection. */ }
@@ -773,6 +784,8 @@ let stopBlitzExpiry = () => {};
 let stopMaster = () => {};
 let stopVmix = async () => {};
 let stopTv = async () => {};
+let stopOnline = async () => {};
+let stopCleaning = async () => {};
 server.listen(port, host, () => {
   const scheduler = startVmixSchedule(db,process.env).catch(()=>{
     console.error("House Mix vMix scheduler disabled due to invalid configuration");
@@ -787,7 +800,12 @@ server.listen(port, host, () => {
       onError: error => console.warn("House Mix TV data unavailable: " + (error?.code ?? "error")) });
     stopTv = tv.stop;
   }
+  // The House Mix from outside: only after the station's tunnel is tested and approved.
+  if (programsEnabled && musicEnabled && process.env.HOUSEMIX_ONLINE_APPROVED === "true") {
+    stopOnline = startOnlineAccess(db, app, { port: Number(process.env.HOUSEMIX_ONLINE_PORT || 8793), onError: error => console.warn("House Mix online unavailable: " + (error?.code ?? "error")) }).stop;
+  }
   if (programsEnabled && musicEnabled) {
+    stopCleaning = startMusicCleaning(db, async tenant => { if (await hideBlockedOnAir(db, tenant, null)) wakeMusic(tenant); }).stop;
     // Curiosities shared by all stations and the public Link Bio page. Only the principal runs this server.
     fillTexts(db).catch(() => console.warn("House Mix music texts not prepared")).then(() => {
       if (process.env.HOUSEMIX_MASTER === "false") return;
@@ -861,6 +879,8 @@ if (lan) {
 async function shutdown() {
   await stopVmix();
   await stopTv();
+  await stopOnline();
+  await stopCleaning();
   stopDiscovery();
   stopBackup();
   stopNexo();

@@ -31,9 +31,12 @@ test("Locutor grants only station-bound local reads and keeps credentials behind
   let stopped = 0;
   const local = createLocutorLocalSession(api, profile, () => () => { stopped++; });
   await assert.rejects(local.run("snapshot"), /invalid_local_session/);
-  assert.deepEqual(await local.login({}), { slug: profile.slug, role: "operator" });
+  // The way back in (resume) stays in the main process: locutor-main.cjs keeps it encrypted and never sends it on.
+  const { resume, email, ...session } = await local.login({ resume: "volta" });
+  assert.deepEqual(session, { slug: profile.slug, role: "operator" }); assert.equal(resume, "volta");
+  assert.match(require("node:fs").readFileSync(require("node:path").join(__dirname, "locutor-main.cjs"), "utf8"), /const \{resume,email,\.\.\.safe\}=value;/);
   assert.deepEqual(await local.run("snapshot"), {
-    programs: { programs: [], presenters: [] }, promotions: { rows: [] }, citations: null,
+    programs: { programs: [], presenters: [] }, promotions: { rows: [] }, citations: null, promoScreen: { rows: [] },
   });
   await assert.rejects(local.run("commercial-save"), /invalid_locutor_local_operation/);
   await assert.rejects(local.run("interactivity", {method:"PUT", path:"/activities/id"}), /invalid_locutor_local_operation/);

@@ -10,6 +10,8 @@ function localModeRequestAllowed(raw) {
   if (url.protocol !== "https:" || url.port) return false;
   // Public information of the screens: weather, quotes, cities of Brazil, the versions page and the video editor's encoder.
   if (url.hostname === "api.github.com") return url.pathname.startsWith("/repos/alexalmeidar7/nexohub/releases");
+  // Images of the station's own Link Bio page, kept on Nexo's site.
+  if (url.hostname === "housemix.nexobrasil.net") return /^\/nexo-master\/imagens\/[a-f0-9]{64}(?:-\d+)?\.(?:png|jpg|webp)$/.test(url.pathname);
   if (["cdn.jsdelivr.net", "unpkg.com"].includes(url.hostname)) return /^\/(?:npm\/)?@ffmpeg\//.test(url.pathname);
   if (["api.open-meteo.com", "geocoding-api.open-meteo.com", "nominatim.openstreetmap.org", "economia.awesomeapi.com.br",
     "servicodados.ibge.gov.br"].includes(url.hostname)) return true;

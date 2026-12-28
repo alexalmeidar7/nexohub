@@ -17,6 +17,7 @@ import { confirmDialog } from "@/lib/confirmDialog";
 import { Button } from "@/components/ui/button";
 import { useVmixCategories, VmixCategoryCreator, VmixCategoryPanel } from "@/components/vmix/VmixCategories";
 import NdiWebrtcMonitor from "@/components/vmix/NdiWebrtcMonitor";
+import VmixNowBar, { categoryName as readableCategory } from "./vmix/VmixNowBar";
 import StudioPreview from "@/components/vmix/StudioPreview";
 
 import {
@@ -3112,7 +3113,7 @@ function AudioMonitorButton({
 
   return (
     <div
-      className="group/custom relative h-[54px] w-full min-w-0 overflow-hidden rounded-lg transition-all duration-200 hover:brightness-110 sm:h-auto sm:aspect-[3/2]"
+      className="vb-tile group/custom relative h-[54px] w-full min-w-0 overflow-hidden rounded-lg transition-all duration-200 hover:brightness-110 sm:h-auto sm:aspect-[3/2]"
       style={{ width: "100%", minWidth: 0, background: "#08090b", border: "1px solid #292a2e", boxSizing: "border-box" }}
       title={`Monitor estéreo L/R do Input ${input}`}
     >
@@ -4315,10 +4316,11 @@ function SwitcherUI({
 
 
   return (
-    <div className="w-full max-w-none mx-0 space-y-4 pb-20" style={{ color: "#e7e7e7" }}>
-      <div className={isAutomationRoute && !isButtonDevicePreview ? "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]" : ""}>
-      <div className="min-w-0 space-y-3">
-      <div className="min-w-0 rounded-2xl overflow-hidden border border-white/10 shadow-2xl" style={{ backgroundColor: "#151517", display: isButtonDevicePreview ? "none" : undefined }}>
+    <div className={isAutomationRoute && !isButtonDevicePreview ? "vmix-b w-full" : "w-full max-w-none mx-0 space-y-4 pb-20"} style={{ color: "#e7e7e7" }}>
+      <div className={isAutomationRoute && !isButtonDevicePreview ? "vb-unwrap grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]" : ""}>
+      <div className="vb-unwrap min-w-0 space-y-3">
+      {isAutomationRoute && !isButtonDevicePreview && <VmixNowBar previous={previousProgram} current={headerCurrentProgram} next={headerNextProgram} currentName={headerCurrentProgram?.nome || (isPodcastStudio ? "Sem evento no momento" : activeTitle)} currentHours={headerCurrentSchedule?.replace(" - ", " às ")} nextHours={headerNextSchedule?.replace(" - ", " às ")} song={liveTrackData} podcast={isPodcastStudio} progress={currentProgramProgress}/>}
+      <div className="vb-old min-w-0 rounded-2xl overflow-hidden border border-white/10 shadow-2xl" style={{ backgroundColor: "#151517", display: isButtonDevicePreview ? "none" : undefined }}>
         <div role="region" aria-label="Programação do estúdio" className="grid min-h-[120px] grid-cols-1 gap-2 p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)] sm:gap-0 sm:p-0">
           <div className="group/previous relative flex min-w-0 flex-col justify-center overflow-hidden px-4 py-2 sm:px-6">
             {previousProgram?.apresentador_foto && <img src={previousProgram.apresentador_foto} alt="" aria-hidden="true" className="pointer-events-none absolute right-[78px] bottom-0 z-0 h-full max-h-[120px] w-[120px] object-contain object-bottom opacity-85 transition-opacity duration-200 group-hover/previous:opacity-100" />}
@@ -4374,10 +4376,10 @@ function SwitcherUI({
         </div>
       </div>
 
-      {isAutomationRoute && !isButtonDevicePreview && <div ref={setPresetSlot} className="min-w-0"/>}
+      {isAutomationRoute && !isButtonDevicePreview && <div ref={setPresetSlot} className="vb-programs min-w-0"/>}
       </div>
       {isAutomationRoute && !isButtonDevicePreview && (
-        <StudioPreview connectionId={selectedConnectionId} remote={remoteOperator === true} inputs={inputs} baseUrl={savedUrl || vmixUrl} targetSelector="#custom-buttons-panel" onRefreshSources={reloadInputsAndSources} />
+        <div className="vb-preview"><StudioPreview connectionId={selectedConnectionId} remote={remoteOperator === true} inputs={inputs} baseUrl={savedUrl || vmixUrl} targetSelector="#custom-buttons-panel" onRefreshSources={reloadInputsAndSources} /></div>
       )}
       </div>
 
@@ -4435,7 +4437,7 @@ function SwitcherUI({
         </Dialog>
 
       {/* Tab Content (Main Switcher Area) */}
-      <div className={`rounded-2xl p-5 space-y-4 ${isAutomationRoute ? "border-0 bg-transparent" : "border border-white/10"}`} style={{ backgroundColor: isAutomationRoute ? "transparent" : "#1a1a1f", minHeight: 300 }}>
+      <div className={`vb-controls rounded-2xl p-5 space-y-4 ${isAutomationRoute ? "border-0 bg-transparent" : "border border-white/10"}`} style={{ backgroundColor: isAutomationRoute ? "transparent" : "#1a1a1f", minHeight: 300 }}>
 
 
         {/* ══ CONTROLS TAB ══ */}
@@ -4998,12 +5000,12 @@ function SwitcherUI({
                     <div className="flex flex-wrap items-center gap-3">
                       <div className="flex items-center gap-2">
                         <Radio size={14} style={{ color: "#0055FF" }} />
-                        <span className="text-xs font-bold uppercase tracking-wider" style={{ color: "#0055FF" }}>PRESETS PROGRAMAS</span>
+                        <span className="text-xs font-bold uppercase tracking-wider vb-title" style={{ color: "#0055FF" }}>{isAutomationRoute ? "Programas de hoje" : "PRESETS PROGRAMAS"}</span>
                       </div>
                       <button onClick={() => setEditingPresetId("new")} className="flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-white transition-colors hover:brightness-110" style={{ backgroundColor: "#0756C9", color: "#FFFFFF", border: "1px solid #3985f6" }} title="Criar novo programa">
                         <Plus size={12} /><span className="text-[10px] font-black uppercase tracking-wider">nova automação</span>
                       </button>
-                      <span className="text-[9px] font-semibold uppercase tracking-wide text-white/65">
+                      <span className="vb-date text-[9px] font-semibold uppercase tracking-wide text-white/65">
                         Presets para o dia de hoje: {new Date().toLocaleDateString("pt-BR", { weekday: "long" }).replace(/-feira$/, "")} / {new Date().toLocaleDateString("pt-BR")}
                       </span>
                     </div>
@@ -5158,7 +5160,8 @@ function SwitcherUI({
 
                           <div
 
-                            className={`group/preset relative ${isAutomationRoute ? "w-[132px] min-w-[132px]" : "w-[180px] min-w-[180px]"} shrink-0 rounded-lg overflow-hidden cursor-pointer border-2 transition-opacity duration-200 ${progOnAir ? "border-transparent" : "border-[#333338] opacity-60 hover:opacity-100"}`}
+                            data-on-air={progOnAir}
+                            className={`vb-preset group/preset relative ${isAutomationRoute ? "w-[132px] min-w-[132px]" : "w-[180px] min-w-[180px]"} shrink-0 rounded-lg overflow-hidden cursor-pointer border-2 transition-opacity duration-200 ${progOnAir ? "border-transparent" : "border-[#333338] opacity-60 hover:opacity-100"}`}
                             style={{
                               aspectRatio: "3/2",
                               backgroundColor: progOnAir ? "#008000" : "#2a2a30",
@@ -5308,18 +5311,19 @@ function SwitcherUI({
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <div className="flex shrink-0 items-center gap-2">
                         <Wand2 size={14} style={{ color: "#0055FF" }} />
-                        <span className="text-xs font-bold uppercase tracking-wider whitespace-nowrap" style={{ color: "#0055FF" }}>Botões Personalizados</span>
+                        <span className="text-xs font-bold uppercase tracking-wider whitespace-nowrap vb-title" style={{ color: "#0055FF" }}>{isAutomationRoute ? "Botões" : "Botões Personalizados"}</span>
                       </div>
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         {["TODOS", ...Array.from(new Set<string>((customButtons || []).map((btn: any): string => String(btn.category || btn.commands?.[0]?._buttonCategory || "OUTROS").trim() || "OUTROS"))).sort((a, b) => a.localeCompare(b))].map(category => (
                           <button key={category} type="button" onClick={() => setCustomButtonCategoryFilter(category)}
-                            className="rounded-md px-2 py-1 text-[8px] font-black uppercase tracking-wide transition-colors"
+                            className="vb-filter rounded-md px-2 py-1 text-[8px] font-black uppercase tracking-wide transition-colors"
+                            aria-pressed={customButtonCategoryFilter === category}
                             style={{
                               backgroundColor: customButtonCategoryFilter === category ? "#0756C9" : "#ffffff08",
                               color: customButtonCategoryFilter === category ? "#FFFFFF" : "#9CA3AF",
                               border: customButtonCategoryFilter === category ? "1px solid #3985f6" : "1px solid #ffffff12",
                             }}>
-                            {category}
+                            {isAutomationRoute ? readableCategory(category) : category}
                           </button>
                         ))}
                       </div>
@@ -5449,8 +5453,8 @@ function SwitcherUI({
                       </div>
                     </div>
                   </div>
-                  <div className="p-5 space-y-4">
-                    <div className="flex w-full flex-wrap items-start gap-3 pb-2">
+                  <div className="vb-scroll p-5 space-y-4">
+                    <div className="vb-groups flex w-full flex-wrap items-start gap-3 pb-2">
                       {(() => {
                         const getCategory = (button: any) => getAudioMonitorInput(button) ? "AUDIO" : String(button.category || button.commands?.[0]?._buttonCategory || "OUTROS").trim() || "OUTROS";
                         const categoryNames = Array.from(new Set(customButtons.map((button: any) => getCategory(button))));
@@ -5470,15 +5474,15 @@ function SwitcherUI({
                                 return 0;
                               });
                             return (
-                              <div key={"category-group-" + categoryName} className="flex min-w-0 flex-col gap-2 rounded-lg"
-                                style={{ width: "max-content", maxWidth: "100%" }}>
+                              <div key={"category-group-" + categoryName} className="vb-group flex min-w-0 flex-col gap-2 rounded-lg"
+                                style={{ width: "max-content", maxWidth: "100%", ["--n" as string]: Math.min(categoryButtons.length, 8) }}>
                                 <div draggable onDragStart={(event) => { event.dataTransfer.setData("text/vmix-custom-category", categoryName); event.dataTransfer.effectAllowed = "move"; setDragCustomCategory(categoryName); }} onDragEnd={() => setDragCustomCategory(null)} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const draggedCategory = event.dataTransfer.getData("text/vmix-custom-category") || dragCustomCategory; const draggedButton = event.dataTransfer.getData("text/vmix-custom-button") || dragCustomButtonId; if (draggedCategory) reorderCustomCategory(draggedCategory, categoryName); else if (draggedButton) assignCustomButtonCategory(draggedButton, categoryName); setDragCustomCategory(null); setDragCustomButtonId(null); }}
                                   className={`flex items-center gap-2 cursor-grab rounded pt-2 pb-0.5 ${dragCustomCategory === categoryName ? "opacity-50" : ""}`}
                                   title="Arraste para reorganizar categorias ou solte um botão aqui para mover para esta categoria">
-                                  <span className="text-[9px] font-black uppercase tracking-widest text-white/60 whitespace-nowrap">{categoryName}</span>
+                                  <span className="text-[9px] font-black uppercase tracking-widest text-white/60 whitespace-nowrap vb-group-name">{isAutomationRoute ? readableCategory(categoryName) : categoryName}</span>
                                   <div className="h-px min-w-[18px] flex-1 bg-white/10" /><span className="text-[8px] text-white/25">⠿</span>
                                 </div>
-                                <div className="grid min-w-0 gap-2" style={{ gridTemplateColumns: `repeat(${Math.min(categoryButtons.length, buttonPreviewMode === "mobile" ? 3 : buttonPreviewMode === "tablet" ? 5 : 8)}, ${buttonPreviewMode === "mobile" ? 92 : buttonPreviewMode === "tablet" ? 112 : 150}px)`, width: "max-content", maxWidth: "100%" }}>
+                                <div className="vb-tiles grid min-w-0 gap-2" style={{ gridTemplateColumns: `repeat(${Math.min(categoryButtons.length, buttonPreviewMode === "mobile" ? 3 : buttonPreviewMode === "tablet" ? 5 : 8)}, ${buttonPreviewMode === "mobile" ? 92 : buttonPreviewMode === "tablet" ? 112 : 150}px)`, width: "max-content", maxWidth: "100%" }}>
                                   {categoryButtons.map((btn: any, buttonIndex, sortedButtons) => {
                         const audioMonitorInput = getAudioMonitorInput(btn);
                         if (audioMonitorInput) {
@@ -5524,7 +5528,7 @@ function SwitcherUI({
                         return (
                           <div
                             key={btn.id}
-                            className={`group/custom relative w-full min-w-0 rounded-lg overflow-hidden transition-colors duration-200 ${isLiveButtonEnabled ? "vmix-hover-ring cursor-pointer" : "cursor-not-allowed grayscale"}${isBtnActive ? " vmix-active-blink" : ""}`}
+                            className={`vb-tile group/custom relative w-full min-w-0 rounded-lg overflow-hidden transition-colors duration-200 ${isLiveButtonEnabled ? "vmix-hover-ring cursor-pointer" : "cursor-not-allowed grayscale"}${isBtnActive ? " vmix-active-blink" : ""}`}
                             style={{
                               aspectRatio: "3/2",
                               backgroundColor: btnColor,
@@ -5676,7 +5680,7 @@ function SwitcherUI({
                           });
                       })()}
                       {/* + Criar */}
-                      <div ref={creationChoiceRef} className="relative w-full min-w-0">
+                      <div ref={creationChoiceRef} className="vb-create relative w-full min-w-0">
                         {creationChoiceOpen && (
                           <div className="absolute bottom-full left-0 z-[80] mb-2 w-[150px] min-w-[118px]">
                             <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-[#17171f] p-2 shadow-2xl">

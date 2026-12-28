@@ -1,3 +1,4 @@
+import { blockedWordMatches } from "@/lib/blockedWords";
 import { supabase } from "@/integrations/supabase/client";
 import { localStation } from "@/lib/localSupabase";
 
@@ -160,7 +161,7 @@ export function matchesMusicException(
     const term = typeof ex === "string" ? ex : ex.termo;
     const ww = term.trim().toLowerCase();
     if (!ww) continue;
-    if ((a && a.includes(ww)) || (m && m.includes(ww))) {
+    if (blockedWordMatches(ww, a) || blockedWordMatches(ww, m)) {
       return typeof ex === "string" ? { id: "", termo: ex, capa_url: null, artista_url: null, background_url: null } : ex;
     }
   }

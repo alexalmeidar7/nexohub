@@ -10,6 +10,7 @@ import {Button} from "@/components/ui/button";
 import {useDesktopMusicMode} from "@/hooks/useDesktopMusicMode";
 import LocalMusicPanel from "./LocalMusicHomologation";
 import PairWorkstation from "./PairWorkstation";
+import {TEAM_NAMES,teamPages,type TeamProfile} from "@/lib/teamAccess";
 import {LocalVmixData} from "@/lib/vmixData";
 import {LocalSorteiosData} from "@/lib/sorteiosData";
 import HouseMixHeader from "./HouseMixHeader";
@@ -97,9 +98,9 @@ const serverPages:Record<string,string>={
   configuracoes:"HOUSE MIX – CONFIGURAÇÕES",chatbot:"HOUSE MIX – CHATBOT & ATENDIMENTO WHATSAPP",
 };
 // The original screens that only needed the station's database or a public service.
-const ownPages:Record<string,(owner:string)=>ReactNode>={
+const ownPages:Record<string,(owner:string,open:(page:string)=>void)=>ReactNode>={
   ouvintes:owner=><OuvintesPage effectiveUserId={owner}/>,previsao:owner=><PrevisaoTempo effectiveUserId={owner}/>,
-  cortevideo:()=><CortesVideoPage/>,nexoplugins:()=><NexoPluginsPage/>,linkbio:owner=><LinkBioPage effectiveUserId={owner}/>,
+  cortevideo:()=><CortesVideoPage/>,nexoplugins:(_owner,open)=><NexoPluginsPage onOpenAccess={()=>{sessionStorage.setItem("housemix:abrir-acessos","1");open("configuracoes");}}/>,linkbio:owner=><LinkBioPage effectiveUserId={owner}/>,
   site:owner=><SitePage effectiveUserId={owner}/>,redessociais:()=><SocialMediaPage/>,chatbot:()=><ChatbotHome/>,
 };
 const pageTitles:Record<string,string>={programas:"Cadastro de Programas",apresentadores:"Cadastro de Participantes",agenda:"Agenda",
@@ -349,6 +350,20 @@ export default function LocalHouseMixWorkspace(){
   },[programLogins]);
   const signOut=useCallback(()=>{void desktop?.localAccount?.("sign-out").finally(()=>setAccount("signed-out"));},[desktop]);
 
+  // A team access (Locutor, Recepção…) sees only its functions; the server refuses the others too.
+  // undefined = not known yet; null = the station's own login.
+  const [team,setTeam]=useState<{profile:TeamProfile;modules:string[]}|null|undefined>(desktop?.teamAccess?undefined:null);
+  useEffect(()=>{
+    if(!programLogins||!desktop?.teamAccess)return;
+    let live=true;
+    const read=()=>void desktop.teamAccess!({op:"me"}).then(value=>{if(live)setTeam((value as {team:{profile:TeamProfile;modules:string[]}|null}).team);}).catch(()=>{});
+    read();
+    const timer=window.setInterval(read,60_000);
+    return()=>{live=false;window.clearInterval(timer);};
+  },[desktop,programLogins]);
+  const boundTeam=/^(locutor|recepcao|producao|comercial|opec)\.[a-z0-9]+@housemix\.net$/.test(email);
+  const allowed=useMemo(()=>team?teamPages(team.modules):boundTeam?new Set<string>():null,[team,boundTeam]);
+
   if(account==="checking")return <div className="min-h-screen" style={{backgroundColor:"#080d18"}}/>;
   if(account==="signed-out")return <LoginScreen onLocalSignIn={refreshAccount}/>;
   if(mode.kind!=="local")return <main className="p-6"><h1 className="font-semibold">House Mix</h1><p role="status">{mode.kind==="pending"?"Verificando configuração…":"Este computador ainda não foi configurado."}</p>
@@ -356,7 +371,7 @@ export default function LocalHouseMixWorkspace(){
   const local=localPages[page];
   const module=local?.module;
   const goHome=()=>{setPreview(undefined);setPage("dashboard");};
-  const navigate=(next:string)=>{setPreview(undefined);setPage(next==="vmix"||next==="musica"||next==="dashboard"||localPages[next]||serverPages[next]?next:"dashboard");};
+  const navigate=(next:string)=>{setPreview(undefined);setPage(allowed&&!allowed.has(next)?"dashboard":next==="vmix"||next==="musica"||next==="dashboard"||localPages[next]||serverPages[next]?next:"dashboard");};
   const programsReady=programState==="ready"&&request;
   return <div data-app-shell className="h-screen flex flex-col animate-fade-in overflow-hidden relative"
     style={{backgroundColor:"#080d18",backgroundImage:page==="dashboard"?"radial-gradient(ellipse at 15% 0%, rgba(0,101,249,0.22), transparent 42%), radial-gradient(ellipse at 100% 100%, rgba(0,66,163,0.18), transparent 45%)":"none"}}>
@@ -367,8 +382,8 @@ export default function LocalHouseMixWorkspace(){
       <FloatingOnAirPresenter isBehindPages={page!=="dashboard"} effectiveUserId={mode.config.sourceOwner}/>
     </Suspense>
     <div className="relative z-50">
-      <HouseMixHeader currentPage={page} onNavigate={navigate} onLogout={signOut} userEmail={email} desktopDeviceBadge={badge}
-        stationId={mode.config.sourceOwner} allowedPages={null} showBots={false} localAgenda={localAgenda}
+      <HouseMixHeader currentPage={page} onNavigate={navigate} onLogout={signOut} userEmail={email} desktopDeviceBadge={team?TEAM_NAMES[team.profile].name:badge}
+        stationId={mode.config.sourceOwner} allowedPages={allowed} onlyAllowed={Boolean(allowed)} showBots={false} localAgenda={localAgenda}
         onOpenVmix={()=>void desktop?.openLocalVmixControl?.()}
         pageTitle={page!=="dashboard"?pageTitles[page]:undefined} onGoBack={goHome}/>
     </div>
@@ -388,7 +403,7 @@ export default function LocalHouseMixWorkspace(){
     {/* vMix: always mounted, like the online Dashboard: scheduled buttons and presets keep running. */}
     {/* vMix Control opens in its own window, as online. This hidden copy runs the vMix only while that
         window is closed (the desktop gives the automation to one screen at a time). */}
-    {programsReady&&<div hidden aria-hidden>
+    {programsReady&&!allowed&&<div hidden aria-hidden>
       <Suspense fallback={null}>
         <LocalVmixData key={programLogins} request={request} ownerId={mode.config.sourceOwner}><VmixPage forcedConnected automationMode/></LocalVmixData>
       </Suspense>
@@ -455,9 +470,9 @@ export default function LocalHouseMixWorkspace(){
         </LocalStationAuth>
       </Suspense></div>
     </HouseMixWindow>}
-    {ownPages[page]&&<HouseMixWindow title={serverPages[page]} wide={page==="cortevideo"||page==="linkbio"||page==="site"||page==="chatbot"} isOpen onClose={goHome} onMinimize={goHome}>
+    {ownPages[page]&&<HouseMixWindow title={serverPages[page]} wide={page==="cortevideo"||page==="nexoplugins"||page==="linkbio"||page==="site"||page==="chatbot"} isOpen onClose={goHome} onMinimize={goHome}>
       <div className="text-slate-900"><Suspense fallback={<ModulePageSkeleton variant="form"/>}>
-        <LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>{ownPages[page](mode.config.sourceOwner)}</LocalStationAuth>
+        <LocalStationAuth owner={mode.config.sourceOwner} email={email} slug={mode.config.slug??""}>{ownPages[page](mode.config.sourceOwner,navigate)}</LocalStationAuth>
       </Suspense></div>
     </HouseMixWindow>}
     {serverPages[page]&&!ownPages[page]&&page!=="configuracoes"&&page!=="playerconfig"&&<HouseMixWindow title={serverPages[page]} isOpen onClose={goHome} onMinimize={goHome}><ServerReturnNotice/></HouseMixWindow>}

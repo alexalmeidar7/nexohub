@@ -5,6 +5,22 @@ const digest = (s) => crypto.createHash("sha256").update(s, "utf8").digest();
 export const SESSION_HOURS = 12;
 const publicUser = (row) => ({ subject: row.user_subject, email: row.email, role: row.role, status: row.status });
 
+// A team account (team-access.mjs) has no password of its own: it uses the station owner's.
+async function samePassword(tx, tenantId, row, password) {
+  if (!row.user_subject.startsWith("equipe:")) return verifyOperatorPassword(password, row.password_verifier);
+  for (const owner of await tx`SELECT password_verifier FROM local_operator_accounts WHERE tenant_id = ${tenantId} AND role = 'owner' AND status = 'active' ORDER BY created_at LIMIT 5`) {
+    if (await verifyOperatorPassword(password, owner.password_verifier)) return true;
+  }
+  return false;
+}
+/** Only checks the password, for the entrance from outside the station: no session, no counter of wrong passwords. */
+export async function checkOperatorPassword(sql, tenantId, rawEmail, password) {
+  let email;
+  try { email = normalizeOperatorEmail(rawEmail); } catch { return null; }
+  const [row] = await sql`SELECT user_subject, email, role, password_verifier FROM local_operator_accounts WHERE tenant_id = ${tenantId} AND email = ${email} AND status = 'active'`;
+  return row && await samePassword(sql, tenantId, row, password) ? row : null;
+}
+
 // One local login for every entry point (local API route, package load, login screen through the worker).
 // The result says why a login failed (reason, never the password): email_not_found, inactive, wrong_password,
 // locked. Five wrong passwords lock the account for 5 minutes. session=false: only the remembered token.
@@ -20,7 +36,7 @@ export async function operatorLogin(sql, { tenantId, deviceId, email: rawEmail, 
     const row = rows[0];
     if (row.status !== "active") return { reason: "inactive" };
     if (row.locked_until && new Date(row.locked_until) > new Date()) return { reason: "locked", locked: true };
-    if (!await verifyOperatorPassword(password, row.password_verifier)) {
+    if (!await samePassword(tx, tenantId, row, password)) {
       const [after] = await tx`
         UPDATE local_operator_accounts
         SET failed_attempts = failed_attempts + 1,
@@ -29,6 +45,10 @@ export async function operatorLogin(sql, { tenantId, deviceId, email: rawEmail, 
         RETURNING locked_until`;
       return after?.locked_until ? { reason: "locked", locked: true } : { reason: "wrong_password" };
     }
+    // A computer linked with a team key, or authorized from outside, only opens the account it was linked with.
+    const [{ ready }] = await tx`SELECT to_regclass('housemix_device_access') IS NOT NULL AS ready`;
+    const [bound] = ready && deviceId ? await tx`SELECT user_subject FROM housemix_device_access WHERE tenant_id = ${tenantId} AND device_id = ${deviceId}` : [];
+    if (bound && bound.user_subject !== row.user_subject) return { reason: "other_access" };
     await tx`UPDATE local_operator_accounts SET failed_attempts = 0, locked_until = NULL, last_login_at = now()
       WHERE tenant_id = ${tenantId} AND user_subject = ${row.user_subject}`;
     const insert = async (hours) => {

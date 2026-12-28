@@ -1,3 +1,4 @@
+import { stationEditor } from "./station-writers.mjs";
 import { appendProgramEvent } from "./program-journal.mjs";
 import { programSnapshotDigest } from "./program-backup-recovery.mjs";
 import {registerTeleprompterRoutes} from "./teleprompter-routes.mjs";
@@ -232,7 +233,7 @@ export function registerProgramRoutes(app, db, authenticateDevice, resolveSessio
       // Each station's commits share one contiguous, independently replayable sequence.
       await tx`SELECT id FROM tenants WHERE id = ${tenant} FOR UPDATE`;
       const account = await active(req, tx);
-      if (!account || !writers.has(account.role)) return { status: 403, error: "program_write_forbidden" };
+      if (!account || !stationEditor(account)) return { status: 403, error: "program_write_forbidden" };
       const [existing] = await tx`
         SELECT id, sequence::text, version,
           (program_id = ${id} AND version = ${expected + 1} AND data = ${tx.json(data)}

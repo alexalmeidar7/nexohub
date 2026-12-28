@@ -105,6 +105,21 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       if (domain !== "programs" || !loopback || !scriptId(id)) throw new Error("primary_server_required");
       return request(`/v1/devices/station/${id}/revoke`, { method: "POST", token, body: {} });
     },
+    // Team accesses (Locutor, Recepção…): the e-mail, the short key, what each one uses and its computers.
+    team(token, value) {
+      const { op, profile, modules, id } = value ?? {};
+      if (domain !== "programs") throw new Error("invalid_team_request");
+      if (op === "me") return request("/v1/team/me", { token });
+      if (op === "list") return request("/v1/team", { token });
+      if (op === "approve" || op === "remove") {
+        if (!scriptId(id)) throw new Error("invalid_team_request");
+        return request(`/v1/team/devices/${id}/${op}`, { method: "POST", token, body: {} });
+      }
+      if (!/^(?:locutor|recepcao|producao|comercial|opec)$/.test(profile ?? "")) throw new Error("invalid_team_request");
+      if (op === "key") return request(`/v1/team/${profile}/key`, { method: "POST", token, body: {} });
+      if (op === "modules" && Array.isArray(modules)) return request(`/v1/team/${profile}`, { method: "PUT", token, body: { modules } });
+      throw new Error("invalid_team_request");
+    },
     listOperators(token, after) {
       if (domain !== "programs" || !loopback) throw new Error("primary_server_required");
       if (after != null && (typeof after !== "string" || after.length > 160)) throw new Error("invalid_operator_cursor");
@@ -288,6 +303,11 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     saveBlocked(token, edit) {
       if (domain !== "music" || !localWriterAllowed) throw new Error("music_lan_read_only");
       return request("/v1/music/blocked", {method:"PUT",token,body:edit});
+    },
+    // Cleaning robot (Bloqueadas window): what it blocked, its doubts and what each registered word blocks.
+    cleaning(token, value) {
+      if (domain !== "music" || value != null && !localWriterAllowed) throw new Error("music_lan_read_only");
+      return value == null ? request("/v1/music/cleaning", {token,timeoutMs:20000}) : request("/v1/music/cleaning", {method:"POST",token,body:value,timeoutMs:60000});
     },
     saveBlockedImages(token, edit) {
       if (domain !== "music" || !localWriterAllowed) throw new Error("music_lan_read_only");

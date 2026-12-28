@@ -2,6 +2,7 @@
 // published. Every 10 minutes, in one small batch. The song on air never waits for it, and a day offline loses nothing.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { validTrack } from "./music-state.mjs";
+import { blockRules } from "./music-cleaning.mjs";
 import { matchKey } from "./music-match.mjs";
 import { applyMasterTexts, CURIOSITY_MS, findCuriosity, publishMusicState } from "./music-texts.mjs";
 import { channelImages, commercialUuid, prepareChannel, stationSettingsId } from "./commercial-data.mjs";
@@ -47,7 +48,7 @@ export function createMasterSync(db, { url = MASTER_URL, request = fetch, wake =
       SELECT artista,musica,count(*) AS n FROM housemix_local_music_plays WHERE tenant_id=${tenant} GROUP BY 1,2
       UNION ALL SELECT artista,musica,count(*) FROM housemix_local_music_legacy_plays WHERE tenant_id=${tenant} GROUP BY 1,2) p GROUP BY 1,2`;
   async function push(station, played) {
-    const terms = (await db`SELECT term FROM housemix_local_music_blocked WHERE tenant_id=${station.id} AND active`).map(row => row.term);
+    const terms = await blockRules(db, station.id);
     const sent = new Map((await db`SELECT match_key,with_text FROM housemix_local_music_sent WHERE tenant_id=${station.id}`).map(row => [row.match_key, row.with_text]));
     const texts = new Map((await db`SELECT match_key,curiosity,from_master FROM housemix_local_music_texts WHERE tenant_id=${station.id}`).map(row => [row.match_key, row]));
     const pending = new Map();
@@ -72,7 +73,7 @@ export function createMasterSync(db, { url = MASTER_URL, request = fetch, wake =
   async function counts(station, played) {
     const today = new Date().toISOString().slice(0, 10);
     if (station.counted === today) return;
-    const terms = (await db`SELECT term FROM housemix_local_music_blocked WHERE tenant_id=${station.id} AND active`).map(row => row.term), total = new Map();
+    const terms = await blockRules(db, station.id), total = new Map();
     for (const row of played) {
       const key = matchKey(row.artista, row.musica);
       if (!key || !validTrack(row.artista, row.musica, terms)) continue;

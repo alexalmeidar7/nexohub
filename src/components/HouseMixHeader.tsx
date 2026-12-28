@@ -107,6 +107,8 @@ interface HouseMixHeaderProps {
     channelName?: string;
   };
   allowedPages?: Set<string> | null;
+  /** Team access of the offline House Mix: only the pages of allowedPages, nothing else. */
+  onlyAllowed?: boolean;
   pageTitle?: string;
   onGoBack?: () => void;
   onMinimize?: () => void;
@@ -130,6 +132,7 @@ export default function HouseMixHeader({
   stationId = null,
   playerState = { isPlaying: false, isLoading: false, hasChannel: false },
   allowedPages = null,
+  onlyAllowed = false,
   pageTitle,
   onGoBack,
   onMinimize,
@@ -467,6 +470,7 @@ export default function HouseMixHeader({
 
   const isPageVisible = (pageKey: string) => {
     if (!allowedPages) return true;
+    if (onlyAllowed) return allowedPages.has(pageKey);
     if (pageKey === "relatorios") return true;
     if (
       pageKey === "programas" ||
@@ -506,6 +510,8 @@ export default function HouseMixHeader({
     }
     return allowedPages.has(pageKey);
   };
+
+  const anyVisible = (...pages: string[]) => !onlyAllowed || pages.some(isPageVisible);
 
   return (
     <TooltipProvider delayDuration={150}>
@@ -579,7 +585,7 @@ export default function HouseMixHeader({
               },
               {
                 id: "cadastros",
-                visible: (!isIntercomEnabled || menuShift === 0),
+                visible: (!isIntercomEnabled || menuShift === 0) && anyVisible("apresentadores", "ouvintes", "programas", "clientes", "previsao"),
                 node: (
                   <div
                     className="relative shrink-0"
@@ -765,7 +771,7 @@ export default function HouseMixHeader({
               },
               {
                 id: "site",
-                visible: (!isIntercomEnabled || menuShift > 0),
+                visible: (!isIntercomEnabled || menuShift > 0) && anyVisible("site", "playerconfig"),
                 node: (
                   <div
                     className="relative shrink-0"
@@ -835,7 +841,7 @@ export default function HouseMixHeader({
               },
               {
                 id: "comercial",
-                visible: (!isIntercomEnabled || menuShift > 0),
+                visible: (!isIntercomEnabled || menuShift > 0) && anyVisible("preroll", "testemunhais", "promocoes", "logos", "configtelapromo"),
                 node: (
                   <div
                     className="relative shrink-0"
@@ -933,7 +939,7 @@ export default function HouseMixHeader({
                             </div>
                             <ExternalLink size={11} className="text-white/50" />
                           </button>
-                          {isPageVisible("shopping") && (
+                          {!onlyAllowed && isPageVisible("shopping") && (
                             <button
                               type="button"
                               disabled
@@ -952,7 +958,7 @@ export default function HouseMixHeader({
               },
               {
                 id: "vmix",
-                visible: (!isIntercomEnabled || menuShift > 0),
+                visible: (!isIntercomEnabled || menuShift > 0) && anyVisible("broadcast", "cenario", "batalha", "enquete", "quiz"),
                 node: (
                   <div
                     className="relative shrink-0"
@@ -980,7 +986,7 @@ export default function HouseMixHeader({
                         className="absolute top-full left-0 pt-1.5 z-[9999] animate-in fade-in slide-in-from-top-0.5 duration-75 ease-out transform-gpu will-change-transform"
                       >
                         <div className="bg-[#000000] border border-white/10 rounded-2xl p-1.5 shadow-[0_16px_36px_rgba(0,0,0,0.35)] min-w-[190px] space-y-0.5">
-                          <button
+                          {!onlyAllowed && <button
                             onClick={() => handleExternalAction("vmix")}
                             className="w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-between text-white/85 hover:bg-[#0055ff] hover:text-white cursor-pointer select-none active:bg-[#002680] transition-colors duration-75 ease-out"
                           >
@@ -989,7 +995,7 @@ export default function HouseMixHeader({
                               <span>vmix control</span>
                             </div>
                             <ExternalLink size={11} className="text-white/50" />
-                          </button>
+                          </button>}
                           {isPageVisible("broadcast") && (
                             <button
                               onMouseEnter={() => prefetchPage("broadcast")}
@@ -1058,7 +1064,7 @@ export default function HouseMixHeader({
               },
               {
                 id: "ferramentas",
-                visible: (!isIntercomEnabled || menuShift > 0),
+                visible: (!isIntercomEnabled || menuShift > 0) && anyVisible("cortevideo", "linkbio", "tp"),
                 node: (
                   <div
                     className="relative shrink-0"
@@ -1098,7 +1104,7 @@ export default function HouseMixHeader({
                               <span>editor de vídeo</span>
                             </button>
                           )}
-                          <button
+                          {(!onlyAllowed || isPageVisible("tp")) && <button
                             onClick={() => handleExternalAction("tp")}
                             className="w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-between text-white/85 hover:bg-[#0055ff] hover:text-white cursor-pointer select-none active:bg-[#002680] transition-colors duration-75 ease-out"
                           >
@@ -1107,8 +1113,8 @@ export default function HouseMixHeader({
                               <span>abrir TP externo</span>
                             </div>
                             <ExternalLink size={11} className="text-white/50" />
-                          </button>
-                          <button
+                          </button>}
+                          {!onlyAllowed && <button
                             type="button"
                             onClick={() => {
                               setOpenDropdown(null);
@@ -1118,8 +1124,8 @@ export default function HouseMixHeader({
                           >
                             <Download size={13} className="text-white/70" />
                             <span>downloads</span>
-                          </button>
-                          <button
+                          </button>}
+                          {(!onlyAllowed || isPageVisible("linkbio")) && <button
                             type="button"
                             onMouseEnter={() => prefetchPage("linkbio")}
                             onClick={() => handleNavigate("linkbio")}
@@ -1128,7 +1134,7 @@ export default function HouseMixHeader({
                           >
                             <Link2 size={13} className="text-white/70"/>
                             <span>link bio</span>
-                          </button>
+                          </button>}
                         </div>
                       </div>
                     )}
@@ -1256,7 +1262,7 @@ export default function HouseMixHeader({
             </div>
 
             {/* Notifications Bell */}
-            <Tooltip>
+            {anyVisible("chatbot") && <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   onClick={() => onNavigate("chatbot")}
@@ -1276,12 +1282,12 @@ export default function HouseMixHeader({
                 </button>
               </TooltipTrigger>
               <TooltipContent side="bottom"><p className="text-xs">Atendimento & Mensagens</p></TooltipContent>
-            </Tooltip>
+            </Tooltip>}
 
 
 
             {/* Settings */}
-            <Tooltip>
+            {!onlyAllowed && <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   onMouseEnter={() => prefetchPage("configuracoes")}
@@ -1295,7 +1301,7 @@ export default function HouseMixHeader({
                 </button>
               </TooltipTrigger>
               <TooltipContent side="bottom"><p className="text-xs">Configurações</p></TooltipContent>
-            </Tooltip>
+            </Tooltip>}
 
             {/* Logout */}
             <Tooltip>

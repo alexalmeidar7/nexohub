@@ -3,6 +3,7 @@ const {app,BrowserWindow,protocol,net,shell,ipcMain,dialog,safeStorage,session:e
 const path=require('node:path'),fs=require('node:fs'),{pathToFileURL}=require('node:url');
 const {resolveRendererRequestPath,isAllowedExternalUrl}=require('./runtime.cjs');
 const {createWorkstationPairing,workstationEnvironment}=require('./workstation-pairing.cjs');
+const {joinTeam}=require('./team-link.cjs');
 const {createLocalProgramApi}=require('./local-program-api.cjs');
 const {createLocutorLocalSession}=require('./locutor-local-session.cjs');
 const {openLocalJournalReplica}=require('./local-journal-replica.cjs');
@@ -30,6 +31,11 @@ if(lock)app.whenReady().then(async()=>{
  protocol.handle('housemix',serve);
  const filename=path.join(app.getPath('userData'),'workstation-pairing.enc');
  let session,pairing,profile,blocked=false,pairingNow=false;
+ // The way back in, without the password: kept encrypted by Windows, for this station only.
+ const rememberFile=path.join(app.getPath('userData'),'locutor-session.enc');
+ const remembered=()=>{try{const value=JSON.parse(safeStorage.decryptString(fs.readFileSync(rememberFile)));return typeof value?.resume==='string'&&value.tenant===profile?.tenant?value:null;}catch{return null;}};
+ const forget=()=>fs.rmSync(rememberFile,{force:true});
+ const entered=value=>{const {resume,email,...safe}=value;if(typeof resume==='string')try{fs.writeFileSync(rememberFile,safeStorage.encryptString(JSON.stringify({resume,email,tenant:profile.tenant})));}catch{/* the password is asked next time */}return safe;};
  function connectLocutor(station){
   const api=createLocalProgramApi(workstationEnvironment(station,{}));
   return createLocutorLocalSession(api,station,(api,token,expire)=>{
@@ -68,47 +74,40 @@ if(lock)app.whenReady().then(async()=>{
  }else{
   blocked=fs.existsSync(filename);
  }
- const localSession=profile||blocked||homologation?electronSession.fromPartition('persist:housemix-locutor-local'):null;
+ // The Locutor never opens the internet: everything comes from the principal through this process.
+ const localSession=electronSession.fromPartition('persist:housemix-locutor-local');
  if(localSession){
   localSession.protocol.handle('housemix',serve);
   localSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_details,reply)=>reply({cancel:true}));
  }
  ipcMain.handle('locutor:local',async(event,operation,value)=>{
   requireLocutor(event);
-  if(operation==='status')return {state:blocked?'blocked':session?'paired':profile?.status==='pending'||profile?.status==='rejected'?'setup':'unpaired',canPair:!!pairing&&!blocked};
-  if(operation==='pair'){
+  if(operation==='status'){const kept=remembered();return {state:blocked?'blocked':session?'paired':'unpaired',canPair:!!pairing&&!blocked,remembered:!!kept,email:kept?.email??(profile?.team&&profile.slug?`${profile.team}.${profile.slug.toLowerCase().replace(/[^a-z0-9]/g,'')}@housemix.net`:undefined)};}
+  if(operation==='join'){
    if(!pairing||blocked||pairingNow)throw Error('locutor_pairing_unavailable');
    pairingNow=true;
    try{
-    if(session){
-     const confirmation=await dialog.showMessageBox(win,{type:'question',message:'Recuperar o pareamento desta emissora?',buttons:['Confirmar','Cancelar'],defaultId:1,cancelId:1});
-     if(confirmation.response!==0)return false;
-    }
-    const pending=await pairing.pendingAttempt();
-    let certificate=pending?.status==='pending'?pending.certificate:null;
-    if(!certificate){
-     const selected=await dialog.showOpenDialog(win,{title:'Certificado público do servidor da emissora',properties:['openFile'],filters:[{name:'Certificado PEM',extensions:['pem','crt','cer']}]});
-     if(selected.canceled||selected.filePaths.length!==1)return false;
-     const file=selected.filePaths[0],stat=await fs.promises.lstat(file);
-     if(!stat.isFile()||stat.size>16384)throw Error('invalid_station_certificate');
-     certificate=await fs.promises.readFile(file,'utf8');
-    }
-    await pairing.pair({invite:value?.invite,label:value?.label,certificate,replacePrevious:!!session});
-    profile=await pairing.load();
-    if(profile?.status!=='paired')throw Error('invalid_workstation_pairing_receipt');
-    await session?.logout();
-    if(!localSession){
-     app.relaunch();
-     app.quit();
-     return true;
-    }
-    session=connectLocutor(profile);
+    const label=require('node:os').hostname().replace(/[\p{Cc}\p{Cf}]/gu,'').trim().slice(0,110)||'Computador';
+    const joined=await joinTeam({email:value?.email,key:value?.key,label:label+' (Locutor)'});
+    await pairing.adopt(joined);
+    await session?.logout();forget();
+    profile=await pairing.load();session=connectLocutor(profile);
     return true;
    }finally{pairingNow=false;}
   }
+  if(operation==='forget'){
+   if(!pairing||pairingNow)throw Error('locutor_pairing_unavailable');
+   const confirmation=await dialog.showMessageBox(win,{type:'question',title:'House Mix Locutor',message:'Trocar a rádio deste Locutor?',detail:'Será preciso digitar de novo o e-mail, a senha e a chave. Nenhum dado da rádio é apagado.',buttons:['Trocar de rádio','Cancelar'],defaultId:1,cancelId:1});
+   if(confirmation.response!==0)return false;
+   await session?.logout();forget();await pairing.remove();
+   session=undefined;profile=null;blocked=false;
+   return true;
+  }
   if(!session)throw Error('locutor_not_paired');
-  if(operation==='login')return session.login(value);
-  if(operation==='logout')return session.logout();
+  if(operation==='login')return entered(await session.login({email:value?.email,password:value?.password,remember:true}));
+  if(operation==='resume'){const kept=remembered();if(!kept)throw Error('invalid_local_session');
+   try{return entered({...await session.login({resume:kept.resume}),email:kept.email});}catch(error){if(/invalid_local_session/.test(error.message))forget();throw error;}}
+  if(operation==='logout'){forget();return session.logout();}
   return session.run(operation,value);
  });
  ipcMain.handle('locutor:startup-get',event=>{requireLocutor(event);return process.platform==='win32'&&app.isPackaged&&app.getLoginItemSettings({path:process.execPath,args:[]}).openAtLogin;});

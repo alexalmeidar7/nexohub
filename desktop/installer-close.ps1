@@ -4,9 +4,12 @@
 param([Parameter(Mandatory = $true)][string]$Folder)
 $ErrorActionPreference = 'SilentlyContinue'
 $root = $Folder.TrimEnd('\') + '\'
+# Going back to a kept version runs the installer from this folder: it must not close itself.
+$kept = $root + 'versoes-guardadas\'
 function Get-Open {
   @(Get-CimInstance -ClassName Win32_Process | Where-Object {
-    $_.ExecutablePath -and $_.ProcessId -ne $PID -and $_.ExecutablePath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) })
+    $_.ExecutablePath -and $_.ProcessId -ne $PID -and $_.ExecutablePath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -and
+    -not $_.ExecutablePath.StartsWith($kept, [StringComparison]::OrdinalIgnoreCase) })
 }
 $open = Get-Open
 # First who starts the others again, then the database, closed the right way.

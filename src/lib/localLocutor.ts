@@ -1,4 +1,4 @@
-export type LocalLocutorStatus = { state: "paired" | "unpaired" | "setup" | "blocked"; canPair: boolean };
+export type LocalLocutorStatus = { state: "paired" | "unpaired" | "setup" | "blocked"; canPair: boolean; email?: string; remembered?: boolean };
 export type LocalLocutorSession = { slug: string; role: "operator" | "viewer" };
 type LocalRow = { id: string; data: Record<string, unknown> };
 export type LocalLocutorSnapshot = {
@@ -8,7 +8,7 @@ export type LocalLocutorSnapshot = {
   citations: { rows: LocalRow[] } | null;
 };
 export type LocalLocutorRequest = (
-  operation: "status" | "pair" | "login" | "logout" | "snapshot" | "media" | "interactivity", value?: unknown,
+  operation: "status" | "join" | "forget" | "resume" | "login" | "logout" | "snapshot" | "media" | "interactivity", value?: unknown,
 ) => Promise<unknown>;
 
 export const getLocalLocutor = () => (window as Window & {

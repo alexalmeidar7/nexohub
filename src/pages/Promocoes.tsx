@@ -1941,8 +1941,8 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
                     className="w-14 h-14 rounded-full overflow-hidden flex items-center justify-center"
                     style={{ background: telaPromoConfig.btn_color_b }}
                   >
-                    localLocutor ? <LocalLocutorArt request={localLocutor.request} src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover object-top"/> :
-                      <img src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover" style={{objectPosition:"center top"}} />
+                    {localLocutor ? <LocalLocutorArt request={localLocutor.request} src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover object-top"/> :
+                      <img src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover" style={{objectPosition:"center top"}} />}
                   </div>
                   <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 text-[10px] px-2 py-0.5 rounded whitespace-nowrap opacity-0 group-hover/presenter:opacity-100 transition-opacity z-10 font-bold" style={{ background: promoDarkGradient, color: telaPromoConfig.btn_text_color }}>
                     {presenter?.nome}

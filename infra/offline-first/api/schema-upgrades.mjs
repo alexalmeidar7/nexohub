@@ -230,6 +230,43 @@ BEGIN
   END LOOP;
 END $$;
 `},
+  {name: "042_local_team_access", independent: true, present: "SELECT to_regclass('housemix_device_access') IS NOT NULL AS present", sql: `
+CREATE TABLE IF NOT EXISTS housemix_team_access (
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+  profile text NOT NULL CHECK (profile IN ('locutor','recepcao','producao','comercial','opec')),
+  access_key text NOT NULL CHECK (access_key ~ '^[2-9A-HJ-NP-Z]{8}$'),
+  salt text NOT NULL CHECK (salt ~ '^[0-9a-f]{32}$'),
+  modules text[] NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id,profile)
+);
+CREATE TABLE IF NOT EXISTS housemix_device_access (
+  tenant_id uuid NOT NULL, device_id uuid NOT NULL,
+  kind text NOT NULL CHECK (kind IN ('team','online')),
+  user_subject text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id,device_id),
+  FOREIGN KEY (tenant_id,device_id) REFERENCES local_devices(tenant_id,id) ON DELETE RESTRICT
+);
+`},
+  {name: "043_local_music_cleaning", independent: true, present: "SELECT to_regclass('housemix_music_cleaning_settings') IS NOT NULL AS present", sql: `
+CREATE TABLE IF NOT EXISTS housemix_music_cleaning (
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+  artist_key text NOT NULL CHECK (char_length(artist_key) BETWEEN 1 AND 500),
+  title_key text NOT NULL CHECK (char_length(title_key) BETWEEN 1 AND 500),
+  artista text NOT NULL, musica text NOT NULL,
+  verdict text NOT NULL CHECK (verdict IN ('bloqueada','duvida','liberada')),
+  reason text NOT NULL DEFAULT '',
+  decided boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id,artist_key,title_key)
+);
+CREATE TABLE IF NOT EXISTS housemix_music_cleaning_settings (
+  tenant_id uuid PRIMARY KEY REFERENCES tenants(id) ON DELETE RESTRICT,
+  enabled boolean NOT NULL DEFAULT true,
+  scanned_at timestamptz
+);
+`},
 ];
 const LOCK = 7262033;
 

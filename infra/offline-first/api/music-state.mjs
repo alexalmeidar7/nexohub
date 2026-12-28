@@ -3,10 +3,24 @@ export const label = value => String(value ?? "").normalize("NFC").trim().toLoca
 const breaks = new Set(["break","intervalo","commercial break","intervalo comercial"]);
 const titles = new Set(["sem título","sem titulo","aguardando leitura...","sem reprodução","sem reproducao","standby musical","stopped"]);
 const artists = new Set(["desconhecido","standby musical","stopped"]);
+// A registered word matches whole words only: RAMP blocks "RAMP 01" and "RAMPS", never "TRAMPOLIM".
+const matchers=new Map();
+export function wordMatcher(term) {
+  const n=label(term);
+  let match=matchers.get(n);
+  if(!match){
+    const expression=n?new RegExp("(?<!\\p{L})"+n.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"s?(?!\\p{L})","u"):null;
+    match=text=>!!expression&&expression.test(text);
+    if(matchers.size>5000)matchers.clear();
+    matchers.set(n,match);
+  }
+  return match;
+}
+// terms: the registered words, or {words,songs} with the exact songs the cleaning robot blocked (music-cleaning.mjs).
 export function validTrack(artist,title,terms=[]) {
-  const a=label(artist),t=label(title);
+  const a=label(artist),t=label(title),words=Array.isArray(terms)?terms:terms.words;
   return !!a && !!t && !breaks.has(a) && !breaks.has(t) && !titles.has(t) && !artists.has(a) &&
-    !terms.some(term=>{const n=label(term);return !!n&&(a.includes(n)||t.includes(n));});
+    !(terms.songs?.has(a+"\n"+t))&&!words.some(term=>{const match=wordMatcher(term);return match(a)||match(t);});
 }
 export function validateMusicInput(input,now=Date.now()) {
   if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).some(k=>!["start_ms","artista","musica","duration_seconds","cover"].includes(k)))return null;

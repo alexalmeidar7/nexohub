@@ -101,3 +101,89 @@ body:has(.vmix-flat-palette) [data-radix-dialog-content] * { text-shadow: none !
 @media (prefers-reduced-motion: reduce) {
   .vmix-flat-palette button, .vmix-flat-palette [role="button"] { transition: none !important; }
 }
+/* ── Layout B (vMix Control in its own window): on air at the top, big preview at the left, buttons at the right and
+   today's programmes at the bottom. Everything fits the screen; only the buttons scroll. Smaller windows stack. ── */
+.vmix-b-page .vb-head { max-width: none; border-radius: 0 !important; border-width: 0 0 1px !important; padding: 0 28px; }
+.vmix-b-page > header { padding-top: 0 !important; }
+.vmix-b-page .vb-main { max-width: none; padding: 16px 24px 32px; }
+.vmix-b .vb-old { display: none; }
+.vmix-b :is(.vb-unwrap) { display: contents; }
+.vmix-b { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); font-family: Montserrat, sans-serif; }
+.vb-now { grid-area: auto; display: grid; grid-template-columns: 1fr 2.3fr 1fr; min-height: 112px; overflow: hidden; border: 1px solid #203760; border-radius: 16px; background: #0f1d3a; }
+.vmix-flat-palette .vb-now small { display: block; font-size: 12.5px; line-height: 1.4; color: #b4c3de; }
+.vb-side { display: flex; flex-direction: column; justify-content: center; min-width: 0; padding: 12px 24px; }
+.vb-side.vb-right { text-align: right; }
+.vmix-flat-palette .vb-side > span { overflow: hidden; font-size: 17px; font-weight: 400; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; color: #dbe4f4; }
+.vb-air { position: relative; display: flex; align-items: center; gap: 18px; min-width: 0; padding: 14px 20px 18px; background: #0055ff; }
+.vmix-flat-palette .vb-air small { color: #e3edff; }
+.vb-cover { width: 76px; height: 76px; flex: none; border-radius: 12px; object-fit: cover; }
+.vb-cover.vb-empty { display: grid; place-items: center; background: rgba(255, 255, 255, .14); }
+.vb-program { min-width: 0; flex: 1 1 46%; }
+.vb-program small i { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 9px; background: #fff; animation: vb-live 1.6s ease-in-out infinite; }
+@keyframes vb-live { 50% { opacity: .25; } }
+.vmix-flat-palette .vb-program strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: clamp(19px, 1.5vw, 27px); font-weight: 800; line-height: 1.15; color: #fff; }
+.vb-song { min-width: 0; flex: 1 1 34%; text-align: right; }
+.vmix-flat-palette .vb-song :is(b, span) { display: block; overflow: hidden; font-size: 14.5px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
+.vb-song b { font-weight: 700; }
+.vb-presenter { display: grid; width: 78px; height: 78px; flex: none; place-items: center; align-content: center; gap: 4px; overflow: hidden; border-radius: 14px; background: rgba(255, 255, 255, .15); text-align: center; }
+.vb-presenter img { width: 78px; height: 54px; object-fit: cover; object-position: center top; }
+.vmix-flat-palette .vb-presenter span { max-width: 72px; overflow: hidden; font-size: 11px; font-weight: 600; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
+.vb-progress { position: absolute; right: 0; bottom: 0; left: 0; height: 4px; background: rgba(0, 20, 80, .35); }
+.vb-progress i { display: block; height: 100%; background: #fff; transition: width 1s linear; }
+.vmix-b .vb-controls { min-height: 0 !important; padding: 0; }
+.vmix-b #custom-buttons-panel > div:first-child { padding: 0 0 12px; border: 0 !important; background: transparent !important; }
+.vmix-b .vb-title { font-size: 16px; font-weight: 700; letter-spacing: 0; text-transform: none; color: #fff !important; }
+.vmix-b .vb-title ~ *, .vmix-b .vb-date { text-transform: none; }
+.vmix-b .vb-date { font-size: 12.5px; font-weight: 400; letter-spacing: 0; }
+.vmix-b .vb-filter { padding: 8px 15px !important; border: 0 !important; border-radius: 99px !important; font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; background: #1b2f57 !important; color: #fff !important; }
+.vmix-b .vb-filter[aria-pressed="true"] { background: #0055ff !important; }
+.vmix-b .vb-scroll { padding: 0 !important; }
+.vmix-b .vb-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 16px 12px; padding-bottom: 6px; }
+.vmix-b .vb-group { width: auto !important; max-width: none !important; grid-column: span min(var(--n), 4); }
+.vmix-b .vb-group-name { font-size: 13.5px; font-weight: 500; letter-spacing: 0; text-transform: none; color: #b7c6e2 !important; }
+.vmix-b .vb-group > div:first-child { padding: 0; }
+.vmix-b .vb-tiles { grid-template-columns: repeat(auto-fill, minmax(min(128px, 100%), 1fr)) !important; width: 100% !important; gap: 12px; }
+.vmix-b .vb-tile { height: 92px !important; aspect-ratio: auto !important; border-radius: 14px; }
+.vmix-b .vb-tile span[class*="font-black"][class*="text-center"] { font-size: 14px !important; font-weight: 700; letter-spacing: 0; text-transform: none; }
+.vmix-b .vb-create { align-self: end; }
+.vmix-b .vb-create > button { width: 100% !important; height: 92px !important; aspect-ratio: auto !important; border: 1.5px dashed #4a689f !important; border-radius: 14px; }
+.vmix-b .vb-create > button span { font-size: 13px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.vmix-b .vb-programs > div { border: 1px solid #203760 !important; border-radius: 16px; background: #0f1d3a !important; }
+.vmix-b .vb-programs > div > div:first-child { padding: 12px 18px 4px; border: 0; background: transparent !important; }
+.vmix-b .vb-programs button > span { font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.vmix-b .vb-programs > div > div:first-child button { padding: 8px 15px; border: 0 !important; border-radius: 99px; font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.vmix-b .vb-preset { width: 196px; min-width: 196px; height: 66px; aspect-ratio: auto !important; border: 0; border-radius: 14px; background: #1a2a4a !important; opacity: 1; outline: 0 !important; }
+.vmix-b .vb-preset[data-on-air="true"] { background: #078a12 !important; }
+.vmix-b .vb-preset > div:has(> span[class*="leading-tight"]) { align-items: flex-start; justify-content: flex-end; padding: 0 14px 11px !important; }
+.vmix-b .vb-preset span[class*="leading-tight"] { width: 100%; overflow: hidden; font-size: 15px; font-weight: 500; letter-spacing: 0; text-align: left; text-overflow: ellipsis; text-transform: none; white-space: nowrap; color: #d4deef !important; }
+.vmix-b .vb-preset[data-on-air="true"] span[class*="leading-tight"] { font-weight: 800; color: #fff !important; }
+.vmix-b .vb-preset > div[class*="top-1.5"] { top: 9px; left: 14px; }
+.vmix-b .vb-preset > div[class*="top-1.5"] span { font-size: 12.5px; font-weight: 400; letter-spacing: 0; }
+.vmix-b .vb-preset > div[class*="bottom-1.5"][class*="truncate"] { top: 9px; right: 12px; bottom: auto; left: auto; font-size: 11.5px; letter-spacing: 0; text-transform: none; color: #b4c3de; }
+.vmix-b .vb-preset[data-on-air="true"] > div[class*="bottom-1.5"][class*="truncate"] { display: none; }
+.vmix-b .vb-preset > button { right: 8px; left: auto; }
+.vmix-b .vb-preview aside { display: flex; flex-direction: column; height: 100%; border-color: #203760 !important; border-radius: 16px; background: #0f1d3a !important; }
+.vmix-b .vb-preview aside > header { border: 0; background: transparent !important; padding: 12px 16px 4px; }
+.vmix-b .vb-preview aside > header span { font-size: 16px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+.vmix-b .vb-preview aside > div { display: flex; flex: 1; flex-direction: column; min-height: 0; margin: 0; padding: 6px 14px 14px; }
+.vmix-b .vb-preview aside > div:last-child:not(:nth-child(2)) { flex: none; flex-direction: row; }
+.vmix-b .vb-preview aside > div > div button { font-size: 13px; border-radius: 99px; }
+.vmix-b .vb-preview aside:has(> header + div) { position: relative; }
+.vmix-b .vb-preview aside > header + div > div:first-child:has(> [aria-label="Configurar vídeo e áudio"]) { position: absolute; top: 9px; right: 92px; margin: 0; gap: 8px; }
+.vmix-b .vb-preview aside > header + div > div:first-child:has(> [aria-label="Configurar vídeo e áudio"]) button { flex: none; padding: 7px 14px; font-weight: 600; }
+.vmix-b #custom-buttons-panel > div:first-child button[title="Criar novo botão"] { padding: 8px 15px; border: 0 !important; border-radius: 99px; }
+.vmix-b #custom-buttons-panel > div:first-child button[title="Criar novo botão"] span { font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+@media (min-width: 1100px) and (min-height: 640px) {
+  .vmix-b-page { height: 100vh; min-height: 0 !important; overflow: hidden; }
+  .vmix-b-page .vb-main { display: flex; min-height: 0; }
+  .vmix-b { height: 100%; min-height: 0; flex: 1; grid-template-columns: minmax(0, 48fr) minmax(0, 52fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+  .vb-now { grid-column: 1 / -1; grid-row: 1; }
+  .vb-preview { grid-column: 1; grid-row: 2; min-width: 0; min-height: 0; }
+  .vb-preview aside .aspect-video { flex: 1; min-height: 0; aspect-ratio: auto; }
+  .vmix-b .vb-controls { grid-column: 2; grid-row: 2; display: flex; min-width: 0; margin: 0; }
+  .vmix-b .vb-controls > div, .vmix-b .vb-controls #custom-buttons-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+  .vmix-b .vb-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-right: 6px !important; scrollbar-width: thin; scrollbar-color: #35528a transparent; }
+  .vb-programs { grid-column: 1 / -1; grid-row: 3; }
+}
+@media (max-width: 1099px) { .vb-now { grid-template-columns: 1fr; } .vb-side.vb-right { text-align: left; } .vb-song { display: none; } }
+@media (prefers-reduced-motion: reduce) { .vb-program small i { animation: none; } }

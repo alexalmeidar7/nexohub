@@ -58,7 +58,7 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
       res.set("Cache-Control", "no-store");
       // The reason (never the password) goes back to the desktop for its log; the screen shows one message.
       if (result.locked) return res.status(429).json({ error: "local_login_locked", reason: result.reason });
-      if (!result.ok) return res.status(401).json({ error: "invalid_credentials", reason: result.reason });
+      if (!result.ok) return res.status(401).json({ error: result.reason === "other_access" ? "team_other_access" : "invalid_credentials", reason: result.reason });
       const { ok: _ok, ...body } = result;
       return res.json({ authenticated: true, local: true, ...body });
     } catch {
@@ -150,7 +150,7 @@ export function registerLocalOperatorRoutes(app, db, authenticateDevice) {
       }
       const rows = await db`SELECT user_subject, email, role, status FROM local_operator_accounts
         WHERE tenant_id = ${req.device.tenant_id} AND status = 'active'
-          AND user_subject <> ${actor.user_subject} AND user_subject > ${after}
+          AND user_subject <> ${actor.user_subject} AND user_subject > ${after} AND user_subject NOT LIKE 'equipe:%'
           AND (${actor.role} = 'owner' OR role IN ('operator', 'viewer'))
         ORDER BY user_subject LIMIT 51`;
       const users = rows.slice(0, 50).map(publicUser);

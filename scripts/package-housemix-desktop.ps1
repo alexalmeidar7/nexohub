@@ -82,7 +82,7 @@ if ($Homologation) {
   & npm exec vite -- build --config vite.locutor.config.ts
 }
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$renderer/locutor.html")) { throw 'Locutor renderer build failed.' }
-$locutorConfig.build.files = @(@{ from=$renderer; to='dist'; filter=@('**/*') }, 'desktop/locutor-main.cjs', 'desktop/locutor-preload.cjs', 'desktop/locutor-local-session.cjs', 'desktop/runtime.cjs', 'desktop/workstation-pairing.cjs', 'desktop/local-program-api.cjs', 'desktop/local-program-tls.cjs', 'desktop/local-journal-replica.cjs', 'desktop/lan-discovery.cjs', 'desktop/assets/locutor.ico', 'package.json')
+$locutorConfig.build.files = @(@{ from=$renderer; to='dist'; filter=@('**/*') }, 'desktop/locutor-main.cjs', 'desktop/locutor-preload.cjs', 'desktop/locutor-local-session.cjs', 'desktop/runtime.cjs', 'desktop/workstation-pairing.cjs', 'desktop/team-link.cjs', 'desktop/local-program-api.cjs', 'desktop/local-program-tls.cjs', 'desktop/local-journal-replica.cjs', 'desktop/lan-discovery.cjs', 'desktop/assets/locutor.ico', 'package.json')
 $locutorConfig.build.extraResources = @($locutorConfig.build.extraResources | Where-Object { $_.to -ne 'runtime/postgres' })
 $locutorConfig.build.win.icon = 'desktop/assets/locutor.ico'
 $locutorConfig.build.nsis.installerIcon = 'desktop/assets/locutor.ico'

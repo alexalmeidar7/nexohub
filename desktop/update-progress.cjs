@@ -17,7 +17,7 @@ Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 $w=[Windows.Markup.XamlReader]::Load((New-Object System.Xml.XmlNodeReader $x))
 $e=@{};foreach($n in 'I','H','D','B','K','T','C'){$e[$n]=$w.FindName($n)}
 $img=New-Object Windows.Media.Imaging.BitmapImage;$img.BeginInit();$img.CacheOption='OnLoad';$img.UriSource=[Uri]$Art;$img.EndInit();$e.I.Source=$img
-$e.H.Text='nova versão V. '+$Version
+$e.H.Text='versão V. '+$Version
 $e.C.Add_Click({$w.Close()});$w.Add_MouseLeftButtonDown({try{$w.DragMove()}catch{}})
 $s=@{began=Get-Date;low=$Before;top=0.0;seen=$false;done=$null;busy=0}
 function Show2($p,$d,$t){$s.top=[Math]::Max($s.top,$p);$e.B.Width=426*[Math]::Min(100,$s.top)/100;$e.D.Text=$d+' / '+[Math]::Floor($s.top)+'%';$e.K.Text='agora:';$e.T.Text=$t}

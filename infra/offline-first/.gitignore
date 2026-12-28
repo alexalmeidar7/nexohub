@@ -37,3 +37,5 @@
 !schema/039_local_channels.sql
 !schema/040_local_music_master.sql
 !schema/041_local_station_content.sql
+!schema/042_local_team_access.sql
+!schema/043_local_music_cleaning.sql

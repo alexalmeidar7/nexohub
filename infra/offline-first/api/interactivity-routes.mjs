@@ -1,4 +1,4 @@
-import { stationComputer } from "./station-writers.mjs";
+import { stationComputer, stationEditor } from "./station-writers.mjs";
 import {localCommercialHash} from "./commercial-data.mjs";
 const base = "/v1/interactivity";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -94,7 +94,7 @@ export function registerInteractivityRoutes(app, db, authenticateDevice, resolve
       const [device] = await tx`SELECT device_role FROM local_devices
         WHERE tenant_id = ${tenant} AND id = ${req.device.id} AND status = 'active' FOR SHARE`;
       const actor = station && device && await resolveOperatorSession(req, tx);
-      if (!actor || !role.has(actor.role) || (kind === "activity" && !stationComputer(device))) {
+      if (!actor || !(role === editors ? stationEditor(actor) : role.has(actor.role)) || (kind === "activity" && !stationComputer(device))) {
         return outcome(403, "interactivity_write_forbidden");
       }
       const [previous] = await tx`
@@ -126,15 +126,15 @@ export function registerInteractivityRoutes(app, db, authenticateDevice, resolve
     }
     const rows = await db`
       SELECT id, kind, version, title, choices,
-        CASE WHEN state='open' AND now()>=scheduled_until AND NOT ${editors.has(actor.role)} THEN 'closed' ELSE state END AS state,
+        CASE WHEN state='open' AND now()>=scheduled_until AND NOT ${stationEditor(actor)} THEN 'closed' ELSE state END AS state,
         scheduled_from, scheduled_until,
-        CASE WHEN kind<>'quiz' OR state='closed' OR (state='open' AND now()>=scheduled_until) OR ${editors.has(actor.role)}
+        CASE WHEN kind<>'quiz' OR state='closed' OR (state='open' AND now()>=scheduled_until) OR ${stationEditor(actor)}
           THEN media END AS media,
-        CASE WHEN state = 'closed' OR (state='open' AND now()>=scheduled_until) OR ${editors.has(actor.role)} THEN answer END AS answer
+        CASE WHEN state = 'closed' OR (state='open' AND now()>=scheduled_until) OR ${stationEditor(actor)} THEN answer END AS answer
       FROM housemix_interaction_activities WHERE tenant_id = ${tenant}
         AND id > ${after ?? "00000000-0000-0000-0000-000000000000"}::uuid
         AND (${kind ?? null}::text IS NULL OR kind = ${kind ?? null})
-        AND (state <> 'draft' OR ${editors.has(actor.role)}) ORDER BY id LIMIT 51`;
+        AND (state <> 'draft' OR ${stationEditor(actor)}) ORDER BY id LIMIT 51`;
     return res.json({ rows: rows.slice(0, 50), next: rows.length > 50 ? rows[49].id : null });
   });
 
@@ -235,7 +235,7 @@ export function registerInteractivityRoutes(app, db, authenticateDevice, resolve
       const [activity] = await tx`SELECT kind, CASE WHEN state='open' AND now()>=scheduled_until THEN 'closed' ELSE state END AS state,
         choices, answer FROM housemix_interaction_activities
         WHERE tenant_id = ${tenant} AND id = ${id} AND ((state <> 'draft' AND (state='closed' OR scheduled_from IS NULL OR now()>=scheduled_from))
-          OR ${editors.has(actor.role)})`;
+          OR ${stationEditor(actor)})`;
       if (!activity) return null;
       const rows = await tx`SELECT choice, count(*)::int AS votes FROM housemix_interaction_votes
         WHERE tenant_id = ${tenant} AND activity_id = ${id} GROUP BY choice`;
@@ -247,7 +247,7 @@ export function registerInteractivityRoutes(app, db, authenticateDevice, resolve
       }
       return { id, kind: activity.kind, state: activity.state,
         counts: activity.choices.map((_, choice) => totals.get(choice) ?? 0),
-        answer: activity.state === "closed" || editors.has(actor.role) ? activity.answer : null };
+        answer: activity.state === "closed" || stationEditor(actor) ? activity.answer : null };
     });
     if (!result) return res.status(404).json({ error: "activity_not_found" });
     return res.json(result);

@@ -1,3 +1,4 @@
+import { blockedWordMatches } from "@/lib/blockedWords";
 /** Pure station-scoped music authority helpers. No database writes here. */
 export type PlayedRow = { id: string; artista?: string | null; musica?: string | null; created_at?: string | null; playback_start_ms?: number | string | null };
 export const musicLabel = (v: unknown) => String(v ?? '').normalize('NFC').trim().toLocaleLowerCase('pt-BR').replace(/\s+/g,' ');
@@ -8,7 +9,7 @@ export function isCommercialBreak(t: unknown, a: unknown) {
 export function validMusic(t: unknown, a: unknown, terms: Array<string|{termo?:string}> = []) {
   const title=musicLabel(t), artist=musicLabel(a);
   if(!title || !artist || isCommercialBreak(title,artist) || ['sem título','sem titulo','aguardando leitura...','sem reprodução','sem reproducao','standby musical','stopped'].includes(title) || ['desconhecido','standby musical','stopped'].includes(artist)) return false;
-  return !terms.some(x=>{const term=musicLabel(typeof x==='string'?x:x.termo);return !!term&&(title.includes(term)||artist.includes(term));});
+  return !terms.some(x=>{const term=musicLabel(typeof x==='string'?x:x.termo);return !!term&&(blockedWordMatches(term,title)||blockedWordMatches(term,artist));});
 }
 /** Historical rows have no execution ID. Collapse nearby identical consecutive valid rows only.
  * New canonical rows use the actual source start; an explicitly distinct play is never collapsed. */

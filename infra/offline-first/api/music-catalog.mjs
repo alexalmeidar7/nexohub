@@ -2,8 +2,9 @@ import { randomBytes } from "node:crypto";
 import { stationComputer } from "./station-writers.mjs";
 import {label,validTrack} from "./music-state.mjs";
 import {baseKey,matchKey} from "./music-match.mjs";
-import {blockedImages,CURIOSITY_MS,publishMusicState,rememberText,textKeys} from "./music-texts.mjs";
+import {blockedImages,CURIOSITY_MS,hideBlockedOnAir,publishMusicState,rememberText,textKeys} from "./music-texts.mjs";
 import {localCommercialHash} from "./commercial-data.mjs";
+import {blockRules,registerMusicCleaning} from "./music-cleaning.mjs";
 const importKey=(a,t)=>JSON.stringify([a,t].map(value=>label(value).normalize("NFD").replace(/\p{M}/gu,"")));
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 function page(query){
@@ -28,6 +29,7 @@ export function registerMusicCatalog(app,db,authenticateDevice,resolveSession,wa
       }catch{if(!res.headersSent&&!res.destroyed)res.status(503).json({error:"local_music_catalog_unavailable"});}
     });
   }
+  registerMusicCleaning(route,db,resolveSession,{afterChange:async(tenant,device)=>{if(await hideBlockedOnAir(db,tenant,device))wake(tenant);}});
   route("get","/v1/music/curiosities",async(req,res,tenant)=>{
     const p=page(req.query);if(!p)return res.status(400).json({error:"invalid_music_page"});
     const result=await db.begin("isolation level repeatable read read only",async tx=>{
@@ -59,14 +61,14 @@ export function registerMusicCatalog(app,db,authenticateDevice,resolveSession,wa
         WHERE a NOT IN ('','desconhecido','standby musical','stopped','break','intervalo','commercial break','intervalo comercial')
           AND t NOT IN ('','sem título','sem titulo','aguardando leitura...','sem reprodução','sem reproducao','standby musical','stopped','break','intervalo','commercial break','intervalo comercial')
           AND NOT EXISTS(SELECT 1 FROM housemix_local_music_curiosities c WHERE c.tenant_id=${tenant} AND c.artist_key=n.a AND c.title_key=n.t)
-          AND NOT EXISTS(SELECT 1 FROM housemix_local_music_blocked b WHERE b.tenant_id=${tenant} AND b.active AND (strpos(n.a,b.term)>0 OR strpos(n.t,b.term)>0))
         ORDER BY a,t,observed DESC NULLS LAST,artista,musica
       )
       SELECT coalesce((SELECT jsonb_agg(jsonb_build_object('artista',artista,'musica',musica,'ultima',observed) ORDER BY observed DESC NULLS LAST,a,t) FROM missing),'[]'::jsonb) AS rows
     `;
     // The same song written in another way counts once, and is not missing when any spelling has a text.
-    const known=await textKeys(db,tenant),seen=new Set(),rows=[];
+    const known=await textKeys(db,tenant),rules=await blockRules(db,tenant),seen=new Set(),rows=[];
     for(const row of result.rows){
+      if(!validTrack(row.artista,row.musica,rules))continue;
       const key=matchKey(row.artista,row.musica)||label(row.artista)+"|"+label(row.musica);
       if(seen.has(key)||known.has(key)||known.has(baseKey(key)))continue;
       seen.add(key);rows.push(row);
@@ -112,7 +114,7 @@ export function registerMusicCatalog(app,db,authenticateDevice,resolveSession,wa
         VALUES(${tenant},${operation_id},${req.device.id},${account.user_subject},${term},${expected_version},${before?.active??null},${active},${version})`;
       const [current]=await tx`SELECT sequence::text,data FROM housemix_local_music_state WHERE tenant_id=${tenant}`;
       let live=false;
-      if(active&&current?.data?.playable&&(label(current.data.artista).includes(term)||label(current.data.musica).includes(term))){
+      if(active&&current?.data?.playable&&!validTrack(current.data.artista,current.data.musica,[term])){
         const state={...current.data,playable:false,artista:"",musica:"",cover:"",duration_seconds:0,curiosity:"",curiosity_expires_ms:null};
         const images=await blockedImages(tx,tenant,current.data.artista,current.data.musica);
         if(images&&(images.cover||images.artist))state.blocked_images={cover:images.cover,artist:images.artist};
@@ -191,7 +193,7 @@ export function registerMusicCatalog(app,db,authenticateDevice,resolveSession,wa
       const [primary]=await tx`SELECT id FROM local_devices WHERE tenant_id=${tenant} AND status='active' AND device_role='primary_server' ORDER BY created_at,id LIMIT 1 FOR SHARE`;
       const account=await resolveSession(req,tx);
       if(!station||!primary||(req.device.device_role==="primary_server"&&primary.id!==req.device.id)||!account||!["owner","admin","operator"].includes(account.role))return {status:403,error:"music_primary_required"};
-      const terms=(await tx`SELECT term FROM housemix_local_music_blocked WHERE tenant_id=${tenant} AND active`).map(x=>x.term);
+      const terms=await blockRules(tx,tenant);
       const known=new Set((await tx`SELECT artist_key,title_key FROM housemix_local_music_curiosities WHERE tenant_id=${tenant}`).map(row=>importKey(row.artist_key,row.title_key)));
       const receipts=[];
       for(const edit of edits){
@@ -234,8 +236,8 @@ export function registerMusicCatalog(app,db,authenticateDevice,resolveSession,wa
            prior.title_key!==edit.title_key||prior.expected_version!==edit.expected_version||prior.new_text!==edit.curiosity)return {status:409,error:"idempotency_conflict"};
         return {status:200,version:prior.result_version,duplicate:true};
       }
-      const terms=await tx`SELECT term FROM housemix_local_music_blocked WHERE tenant_id=${tenant} AND active`;
-      if(!validTrack(edit.artist_key,edit.title_key,terms.map(x=>x.term)))return {status:409,error:"blocked_music_catalog_edit"};
+      const terms=await blockRules(tx,tenant);
+      if(!validTrack(edit.artist_key,edit.title_key,terms))return {status:409,error:"blocked_music_catalog_edit"};
       const [before]=await tx`SELECT version,curiosity FROM housemix_local_music_curiosities WHERE tenant_id=${tenant} AND artist_key=${edit.artist_key} AND title_key=${edit.title_key}`;
       if((before?.version??0)!==edit.expected_version)return {status:409,error:"catalog_version_conflict",version:before?.version??0};
       const version=edit.expected_version+1;

@@ -14,6 +14,7 @@ import { lazyRetry } from "@/lib/lazyRetry";
 const LayoutCustomizer = lazyRetry(() => import("./LayoutCustomizer"));
 const InfoMusicSection = lazyRetry(() => import("./InfoMusicSection"));
 const PermissoesSection = lazyRetry(() => import("./PermissoesSection"));
+const TeamAccessSection = lazyRetry(() => import("./TeamAccessSection"));
 import XmlsConfigSection from "./XmlsConfigSection";
 import SyncSettings from "./sync/SyncSettings";
 
@@ -215,6 +216,8 @@ export default function ConfiguracoesPage({
   isSuperAdmin?: boolean;
   effectiveUserId?: string | null;
 }) {
+  // Opened from Downloads ("Abrir acessos"): goes straight to the team accesses.
+  const [openTeam] = useState(() => { const asked = sessionStorage.getItem("housemix:abrir-acessos") === "1"; sessionStorage.removeItem("housemix:abrir-acessos"); return asked; });
   const { user, role } = useAuth();
   const targetUid = effectiveUserId || user?.id;
   const localUserSlug = useUserSlug(targetUid);
@@ -2599,9 +2602,9 @@ export default function ConfiguracoesPage({
 
 
       {/* Box 5: Permissões */}
-      {!isAdmin && (section === "all" || section === "empresa") && <CollapsibleBox title="Permissões — Sub-Usuários" icon={<ShieldCheck size={16} style={{ opacity: 0.8 }} />}>
+      {!isAdmin && (section === "all" || section === "empresa") && <CollapsibleBox defaultOpen={openTeam} title={localStation() ? "Computadores e acesso de equipe" : "Permissões — Sub-Usuários"} icon={<ShieldCheck size={16} style={{ opacity: 0.8 }} />}>
         <Suspense fallback={<div className="flex items-center gap-2 text-xs py-8 justify-center" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 50%, transparent)" }}><Loader2 size={16} className="animate-spin" /> Carregando...</div>}>
-          <PermissoesSection />
+          {localStation() && window.houseMixDesktop?.teamAccess ? <TeamAccessSection scrollHere={openTeam} team={window.houseMixDesktop.teamAccess} link={window.houseMixDesktop.stationLink} /> : <PermissoesSection />}
         </Suspense>
       </CollapsibleBox>}
 

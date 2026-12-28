@@ -1,6 +1,7 @@
 // One curiosity for every way of writing a song. The exact text of the station comes first; the shared texts
 // (from the master table, or saved here) answer for the other spellings, and a live version uses the original's.
-import { label, validTrack } from "./music-state.mjs";
+import { label, validTrack, wordMatcher } from "./music-state.mjs";
+import { blockRules } from "./music-cleaning.mjs";
 import { baseKey, matchKey } from "./music-match.mjs";
 
 // The curiosity stays for the whole song: the next song replaces it.
@@ -41,11 +42,25 @@ export async function publishMusicState(tx, tenant, device, request, state) {
     VALUES (${tenant},${sequence},${device},gen_random_uuid(),${tx.json(request)},${tx.json({ state, play: null })})`;
   await tx`UPDATE housemix_local_music_state SET sequence=${sequence},data=${tx.json(state)} WHERE tenant_id=${tenant}`;
 }
+/** The song on air was blocked by the cleaning robot or in its window: its name leaves the screens now. */
+export async function hideBlockedOnAir(db, tenant, device) {
+  return db.begin(async tx => {
+    const [current] = await tx`SELECT data FROM housemix_local_music_state WHERE tenant_id=${tenant} FOR UPDATE`;
+    if (!current?.data?.playable || validTrack(current.data.artista, current.data.musica, await blockRules(tx, tenant))) return false;
+    const [primary] = device ? [{ id: device }] : await tx`SELECT id FROM local_devices WHERE tenant_id=${tenant} AND status='active' AND device_role='primary_server' ORDER BY created_at,id LIMIT 1`;
+    if (!primary) return false;
+    const images = await blockedImages(tx, tenant, current.data.artista, current.data.musica);
+    await publishMusicState(tx, tenant, primary.id, { blocked_cleaning: true }, { ...current.data, playable: false, artista: "", musica: "", cover: "", duration_seconds: 0, curiosity: "", curiosity_expires_ms: null,
+      ...(images && (images.cover || images.artist) ? { blocked_images: { cover: images.cover, artist: images.artist } } : {}) });
+    return true;
+  });
+}
 /** Images of a blocked song: its own first, otherwise the station's default, cover and artist independently. */
 export async function blockedImages(tx, tenant, artist, title) {
   const a = label(artist), t = label(title);
   const rule = (await tx`SELECT term,cover_url,artist_url FROM housemix_local_music_blocked WHERE tenant_id=${tenant} AND active ORDER BY length(term) DESC,term`)
-    .find(row => a.includes(row.term) || t.includes(row.term));
+    .find(row => { const match = wordMatcher(row.term); return match(a) || match(t); }) ??
+    ((await tx`SELECT 1 FROM housemix_music_cleaning WHERE tenant_id=${tenant} AND artist_key=${a} AND title_key=${t} AND verdict='bloqueada'`).length ? { term: null } : null);
   if (!rule) return null;
   const [defaults] = await tx`SELECT default_cover,default_artist FROM housemix_local_music_master WHERE tenant_id=${tenant}`;
   return { term: rule.term, cover: rule.cover_url || defaults?.default_cover || "", artist: rule.artist_url || defaults?.default_artist || "" };
@@ -63,7 +78,7 @@ export async function applyMasterTexts(tx, tenant, lines) {
     else await tx`DELETE FROM housemix_local_music_texts WHERE tenant_id=${tenant} AND match_key=${key}`;
   }
   if (!changed.size) return 0;
-  const seen = new Set(), terms = (await tx`SELECT term FROM housemix_local_music_blocked WHERE tenant_id=${tenant} AND active`).map(row => row.term);
+  const seen = new Set(), terms = await blockRules(tx, tenant);
   let songs = 0;
   for (const row of await tx`SELECT artista,musica FROM housemix_local_music_plays WHERE tenant_id=${tenant}
       UNION SELECT artista,musica FROM housemix_local_music_legacy_plays WHERE tenant_id=${tenant}

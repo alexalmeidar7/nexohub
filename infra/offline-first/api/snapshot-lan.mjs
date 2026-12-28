@@ -6,17 +6,21 @@ export const lanWorkstationEnrollment = Symbol("lanWorkstationEnrollment");
 // A secondary House Mix runs the same screens as the principal, so every station route opens to it. What stays on
 // the principal: its operators' provisioning and management, invites, backups, replays and server services.
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
-const stationReads = new RegExp("^/v1/(?:me|devices/station|operators/session|programs(?:/(?!backup)[a-z0-9./-]+)?|telemetry/(?:dashboard|errors|report))$", "i");
+const stationReads = new RegExp("^/v1/(?:me|devices/station|operators/session|team(?:/me)?|programs(?:/(?!backup)[a-z0-9./-]+)?|telemetry/(?:dashboard|errors|report))$", "i");
 const stationWrites = {
   POST: new RegExp(`^/v1/(?:programs/(?:commercial/media|blitz-expiry|teleprompter-active|teleprompter-live|scripts/${uuid}/fm-xml)|` +
-    `telemetry/(?:errors|heartbeat|errors/${uuid}/resolve))$`, "i"),
-  PUT: new RegExp(`^/v1/programs/(?:changes/checkpoint|${uuid}|scripts/${uuid}|commercial/[a-z-]+/${uuid})$`, "i"),
+    `telemetry/(?:errors|heartbeat|errors/${uuid}/resolve)|team/(?:[a-z]+/key|devices/${uuid}/(?:approve|remove)))$`, "i"),
+  PUT: new RegExp(`^/v1/(?:team/[a-z]+|programs/(?:changes/checkpoint|${uuid}|scripts/${uuid}|commercial/[a-z-]+/${uuid}))$`, "i"),
 };
 function programRoute(method, path) {
   if (method === "GET") return stationReads.test(path);
   return method === "POST" && sessionPosts.has(path) || stationWrites[method]?.test(path) === true;
 }
-const musicWrites = { PUT: new Set(["/v1/music/curiosities", "/v1/music/blocked", "/v1/music/blocked-images", "/v1/music/curiosity-now"]), POST: new Set(["/v1/music/curiosities/import"]) };
+const musicWrites = { PUT: new Set(["/v1/music/curiosities", "/v1/music/blocked", "/v1/music/blocked-images", "/v1/music/curiosity-now"]), POST: new Set(["/v1/music/curiosities/import", "/v1/music/cleaning"]) };
+/** The routes a computer of the station uses, for the entrance from outside (online-access.mjs). */
+export const stationRoute = (method, path) => programRoute(method, path) ||
+  method === "GET" && (/^\/v1\/(?:music|music\/(?:binding|changes|curiosities|missing-curiosities|blocked|cleaning)|distribution)$/.test(path) || /^\/v1\/interactivity\/(?:activities(?:\/[a-f0-9-]{36}\/results)?|chat|changes|head)$/.test(path)) ||
+  musicWrites[method]?.has(path) === true || method === "PUT" && /^\/v1\/interactivity\/activities\/[a-f0-9-]{36}$/.test(path);
 // A full House Mix reads its XML feeds every few seconds and opens whole screens at once.
 const requestsPerMinute = 3000;
 
@@ -42,9 +46,9 @@ export function createSnapshotLanServer({ tls, allows, handle, now = Date.now, p
     const snapshot = snapshotPaths.has(path) && ["GET", "POST"].includes(req.method);
     const distribution = (programs || music) && !req.headers.origin && req.method === "GET" && path === "/v1/distribution";
     const pairing = enrollment && (programs || music) && !req.headers.origin &&
-      req.method === "POST" && req.url === "/v1/devices/enroll";
+      req.method === "POST" && ["/v1/devices/enroll", "/v1/team/hello", "/v1/team/join"].includes(req.url);
     const musicRead = music && !req.headers.origin && (
-      (req.method === "GET" && ["/v1/me","/v1/operators/session","/v1/music","/v1/music/binding","/v1/music/changes","/v1/music/curiosities","/v1/music/missing-curiosities","/v1/music/blocked"].includes(path)) ||
+      (req.method === "GET" && ["/v1/me","/v1/operators/session","/v1/music","/v1/music/binding","/v1/music/changes","/v1/music/curiosities","/v1/music/missing-curiosities","/v1/music/blocked","/v1/music/cleaning"].includes(path)) ||
       (req.method === "POST" && sessionPosts.has(path)) || musicWrites[req.method]?.has(path));
     const interaction = interactivity && programs && !req.headers.origin && (
       req.method === "GET" && (/^\/v1\/interactivity\/(activities|chat|changes|head)$/.test(path) ||

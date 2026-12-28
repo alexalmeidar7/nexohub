@@ -161,6 +161,10 @@ function createLocalMusicRuntime({api,directory,encryption,onSnapshot=()=>{},onS
       if(closed||token!==auth)throw Error("invalid_local_session");
       return result;
     },
+    async cleaning(value){
+      if(closed||!token||(value!=null&&!editor))throw Error("local_music_primary_required");
+      return api.cleaning(token,value);
+    },
     async saveBlockedImages(edit){
       if(closed||!token||!editor)throw Error("local_music_primary_required");
       return api.saveBlockedImages(token,edit);

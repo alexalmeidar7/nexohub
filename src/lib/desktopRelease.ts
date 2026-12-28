@@ -13,7 +13,30 @@ export interface DesktopRelease {
 export const HMD_LATEST_RELEASE_API =
   "https://api.github.com/repos/alexalmeidar7/nexohub/releases/latest";
 
+export const HMD_RELEASES_API = "https://api.github.com/repos/alexalmeidar7/nexohub/releases?per_page=12";
+
+/** Newest first; only complete official releases. */
+export function parseDesktopReleases(value: unknown): DesktopRelease[] {
+  const order = (version: string) => version.split(".").reduce((total, part) => total * 10_000 + Number(part), 0);
+  return Array.isArray(value) ? value.flatMap(item => parseLatestDesktopRelease(item) ?? []).sort((a, b) => order(b.version) - order(a.version)) : [];
+}
+export const compareVersions = (a: string, b: string) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
+
+// What each version changed, kept in the program: the page also works without internet.
 const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
+  "1.0.133": [
+    "Acesso de equipe com chave curta: Locutor, Recepção, Produção, Comercial e OPEC.",
+    "House Mix Locutor funciona sem internet, pela rede da rádio.",
+    "vMix Control em tela cheia, com o vídeo grande à esquerda e reconexão sozinha.",
+    "Robô de limpeza tira vinhetas, comerciais e programas da lista de músicas.",
+    "Esta página guarda as versões anteriores e deixa voltar para elas.",
+  ],
+  "1.0.132": [
+    "Agenda abre no primeiro evento da semana.",
+    "Cenários por imagem como TVs na parede.",
+    "Link do Cenário Interativo para o vMix, sem internet.",
+    "Gestor de Site, Redes Sociais e Atendimento no banco da rádio.",
+  ],
   "1.0.31": [
     "Atualização automática do HMD agendada para 00h30, com download antecipado.",
     "Reconexão da leitura local de XML/TXT após a primeira seleção no Windows.",
@@ -21,6 +44,8 @@ const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
     "Menos leituras e gravações repetidas no Supabase.",
   ],
 };
+
+export const knownChanges = (version: string) => KNOWN_RELEASE_CHANGES[version] ?? [];
 
 export function getDesktopReleaseChanges(body: unknown, version: string): string[] {
   if (typeof body !== "string" || !body.trim() ||

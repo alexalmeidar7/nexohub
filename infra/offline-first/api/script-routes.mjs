@@ -1,8 +1,7 @@
-import { stationComputer } from "./station-writers.mjs";
+import { stationComputer, stationEditor } from "./station-writers.mjs";
 import { fmScriptXml } from "./script-fm-xml.mjs";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const writers = new Set(["owner", "admin"]);
 const limits = { title: 160, program: 160, studio: 120, text: 8000 };
 
 // The full script as the online screen stores it (same columns: blocks, headlines, participants, images).
@@ -130,7 +129,7 @@ export function registerScriptRoutes(route, db, active, onCommitted) {
     return res.json({
       rows: rows.slice(0, 50),
       next: !ticker && rows.length > 50 ? rows[49].id : null,
-      canWrite: stationComputer(req.device) && writers.has(account.role),
+      canWrite: stationComputer(req.device) && stationEditor(account),
     });
   });
 
@@ -147,7 +146,7 @@ export function registerScriptRoutes(route, db, active, onCommitted) {
         ORDER BY o.applied_version DESC LIMIT 1) origin ON true
       WHERE s.tenant_id = ${tenant} AND s.id > ${after ?? "00000000-0000-0000-0000-000000000000"}::uuid ORDER BY s.id LIMIT 11`;
     return res.json({ rows: rows.slice(0, 10).map(fullScript), next: rows.length > 10 ? rows[9].id : null,
-      canWrite: stationComputer(req.device) && writers.has(account.role) });
+      canWrite: stationComputer(req.device) && stationEditor(account) });
   });
 
   route("get", "/v1/programs/scripts/:id", async (req, res, tenant) => {
@@ -183,7 +182,7 @@ export function registerScriptRoutes(route, db, active, onCommitted) {
     const result = await db.begin(async tx => {
       await tx`SELECT id FROM tenants WHERE id = ${tenant} FOR UPDATE`;
       const account = await active(req, tx);
-      if (!account || !writers.has(account.role)) return { status: 403, error: "script_write_forbidden" };
+      if (!account || !stationEditor(account)) return { status: 403, error: "script_write_forbidden" };
       const [existing] = await tx`
         SELECT (script_id = ${id} AND version = ${version} AND data = ${tx.json(data)}
           AND device_id = ${req.device.id} AND operator_subject = ${account.user_subject}) AS matches
@@ -204,7 +203,7 @@ export function registerScriptRoutes(route, db, active, onCommitted) {
   });
 
   route("post", "/v1/programs/scripts/:id/fm-xml", async (req, res, tenant, account) => {
-    if (!stationComputer(req.device) || !writers.has(account.role)) {
+    if (!stationComputer(req.device) || !stationEditor(account)) {
       return res.status(403).json({ error: "script_publish_forbidden" });
     }
     const { version } = req.body || {};

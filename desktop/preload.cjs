@@ -51,6 +51,8 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
   canPairWorkstation: recovery => ipcRenderer.invoke("housemix:can-pair-workstation", recovery === true),
   pairWorkstation: code => ipcRenderer.invoke("housemix:pair-workstation", code),
   stationLink: operation => ipcRenderer.invoke("housemix:station-link", operation),
+  teamAccess: value => ipcRenderer.invoke("housemix:team-access", value),
+  teamJoin: value => ipcRenderer.invoke("housemix:team-join", value),
   getLocalServerStatus: () => ipcRenderer.invoke("housemix:local-server-status"),
   onLocalServerStatus: callback => {
     const listener = (_event, status) => callback(status);
@@ -160,6 +162,7 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
     return () => ipcRenderer.removeListener("housemix:update-status", listener);
   },
   installUpdate: () => ipcRenderer.invoke("housemix:install-update"),
+  versions: value => ipcRenderer.invoke("housemix:versions", value),
   getLocalRoteiroSource: (id) => ipcRenderer.invoke("housemix:roteiro-source", id),
   pickLocalRoteiroSource: (id) => ipcRenderer.invoke("housemix:roteiro-pick", id),
   readLocalRoteiroSource: (id) => trackedLocalInvoke("read", "housemix:roteiro-read", id),

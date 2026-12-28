@@ -1,132 +1,88 @@
-import { useEffect, useState } from "react";
-import { Download, HardDrive, Package } from "lucide-react";
-import { HMD_LATEST_RELEASE_API, parseLatestDesktopRelease } from "@/lib/desktopRelease";
-import type { DesktopRelease } from "@/lib/desktopRelease";
+import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { compareVersions, HMD_RELEASES_API, knownChanges, parseDesktopReleases, type DesktopRelease } from "@/lib/desktopRelease";
 
-const formatSize = (bytes: number) =>
-  bytes > 0 ? `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB` : "Não informado";
+type Kept = { version: string; size: number; savedAt: string };
+type Computer = { current: string; kept: Kept[]; paused: boolean };
+const day = (value?: string) => value && !Number.isNaN(Date.parse(value)) ? new Date(value).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "";
+const asTyped = (element: HTMLElement | null) => element?.style.setProperty("text-transform", "none", "important");
+const colored = (name: string, value: string) => (element: HTMLElement | null) => { element?.style.setProperty(name, value, "important"); if (element?.tagName === "H2") element.style.setProperty("font-family", "Montserrat, sans-serif", "important"); };
+const copy = (url: string) => void navigator.clipboard.writeText(url).then(() => toast.success("Link copiado."), () => toast.error("Não foi possível copiar."));
+const open = (url: string) => void window.open(url, "_blank", "noopener,noreferrer");
 
-const formatDate = (value: string) => {
-  const date = new Date(value);
-  return value && !Number.isNaN(date.getTime())
-    ? new Intl.DateTimeFormat("pt-BR", {
-        dateStyle: "short",
-        timeStyle: "short",
-        timeZone: "America/Sao_Paulo",
-      }).format(date)
-    : "Não informada";
-};
-
-export default function NexoPluginsPage() {
-  const isDesktop = typeof window !== "undefined" && Boolean(window.houseMixDesktop);
-  const [desktopRelease, setDesktopRelease] = useState<DesktopRelease | null>(null);
-  const [checkingDesktop, setCheckingDesktop] = useState(true);
+export default function NexoPluginsPage({ onOpenAccess }: { onOpenAccess?: () => void } = {}) {
+  const versions = window.houseMixDesktop?.versions;
+  const [computer, setComputer] = useState<Computer | null>(null);
+  const [releases, setReleases] = useState<DesktopRelease[] | null>(null);
+  const [asking, setAsking] = useState("");
+  const [busy, setBusy] = useState(false);
+  const reload = useCallback(() => versions?.({ op: "list" }).then(value => setComputer(value as Computer), () => {}), [versions]);
+  useEffect(() => { void reload(); }, [reload]);
   useEffect(() => {
-    let mounted = true;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12_000);
-    const loadDesktopRelease = async () => {
-      try {
-        const response = await fetch(HMD_LATEST_RELEASE_API, {
-          headers: { Accept: "application/vnd.github+json" },
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error("A versão não pôde ser consultada");
-        const release = parseLatestDesktopRelease(await response.json());
-        if (!release) throw new Error("Instalador não encontrado na release");
-        if (mounted) setDesktopRelease(release);
-      } catch {
-        if (mounted) setDesktopRelease(null);
-      } finally {
-        clearTimeout(timeout);
-        if (mounted) setCheckingDesktop(false);
-      }
-    };
-    void loadDesktopRelease();
-    return () => { mounted = false; clearTimeout(timeout); controller.abort(); };
+    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 12_000);
+    let active = true;
+    fetch(HMD_RELEASES_API, { headers: { Accept: "application/vnd.github+json" }, signal: controller.signal })
+      .then(async response => { if (!response.ok) throw new Error("releases"); const list = parseDesktopReleases(await response.json()); if (active) setReleases(list); })
+      .catch(() => { if (active) setReleases([]); }).finally(() => clearTimeout(timeout));
+    return () => { active = false; clearTimeout(timeout); controller.abort(); };
   }, []);
-
-
-  return (
-    <section className="min-h-full p-5 text-slate-900 sm:p-8">
-      <header className="mb-8">
-        <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-blue-600">
-          <Package size={15} /> House Mix · Ferramentas
-        </div>
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Downloads</h1>
-        <p className="mt-2 max-w-2xl text-sm text-slate-500">
-          Versões e instaladores oficiais do House Mix Desktop.
-        </p>
-      </header>
-
-      <article className="mb-4 rounded-xl bg-slate-50 p-5 sm:p-7">
-        <div className="flex flex-wrap items-start gap-4">
-          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[#0055ff] text-white">
-            <HardDrive size={27} strokeWidth={1.8} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-xl font-bold leading-tight tracking-tight">House Mix Desktop</h2>
-            <p className="mt-1 text-sm text-slate-600">Aplicativo HMD para Windows com operação local e integração com a rádio.</p>
-            <dl className="mt-4 grid gap-1.5 text-sm sm:grid-cols-[170px_1fr]">
-              <dt className="font-semibold text-slate-800">Versão disponível</dt>
-              <dd className="text-slate-700">{checkingDesktop ? "Consultando..." : desktopRelease ? `v${desktopRelease.version}` : "Indisponível"}</dd>
-              <dt className="font-semibold text-slate-800">Última atualização</dt>
-              <dd className="text-slate-700">{desktopRelease ? formatDate(desktopRelease.publishedAt) : "Não informada"} <span className="text-xs text-slate-500">(Brasília)</span></dd>
-              <dt className="font-semibold text-slate-800">Tamanho</dt>
-              <dd className="text-slate-700">{desktopRelease ? formatSize(desktopRelease.sizeBytes) : "Não informado"}</dd>
-            </dl>
-            <div className="mt-5">
-              <h3 className="text-sm font-bold text-slate-900">O que mudou na última atualização</h3>
-              {desktopRelease?.changes.length ? (
-                <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-slate-600">
-                  {desktopRelease.changes.map((change, index) => <li key={`${desktopRelease.version}-${index}`}>{change}</li>)}
-                </ul>
-              ) : (
-                <p className="mt-2 text-sm text-slate-500">
-                  {checkingDesktop ? "Consultando as notas da versão..." : "Notas detalhadas não disponíveis."}
-                </p>
-              )}
-            </div>
-            {!isDesktop && (
-              <div className="mt-5 flex flex-wrap items-center gap-3">
-              {desktopRelease ? (
-                <a
-                  href={desktopRelease.downloadUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[#0055ff] px-6 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#0046d5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0055ff] focus-visible:ring-offset-2"
-                >
-                  <Download size={17} /> Baixar
-                </a>
-              ) : (
-                <button type="button" disabled className="inline-flex min-h-10 cursor-not-allowed items-center gap-2 rounded-lg bg-slate-300 px-6 py-2.5 text-sm font-bold text-slate-600">
-                  <Download size={17} /> {checkingDesktop ? "Verificando..." : "Indisponível"}
-                </button>
-              )}
-              </div>
-            )}
-          </div>
-        </div>
-      </article>
-
-      <article className="mb-4 rounded-xl bg-slate-50 p-5 sm:p-7">
-        <div className="flex flex-wrap items-start gap-4">
-          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-[#0055ff] text-white"><Package size={27}/></div>
-          <div className="min-w-0 flex-1">
-            <h2 className="text-xl font-bold">House Mix – Locutor</h2>
-            <p className="mt-1 text-sm text-slate-600">Aplicativo independente para Windows, com acesso ao módulo de locução.</p>
-            <dl className="mt-4 grid gap-1.5 text-sm sm:grid-cols-[170px_1fr]">
-              <dt className="font-semibold text-slate-800">Versão disponível</dt>
-              <dd className="text-slate-700">{checkingDesktop ? "Consultando..." : desktopRelease?.locutorDownloadUrl ? `v${desktopRelease.version}` : "Indisponível"}</dd>
-              <dt className="font-semibold text-slate-800">Última atualização</dt>
-              <dd className="text-slate-700">{formatDate(desktopRelease?.locutorPublishedAt || "")} <span className="text-xs text-slate-500">(Brasília)</span></dd>
-              <dt className="font-semibold text-slate-800">Tamanho</dt>
-              <dd className="text-slate-700">{formatSize(desktopRelease?.locutorSizeBytes || 0)}</dd>
-            </dl>
-            {desktopRelease?.locutorDownloadUrl && <a href={desktopRelease.locutorDownloadUrl} target="_blank" rel="noopener noreferrer" className="mt-4 inline-flex items-center gap-2 rounded-lg bg-[#0055ff] px-6 py-2.5 text-sm font-bold text-white"><Download size={17}/> Baixar</a>}
-          </div>
-        </div>
-      </article>
-    </section>
-  );
+  const newest = releases?.[0], current = computer?.current ?? newest?.version ?? "", published = releases?.find(item => item.version === current);
+  const newer = Boolean(computer && newest && compareVersions(newest.version, computer.current) > 0);
+  const shown = computer ? published : newest, keptNow = computer?.kept.some(item => item.version === current);
+  const changes = shown?.changes.length ? shown.changes : knownChanges(current);
+  // Two others: the ones kept in this computer first, then the published ones.
+  const others = [...(computer?.kept ?? []).map(item => ({ version: item.version, date: item.savedAt, kept: true, url: "" })),
+    ...(releases ?? []).filter(item => !computer?.kept.some(kept => kept.version === item.version)).map(item => ({ version: item.version, date: item.publishedAt, kept: false, url: item.downloadUrl }))]
+    .filter(item => item.version !== current).sort((a, b) => compareVersions(b.version, a.version)).slice(0, 2);
+  const locutores = (releases ?? []).filter(item => item.locutorDownloadUrl), locutor = locutores[0];
+  const change = async () => {
+    setBusy(true);
+    try { await versions!({ op: "change", version: asking }); }
+    catch { setBusy(false); setAsking(""); toast.error("Não foi possível trocar de versão. O House Mix continua como está."); }
+  };
+  const white = "rounded-full bg-white px-7 py-3.5 text-[15px] font-extrabold disabled:opacity-60", soft = "rounded-full px-6 py-3.5 text-[15px] font-extrabold text-white", small = "rounded-full bg-[#eaf0fa] px-4 py-2 text-[13px] font-bold text-[#0a2540] hover:bg-[#dbe6f7]";
+  return <section className="space-y-5 p-1 text-[#0a2540] sm:p-3" aria-label="Downloads">
+    {computer?.paused && <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-amber-50 px-6 py-4 text-sm text-amber-950"><p className="min-w-[240px] flex-1">A atualização automática está pausada porque você voltou de versão.</p>
+      <button type="button" ref={asTyped} className="rounded-full bg-[#0055ff] px-5 py-2.5 text-[13px] font-bold text-white" onClick={() => void versions!({ op: "resume" }).then(() => { toast.success("Atualização automática ligada."); void reload(); }, () => toast.error("Não foi possível ligar agora."))}>Ligar de novo</button></div>}
+    <article className="grid overflow-hidden rounded-3xl bg-white lg:grid-cols-[minmax(380px,44%)_1fr]" aria-label="House Mix Desktop">
+      <div ref={colored("background", "#0055ff")} className="keep-white flex min-h-[380px] flex-col px-8 py-8 text-white">
+        <h2 ref={colored("color", "#fff")} className="text-[30px] font-extrabold leading-[1.1] tracking-[-.5px]">House Mix Desktop</h2><p ref={colored("color", "#fff")} className="mt-1.5 text-[15px]">O sistema completo da rádio.</p>
+        <p ref={colored("color", "#fff")} className="mt-auto text-[56px] font-extrabold leading-none tracking-[-2px]">{current || "…"}</p>
+        <p ref={colored("color", "#fff")} className="mb-6 mt-2 text-[15px]">{computer ? `Instalada neste computador.${newer ? ` Existe a ${newest!.version}.` : releases?.length ? " É a mais nova." : ""}` : releases ? "Versão mais nova." : "Consultando…"}</p>
+        <div className="flex flex-wrap gap-2.5">
+          <button type="button" ref={element => { asTyped(element); colored("color", "#0055ff")(element); colored("background", "#fff")(element); }} className={white} disabled={!shown && !keptNow}
+            onClick={() => keptNow ? void versions!({ op: "save", version: current }).then(saved => { if (saved) toast.success("Instalador salvo."); }, () => toast.error("Não foi possível salvar o instalador.")) : shown && open(shown.downloadUrl)}>Baixar instalador</button>
+          {shown && <button type="button" ref={element => { asTyped(element); colored("background", "rgba(255,255,255,.16)")(element); }} className={soft} onClick={() => copy(shown.downloadUrl)}>Copiar link</button>}</div>
+      </div>
+      <div className="px-8 pb-6 pt-7">
+        <h3 className="text-base font-extrabold">O que mudou na {current || "versão atual"}</h3>
+        {changes.length ? <ul className="mb-6 mt-2.5 list-disc space-y-1.5 pl-5 text-[14.5px] leading-relaxed text-slate-700">{changes.map(item => <li key={item}>{item}</li>)}</ul> : <p className="mb-6 mt-2.5 text-sm text-slate-600">{releases ? "Sem notas para esta versão." : "Consultando…"}</p>}
+        <h3 className="text-base font-extrabold">Outras versões</h3>
+        {!others.length && <p className="mt-2 text-sm text-slate-600">Aparecem aqui a partir da próxima atualização. O House Mix guarda sempre as duas anteriores neste computador.</p>}
+        {others.map(item => <div key={item.version} className="mt-3 flex flex-wrap items-center gap-4 border-t border-slate-200 pt-3"><b className="w-24 text-lg font-extrabold">{item.version}</b><span className="min-w-[160px] flex-1 text-[13.5px] text-slate-600">{day(item.date)}, {item.kept ? "guardada neste computador" : "disponível na internet"}</span>
+          {item.kept ? <button type="button" ref={asTyped} className={small} onClick={() => setAsking(item.version)}>{compareVersions(item.version, current) < 0 ? "Voltar para esta" : "Ir para esta"}</button> : <button type="button" ref={asTyped} className={small} onClick={() => open(item.url)}>Baixar</button>}</div>)}
+        {others.length > 0 && <p className="mt-4 text-[13px] text-slate-600">Voltar de versão não apaga nada do banco da rádio.</p>}
+      </div>
+    </article>
+    <article className="grid overflow-hidden rounded-3xl bg-white lg:grid-cols-[minmax(380px,44%)_1fr]" aria-label="House Mix Locutor">
+      <div ref={colored("background", "#6d28d9")} className="flex min-h-[340px] flex-col px-8 py-8 text-white">
+        <h2 ref={colored("color", "#fff")} className="text-[30px] font-extrabold leading-[1.1] tracking-[-.5px]">House Mix Locutor</h2><p ref={colored("color", "#fff")} className="mt-1.5 text-[15px]">Só o módulo do locutor, para o computador do estúdio.</p>
+        <p ref={colored("color", "#fff")} className="mt-auto text-[56px] font-extrabold leading-none tracking-[-2px]">{locutor?.version ?? (current && compareVersions(current, "1.0.133") >= 0 ? current : "…")}</p><p ref={colored("color", "#fff")} className="mb-6 mt-2 text-[15px]">{locutor ? "Funciona sem internet, pela rede da rádio." : releases ? "O link aparece aqui quando a versão for publicada." : "Consultando…"}</p>
+        <div className="flex flex-wrap gap-2.5"><button type="button" ref={element => { asTyped(element); colored("color", "#6d28d9")(element); colored("background", "#fff")(element); }} className={white} disabled={!locutor} onClick={() => locutor && open(locutor.locutorDownloadUrl!)}>Baixar instalador</button>
+          {locutor && <button type="button" ref={element => { asTyped(element); colored("background", "rgba(255,255,255,.16)")(element); }} className={soft} onClick={() => copy(locutor.locutorDownloadUrl!)}>Copiar link</button>}</div>
+      </div>
+      <div className="px-8 pb-6 pt-7">
+        <h3 className="text-base font-extrabold">Como ligar no estúdio</h3>
+        <ol className="mb-5 mt-2.5 list-decimal space-y-1.5 pl-5 text-[14.5px] leading-relaxed text-slate-700"><li>Instale no computador do locutor.</li><li>Entre com o e-mail, a senha e a chave do Locutor.</li><li>Os dados vêm do computador principal da rádio.</li></ol>
+        {onOpenAccess && <div className="flex flex-wrap items-center gap-4 border-t border-slate-200 py-3"><p className="min-w-[200px] flex-1 text-[13.5px] text-slate-600"><b className="block text-[15px] text-[#0a2540]">E-mail e chave do Locutor</b>Em Configurações, Acesso de equipe</p><button type="button" ref={asTyped} className={small} onClick={onOpenAccess}>Abrir acessos</button></div>}
+        <h3 className="mt-3 text-base font-extrabold">Versões anteriores</h3>
+        {locutores.length < 2 ? <p className="mt-2 text-sm text-slate-600">Aparecem aqui a partir da próxima atualização do Locutor.</p> : locutores.slice(1, 3).map(item => <div key={item.version} className="mt-3 flex flex-wrap items-center gap-4 border-t border-slate-200 pt-3"><b className="w-24 text-lg font-extrabold">{item.version}</b><span className="flex-1 text-[13.5px] text-slate-600">{day(item.locutorPublishedAt)}</span><button type="button" ref={asTyped} className={small} onClick={() => open(item.locutorDownloadUrl!)}>Baixar</button></div>)}
+      </div>
+    </article>
+    {asking && createPortal(<div role="dialog" aria-modal="true" aria-label={`Trocar para a versão ${asking}`} className="fixed inset-0 z-[10000] grid place-items-center bg-[#050914]/70 p-6 text-[#0a2540]"><div className="w-full max-w-[560px] rounded-3xl bg-white px-8 py-7">
+      <h3 className="mb-2 text-xl font-extrabold">{compareVersions(asking, current) < 0 ? "Voltar" : "Ir"} para a versão {asking}?</h3><p className="mb-5 text-[15px] text-slate-700">O House Mix fecha, instala a {asking} e abre de novo. Os dados da rádio continuam como estão.{compareVersions(asking, current) < 0 ? " A atualização automática fica pausada até você ligar de novo." : ""}</p>
+      <div className="flex flex-wrap gap-2.5"><button type="button" disabled={busy} className="inline-flex items-center gap-2 rounded-full bg-[#0055ff] px-6 py-3 text-sm font-extrabold text-white disabled:opacity-60" onClick={() => void change()}>{busy && <Loader2 size={15} className="animate-spin"/>}{compareVersions(asking, current) < 0 ? "Voltar" : "Ir"} para a {asking}</button><button type="button" disabled={busy} className="rounded-full bg-[#eaf0fa] px-6 py-3 text-sm font-extrabold" onClick={() => setAsking("")}>Cancelar</button></div></div></div>, document.body)}
+  </section>;
 }

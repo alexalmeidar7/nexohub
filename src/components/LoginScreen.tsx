@@ -5,6 +5,7 @@ import { ArrowRight, Loader2, CheckCircle, X, Eye, EyeOff } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import HouseMixBrandLogo from "@/components/HouseMixBrandLogo";
 import PairWorkstation from "@/components/PairWorkstation";
+import { formatTeamKey, isTeamEmail, teamJoinMessage } from "@/lib/teamAccess";
 
 const AUTH_TIMEOUT_MS = 12000;
 const MAX_RETRIES = 3;
@@ -83,6 +84,7 @@ const getFriendlyAuthMessage = (message: string) => {
 const localLoginMessage = (value: unknown) => {
   const message = getErrorMessage(value);
   if (message.includes("secondary-unreachable")) return "Não encontrei o computador principal. Confira se ele está ligado, com o House Mix aberto e na mesma rede.";
+  if (message.includes("secondary-other-access")) return "Este computador foi ligado com o acesso de outra função. Entre com o e-mail dela.";
   if (message.includes("secondary-reset")) return "Neste computador a senha é a mesma do principal. Troque a senha no computador principal.";
   if (message.includes("secondary-revoked")) return "Este computador foi removido no principal. Gere um código novo lá para ligar de novo.";
   if (message.includes("local-login-locked")) return "Muitas tentativas com a senha errada. Aguarde 5 minutos e tente de novo.";
@@ -127,7 +129,7 @@ const darkInputStyle: React.CSSProperties = { ...inputStyle, background: "#0E1A3
 export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocutorLogin?: (authId: string) => Promise<void>; onLocalSignIn?: () => void } = {}) {
   const desktop = onLocutorLogin ? undefined : window.houseMixDesktop;
   // This computer already has the station's local database: "Entrar" uses the local password, not the cloud.
-  const [localAccount, setLocalAccount] = useState<{ keyCheck: boolean; secondary: boolean } | null>(null);
+  const [localAccount, setLocalAccount] = useState<{ keyCheck: boolean; secondary: boolean; team?: boolean } | null>(null);
   const [localChecked, setLocalChecked] = useState(!desktop?.localAccount);
   useEffect(() => {
     if (!desktop?.localAccount) return;
@@ -136,7 +138,7 @@ export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocut
     const check = (left: number) => void desktop.localAccount!("status").then(info => {
       if (!active) return;
       if (info?.available) {
-        setLocalAccount({ keyCheck: info.keyCheck === true, secondary: info.secondary === true });
+        setLocalAccount({ keyCheck: info.keyCheck === true, secondary: info.secondary === true, team: Boolean(info.team) });
         if (info.email) setEmail(info.email);
         else if (left > 0 && !info.secondary) timer = setTimeout(() => check(left - 1), 3000);
       }
@@ -149,6 +151,8 @@ export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocut
   const fieldClass = onLocutorLogin ? "login-input" : "login-input login-input-dark";
   // Only when the login fails for lack of a reachable server on a computer that can still be paired.
   const [pairable, setPairable] = useState(false);
+  // A team e-mail in a computer not linked yet: the station's short key is asked, only this time.
+  const [teamKey, setTeamKey] = useState("");
   const [pairingOpen, setPairingOpen] = useState(false);
   useEffect(() => {
     let active = true;
@@ -179,6 +183,7 @@ export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocut
     }
   });
   const [pass, setPass] = useState("");
+  const teamKeyNeeded = Boolean(desktop?.teamJoin) && pairable && !localAccount?.secondary && isTeamEmail(email);
   const credentialStore = !onLocutorLogin ? (window.houseMixDesktop as unknown as { rememberLogin?: (operation: string, credentials?: { email: string; password: string }) => Promise<{ email: string; password: string } | null> } | undefined)?.rememberLogin : undefined;
   const [rememberLogin, setRememberLogin] = useState(() => !onLocutorLogin && localStorage.getItem("nexohub_remember_login") === "true");
   useEffect(() => {
@@ -306,6 +311,12 @@ export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocut
       return;
     }
     if (loading) return;
+    if (teamKeyNeeded) {
+      setLoading(true); setError("");
+      try { if (!await desktop!.teamJoin!({ email: email.trim(), password: pass, key: teamKey })) setLoading(false); }
+      catch (reason) { setError(teamJoinMessage(reason)); setLoading(false); }
+      return;
+    }
     if (local) { await handleLocalSubmit(); return; }
     setLoading(true);
     setError("");
@@ -429,7 +440,7 @@ export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocut
             </div>
 
             <div>
-              <label style={labelStyle}>{local ? "Senha local" : "Senha"}</label>
+              <label style={labelStyle}>{local && !teamKeyNeeded ? "Senha local" : "Senha"}</label>
               <div className="relative">
               <input
                 type={showPassword ? "text" : "password"}
@@ -456,6 +467,13 @@ export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocut
               <button type="button" aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-600" onClick={() => setShowPassword(v => !v)}>{showPassword ? <EyeOff size={17}/> : <Eye size={17}/>}</button>
               </div>
             </div>
+
+            {teamKeyNeeded && <div>
+              <label style={labelStyle} htmlFor="team-key">Chave da rádio</label>
+              <input id="team-key" autoComplete="off" spellCheck={false} placeholder="K7M4-P2X9" value={teamKey} disabled={loading} onChange={e => setTeamKey(formatTeamKey(e.target.value))}
+                onKeyDown={e => { if (e.key === "Enter" && !loading) void handleSubmit(); }} className={fieldClass} style={{ ...fieldStyle, fontSize: 17, fontWeight: 800, letterSpacing: 3 }} />
+              <p className="mt-1.5 text-xs text-[#A9B9D2]">Só na primeira vez. Está no computador principal, em Configurações, Acesso de equipe.</p>
+            </div>}
 
             {error && (
               <p
@@ -585,15 +603,15 @@ export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocut
             </div>
           </>}
         </section>}
-        {serverMissing && offlineEntry && !local && desktop && <section className="mt-3 rounded-xl p-3" style={{ background: "#080F20", border: "1px solid #172B4B" }} role="region" aria-label="Entrar sem internet">
+        {serverMissing && offlineEntry && !local && desktop && !teamKeyNeeded && <section className="mt-3 rounded-xl p-3" style={{ background: "#080F20", border: "1px solid #172B4B" }} role="region" aria-label="Entrar sem internet">
           <p className="text-sm text-[#D8E2F4]">O servidor do House Mix não está respondendo.</p>
           <OfflineEntry desktop={desktop} />
         </section>}
-        {pairable && desktop && (local || serverMissing) && <section className="mt-3 rounded-xl p-3" style={{ background: "#080F20", border: "1px solid #172B4B" }} role="region" aria-label="Computador secundário">
+        {pairable && desktop && !teamKeyNeeded && (local || serverMissing) && <section className="mt-3 rounded-xl p-3" style={{ background: "#080F20", border: "1px solid #172B4B" }} role="region" aria-label="Computador secundário">
           <button type="button" className="text-left text-sm font-semibold text-[#8FB4FF] underline" aria-expanded={pairingOpen} onClick={() => setPairingOpen(open => !open)}>Este é um segundo computador da rádio? Ligar ao principal</button>
           {pairingOpen && <PairWorkstation desktop={desktop} />}
         </section>}
-        {localAccount?.secondary && <p className="mt-3 text-center text-xs text-[#A9B9D2]">Computador secundário: use o mesmo e-mail e senha do principal.</p>}
+        {localAccount?.secondary && <p className="mt-3 text-center text-xs text-[#A9B9D2]">{localAccount.team ? "Acesso de equipe: use o e-mail da sua função e a senha da rádio." : "Computador secundário: use o mesmo e-mail e senha do principal."}</p>}
 
         {/* Forgot Password Sub-Card */}
         <div

@@ -23,6 +23,11 @@
     !insertmacro HouseMixRemoveLanFirewall
     DetailPrint "House Mix: LAN unavailable because the restricted firewall rules could not be installed."
   ${EndIf}
+  ; This version stays kept with the two before it (Downloads, "Voltar para esta").
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\installer-keep.ps1" "${PROJECT_DIR}\desktop\installer-keep.ps1"
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\installer-keep.ps1" -Installer "$EXEPATH" -Folder "$INSTDIR\versoes-guardadas" -Version "${VERSION}"'
+  Pop $0
 !macroend
 
 !macro customUnInstall

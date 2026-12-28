@@ -207,9 +207,9 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
   }
 
   return (
-    <div className="vmix-flat-palette min-h-screen flex flex-col" style={{ backgroundColor: "#111111" }}>
+    <div className={`vmix-flat-palette min-h-screen flex flex-col ${automationMode && !isButtonDevicePreview ? "vmix-b-page" : ""}`} style={{ backgroundColor: "#111111" }}>
       <header className="w-full shrink-0 px-0 pt-1 sm:pt-2 relative z-20">
-        <div className={`relative mx-auto flex w-full max-w-[1440px] min-h-[44px] items-center justify-between px-4 sm:px-6 ${automationMode && !isButtonDevicePreview ? "rounded-full border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]" : isButtonDevicePreview ? "rounded-none" : "rounded-xl"}`} style={automationMode ? { backgroundColor: "rgba(13, 31, 62, 0.78)", backdropFilter: "blur(8px) saturate(115%)", WebkitBackdropFilter: "blur(8px) saturate(115%)" } : { backgroundColor: "#242424" }}>
+        <div className={`vb-head relative mx-auto flex w-full max-w-[1440px] min-h-[44px] items-center justify-between px-4 sm:px-6 ${automationMode && !isButtonDevicePreview ? "rounded-full border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]" : isButtonDevicePreview ? "rounded-none" : "rounded-xl"}`} style={automationMode ? { backgroundColor: "rgba(13, 31, 62, 0.78)", backdropFilter: "blur(8px) saturate(115%)", WebkitBackdropFilter: "blur(8px) saturate(115%)" } : { backgroundColor: "#242424" }}>
           <div className="flex min-w-0 max-w-[34%] items-center gap-3">
             
             {automationMode && !isButtonDevicePreview && <button type="button" onClick={() => void toggleFullscreen()} aria-label={fullscreen ? "Sair da tela cheia" : "Tela cheia"} title={fullscreen ? "Sair da tela cheia" : "Tela cheia"} className="inline-flex shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-white hover:bg-white/20">{fullscreen ? <Minimize2 size={13}/> : <Maximize2 size={13}/>}</button>}
@@ -251,7 +251,7 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
           </div>
         </div>
       )}
-      <main className={`mx-auto w-full max-w-[1440px] flex-1 ${isButtonDevicePreview ? "p-0" : "p-6"}`} style={{ backgroundColor: "transparent" }}>
+      <main className={`vb-main mx-auto w-full max-w-[1440px] flex-1 ${isButtonDevicePreview ? "p-0" : "p-6"}`} style={{ backgroundColor: "transparent" }}>
         <Suspense fallback={<div className="w-full min-h-[480px]" />}><VmixPage forcedConnected={forcedConnected} automationMode={automationMode} /></Suspense>
       </main>
     </div>

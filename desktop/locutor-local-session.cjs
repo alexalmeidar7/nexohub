@@ -55,7 +55,8 @@ function createLocutorLocalSession(api, profile, watch) {
       stopWatching?.();
       stopWatching = undefined;
       if (previous) await api.logout(previous).catch(() => {});
-      const { token, user } = await api.session(credentials);
+      const logged = await api.session(credentials);
+      const { token, user } = logged;
       if (typeof token !== "string" || !token) throw Error("invalid_local_session");
       try {
         const binding = await api.binding(token);
@@ -68,7 +69,7 @@ function createLocutorLocalSession(api, profile, watch) {
           if (generation === attempt) void invalidate();
         });
         session = token;
-        return { slug: profile.slug, role: user.role === "viewer" ? "viewer" : "operator" };
+        return { slug: profile.slug, role: user.role === "viewer" ? "viewer" : "operator", resume: logged.resume ?? credentials.resume, email: user.email };
       } catch (error) {
         await api.logout(token).catch(() => {});
         throw error;
@@ -82,12 +83,13 @@ function createLocutorLocalSession(api, profile, watch) {
       try {
         let result;
         if (operation === "snapshot") {
-          const [programs, promotions, citations] = await Promise.all([
+          const [programs, promotions, citations, promoScreen] = await Promise.all([
             api.read(token),
             api.commercialList(token, "promotions").catch(unimported),
             api.commercialList(token, "citations").catch(unimported),
+            api.commercialList(token, "promo-screen").catch(() => null),
           ]);
-          result = { programs, promotions, citations };
+          result = { programs, promotions, citations, promoScreen };
         } else if (operation === "media") {
           result = await loadMedia(token, value, attempt);
         } else if (operation === "interactivity") {

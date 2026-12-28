@@ -33,6 +33,8 @@ interface Window {
     provisionLocalServer?: (station: string) => Promise<boolean>;
     canPairWorkstation?: (recovery?: boolean) => Promise<boolean>;
     pairWorkstation?: (code: string) => Promise<boolean>;
+    teamAccess?: (value: { op: "me" | "list" | "network" | "key" | "modules" | "approve" | "remove"; profile?: string; modules?: string[]; id?: string; open?: boolean }) => Promise<unknown>;
+    teamJoin?: (value: { email: string; password: string; key: string }) => Promise<boolean>;
     stationLink?: (operation: "list" | "create" | "unlink" | { revoke: string }) => Promise<unknown>;
     getLocalServerStatus?: () => Promise<HouseMixLocalServerStatus>;
     onLocalServerStatus?: (callback: (status: HouseMixLocalServerStatus) => void) => () => void;
@@ -44,7 +46,7 @@ interface Window {
     restartDesktop?: () => Promise<boolean>;
     onPlanADue?: (callback: () => void) => () => void;
     onLocalServerProblem?: (callback: (problem: HouseMixLocalServerProblem | null) => void) => () => void;
-    localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush" | "catalog" | "save-curiosity" | "save-blocked" | "save-blocked-images" | "show-curiosity" | "import-curiosities" | "distribution-status" | "last", value?: unknown) => Promise<unknown>;
+    localMusic?: (operation: "status" | "login" | "logout" | "list" | "enqueue" | "flush" | "catalog" | "save-curiosity" | "save-blocked" | "save-blocked-images" | "cleaning" | "show-curiosity" | "import-curiosities" | "distribution-status" | "last", value?: unknown) => Promise<unknown>;
     onLocalMusic?: (callback: (snapshot: unknown) => void) => () => void;
     onLocalMusicXmlStatus?: (callback: (status: {path:string;ok:boolean}) => void) => () => void;
     onLocalMusicStatus?: (callback: (status: unknown) => void) => () => void;
@@ -80,7 +82,7 @@ interface Window {
     getAppVersion: () => Promise<string>;
     getDeviceIdentity?: () => Promise<{ deviceId: string; deviceName: string }>;
     stationActivation?: (action:string,args:{owner?:string;email?:string;token?:string;password?:string;package?:boolean;key?:string}) => Promise<unknown>;
-    localAccount?: (operation:"status"|"sign-in"|"sign-out"|"package-choose"|"reset-password",args?:{email?:string;password?:string;remember?:boolean;key?:string}) => Promise<{available?:boolean;secondary?:boolean;keyCheck?:boolean;signedIn?:boolean;email?:string|null;local?:boolean;ok?:boolean;relaunching?:boolean;chosen?:boolean;identity?:{station?:string;email?:string}}>;
+    localAccount?: (operation:"status"|"sign-in"|"sign-out"|"package-choose"|"reset-password",args?:{email?:string;password?:string;remember?:boolean;key?:string}) => Promise<{available?:boolean;secondary?:boolean;team?:string|null;keyCheck?:boolean;signedIn?:boolean;email?:string|null;local?:boolean;ok?:boolean;relaunching?:boolean;chosen?:boolean;identity?:{station?:string;email?:string}}>;
     onLocalAccountChanged?: (callback:(status:{signedIn:boolean})=>void) => () => void;
     openLocalVmixControl?: () => Promise<boolean>;
     vmixClaim?: (key:string, release?:boolean) => Promise<boolean>;
@@ -94,6 +96,7 @@ interface Window {
     onUpdateStatus: (callback: (status: HouseMixDesktopUpdateStatus) => void) => () => void;
     downloadUpdate: () => Promise<boolean>;
     installUpdate: () => Promise<boolean>;
+    versions?: (value: { op: "list" | "save" | "change" | "resume"; version?: string }) => Promise<unknown>;
     getLocalRoteiroSource?: (id: string) => Promise<{ configured: boolean; name: string }>;
     pickLocalRoteiroSource?: (id: string) => Promise<{ configured: boolean; name: string } | null>;
     readLocalRoteiroSource?: (id: string) => Promise<{ changed: boolean; name: string; content?: string; lastModified: number } | null>;

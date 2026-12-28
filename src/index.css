@@ -2342,3 +2342,7 @@ input.player-chat-entry-input:not([type="checkbox"]):not([type="radio"]):not([ty
 html body button.blocked-art-cover.blocked-art-cover.blocked-art-cover.blocked-art-cover {
   border-radius: 9px !important;
 }
+
+/* Smaller or zoomed screens: the menu keeps every name visible without going under the version and the buttons. */
+@media (max-width: 1719px) { .nexo-software-toolbar nav .nexo-menu-icon { display: none; } }
+@media (max-width: 1479px) { .nexo-software-toolbar nav button { padding-left: 4px; padding-right: 4px; } .nexo-software-toolbar nav button svg { width: 11px; } }

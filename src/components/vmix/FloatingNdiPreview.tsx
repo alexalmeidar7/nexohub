@@ -67,6 +67,23 @@ export default function FloatingNdiPreview({ targetSelector = "#custom-buttons-p
     return () => { cancelled = true; mounted.current = false; window.clearTimeout(timer); inFlight.current?.abort(); };
   }, [refreshSources, visible]);
   useEffect(() => { setPreviewError(false); setPreviewReady(false); }, [selectedSource, previewRevision, visible]);
+  // The saved source comes back by itself: right after opening the network may still be looking for it, or the previous
+  // preview may still be closing. It keeps trying while this preview is on the screen.
+  const attempts = useRef(0);
+  const [slow, setSlow] = useState(false);
+  const found = sources.some(source => source.name === selectedSource);
+  useEffect(() => { attempts.current = 0; setSlow(false); }, [selectedSource, visible]);
+  useEffect(() => { if (previewReady) { attempts.current = 0; setSlow(false); } }, [previewReady]);
+  useEffect(() => {
+    if (!previewError || !selectedSource || !visible) return;
+    const timer = window.setTimeout(() => {
+      attempts.current++;
+      if (attempts.current >= 8) setSlow(true);
+      setPreviewRevision(value => value + 1);
+    }, Math.min(1000 + attempts.current * 700, 5000));
+    return () => window.clearTimeout(timer);
+  }, [previewError, selectedSource, visible, found]);
+  const connecting = previewError && !slow;
   const selectSource = (name: string) => {
     setSelectedSource(name);
     try { if (name) localStorage.setItem(SOURCE_KEY, name); else localStorage.removeItem(SOURCE_KEY); } catch {}
@@ -117,9 +134,9 @@ export default function FloatingNdiPreview({ targetSelector = "#custom-buttons-p
         <div className="relative aspect-video overflow-hidden rounded-md border border-[#25344b] bg-[#05080e]">
           {selectedSource && !previewError && <img ref={onImage} key={`${selectedSource}-${previewRevision}`} crossOrigin="anonymous" src={`${NDI_ORIGIN}/ndi/preview?source=${encodeURIComponent(selectedSource)}&revision=${previewRevision}`} onLoad={() => setPreviewReady(true)} onError={() => { setPreviewError(true); setPreviewReady(false); }} alt={`Preview NDI: ${selectedSource}`} className="absolute inset-0 h-full w-full object-contain" />}
           {(!selectedSource || previewError) && <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-slate-300">
-            {previewError ? <AlertTriangle size={25} className="text-amber-400" /> : <MonitorPlay size={25} />}
-            <span className="text-[10px] font-semibold">{previewError ? "Vídeo indisponível." : "Selecione uma fonte de vídeo."}</span>
-            {previewError && <button type="button" className="rounded bg-slate-700 px-2 py-1 text-[10px]" onClick={() => setPreviewRevision(v => v + 1)}>Reconectar</button>}
+            {previewError && !connecting ? <AlertTriangle size={25} className="text-amber-400" /> : <MonitorPlay size={25} />}
+            <span className="text-[10px] font-semibold">{connecting ? "Conectando ao vídeo..." : previewError ? "Fonte de vídeo desligada. Tentando de novo sozinho." : "Selecione uma fonte de vídeo."}</span>
+            {previewError && !connecting && <button type="button" className="rounded bg-slate-700 px-2 py-1 text-[10px]" onClick={() => setPreviewRevision(v => v + 1)}>Reconectar</button>}
           </div>}
         </div>
       </div>
