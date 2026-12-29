@@ -71,6 +71,7 @@ const SocialMediaPage=lazy(()=>import("./SocialMediaPage"));
 const ChatbotHome=lazy(()=>import("./ChatbotHome"));
 const LocalAudienceHistory=lazy(()=>import("./LocalAudienceHistory"));
 const RelatoriosPage=lazy(()=>import("./RelatoriosPage"));
+const LocalStationPlayer=lazy(()=>import("./LocalStationPlayer"));
 const FloatingMiniPlayer=lazy(()=>import("./FloatingMiniPlayer"));
 const FloatingOnAirPresenter=lazy(()=>import("./FloatingOnAirPresenter"));
 // The online House Mix pages (same keys and window titles as the online Dashboard) and the local module behind each.
@@ -411,11 +412,13 @@ export default function LocalHouseMixWorkspace(){
     style={{backgroundColor:"#080d18",backgroundImage:page==="dashboard"?"radial-gradient(ellipse at 15% 0%, rgba(0,101,249,0.22), transparent 42%), radial-gradient(ellipse at 100% 100%, rgba(0,66,163,0.18), transparent 45%)":"none"}}>
     {!allowed&&badge==="P"&&desktop?.teamAccess&&<OnlineApproval team={desktop.teamAccess}/>}
     {phone&&page==="dashboard"&&<OnlineMobileHome station={stationName} access={team?TEAM_NAMES[team.profile].name:boundTeam?"":"Login da rádio"} pages={allowed??new Set()} onOpen={navigate} onSignOut={signOut}/>}
+    {/* The home stays behind the open page: the windows (z-40) only cover these two, they never go away. */}
     {!phone&&<><Suspense fallback={null}>
-      <FloatingMiniPlayer isBehindPages={page!=="dashboard"} effectiveUserId={mode.config.sourceOwner}/>
+      {programLogins>0&&<LocalStationPlayer owner={mode.config.sourceOwner}/>}
+      <FloatingMiniPlayer effectiveUserId={mode.config.sourceOwner}/>
     </Suspense>
     <Suspense fallback={null}>
-      <FloatingOnAirPresenter isBehindPages={page!=="dashboard"} effectiveUserId={mode.config.sourceOwner}/>
+      <FloatingOnAirPresenter effectiveUserId={mode.config.sourceOwner}/>
     </Suspense></>}
     {!phone&&<div className="relative z-50">
       <HouseMixHeader currentPage={page} onNavigate={navigate} onLogout={signOut} userEmail={email} desktopDeviceBadge={team?TEAM_NAMES[team.profile].name:isOnline()?"Online":badge}

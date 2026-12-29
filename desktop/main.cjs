@@ -2188,7 +2188,7 @@ app.whenReady().then(async () => {
       if (app.isPackaged) configureDesktopStartup();
       // Only the NDI helper of this computer and the public album art search; never the paused cloud.
       session.defaultSession.webRequest.onBeforeRequest(
-        (request, respond) => respond({ cancel: !localModeRequestAllowed(request.url) }),
+        (request, respond) => respond({ cancel: !localModeRequestAllowed(request.url, request.resourceType) }),
       );
       configureDesktopIpc();
       await registerRendererProtocol();

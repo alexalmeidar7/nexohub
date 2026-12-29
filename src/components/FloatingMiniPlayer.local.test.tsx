@@ -1,0 +1,42 @@
+import {act,cleanup,fireEvent,render,screen} from "@testing-library/react";
+import {afterEach,beforeEach,expect,it,vi} from "vitest";
+const owner="11111111-1111-4111-8111-111111111111";
+const rows=vi.hoisted(()=>({channels:[] as Record<string,unknown>[]}));
+vi.mock("@/hooks/useAuth",()=>({useAuth:()=>({user:null})}));
+vi.mock("@/hooks/useAlbumColors",()=>({useAlbumColors:()=>[]}));
+vi.mock("@/hooks/useDesktopMusicMode",()=>({useDesktopMusicMode:()=>({kind:"local"}),stationMusicMode:(mode:unknown)=>mode}));
+vi.mock("@/lib/musicCoverResolver",()=>({fetchTrackCover:async()=>"",getTrackCoverSync:()=>""}));
+vi.mock("@/integrations/supabase/client",()=>({supabase:{from:(table:string)=>({select:()=>({eq:()=>table==="empresa_config"
+  ?{maybeSingle:async()=>({data:{nome:"Positiva FM",logo:"/logo.png"},error:null})}:Promise.resolve({data:rows.channels,error:null})})})}}));
+import FloatingMiniPlayer from "./FloatingMiniPlayer";
+import LocalStationPlayer from "./LocalStationPlayer";
+import {publishLocalMusicProjection} from "@/lib/localMusicProjection";
+const settle=async()=>{for(let i=0;i<4;i++)await act(async()=>{await vi.advanceTimersByTimeAsync(150);});};
+const show=async()=>{const view=render(<><LocalStationPlayer owner={owner}/><FloatingMiniPlayer effectiveUserId={owner}/></>);
+  await settle();return view;};
+beforeEach(()=>{vi.useFakeTimers();rows.channels=[];
+  vi.spyOn(HTMLMediaElement.prototype,"play").mockResolvedValue();vi.spyOn(HTMLMediaElement.prototype,"pause").mockImplementation(()=>{});vi.spyOn(HTMLMediaElement.prototype,"load").mockImplementation(()=>{});});
+afterEach(()=>{cleanup();publishLocalMusicProjection(owner,null);vi.useRealTimers();vi.restoreAllMocks();});
+it("stays on the home with the station when no song is on air",async()=>{
+  await show();
+  expect(screen.getByTitle("Positiva FM")).toBeInTheDocument();
+  await act(async()=>{publishLocalMusicProjection(owner,{cursor:"1",state:{playable:true,start_ms:1,artista:"Djavan",musica:"Oceano",duration_seconds:200,curiosity:"",curiosity_expires_ms:null}});});await settle();
+  expect(screen.getByTitle("Oceano")).toBeInTheDocument();
+  await act(async()=>{publishLocalMusicProjection(owner,null);});await settle();
+  expect(screen.getByTitle("Positiva FM")).toBeInTheDocument();
+});
+it("plays and stops the station's channel",async()=>{
+  rows.channels=[{id:"b",name:"Canal 2",url:"https://x.invalid/2",type:"audio",numero_canal:2,active:true},{id:"a",name:"FM 99.1",url:"https://x.invalid/1",type:"audio",numero_canal:1,active:true},{id:"c",name:"Filmes",url:"https://x.invalid/3",type:"catalog",active:true}];
+  await show();
+  expect(screen.getByTitle("FM 99.1")).toBeInTheDocument();
+  await act(async()=>{fireEvent.click(screen.getByTitle("Clique para reproduzir"));});
+  const media=document.querySelector("video")!;expect(media.src).toBe("https://x.invalid/1");
+  await act(async()=>{media.dispatchEvent(new Event("playing"));});
+  expect(screen.getByTitle("Pausar")).toBeInTheDocument();
+  await act(async()=>{fireEvent.click(screen.getByTitle("Próximo canal"));});
+  expect(document.querySelector("video")!.src).toBe("https://x.invalid/2");
+  await act(async()=>{document.querySelector("video")!.dispatchEvent(new Event("playing"));});
+  await act(async()=>{fireEvent.click(screen.getByTitle("Clique para pausar"));});
+  expect(screen.getByTitle("Reproduzir")).toBeInTheDocument();
+  expect(document.querySelector("video")).toBeNull();
+});

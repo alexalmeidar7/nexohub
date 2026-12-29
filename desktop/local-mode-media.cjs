@@ -2,10 +2,17 @@
 // Local mode: what the House Mix may still reach without the cloud, the station's own images, and the
 // album art of the song on air. Nothing here ever talks to the cloud database.
 const NDI_HOST = "127.0.0.1:8765";
-function localModeRequestAllowed(raw) {
+// The station's own channels, played by the mini player of the home: any streaming server, never the paused cloud.
+function stationStream(url, type) {
+  if (!["http:", "https:"].includes(url.protocol) || url.username || /(?:^|\.)supabase\.(?:co|in)$/.test(url.hostname) ||
+    /^(?:localhost|127\.|\[)/.test(url.hostname)) return false;
+  return type === "media" || type === "xhr" && /\.(?:m3u8|ts|m4s|aac|mp4)$/i.test(url.pathname);
+}
+function localModeRequestAllowed(raw, type) {
   if (!/^(?:https?|wss?):/i.test(raw)) return true;
   let url;
   try { url = new URL(raw); } catch { return false; }
+  if (stationStream(url, type)) return true;
   if (["http:", "ws:"].includes(url.protocol)) return url.host === NDI_HOST && url.pathname.startsWith("/ndi/");
   if (url.protocol !== "https:" || url.port) return false;
   // Public information of the screens: weather, quotes, cities of Brazil, the versions page and the video editor's encoder.

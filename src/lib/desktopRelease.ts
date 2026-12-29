@@ -28,6 +28,7 @@ const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
     "O botão Atualizar agora volta a funcionar.",
     "House Mix e vMix Control fecham na hora.",
     "Esta página mostra a versão nova assim que ela sai.",
+    "O mini player volta para a home e toca os canais da rádio.",
   ],
   "1.0.135": [
     "House Mix Online de volta: use fora da rádio, no celular ou no computador.",

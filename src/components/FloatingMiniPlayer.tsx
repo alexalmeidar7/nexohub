@@ -10,6 +10,7 @@ import { readMusicData, readMusicStart, writeMusicData, writeMusicStart, MUSIC_D
 import { getStationDatabaseSync } from "@/lib/stationDatabaseService";
 import { findClientAccountByEmail, findClientAccountById } from "@/lib/clientAuthAccounts";
 import { fetchTrackCover, getTrackCoverSync } from "@/lib/musicCoverResolver";
+import { readStationPlayer, STATION_PLAYER_EVENT, type StationPlayerState } from "@/components/LocalStationPlayer";
 import { mountPlayerVideoHost, parkPlayerVideoHost } from "@/lib/playerVideoHost";
 
 interface MusicState {
@@ -22,6 +23,7 @@ interface MusicState {
   isLoading: boolean;
   isMuted: boolean;
   volume: number;
+  station?: { nome: string; logo: string | null };
 }
 
 const INITIAL: MusicState = {
@@ -147,8 +149,12 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
     window.addEventListener("player:music",onPlayback);
     const last=(window as any).__lastPlayerMusicState;
     if(last)onPlayback(new CustomEvent("player:music",{detail:last}));
+    // Local mode: sound, channels and the station's name and logo come from the local player.
+    const onStation=()=>{const player:StationPlayerState|null=readStationPlayer();if(player)setState(prev=>({...prev,...player}));};
+    window.addEventListener(STATION_PLAYER_EVENT,onStation);
+    onStation();
     update();
-    return()=>{window.removeEventListener(LOCAL_MUSIC_PROJECTION_EVENT,onProjection);window.removeEventListener("player:music",onPlayback);};
+    return()=>{window.removeEventListener(STATION_PLAYER_EVENT,onStation);window.removeEventListener(LOCAL_MUSIC_PROJECTION_EVENT,onProjection);window.removeEventListener("player:music",onPlayback);};
   },[cloudMusic,localMusic,stationUid]);
 
   // Fallback and listener for continuous updates across all pages
@@ -377,11 +383,13 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
   }, [state.currentMusic?.titulo, state.currentMusic?.artista, state.displayArt, state.currentMusic?.capa, candidateUids,cloudMusic,localMusic]);
 
   // Track info resolution for smooth entrance / exit animation
-  const targetTitulo = (state.currentMusic?.titulo || state.activeChannel?.nome || "").trim();
-  const targetArtista = (state.currentMusic?.artista || (state.activeChannel?.nome ? "Ao vivo" : "")).trim();
+  // Local mode with no song (talk show, break, blocked song): the station itself stays on the player.
+  const stationOnly = localMusic && !state.currentMusic?.titulo;
+  const targetTitulo = (state.currentMusic?.titulo || state.activeChannel?.nome || state.station?.nome || (stationOnly ? "Rádio ao vivo" : "")).trim();
+  const targetArtista = (state.currentMusic?.artista || (state.activeChannel?.nome || stationOnly ? "Ao vivo" : "")).trim();
   // Never show a leftover cover/logo when there is no real track playing.
   const hasRealTrack = !!targetTitulo && !["sem título", "sem titulo", "sem reprodução", "sem reproducao", "aguardando leitura..."].includes(targetTitulo.toLowerCase());
-  const resolvedTargetArt = hasRealTrack
+  const resolvedTargetArt = stationOnly ? state.activeChannel?.art || state.station?.logo || null : hasRealTrack
     ? (state.displayArt || state.currentMusic?.capa || getTrackCoverSync(targetTitulo, targetArtista) || null)
     : null;
 
@@ -394,7 +402,7 @@ export default function FloatingMiniPlayer({ isBehindPages = false, effectiveUse
     stableCoverRef.current = { identity: coverIdentity, art: resolvedTargetArt };
   } else if (!stableCoverRef.current.art && resolvedTargetArt) {
     stableCoverRef.current.art = resolvedTargetArt;
-  }
+  } else if (stationOnly) stableCoverRef.current.art = resolvedTargetArt;
   const targetArt = stableCoverRef.current.art;
 
   // A animação depende só de música/artista; a capa que chega depois entra sem reanimar.
