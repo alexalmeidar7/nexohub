@@ -5,7 +5,9 @@ import { NEWS_THEMES, newsTheme, type NewsTheme } from "./newsThemes";
 /** Feed (4:5) and stories (9:16) cards of a news item, in the three approved models, with the brand of the station. */
 export type CardModel = "foto" | "quadro" | "titulo";
 export type CardFormat = "feed" | "stories";
-export type CardBrand = { model: CardModel; primary: string; highlight: string; detail: string; font: string; logo: string };
+export type CardBrand = { model: CardModel; primary: string; highlight: string; detail: string; font: string; logo: string; plate: LogoPlate; plateColor: string };
+export type LogoPlate = "nenhum" | "quadrado" | "circulo";
+export const PLATES: { key: LogoPlate; name: string }[] = [{ key: "nenhum", name: "Sem fundo" }, { key: "quadrado", name: "Quadrado" }, { key: "circulo", name: "Círculo" }];
 export type CardNews = { titulo: string; subtitulo?: string; assunto?: string; imagemUrl?: string; imagemArte?: boolean; texto?: string };
 export const MODELS: { key: CardModel; name: string; help: string }[] = [
   { key: "foto", name: "Foto cheia", help: "A foto ocupa a arte toda." }, { key: "quadro", name: "Quadro", help: "Foto no quadro, sobre a cor da rádio." }, { key: "titulo", name: "Título grande", help: "O título vem primeiro." }];
@@ -51,7 +53,7 @@ export async function defaultBrand(): Promise<CardBrand> {
   // White letters go over the main colour.
   let primary: Rgb = dark ?? [0, 85, 255]; while (contrast(primary, WHITE) < 4.6) primary = mix(primary, BLACK, .06);
   const highlight: Rgb = bright && contrast(bright, primary) >= 3 ? bright : WHITE;
-  return { model: "quadro", primary: hex(primary), highlight: hex(highlight), detail: hex(mix(primary, WHITE, .82)), font: "Montserrat", logo: "" };
+  return { model: "quadro", primary: hex(primary), highlight: hex(highlight), detail: hex(mix(primary, WHITE, .82)), font: "Montserrat", logo: "", plate: "nenhum", plateColor: "#ffffff" };
 }
 export async function readBrand(saved?: Partial<CardBrand>): Promise<CardBrand> {
   const base = await defaultBrand();
@@ -94,7 +96,7 @@ export async function renderCard(news: CardNews, brand: CardBrand, format: CardF
   const { width, height } = FORMATS[format], stories = format === "stories", element = document.createElement("canvas"); element.width = width; element.height = height;
   const context = element.getContext("2d"); if (!context) throw new Error("canvas_unavailable");
   const family = `"${brand.font.replace(/["\\]/g, "")}", Montserrat, sans-serif`, head = (size: number) => `800 ${size}px ${family}`, sub = (size: number) => `500 ${size}px Montserrat, sans-serif`, bold = (size: number) => `700 ${size}px Montserrat, sans-serif`;
-  const [photo, logo] = await Promise.all([news.imagemArte ? null : load(news.imagemUrl ?? ""), load(brand.logo || await companyLogo()), document.fonts.load(head(80), news.titulo).catch(() => []), document.fonts.load(sub(36), news.titulo).catch(() => []), document.fonts.load(bold(30), news.titulo).catch(() => [])]);
+  const [photo, file] = await Promise.all([news.imagemArte ? null : load(news.imagemUrl ?? ""), load(brand.logo || await companyLogo()), document.fonts.load(head(80), news.titulo).catch(() => []), document.fonts.load(sub(36), news.titulo).catch(() => []), document.fonts.load(bold(30), news.titulo).catch(() => [])]);
   const main = rgb(brand.primary), bright = rgb(brand.highlight), detail = rgb(brand.detail), deep = mix(main, BLACK, .55);
   const theme: NewsTheme = newsTheme(news.titulo, news.texto ?? news.subtitulo ?? ""), subject = news.assunto?.trim() || (theme === "geral" ? "Notícia" : NEWS_THEMES[theme].name), title = news.titulo.trim() || "Título da notícia", subtitle = news.subtitulo?.trim() ?? "";
   context.imageSmoothingQuality = "high";
@@ -109,13 +111,21 @@ export async function renderCard(news: CardNews, brand: CardBrand, format: CardF
     }
     context.restore();
   };
-  const round = logo ? isRound(logo) : false;
-  // A round logo goes as it is; any other one over a white plate, so it reads over every photo. (cx, cy) is its centre.
+  const logo = file ? await trimmed(file) : null, round = logo ? isRound(logo) : false;
+  // (cx, cy) is the centre of the logo. Without background it goes alone; the station may choose a square or a circle behind it.
   const mark = (cx: number, cy: number, size: number, right?: number) => {
     if (!logo) return;
-    if (round) { context.drawImage(logo, cx - size / 2, cy - size / 2, size, size); return; }
-    const scale = Math.min(size * 1.6 / logo.width, size * .78 / logo.height), w = logo.width * scale, h = logo.height * scale, pw = w + size * .3, ph = h + size * .26, x = right === undefined ? cx - pw / 2 : right - pw;
-    context.fillStyle = "#fff"; context.beginPath(); context.roundRect(x, cy - ph / 2, pw, ph, size * .16); context.fill(); context.drawImage(logo, x + (pw - w) / 2, cy - h / 2, w, h);
+    const sized = (width: number, height: number) => { const scale = Math.min(width / logo.width, height / logo.height); return [logo.width * scale, logo.height * scale]; };
+    const left = (width: number) => right === undefined ? cx - width / 2 : right - width;
+    context.fillStyle = hex(rgb(brand.plateColor));
+    if (brand.plate === "circulo") {
+      // Everything of the logo stays inside the disc.
+      const disc = size * 1.12, inner = disc * .86, around = round ? inner : inner / Math.hypot(1, logo.height / logo.width), [w, h] = round ? [inner, inner] : sized(around, inner), x = left(disc);
+      context.beginPath(); context.arc(x + disc / 2, cy, disc / 2, 0, 7); context.fill(); context.drawImage(logo, x + (disc - w) / 2, cy - h / 2, w, h);
+    } else if (brand.plate === "quadrado") {
+      const [w, h] = sized(size * 1.6, size * .78), pw = w + size * .3, ph = h + size * .3, x = left(pw);
+      context.beginPath(); context.roundRect(x, cy - ph / 2, pw, ph, size * .16); context.fill(); context.drawImage(logo, x + (pw - w) / 2, cy - h / 2, w, h);
+    } else { const [w, h] = sized(size * 1.6, size); context.drawImage(logo, left(w), cy - h / 2, w, h); }
   };
   const tag = (x: number, y: number, back: Rgb) => { context.font = bold(30); const w = context.measureText(subject).width + 56; context.fillStyle = hex(back); context.beginPath(); context.roundRect(x, y, w, 62, 31); context.fill(); context.fillStyle = readable(deep, back); context.textBaseline = "middle"; context.fillText(subject, x + 28, y + 33); return 62; };
   // Instagram covers the top and the bottom of the stories: no text there.
@@ -138,7 +148,7 @@ export async function renderCard(news: CardNews, brand: CardBrand, format: CardF
     const block = 52 + 62 + 38 + heading.height + (below ? 26 + below.height : 0), photoHeight = Math.min(stories ? 860 : 740, height - top - bottom - block);
     await frame(64, top, 952, photoHeight, 56, deep);
     const cy = top + photoHeight, over = readable(WHITE, main);
-    if (logo && round) { context.fillStyle = hex(main); context.beginPath(); context.arc(860, cy, 123, 0, 7); context.fill(); mark(860, cy, 210); } else mark(860, cy, 170, 960);
+    if (logo && round && brand.plate !== "quadrado") { context.fillStyle = hex(main); context.beginPath(); context.arc(860, cy, 123, 0, 7); context.fill(); mark(860, cy, 210); } else mark(860, cy, 170, 960);
     let y = cy + 52; tag(70, y, detail); y += 100;
     write(context, heading, head, HEAD, 70, y, readable(bright, main)); if (below) write(context, below, sub, SUB, 70, y + heading.height + 26, over);
   } else {
@@ -147,11 +157,21 @@ export async function renderCard(news: CardNews, brand: CardBrand, format: CardF
     context.font = bold(34); context.fillStyle = readable(main, back, [deep]); context.textBaseline = "alphabetic"; context.fillText(subject, 70, top + 34);
     write(context, heading, head, { line: .94, spacing: -.025 }, 70, top + 66, ink);
     const line = top + 66 + heading.height + 70; await frame(0, line, width, height - line, [90, 90, 0, 0], main);
-    const below = subtitle ? fit(context, subtitle, bold, { width: 700, height: 190, max: 36, min: 26, ...SUB }) : null, base = height - bottom;
-    if (below) { const h = below.height + 74; context.fillStyle = hex(main); context.beginPath(); context.roundRect(0, base - h, 830, h, [0, 44, 44, 0]); context.fill(); write(context, below, bold, SUB, 70, base - h + 37, readable(WHITE, main)); }
+    const tall = logo ? logo.height / logo.width : 1, band = Math.min(830, 1040 - (!logo ? 0 : brand.plate === "circulo" ? 168 : Math.min(240, 150 / tall) + (brand.plate === "quadrado" ? 45 : 0)) - 36);
+    const below = subtitle ? fit(context, subtitle, bold, { width: band - 130, height: 190, max: 36, min: 26, ...SUB }) : null, base = height - bottom;
+    if (below) { const h = below.height + 74; context.fillStyle = hex(main); context.beginPath(); context.roundRect(0, base - h, band, h, [0, 44, 44, 0]); context.fill(); write(context, below, bold, SUB, 70, base - h + 37, readable(WHITE, main)); }
     mark(953, base - 85, 150, 1040);
   }
   return element;
+}
+/** Without the empty margin many logo files bring around the drawing. */
+async function trimmed(logo: ImageBitmap): Promise<ImageBitmap> {
+  const scale = Math.min(1, 400 / Math.max(logo.width, logo.height)), w = Math.max(1, Math.round(logo.width * scale)), h = Math.max(1, Math.round(logo.height * scale)), small = document.createElement("canvas"); small.width = w; small.height = h;
+  const context = small.getContext("2d", { willReadFrequently: true }); if (!context) return logo;
+  context.drawImage(logo, 0, 0, w, h); const data = context.getImageData(0, 0, w, h).data; let left = w, right = -1, top = h, bottom = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (data[(y * w + x) * 4 + 3] > 24) { left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y); }
+  if (right < left || right - left > w - 4 && bottom - top > h - 4) return logo;
+  return createImageBitmap(logo, Math.floor(left / scale), Math.floor(top / scale), Math.max(1, Math.min(logo.width, Math.ceil((right - left + 1) / scale))), Math.max(1, Math.min(logo.height, Math.ceil((bottom - top + 1) / scale))));
 }
 /** A disc or a square with everything inside a circle. */
 function isRound(logo: ImageBitmap): boolean {

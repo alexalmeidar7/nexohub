@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { CARD_FONTS, defaultBrand, type CardBrand } from "@/lib/newsCards";
+import { CARD_FONTS, defaultBrand, PLATES, type CardBrand } from "@/lib/newsCards";
 import { saveConfig } from "@/lib/autoPauta";
 import { field, pill } from "./ui";
 
@@ -23,8 +23,8 @@ export default function CardBrandEditor({ brand, onChange }: { brand: CardBrand;
       change({ logo });
     } catch { toast.error("Esta logo não abriu. Use PNG, JPG ou WebP."); } finally { setBusy(false); }
   };
-  const reset = async () => { setBusy(true); try { const base = await defaultBrand(); window.clearTimeout(timer.current); const next = { ...base, model: brand.model }; onChange(next); setOther(false); await saveConfig({ brand: { model: brand.model } }); } catch { toast.error("Não foi possível voltar agora."); } finally { setBusy(false); } };
-  const color = (name: string, key: "primary" | "highlight" | "detail") => <label className="flex items-center gap-2.5 rounded-xl bg-[#f3f6fb] px-3 py-2 !text-[13px] !font-semibold !normal-case !tracking-normal text-[#0a2540]"><input type="color" value={brand[key]} onChange={event => change({ [key]: event.target.value })} className="h-8 w-9 shrink-0 cursor-pointer rounded-lg border-0 bg-transparent p-0"/><span className="min-w-0 whitespace-nowrap">{name}<span className="block text-[12px] font-medium uppercase text-[#4a5b73]">{brand[key]}</span></span></label>;
+  const reset = async () => { setBusy(true); try { const base = await defaultBrand(); window.clearTimeout(timer.current); const kept = { model: brand.model, plate: brand.plate, plateColor: brand.plateColor }, next = { ...base, ...kept }; onChange(next); setOther(false); await saveConfig({ brand: kept }); } catch { toast.error("Não foi possível voltar agora."); } finally { setBusy(false); } };
+  const color = (name: string, key: "primary" | "highlight" | "detail" | "plateColor") => <label className="flex items-center gap-2.5 rounded-xl bg-[#f3f6fb] px-3 py-2 !text-[13px] !font-semibold !normal-case !tracking-normal text-[#0a2540]"><input type="color" value={brand[key]} onChange={event => change({ [key]: event.target.value })} className="h-8 w-9 shrink-0 cursor-pointer rounded-lg border-0 bg-transparent p-0"/><span className="min-w-0 whitespace-nowrap">{name}<span className="block text-[12px] font-medium uppercase text-[#4a5b73]">{brand[key]}</span></span></label>;
   return <div className="space-y-3">
     <div className="grid grid-cols-[repeat(auto-fit,minmax(158px,1fr))] gap-2">{color("Cor principal", "primary")}{color("Destaque", "highlight")}{color("Detalhe", "detail")}</div>
     <div className="flex flex-wrap items-center gap-2">
@@ -36,6 +36,10 @@ export default function CardBrandEditor({ brand, onChange }: { brand: CardBrand;
       <button type="button" disabled={busy} onClick={() => void reset()} className={pill + "text-[#0055ff] hover:bg-[#e5eeff]"}>Voltar às cores da rádio</button>
       <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" aria-label="Logo das artes" onChange={event => { void upload(event.target.files?.[0]); event.target.value = ""; }}/>
     </div>
+    <div className="flex flex-wrap items-center gap-2"><span className="mr-1 text-[13px] font-semibold text-[#0a2540]">Fundo da logo</span>
+      <div role="radiogroup" aria-label="Fundo da logo" className="flex flex-wrap gap-1.5">{PLATES.map(({ key, name }) => <button key={key} type="button" role="radio" aria-checked={brand.plate === key} onClick={() => change({ plate: key })} className={pill + (brand.plate === key ? "bg-[#e5eeff] text-[#0047d4] ring-2 ring-[#0055ff]" : "bg-[#f3f6fb] text-[#0a2540] hover:bg-[#eaf0fa]")}>
+        <span aria-hidden="true" className={"h-4 w-4 border-2 border-current " + (key === "circulo" ? "rounded-full" : key === "quadrado" ? "rounded-[5px]" : "rounded-[5px] border-dashed opacity-50")}/>{name}</button>)}</div>
+      {brand.plate !== "nenhum" && color("Cor do fundo", "plateColor")}</div>
     {other && <p className="text-[12px] text-[#4a5b73]">A fonte precisa estar instalada no computador que faz a arte. Onde ela não existir, sai Montserrat.</p>}
   </div>;
 }
