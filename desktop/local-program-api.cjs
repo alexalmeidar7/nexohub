@@ -404,6 +404,11 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs", r
       if (action === "result" && scriptId(id) && typeof ok === "boolean") return request(`${base}/${id}/result`, {method:"POST",token,body:{ok,points,names,reason}});
       throw new Error("invalid_vmix_key");
     },
+    // Instagram of the station, through Nexo's site (social-routes.mjs).
+    social(token, value) {
+      if (domain !== "programs" || !["state", "connect", "disconnect", "publish"].includes(value?.op)) throw new Error("invalid_social_request");
+      return request("/v1/programs/social", {method:"POST",token,body:value,timeoutMs:value.op==="publish"?95_000:45_000});
+    },
     // The public Link Bio page: what is there now, or send it again.
     linkBio(token, value) {
       if (domain !== "programs") throw new Error("invalid_local_domain");

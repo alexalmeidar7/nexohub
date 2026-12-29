@@ -9,7 +9,10 @@ export interface DesktopRelease {
   locutorDownloadUrl?: string;
   locutorSizeBytes?: number;
   locutorPublishedAt?: string;
+  modules?: Partial<Record<SeparateModule, { version: string; downloadUrl: string; publishedAt: string }>>;
 }
+export type SeparateModule = "vmix" | "player";
+const MODULE_FILES: Record<SeparateModule, RegExp> = { vmix: /^House-Mix-vMix-Control-(\d+\.\d+\.\d+)-Setup\.exe$/, player: /^House-Mix-Player-(\d+\.\d+\.\d+)-Setup\.exe$/ };
 
 export const HMD_LATEST_RELEASE_API =
   "https://api.github.com/repos/alexalmeidar7/nexohub/releases/latest";
@@ -25,6 +28,16 @@ export const compareVersions = (a: string, b: string) => { const x = a.split("."
 
 // What each version changed, kept in the program: the page also works without internet.
 const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
+  "1.0.139": [
+    "Editor de Vídeo novo: acompanha o canal do YouTube e corta só o trecho que você marcar, com imagem e som.",
+    "Cortes em 9:16, em 16:9 ou nos dois, com enquadramento, fila, pasta automática e histórico.",
+    "O editor também corta vídeo do computador, como a gravação do vMix.",
+    "vMix Control e Player agora têm instalador próprio, nesta página.",
+    "Locutor, vMix Control e Player funcionam dentro e fora da rede da rádio, e trocam sozinhos.",
+    "Fora da rádio, cada computador é autorizado uma vez no computador principal.",
+    "Link Bio: o que você salva vai para a internet em segundos, e a tela mostra se já publicou.",
+    "Redes Sociais: conectar o Instagram com um botão e publicar foto no feed e nos stories.",
+  ],
   "1.0.138": [
     "Roteiros com tela nova: programas do dia de um lado e o roteiro inteiro do outro.",
     "Criar e editar roteiro na própria tela, sem abrir outra janela.",
@@ -95,10 +108,9 @@ const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
 export const knownChanges = (version: string) => KNOWN_RELEASE_CHANGES[version] ?? [];
 
 export function getDesktopReleaseChanges(body: unknown, version: string): string[] {
-  if (typeof body !== "string" || !body.trim() ||
-      body.trim() === `House Mix Desktop ${version}`) {
-    return KNOWN_RELEASE_CHANGES[version] || [];
-  }
+  // The text of the program comes first: the one published with the older versions has no accents.
+  if (KNOWN_RELEASE_CHANGES[version]) return KNOWN_RELEASE_CHANGES[version];
+  if (typeof body !== "string" || !body.trim()) return [];
 
   // GitHub generates short, human-readable release notes from merged PRs.
   // Strip markdown links and attribution without executing remote HTML.
@@ -119,9 +131,9 @@ export function getDesktopReleaseChanges(body: unknown, version: string): string
       .replace(/https?:\/\/github\.com\/\S+/g, "")
       .trim();
     if (cleaned && cleaned.length <= 300) result.push(cleaned);
-    if (result.length >= 7) break;
+    if (result.length >= 14) break;
   }
-  return result.length ? result : (KNOWN_RELEASE_CHANGES[version] || []);
+  return result;
 }
 
 export function parseLatestDesktopRelease(value: unknown): DesktopRelease | null {
@@ -150,6 +162,11 @@ export function parseLatestDesktopRelease(value: unknown): DesktopRelease | null
   // The Locutor has its own version: a House Mix release may carry the same Locutor of the release before.
   const locutor = (release.assets as Record<string, unknown>[]).find(item => /^House-Mix-Locutor-Standalone-\d+\.\d+\.\d+-Setup\.exe$/.test(String(item?.name)) &&
     item.browser_download_url === `https://github.com/alexalmeidar7/nexohub/releases/download/v${version}/${item.name}` && typeof item.size === "number" && item.size > 0);
+  const modules: DesktopRelease["modules"] = {};
+  for (const [name, pattern] of Object.entries(MODULE_FILES) as [SeparateModule, RegExp][]) {
+    const found = (release.assets as Record<string, unknown>[]).find(item => pattern.test(String(item?.name)) && item.browser_download_url === `https://github.com/alexalmeidar7/nexohub/releases/download/v${version}/${item.name}` && typeof item.size === "number" && item.size > 0);
+    if (found) modules[name] = { version: pattern.exec(String(found.name))![1], downloadUrl: String(found.browser_download_url), publishedAt: typeof found.updated_at === "string" ? found.updated_at : publishedAt };
+  }
   const locutorUrl = String(locutor?.browser_download_url ?? ""), locutorVersion = /-(\d+\.\d+\.\d+)-Setup/.exec(String(locutor?.name))?.[1];
   return {
     version,
@@ -158,6 +175,7 @@ export function parseLatestDesktopRelease(value: unknown): DesktopRelease | null
     releaseUrl: `https://github.com/alexalmeidar7/nexohub/releases/tag/v${version}`,
     sizeBytes: asset.size as number,
     changes: getDesktopReleaseChanges(release.body, version),
+    ...(Object.keys(modules).length ? { modules } : {}),
     ...(locutor ? { locutorVersion, locutorDownloadUrl: locutorUrl, locutorSizeBytes: locutor.size as number, locutorPublishedAt: typeof locutor.updated_at === "string" && !Number.isNaN(Date.parse(locutor.updated_at)) ? locutor.updated_at : typeof locutor.created_at === "string" && !Number.isNaN(Date.parse(locutor.created_at)) ? locutor.created_at : publishedAt } : {}),
   };
 }

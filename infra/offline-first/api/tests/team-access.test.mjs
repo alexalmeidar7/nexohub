@@ -54,7 +54,7 @@ test("short key, one account per computer and authorization from outside", { ski
   const call = async (path, { method = "GET", key = mainKey, token, body, base = main.address().port, headers = {} } = {}) => { const r = await fetch(`http://127.0.0.1:${base}${path}`, { method, headers: { ...(key ? { authorization: "Bearer " + key } : {}), "content-type": "application/json", ...(token ? { "x-housemix-operator-session": token } : {}), ...headers }, body: body && JSON.stringify(body) }); return { status: r.status, body: await r.json().catch(() => null) }; };
   const boss = (await call("/v1/operators/login", { method: "POST", body: { email: "dono@" + clean + ".com", password } })).body.token;
   let team = (await call("/v1/team", { token: boss })).body;
-  assert.deepEqual(team.profiles.map(p => p.profile), ["locutor", "recepcao", "producao", "comercial", "opec"]);
+  assert.deepEqual(team.profiles.map(p => p.profile), ["locutor", "recepcao", "producao", "comercial", "opec", "vmix", "player"]);
   const card = team.profiles.find(p => p.profile === "comercial"); assert.equal(card.email, `comercial.${clean}@housemix.net`); assert.match(card.key, /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
   const join1 = (over = {}) => link.joinTeam({ email: card.email, key: card.key, label: "PC Comercial", port, find: async () => ["127.0.0.1"], addresses: [], ...over });
   const wrong = card.key.startsWith("A") ? "B" + card.key.slice(1) : "A" + card.key.slice(1);
@@ -105,7 +105,7 @@ test("short key, one account per computer and authorization from outside", { ski
   assert.equal((await enter()).body.state, "authorized"); assert.equal(await state(), "authorized");
   const far = (await outside("/v1/operators/login", { method: "POST", body: { email: "dono@" + clean + ".com", password } })).body.token; assert.ok(far);
   assert.equal((await outside(`/v1/programs/commercial/clients/${id}`, { method: "PUT", token: far, body: {} })).status, 200);
-  assert.equal((await outside(`/v1/programs/commercial/vmix-buttons/${id}`, { method: "PUT", token: far, body: {} })).status, 404);
+  assert.equal((await outside(`/v1/programs/commercial/vmix-buttons/${id}`, { method: "PUT", token: far, body: {} })).status, 200, "the vMix Control works from outside");
   assert.equal((await outside("/v1/team", { token: far })).status, 403, "accesses are managed inside the station");
   assert.equal((await outside("/v1/devices/station", { token: far })).status, 404);
   await outside("/v1/me"); await new Promise(done => setTimeout(done, 300)); assert.ok((await call("/v1/team", { token: boss })).body.devices[0].used, "the last use is kept");

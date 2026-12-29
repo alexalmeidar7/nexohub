@@ -21,7 +21,6 @@ test("tempo.xml: the chosen city, again when it changes, and the last file stays
   assert.ok(!xml.includes("/v1/weather-icon/"));
 });
 test("local mode reaches only the public services of the screens", () => {
-  for (const url of ["https://api.open-meteo.com/v1/forecast?x=1", "https://servicodados.ibge.gov.br/api/v1", "https://api.github.com/repos/alexalmeidar7/nexohub/releases/latest",
-    "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.js"]) assert.equal(ok(url), true, url);
-  for (const url of ["https://x.supabase.co/rest/v1/a", "https://api.github.com/user", "https://cdn.jsdelivr.net/npm/other", "http://api.open-meteo.com/"]) assert.equal(ok(url), false, url);
+  for (const url of ["https://api.open-meteo.com/v1/forecast?x=1", "https://servicodados.ibge.gov.br/api/v1", "https://api.github.com/repos/alexalmeidar7/nexohub/releases/latest"]) assert.equal(ok(url), true, url);
+  for (const url of ["https://x.supabase.co/rest/v1/a", "https://api.github.com/user", "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.js", "http://api.open-meteo.com/"]) assert.equal(ok(url), false, url);
 });

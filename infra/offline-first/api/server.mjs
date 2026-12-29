@@ -37,6 +37,7 @@ import { registerFeedRoute } from "./feed-route.mjs";
 import { startMusicCleaning } from "./music-cleaning.mjs";
 import { registerVmixScores } from "./vmix-scores.mjs";
 import { registerVmixKeys } from "./vmix-keys.mjs";
+import { registerSocial } from "./social-routes.mjs";
 import { registerVmixCommand } from "./vmix-command.mjs";
 import { createAudience, registerAudience } from "./audience.mjs";
 import { registerNewsText } from "./news-text.mjs";
@@ -339,6 +340,7 @@ if (programsEnabled) {
   registerVmixKeys(app, db, authenticateDevice, resolveOperatorSession);
   registerVmixCommand(app, db, authenticateDevice, resolveOperatorSession);
   registerAudience(app, db, authenticateDevice, resolveOperatorSession, audience);
+  registerSocial(app, db, authenticateDevice, resolveOperatorSession, process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {});
   registerLinkBioState(app, authenticateDevice, resolveOperatorSession, () => master);
   registerFeedRoute(app, authenticateDevice, resolveOperatorSession);
   registerNewsText(app, db, authenticateDevice, resolveOperatorSession, process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {});

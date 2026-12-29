@@ -24,9 +24,15 @@ const files = ["module-main", "module-preload", "module-station", "locutor-updat
 // Only what the main process loads: the screen already carries its own libraries.
 const modules = new Set(), queue = ["electron-updater", "ws"];
 while (queue.length) { const name = queue.shift(); if (modules.has(name) || !existsSync(join("node_modules", name, "package.json"))) continue; modules.add(name); queue.push(...Object.keys(JSON.parse(readFileSync(join("node_modules", name, "package.json"), "utf8")).dependencies ?? {})); }
+// The picture of the studio (NDI): the same files of the House Mix Desktop, wherever they are in this computer, checked one by one.
+const pins = readFileSync("scripts/hmd-third-party.sha256", "utf8").split("\n").map(line => /^([0-9a-f]{64})  ndi-bridge\/(.+)$/.exec(line.trim())).filter(Boolean);
+const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex"), complete = dir => pins.length > 0 && pins.every(([, sha, name]) => existsSync(join(dir, name)) && hash(join(dir, name)) === sha);
+function findNdi(dir, depth) { try { for (const item of readdirSync(dir, { withFileTypes: true })) if (item.isDirectory() && item.name !== "node_modules" && item.name !== ".git") { const next = join(dir, item.name); if (item.name === "ndi-bridge" && complete(next)) return next; const inside = depth > 0 ? findNdi(next, depth - 1) : null; if (inside) return inside; } } catch { /* folder without permission */ } return null; }
+const ndi = which !== "vmix" ? null : ["desktop/runtime/ndi-bridge", option("ndi"), process.env.ProgramFiles && join(process.env.ProgramFiles, "House Mix Desktop/resources/runtime/ndi-bridge")].filter(Boolean).find(complete) ?? findNdi("C:/NexoBuild", 5);
+if (which === "vmix") console.log(ndi ? "NDI preview: included" : "AVISO: vMix Control sem a previa do estudio (NDI nao encontrado neste computador)");
 const config = { ...pkg.build, extends: null, appId: "br.com.nexobrasil.housemix." + about.id, productName: about.product, directories: { output: out }, npmRebuild: false,
   extraMetadata: { version, name: "housemix-" + which, main: "desktop/module-main.cjs", housemixModule: which },
-  extraResources: which === "vmix" && existsSync("desktop/runtime/ndi-bridge") ? [{ from: "desktop/runtime/ndi-bridge", to: "runtime/ndi-bridge", filter: ["**/*"] }] : [],
+  extraResources: ndi ? [{ from: ndi, to: "runtime/ndi-bridge", filter: pins.map(([, , name]) => name) }] : [],
   files: [{ from: "dist-modulo", to: "dist", filter: ["**/*", "!{xml,storage,functions,avatars,locutores,logos,programas,promocoes,selos}/**/*", "!*.xml", "!*.txt", "!.htaccess"] }, ...files, icon, "package.json", "!node_modules/**/*", ...[...modules].map(name => `node_modules/${name}/**/*`)],
   win: { ...pkg.build.win, icon, artifactName: about.file + "-${version}-Setup.${ext}", ...(process.platform === "win32" ? {} : { signAndEditExecutable: false }) },
   nsis: { ...pkg.build.nsis, installerIcon: icon, uninstallerIcon: icon, installerHeaderIcon: icon, shortcutName: about.product, include: "desktop/locutor-installer.nsh" },

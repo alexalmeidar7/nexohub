@@ -3,9 +3,9 @@ DirectoryIndex index.php
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteRule ^dados(/|$) - [F,L]
-  RewriteRule \.(sqlite|sqlite-wal|sqlite-shm|hash)$ - [F,L]
+  RewriteRule \.(sqlite|sqlite-wal|sqlite-shm|hash|json|cofre)$ - [F,L]
 </IfModule>
-<FilesMatch "\.(sqlite|hash|txt)$">
+<FilesMatch "\.(sqlite|hash|txt|json|cofre)$">
   Require all denied
 </FilesMatch>
 <IfModule mod_headers.c>

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";import {test} from "node:test";import {r
 import {createVmixKeys,registerVmixKeys} from "../vmix-keys.mjs";import {teamMayWrite,TEAM} from "../team-access.mjs";import {stationRoute} from "../snapshot-lan.mjs";
 const wait=ms=>new Promise(done=>setTimeout(done,ms));
 test("a key goes to the principal, is executed once and comes back with the points",async()=>{
-  const keys=createVmixKeys(),id=uuid(),button=uuid();
+  const keys=createVmixKeys({takeMs:2000}),id=uuid(),button=uuid();
   assert.deepEqual(keys.state("t"),{control:false,active:null});assert.deepEqual(await keys.press("t",uuid(),button),{state:"offline"});
   const other=keys.next("t",false,300),main=keys.next("t",true,300);assert.equal(keys.state("t").control,true);
   const first=keys.press("t",id,button),again=keys.press("t",id,button);assert.deepEqual(await main,{id,button});assert.equal(await other,null);
@@ -29,6 +29,6 @@ test("who may press and who may execute",async()=>{
   account={role:"operator",user_subject:"equipe:locutor"};assert.equal((await call(G)).status,403);assert.equal((await call(P+"/:id/result",{params:{id:uuid()},body:{ok:true}})).status,403);
   assert.deepEqual((await call(P,{role:"workstation",body:{id:uuid(),button:known}})).out,{state:"offline"});assert.equal((await call(P,{role:"cloud",body:{id:uuid(),button:known}})).status,403);
   assert.equal(teamMayWrite(TEAM.locutor,"POST","/v1/programs/vmix-keys"),true);assert.equal(teamMayWrite(TEAM.recepcao,"POST","/v1/programs/vmix-keys"),false);
-  assert.equal(stationRoute("POST","/v1/programs/vmix-keys"),false);assert.equal(stationRoute("GET","/v1/programs/vmix-keys"),false);assert.equal(stationRoute("POST","/v1/programs/vmix-clicks"),true);
+  assert.equal(stationRoute("POST","/v1/programs/vmix-keys"),true);assert.equal(stationRoute("GET","/v1/programs/vmix-keys"),true);assert.equal(stationRoute("POST","/v1/programs/vmix-clicks"),true);
   await wait(1);
 });

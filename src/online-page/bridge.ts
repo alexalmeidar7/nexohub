@@ -103,7 +103,7 @@ export async function openStation(access: Saved, onEnded: (removed: boolean) => 
   const nothing = async () => null, never = () => () => {};
   type Run = (used: string, value: unknown) => Promise<unknown>;
   const PROGRAMS: Record<string, Run> = {
-    list: used => programs.read(used), "link-bio": (used, v) => programs.linkBio(used, v), "commercial-report": (used, v) => programs.commercialReport(used, v), "blitz-history": used => programs.blitzHistory(used), "agenda-script": (used, v) => programs.agendaScript(used, v),
+    list: used => programs.read(used), "link-bio": (used, v) => programs.linkBio(used, v), social: (used, v) => programs.social(used, v), "commercial-report": (used, v) => programs.commercialReport(used, v), "blitz-history": used => programs.blitzHistory(used), "agenda-script": (used, v) => programs.agendaScript(used, v),
     "script-ticker": (used, v) => programs.scriptTicker(used, v), "studio-scene": (used, v) => programs.studioScene(used, v), teleprompter: (used, v) => programs.teleprompter(used, v), "interactivity-history": (used, v) => programs.interactivityHistory(used, v),
     "studio-xml": async (used, kind) => { if (!["broadcast", "studio-images", "geral"].includes(String(kind))) throw new Error("invalid_studio_xml"); return (await direct(`/v1/programs/${kind}.xml`, used)).text(); },
     "operator-session": used => programs.operatorSession(used), interactivity: (used, v) => programs.interactivity(used, v), "vmix-scores": used => programs.vmixScores(used), audience: (used, v) => programs.audience(used, v), "vmix-clicks": (used, v) => programs.vmixClicks(used, v), "news-text": (used, v) => programs.newsText(used, v),

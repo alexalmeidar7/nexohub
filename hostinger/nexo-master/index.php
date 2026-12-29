@@ -216,6 +216,8 @@ function gravarLinkBio(PDO $db, string $dono, array $c): array {
   q($db, 'INSERT INTO linkbio VALUES(?,?,?,?,?,?)', [$slug, $dono, $j, $d, !empty($config['published']) ? 1 : 0, agora()]);
   return ['ok' => true, 'slug' => $slug];
 }
+// The page where Instagram comes back uses only the functions above.
+if (defined('NX_SO_FUNCOES')) return;
 $r = $_GET['r'] ?? ''; $metodo = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 if ($r === '' && $metodo === 'GET') { header('Content-Type: text/html; charset=utf-8'); header('Cache-Control: no-store'); header("Content-Security-Policy: default-src 'self'; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"); readfile(__DIR__ . '/gestao.html'); exit; }
 try {
@@ -256,6 +258,9 @@ try {
       $db->exec('COMMIT'); $nova = (string) ($c['chave'] ?? ''); if (!preg_match('/^[A-Za-z0-9_\-]{30,200}$/', $nova)) sair(400, ['erro' => 'chave_tunel_invalida']);
       $cf = conferirTunel($nova); if (isset($cf['erro'])) sair(400, $cf);
       $f = $pasta . '/cloudflare.json'; file_put_contents($f . '.tmp', json_encode($cf)); @chmod($f . '.tmp', 0600); rename($f . '.tmp', $f); sair(200, ['ok' => true]); }
+    elseif ($acao === 'instagram') {
+      $db->exec('COMMIT'); $n = (string) ($c['id'] ?? ''); $s = (string) ($c['segredo'] ?? ''); if (!preg_match('/^\d{8,25}$/', $n) || !preg_match('/^[a-f0-9]{20,80}$/i', $s)) sair(400, ['erro' => 'chave_instagram_invalida']);
+      $f = $pasta . '/instagram.json'; file_put_contents($f . '.tmp', json_encode(['id' => $n, 'segredo' => $s])); @chmod($f . '.tmp', 0600); rename($f . '.tmp', $f); sair(200, ['ok' => true]); }
     elseif ($acao === 'consertar') { $n = consertar($db); $db->exec('COMMIT'); sair(200, ['ok' => true, 'consertadas' => $n]); }
     elseif ($acao === 'imagem') { $db->exec('COMMIT'); sair(200, ['url' => imagem(base64_decode((string) ($c['base64'] ?? ''), true) ?: '', __DIR__ . '/imagens', ($c['para'] ?? '') === 'tv' ? 1920 : 1000)]); }
     elseif ($acao === 'canais') { $l = $c['canais'] ?? null; $j = is_array($l) ? json_encode(array_values($l), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : '';
@@ -292,6 +297,12 @@ try {
     $x = tunelDaRadio($db, $cf, $id, texto($c['slug'] ?? '', 80)); $db->exec('BEGIN IMMEDIATE'); q($db, 'DELETE FROM online_contas WHERE estacao=?', [$id]);
     foreach (array_slice(is_array($c['emails'] ?? null) ? $c['emails'] : [], 0, 100) as $h2) if (is_string($h2) && preg_match('/^[a-f0-9]{64}$/', $h2)) q($db, 'INSERT OR IGNORE INTO online_contas VALUES(?,?)', [$id, $h2]);
     $db->exec('COMMIT'); sair(200, $x);
+  }
+  if (in_array($r, ['ig-estado', 'ig-conectar', 'ig-desligar', 'ig-publicar'], true) && $metodo === 'POST') {
+    require_once __DIR__ . '/instagram-lib.php'; $c = $r === 'ig-publicar' ? json_decode((string) file_get_contents('php://input', false, null, 0, 20971520), true) : corpo(); if (!is_array($c)) sair(400, ['erro' => 'pedido_invalido']); set_time_limit(90);
+    if ($r === 'ig-conectar') sair(200, igConectar($db, $pasta, $id)); if ($r === 'ig-publicar') sair(200, igPublicar($db, $pasta, $id, $c));
+    if ($r === 'ig-desligar') { igTabelas($db); q($db, 'DELETE FROM ig_contas WHERE estacao=?', [$id]); }
+    sair(200, igEstado($db, $pasta, $id));
   }
   if ($r === 'meu-linkbio') { $l = q($db, 'SELECT slug,config FROM linkbio WHERE dono=?', [$id])->fetch(); sair(200, ['config' => $l ? ['slug' => $l['slug']] + json_decode($l['config'], true) : null]); }
   // The player channels the station had in the old cloud, from the backup. The station adds only what it does not have.

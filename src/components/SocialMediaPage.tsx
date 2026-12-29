@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { localStation } from "@/lib/localSupabase";
+import StationSocial from "./StationSocial";
 import { SettingsTab as WhatsAppSettings } from "./ChatbotHome";
 
 type Provider = "instagram" | "youtube";
@@ -16,7 +17,8 @@ type Status={ready:Record<Provider,boolean>;connections:Connection[];jobs:Job[];
 const states:Record<string,string>={queued:"Na fila",processing:"Processando",published:"Confirmado pela plataforma",failed:"Falhou",uncertain:"Verificar na plataforma",cancelled:"Cancelado"};
 const cls="w-full rounded-lg border bg-white text-slate-900 p-2 text-sm";
 async function invoke(body:Record<string,unknown>){const {data,error}=await supabase.functions.invoke("social-integrations",{body});if(error){let message="Não foi possível acessar a integração. Confira a conexão e a publicação do backend.";try{const payload=await (error as any).context?.json();if(typeof payload?.error==="string")message=payload.error;}catch{}throw new Error(message);}if(data?.error)throw new Error(data.error);return data;}
-export default function SocialMediaPage(){
+export default function SocialMediaPage(){return localStation()?<StationSocial/>:<CloudSocialMediaPage/>;}
+function CloudSocialMediaPage(){
   const {user}=useAuth();const uid=user?.id||"";
   const [status,setStatus]=useState<Status|null>(null);const [busy,setBusy]=useState(false);const [message,setMessage]=useState("");const [kind,setKind]=useState("image");const [files,setFiles]=useState<File[]>([]);const [caption,setCaption]=useState("");const [tagNames,setTagNames]=useState("");const [when,setWhen]=useState("");const [rules,setRules]=useState<Record<string,Rule>>({});const [refreshing,setRefreshing]=useState(false);const requestId=useRef("");const revision=useRef(0);const currentUid=useRef(uid);currentUid.current=uid;
   const reload=useCallback(async()=>{if(!uid)return;const rev=++revision.current;setRefreshing(true);try{const s=await invoke({action:"status"}) as Status;if(rev!==revision.current||currentUid.current!==uid)return;setStatus(s);setRules(Object.fromEntries(s.rules.map(r=>[r.program_id,r])));}catch(e){if(rev===revision.current){setStatus(null);setMessage(e instanceof Error?e.message:"Falha ao consultar");}}finally{if(rev===revision.current)setRefreshing(false);}},[uid]);

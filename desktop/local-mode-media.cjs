@@ -20,12 +20,14 @@ function localModeRequestAllowed(raw, type) {
   // Public information of the screens: weather, quotes, cities of Brazil and the versions page.
   if (url.hostname === "api.github.com") return url.pathname.startsWith("/repos/alexalmeidar7/nexohub/releases");
   // Images of the station's own Link Bio page, kept on Nexo's site.
-  if (url.hostname === "housemix.nexobrasil.net") return /^\/nexo-master\/imagens\/[a-f0-9]{64}(?:-\d+)?\.(?:png|jpg|webp)$/.test(url.pathname);
+  if (url.hostname === "housemix.nexobrasil.net") return /^\/nexo-master\/imagens\/[a-f0-9]{64}(?:-\d+|-ig)?\.(?:png|jpg|webp)$/.test(url.pathname);
   // The player of the YouTube, inside the video editor, and the pictures of its videos.
   if (/(?:^|\.)(?:youtube\.com|youtube-nocookie\.com|googlevideo\.com|ytimg\.com)$/.test(url.hostname) || ["jnn-pa.googleapis.com", "yt3.ggpht.com", "fonts.gstatic.com"].includes(url.hostname)) return true;
   if (url.hostname === "www.google.com") return url.pathname.startsWith("/js/");
   if (["api.open-meteo.com", "geocoding-api.open-meteo.com", "nominatim.openstreetmap.org", "economia.awesomeapi.com.br",
     "servicodados.ibge.gov.br"].includes(url.hostname)) return true;
+  // The photo of the connected Instagram account.
+  if (type === "image" && /\.(?:cdninstagram\.com|fbcdn\.net)$/.test(url.hostname)) return true;
   return ["itunes.apple.com", "api.deezer.com"].includes(url.hostname) ||
     url.hostname.endsWith(".mzstatic.com") || url.hostname.endsWith(".dzcdn.net");
 }
