@@ -42,12 +42,12 @@ export default function CortesVideoPage() {
   const openVideo = (value: unknown) => void attempt(async () => enter(await askEditor<Opened>("open", value)));
   const render = () => void attempt(async () => {
     const count = await askEditor<number>("render", { key: video!.key, cuts: cuts.filter(cut => cut.formats.length) });
-    toast.success(count === 1 ? "1 vídeo na fila" : `${count} vídeos na fila`); setCuts([]); setSelected(null); setStep(2);
+    toast.success(count === 1 ? "1 vídeo na fila" : `${count} vídeos na fila`); setCuts([]); setSelected(null); toQueue.current = true; setStep(2);
   });
 
-  // Each step starts at its top.
-  const page = useRef<HTMLDivElement>(null);
-  useEffect(() => { page.current?.scrollIntoView({ block: "start" }); }, [step]);
+  // Each step starts at its top; after sending the cuts, the queue is what the person wants to see.
+  const page = useRef<HTMLDivElement>(null), toQueue = useRef(false);
+  useEffect(() => { const queue = toQueue.current && page.current?.querySelector(".ve-bottom"); toQueue.current = false; (queue || page.current)?.scrollIntoView({ block: queue ? "end" : "start" }); }, [step]);
   if (!available) return <div className="ve"><section className="ve-card ve-empty"><p>O Editor de Vídeo funciona no House Mix instalado no computador da rádio.</p></section></div>;
   if (!state) return <div className="ve"><section className="ve-card ve-empty"><Loader2 className="animate-spin"/></section></div>;
   const reach = [true, Boolean(video), Boolean(video) && cuts.length > 0];

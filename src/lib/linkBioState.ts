@@ -14,7 +14,7 @@ export function pageMessage(page: LinkBioPageState | null, saved: boolean, now =
   const at = page?.at ? new Date(page.at) : null, today = at && at.toDateString() === new Date(now).toDateString();
   const when = at && !Number.isNaN(at.getTime()) ? `${today ? "hoje" : at.toLocaleDateString("pt-BR")}, às ${at.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : "";
   if (page?.state === "published") return { label: "Publicada", text: `A página na internet está igual a esta tela.${when ? ` Última atualização: ${when}.` : ""}`, good: true };
-  if (page?.state === "draft") return { label: "Fora do ar", text: "A página está salva, mas fora do ar. Ligue a publicação e salve para o público ver.", good: false };
+  if (page?.state === "draft") return { label: "Fora do ar", text: "A página está salva, mas o público ainda não vê.", good: false };
   if (page?.state === "waiting") return { label: "Publicando", text: "Enviando para a página na internet. Leva poucos segundos.", good: false };
   if (page?.state === "problem") return { label: "Não publicada", text: PROBLEM[page.reason ?? "site"], good: false };
   return { label: "Salva na rádio", text: "", good: false };

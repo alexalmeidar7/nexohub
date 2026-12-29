@@ -220,8 +220,8 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
       window.setTimeout(() => setCopied(false), 1800);
     } catch { toast.error("Não foi possível copiar automaticamente."); }
   }
-  async function save(event: FormEvent) {
-    event.preventDefault();
+  async function save(event: FormEvent | null, published = config.published) {
+    event?.preventDefault();
     if (saving || validatingLogo || !canEdit) return;
     const slug = config.slug.trim().toLowerCase();
     if (!isLinkBioSlug(slug)) {
@@ -249,6 +249,7 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
       }
       const payload = {
         ...config,
+        published,
         slug,
         logo_url: logoUrl,
         station_name: config.station_name.trim().slice(0, 120),
@@ -267,11 +268,11 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
         ({ error } = await (supabase as any).from("link_bio_pages").upsert(legacy, { onConflict: "user_id" }));
       }
       if (error) throw error;
-      setConfig(prev => ({ ...prev, slug, logo_url: logoUrl }));
+      setConfig(prev => ({ ...prev, published, slug, logo_url: logoUrl }));
       setPendingLogo(null);
       setHasSaved(true);
       if (localStation()) follow();
-      toast.success(localStation() ? config.published ? "Link Bio salvo. Publicando na internet." : "Link Bio salvo. A página fica fora do ar até você publicar." : config.published ? "Link Bio salvo e publicado!" : "Link Bio salvo como rascunho.");
+      toast.success(localStation() ? published ? "Link Bio salvo. Publicando na internet." : "Link Bio salvo. A página fica fora do ar até você publicar." : published ? "Link Bio salvo e publicado!" : "Link Bio salvo como rascunho.");
     } catch (error: any) {
       console.error("[LinkBio] save error", error);
       toast.error(error?.code === "23505"
@@ -300,7 +301,8 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
     </header>
     {localStation() && pageNow.text && <div role="status" className={"mb-5 flex flex-wrap items-center gap-3 rounded-2xl px-5 py-3 text-sm font-medium " + (pageNow.good ? "bg-green-50 text-green-900" : page?.state === "problem" ? "bg-amber-50 text-amber-950" : "bg-slate-100 text-slate-800")}>
       {page?.state === "waiting" && <Loader2 size={17} className="animate-spin"/>}<p className="min-w-[220px] flex-1">{pageNow.text}</p>
-      {page?.state === "problem" && <button type="button" onClick={again} className="rounded-full bg-[#0055ff] px-4 py-2 text-[13px] font-bold text-white">Tentar agora</button>}</div>}
+      {page?.state === "problem" && <button type="button" onClick={again} className="rounded-full bg-[#0055ff] px-4 py-2 text-[13px] font-bold text-white">Tentar agora</button>}
+      {page?.state === "draft" && canEdit && <button type="button" disabled={saving} onClick={() => void save(null, true)} className="rounded-full bg-[#0055ff] px-4 py-2 text-[13px] font-bold text-white disabled:opacity-50">Publicar agora</button>}</div>}
 
     <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(330px,435px)]">
       <div className="min-w-0 space-y-4"><form className="space-y-4" onSubmit={event => void save(event)}>
