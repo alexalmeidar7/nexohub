@@ -1586,12 +1586,16 @@ function configureDesktopIpc() {
     return first.path;
   });
   ipcMain.handle("housemix:xml-read", async (_event, slug, filename) => {
-    const target = xmlFilePath(slug, filename);
-    try {
-      const stat = await fs.promises.stat(target);
-      if (!stat.isFile() || stat.size > 5_000_000) return null;
-      return await fs.promises.readFile(target, "utf8");
-    } catch { return null; }
+    // The script is read where it is written: in the local mode, the station's own folders, not the one of the internal name.
+    const local = localWorkspace && filename === "roteiro.xml" && safeAccountSlug(slug) === safeAccountSlug(localEnv.HOUSEMIX_MUSIC_STATION_SLUG);
+    for (const folder of local ? [...stationXmlFolders(), slug] : [slug]) {
+      const target = xmlFilePath(folder, filename);
+      try {
+        const stat = await fs.promises.stat(target);
+        if (stat.isFile() && stat.size <= 5_000_000) return await fs.promises.readFile(target, "utf8");
+      } catch { /* the next folder */ }
+    }
+    return null;
   });
   ipcMain.handle("housemix:image-cache", (_event, sourceUrl, hint, slug, refresh) => cacheRemoteImage(sourceUrl, hint, slug, refresh === true));
   ipcMain.handle("housemix:image-cache-file-url", (_event, sourceUrl, hint, slug) => cacheImageFileUrl(sourceUrl, hint, slug));

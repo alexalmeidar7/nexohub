@@ -2,6 +2,7 @@ import RoteiroFileMonitor from "./RoteiroFileMonitor";
 import { DEFAULT_HEADLINE_SETTINGS, normalizeHeadlineSettings, fitRoteiroText, complementarySubtitle, type RoteiroHeadlineSettings, type ImportedRoteiro } from "@/lib/roteiroImportSettings";
 import { imageForRoteiroSave, restorePendingRoteiroImage, type RoteiroImageFields } from "@/lib/roteiroImagePersistence";
 import { cleanRoteiroId, roteiroContentMatches } from "@/lib/roteiroPersistence";
+import { finishScriptAfterSave, withLocalSubtitle } from "@/lib/scriptFinish";
 import { publishDesktopRoteiro, resolveDesktopRoteiroSlug } from "@/lib/desktopRoteiroPublish";
 import { prepareRoteiroImage, isPreparedRoteiroImage } from "@/lib/roteiroPng";
 import { useState, useEffect, useRef, useCallback, useMemo, Suspense } from "react";
@@ -918,10 +919,9 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           const resumo = typeof data.summary === "string" ? decodeHtmlEntities(data.summary) : typeof data.description === "string" ? decodeHtmlEntities(data.description) : "";
           const texto = typeof data.journalisticText === "string" && !data.journalisticText.includes("ERRO:") ? data.journalisticText : "";
           if (!resumo && !texto) throw new Error("Conteúdo indisponível");
-          setBlocos(prev => prev.map(b => ({ ...b, noticias: b.noticias.map(n => n.link !== link ? n : {
-            ...n, resumo: n.resumo || resumo, texto_materia: n.texto_materia || texto,
-            subtitulo: headlineSettings.subtitleEnabled ? n.subtitulo || complementarySubtitle(n.titulo, resumo, headlineSettings.subtitleLimit) : n.subtitulo,
-          }) })));
+          // The switch may have been turned on while the articles were being read.
+          setBlocos(prev => prev.map(b => ({ ...b, noticias: b.noticias.map(n => n.link !== link ? n : withLocalSubtitle({
+            ...n, resumo: n.resumo || resumo, texto_materia: n.texto_materia || texto }, headlineRef.current)) })));
           completed++;
         } catch { failed++; }
         finally { clearTimeout(timeout); }
@@ -1391,9 +1391,11 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     blocosNow.current = next; setBlocos(next);
   };
 
+  // A link still being read when "Salvar" is pressed goes with the news, and is read again after the save.
+  const readingLinks = useRef(new Map<string, string>());
   const fetchFromLink = async (bi: number, ni: number, url: string, forceReprocess = false): Promise<NewsItem | null> => {
     if (!url || !url.startsWith("http")) return null;
-    setFetchingLink(`${bi}-${ni}`);
+    setFetchingLink(`${bi}-${ni}`); readingLinks.current.set(`${bi}-${ni}`, url);
     
     // Clear field to show progress if we're going to generate journalistic text
     if (forceReprocess || configuracoes.producao_ai_habilitada) {
@@ -1513,7 +1515,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       toast.error("Não foi possível extrair dados do link"); 
       return null;
     } finally {
-      setFetchingLink(null);
+      setFetchingLink(null); readingLinks.current.delete(`${bi}-${ni}`);
     }
   };
 
@@ -1724,7 +1726,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     if (overrideBlocos) {
       setBlocos(overrideBlocos);
     }
-    if (!isPodcast) activeBlocos = activeBlocos.map(b => ({...b, noticias:b.noticias.map(n=>({...n,titulo:fitRoteiroText(n.titulo,headlineSettings.titleLimit),subtitulo:headlineSettings.subtitleEnabled?fitRoteiroText(n.subtitulo||"",headlineSettings.subtitleLimit):n.subtitulo}))}));
+    if (!isPodcast) activeBlocos = activeBlocos.map(b => ({...b, noticias:b.noticias.map(n=>({...n,titulo:fitRoteiroText(n.titulo,headlineSettings.titleLimit),subtitulo:headlineSettings.subtitleEnabled?fitRoteiroText(n.subtitulo||"",headlineSettings.subtitleLimit):n.subtitulo}))})).map((b, bi) => ({ ...b, noticias: b.noticias.map((n, ni) => withLocalSubtitle({ ...n, link: n.link || readingLinks.current.get(`${bi}-${ni}`) }, headlineSettings)) }));
     if (isPodcast) {
       if (!podcastData.tituloTarja.trim() && podcastData.perguntas.every(p => !p.trim())) {
         toast.error("Preencha ao menos o título da tarja ou uma pergunta"); return false;
@@ -1754,6 +1756,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         activeEscalada = activeEscalada.map(e => imageForRoteiroSave(e, results, failedImages));
 
       }
+      let scheduledRoteiroId: string | null = null;
       const xmlContent = generateXml(activeBlocos,activeEscalada);
       let html = `<h2 style="text-align:center;font-weight:bold;">PROGRAMA EXPRESS — ${programaNome}</h2>`;
       if (participantes.length > 0) { html += `<h3 style="font-weight:bold;margin-top:16px;">👥 PARTICIPANTES</h3><ul>`; participantes.forEach(p => { html += `<li><strong>${p.nome}</strong>${p.cargo ? ` — ${p.cargo}` : ""}${p.instagram ? ` (@${p.instagram.replace("@", "")})` : ""}</li>`; }); html += `</ul>`; }
@@ -1921,7 +1924,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
       // If scheduled: also create a separate scheduled roteiro record so it appears in "roteiros agendados"
       if (schedule && scheduledDateTime) {
-        let scheduledRoteiroId: string | null = null;
+        scheduledRoteiroId = null;
         const schedPayload: any = {
           user_id: ownerId,
           programa_nome: programaNome,
@@ -2078,6 +2081,11 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         { duration: 3500, style: { background: "#22c55e", color: "#fff", fontWeight: 600, borderRadius: "12px", boxShadow: "0 8px 32px rgba(34,197,94,0.35)" } }
       );
       if (schedule) await fetchScheduledRoteiros();
+      if (!isPodcast) {
+        const saved = activeBlocos.flatMap(b => b.noticias);
+        if (roteiroId) finishScriptAfterSave(roteiroId, saved, headlineSettings);
+        if (schedule && scheduledRoteiroId && scheduledRoteiroId !== roteiroId) finishScriptAfterSave(scheduledRoteiroId, saved, headlineSettings);
+      }
       reset();
       onFinish();
       setTimeout(() => { window.scrollTo({ top: 0, behavior: "smooth" }); }, 200);
@@ -2249,7 +2257,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
             const old=existing.get(n.link);
             const titulo=fitRoteiroText(n.titulo,headlineSettings.titleLimit);
             const sameImage=old && (old.imagemOriginalUrl===n.imagemUrl || old.imagemUrl===n.imagemUrl);
-            return {...n,titulo,subtitulo:headlineSettings.subtitleEnabled?fitRoteiroText(n.subtitulo||old?.subtitulo||complementarySubtitle(n.titulo,old?.resumo||"",headlineSettings.subtitleLimit),headlineSettings.subtitleLimit):undefined,resumo:n.resumo||old?.resumo,texto_materia:n.texto_materia||old?.texto_materia,imagemUrl:sameImage?old!.imagemUrl:n.imagemUrl,imagemOriginalUrl:sameImage?old?.imagemOriginalUrl:undefined,escalada:old?.escalada||false};
+            return {...n,titulo,subtitulo:headlineSettings.subtitleEnabled?fitRoteiroText(n.subtitulo||old?.subtitulo||complementarySubtitle(n.titulo,old?.resumo||"",headlineSettings.subtitleLimit),headlineSettings.subtitleLimit):undefined,resumo:n.resumo||old?.resumo,texto_materia:n.texto_materia||old?.texto_materia,imagemUrl:sameImage?old!.imagemUrl:n.imagemUrl,imagemOriginalUrl:sameImage?old?.imagemOriginalUrl:undefined,subtituloAuto:n.subtitulo?undefined:old?.subtituloAuto,escalada:old?.escalada||false};
           })}));
           setBlocos(next);
           setMonitorBatch({ source: imageOwner + "_" + programaId, revision: ++monitorRevision.current,
