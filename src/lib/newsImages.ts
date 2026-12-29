@@ -79,13 +79,13 @@ export async function newsArt(title: string, theme: NewsTheme): Promise<string> 
   for (; size >= 56; size -= 6) {
     context.font = `800 ${size}px Montserrat, sans-serif`; lines = [];
     for (const word of title.trim().split(/\s+/)) { const last = lines[lines.length - 1]; if (last && context.measureText(last + " " + word).width <= 1330) lines[lines.length - 1] = last + " " + word; else lines.push(word); }
-    if (lines.length <= 5 && lines.length * size * 1.12 <= 600 && lines.every(line => context.measureText(line).width <= 1500)) break;
+    if (lines.length <= 5 && lines.length * size * 1.12 <= 520 && lines.every(line => context.measureText(line).width <= 1500)) break;
   }
   lines.slice(0, 6).forEach((line, index) => context.fillText(line, 120, 220 + size + index * size * 1.12));
   if (logo) {
-    const scale = Math.min(300 / logo.width, 110 / logo.height), width = logo.width * scale, height = logo.height * scale;
-    context.fillStyle = "#fff"; context.beginPath(); context.roundRect(120, HEIGHT - 110 - 64 - 36, width + 64, 174, 32); context.fill();
-    context.drawImage(logo, 152, HEIGHT - 210 + (174 - height) / 2, width, height);
+    const scale = Math.min(460 / logo.width, 190 / logo.height), width = logo.width * scale, height = logo.height * scale;
+    context.fillStyle = "#fff"; context.beginPath(); context.roundRect(120, HEIGHT - 64 - height - 48, width + 48, height + 48, 32); context.fill();
+    context.drawImage(logo, 144, HEIGHT - 64 - height - 24, width, height);
   }
   return store(element);
 }

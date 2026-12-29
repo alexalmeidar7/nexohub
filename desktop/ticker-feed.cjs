@@ -94,10 +94,10 @@ function createTickerFeed({ fetch = globalThis.fetch, now = Date.now, timeoutMs 
   const entries = new Map();
 
   // Bytes of a public page or photo. A redirect to a machine of the station's network is refused.
-  async function bytes(url, limit, accept) {
+  async function bytes(url, limit, accept, wait = timeoutMs) {
     let address = url;
     for (let hop = 0; hop < 6; hop++) {
-      const response = await fetch(address, { signal: AbortSignal.timeout(timeoutMs), redirect: "manual", headers: { accept, "user-agent": BROWSER, "accept-language": "pt-BR,pt;q=0.9", referer: new URL(address).origin + "/" } });
+      const response = await fetch(address, { signal: AbortSignal.timeout(wait), redirect: "manual", headers: { accept, "user-agent": BROWSER, "accept-language": "pt-BR,pt;q=0.9", referer: new URL(address).origin + "/" } });
       const next = response.status >= 300 && response.status < 400 && response.headers.get("location");
       if (next) { address = pageUrl(new URL(next, address).href); if (!address) throw Error("invalid_page_url"); continue; }
       return { content: await body(response, limit), type: response.headers.get("content-type") ?? "" };
@@ -179,30 +179,38 @@ function createTickerFeed({ fetch = globalThis.fetch, now = Date.now, timeoutMs 
       const url = pageUrl(value);
       if (!url) return { ok: false, error: "invalid_page_url" };
       try {
-        const { content } = await bytes(url, IMAGE_BYTES, "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8"), mime = imageKind(content);
+        const { content } = await bytes(url, IMAGE_BYTES, "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8", timeoutMs * 3), mime = imageKind(content);
         return mime ? { ok: true, mime, bytes: new Uint8Array(content) } : { ok: false, error: "not_an_image" };
       } catch (error) { return { ok: false, error: String(error?.message || error).slice(0, 120) }; }
     },
     // Free photos by subject (Wikimedia Commons, where Agência Brasil's are too): only licenses that ask for nothing but the credit.
+    // A person is looked for by the whole name, in the title of the photo first; then the subject alone.
     async photos(value) {
       const words = typeof value === "string" ? value.replace(/[^\p{L}\p{N} -]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 120) : "";
       if (!words) return { ok: false, error: "invalid_search" };
-      const strip = text => plainText(String(text ?? "")).slice(0, 90), found = new Map();
+      const strip = text => plainText(String(text ?? "")).slice(0, 90), found = new Map(), plain = text => String(text ?? "").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+      const parts = plain(words).split(" ").filter(part => part.length > 3), several = words.includes(" ");
       try {
-        for (const search of [`"Agência Brasil" ${words}`, `${words} Brasil`]) {
-          const query = new URLSearchParams({ action: "query", format: "json", generator: "search", gsrsearch: "filetype:bitmap " + search, gsrnamespace: "6", gsrlimit: "20", prop: "imageinfo",
-            iiprop: "url|size|mime|extmetadata", iiurlwidth: "1920", iiextmetadatafilter: "LicenseShortName|Artist|Restrictions" });
-          const data = JSON.parse((await bytes("https://commons.wikimedia.org/w/api.php?" + query, MAX_BYTES, "application/json")).content.toString("utf8"));
+        for (const search of several ? [`intitle:"${words}"`, `"${words}"`, words] : [`intitle:${words}`, `${words} Brasil`]) {
+          const query = new URLSearchParams({ action: "query", format: "json", generator: "search", gsrsearch: "filetype:bitmap " + search, gsrnamespace: "6", gsrlimit: "30", prop: "imageinfo",
+            iiprop: "url|size|mime|extmetadata", iiurlwidth: "1920", iiextmetadatafilter: "LicenseShortName|Artist|Restrictions|ImageDescription|DateTimeOriginal" });
+          const data = JSON.parse((await bytes("https://commons.wikimedia.org/w/api.php?" + query, MAX_BYTES * 2, "application/json")).content.toString("utf8"));
           for (const page of Object.values(data?.query?.pages ?? {}).sort((a, b) => a.index - b.index)) {
-            const info = page.imageinfo?.[0], license = strip(info?.extmetadata?.LicenseShortName?.value);
-            if (!info?.thumburl || !["image/jpeg", "image/png"].includes(info.mime) || info.width < 1000 || info.width < info.height || !/^(?:cc by \d|cc0|public domain)/i.test(license) || strip(info.extmetadata?.Restrictions?.value)) continue;
-            const author = strip(info.extmetadata?.Artist?.value) || "Wikimedia Commons";
-            found.set(info.thumburl, { url: info.thumburl, credit: /^(?:cc0|public)/i.test(license) ? author : `${author} / ${license}` });
+            const info = page.imageinfo?.[0], license = strip(info?.extmetadata?.LicenseShortName?.value), shape = info?.width / info?.height;
+            // "personality" only says that the person has rights over the own image: it is the case of every photo of a public person.
+            const limits = strip(info?.extmetadata?.Restrictions?.value).replace(/personality/gi, "").trim();
+            if (!info?.thumburl || found.has(info.thumburl) || !["image/jpeg", "image/png"].includes(info.mime) || info.width < 800 || !(shape >= .7 && shape <= 2.6) || !/^(?:cc by \d|cc0|public domain)/i.test(license) || limits) continue;
+            if (/\b(?:logo|assinatura|signature|mapa|map|grafico|chart|estatua|statue|caricatur|cartaz|poster|selo|stamp)\b/.test(plain(page.title).replace(/[_.-]/g, " "))) continue;
+            const text = plain(`${page.title} ${plainText(String(info.extmetadata?.ImageDescription?.value ?? "")).slice(0, 400)}`), hits = parts.filter(part => text.includes(part)).length;
+            // A name found by loose words is another person: more than half of the name must be in the photo's own text.
+            if (several && hits * 2 <= parts.length) continue;
+            const author = strip(info.extmetadata?.Artist?.value) || "Wikimedia Commons", year = Number(/\b(?:19|20)\d{2}\b/.exec(strip(info.extmetadata?.DateTimeOriginal?.value))?.[0]) || 0;
+            found.set(info.thumburl, { url: info.thumburl, credit: /^(?:cc0|public)/i.test(license) ? author : `${author} / ${license}`, rank: (parts.every(part => plain(page.title).includes(part)) ? 4 : 0) + (shape >= 1.2 ? 2 : 0) + (now() / 31_557_600_000 + 1970 - year < 6 ? 1 : 0) });
           }
-          if (found.size >= 6) break;
+          if (found.size >= 9) break;
         }
-        return { ok: true, photos: [...found.values()].slice(0, 12) };
-      } catch (error) { return { ok: false, error: String(error?.message || error).slice(0, 120) }; }
+        return { ok: true, photos: [...found.values()].sort((a, b) => b.rank - a.rank).slice(0, 12).map(({ rank, ...photo }) => photo) };
+      } catch (error) { return found.size ? { ok: true, photos: [...found.values()].map(({ rank, ...photo }) => photo).slice(0, 12) } : { ok: false, error: String(error?.message || error).slice(0, 120) }; }
     },
     rss: value => {
       const url = rssUrl(value);

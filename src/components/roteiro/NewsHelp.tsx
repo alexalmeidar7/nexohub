@@ -3,6 +3,7 @@ import { ClipboardPaste, ImagePlus, Loader2, Sparkles, Trash2, Upload } from "lu
 import { toast } from "sonner";
 import { localMediaReference, localStationRequest } from "@/lib/localSupabase";
 import { missingFacts } from "@/lib/newsText";
+import { photoSubject } from "@/lib/newsPeople";
 import { changeShelf, downloadImage, framedPhoto, freePhotos, newsArt, readShelf, type FreePhoto, type PhotoShelf } from "@/lib/newsImages";
 import { NEWS_THEMES, newsTheme, type NewsTheme } from "@/lib/newsThemes";
 
@@ -55,8 +56,9 @@ export function NewsAutoArt({ title, text, url, isArt, busy, failed, onImage }: 
 
 type Source = "arte" | "banco" | "livre";
 /** The image of a news item: the site's own, or one of ours when it has none. A news item never stays without image. */
-export function NewsImagePicker({ title, text, url, isArt, busy, onImage }: { title: string; text: string; url: string; isArt: boolean; busy: boolean; onImage: (url: string, art: boolean) => void }) {
+export function NewsImagePicker({ title, text, url, isArt, busy, photo = "", siteImage = "", onImage }: { title: string; text: string; url: string; isArt: boolean; busy: boolean; photo?: string; siteImage?: string; onImage: (url: string, art: boolean) => void }) {
   const theme = newsTheme(title, text), [shelfTheme, setShelfTheme] = useState<NewsTheme>(theme), [open, setOpen] = useState<Source | null>(null), [working, setWorking] = useState(""), [shelf, setShelf] = useState<PhotoShelf>({}), [found, setFound] = useState<(FreePhoto & { preview: string })[] | null>(null), [subject, setSubject] = useState("");
+  const searched = useRef("");
   const live = useRef(true), file = useRef<HTMLInputElement>(null), shelfFile = useRef<HTMLInputElement>(null);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const work = async (name: string, run: () => Promise<void>, problem: string) => { setWorking(name); try { await run(); } catch (error) { console.warn("[Roteiro] imagem", error); toast.error(problem); } finally { if (live.current) setWorking(""); } };
@@ -69,17 +71,17 @@ export function NewsImagePicker({ title, text, url, isArt, busy, onImage }: { ti
     const photos = await freePhotos(words), ready = await Promise.all(photos.slice(0, 6).map(async photo => { try { return { ...photo, preview: URL.createObjectURL(await downloadImage(photo.url)) }; } catch { return null; } }));
     if (live.current) setFound(ready.filter(photo => photo !== null));
   }, "Não foi possível procurar agora. Confira a internet.");
-  const openFree = () => { setOpen(open === "livre" ? null : "livre"); if (open !== "livre" && !found) { const words = theme === "geral" ? title.split(/\s+/).filter(word => word.length > 4).slice(0, 2).join(" ") : NEWS_THEMES[theme].name; setSubject(words); void search(words); } };
+  const openFree = () => { setOpen(open === "livre" ? null : "livre"); if (open !== "livre" && (!found || searched.current !== title)) { searched.current = title; const words = photoSubject(title, text, photo) || (theme === "geral" ? title.split(/\s+/).filter(word => word.length > 4).slice(0, 2).join(" ") : NEWS_THEMES[theme].name); setSubject(words); void search(words); } };
   const choice = (key: Source, name: string, help: string, act: () => void) => <button type="button" ref={plainCase} onClick={act} disabled={Boolean(working)} className={"block w-full rounded-xl px-3.5 py-2.5 text-left disabled:opacity-60 " + ((key === "arte" ? isArt : open === key) ? "bg-[#e5eeff] outline outline-2 outline-[#0055ff]" : "bg-[#f3f6fb] hover:bg-[#eaf0fa]")}><b className="block text-[13px] font-semibold text-[#0a2540]">{name}{working === (key === "arte" ? "arte" : key === "livre" ? "busca" : "-") && <Loader2 size={13} className="ml-2 inline animate-spin"/>}</b><span className="block text-[12px] leading-snug text-slate-600">{help}</span></button>;
   const shown = localMediaReference(url);
   return <div ref={plainCase} className="mt-2" onPaste={event => { const image = [...event.clipboardData.files].find(item => item.type.startsWith("image/")); if (image) { event.preventDefault(); useFile(image); } }}>
-    {isArt && !busy && <p role="status" className="mb-2 rounded-lg bg-[#fff4dc] px-3 py-2 text-[12px] font-medium text-[#7c4a00]">Este site não tem imagem. Já coloquei uma, e você pode trocar.</p>}
+    {isArt && !busy && <p role="status" className="mb-2 rounded-lg bg-[#fff4dc] px-3 py-2 text-[12px] font-medium text-[#7c4a00]">{siteImage ? "Não consegui trazer a foto do site. Coloquei uma arte no lugar." : "Este site não tem imagem. Já coloquei uma, e você pode trocar."}{siteImage && <button type="button" ref={plainCase} disabled={Boolean(working)} className="ml-2 font-bold text-[#0055ff] underline" onClick={() => void work("site", async () => { const image = await framedPhoto(await downloadImage(siteImage)); if (live.current) onImage(image, false); }, "O site não liberou a foto. Use uma das opções abaixo.")}>{working === "site" ? "Buscando…" : "Tentar a foto do site"}</button>}</p>}
     <div className="grid gap-3 md:grid-cols-[minmax(0,300px)_minmax(0,1fr)]">
       <div className="grid aspect-video w-full place-items-center overflow-hidden rounded-xl bg-[#e2e9f4] text-[12px] text-slate-600">{shown ? <img src={shown} alt="Imagem da notícia" className="h-full w-full object-cover"/> : working || busy ? <Loader2 size={20} className="animate-spin"/> : "Sem imagem"}</div>
       <div className="space-y-2">
         {choice("arte", "Arte da notícia", "Feita na hora, com a cor e a logo da rádio.", () => void make())}
         {choice("banco", "Banco da rádio", "Suas fotos, separadas por tema.", openShelf)}
-        {choice("livre", "Foto livre com crédito", "Procura pelo assunto e mostra o crédito na foto.", openFree)}
+        {choice("livre", "Foto livre com crédito", "Procura quem está no título e mostra o crédito na foto.", openFree)}
         <div className="flex flex-wrap gap-2">
           <button type="button" ref={plainCase} className={soft} disabled={Boolean(working)} onClick={() => file.current?.click()}><Upload size={13}/>Enviar do computador</button>
           <button type="button" ref={plainCase} className={soft} disabled={Boolean(working)} onClick={() => void paste()}><ClipboardPaste size={13}/>Colar imagem</button>
@@ -97,7 +99,7 @@ export function NewsImagePicker({ title, text, url, isArt, busy, onImage }: { ti
         <button type="button" aria-label="Tirar do banco" title="Tirar do banco" onClick={() => void work("tirar", async () => setShelf(await changeShelf(shelfTheme, list => list.filter(item => item !== photo))), "Não foi possível tirar a foto.")} className="absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-full bg-black/65 text-white"><Trash2 size={12} color="#fff"/></button></div>)}</div> : <p className="mt-3 text-[12px] text-slate-600">Nenhuma foto neste tema. Guarde algumas e elas ficam prontas para as próximas notícias.</p>}
     </div>}
     {open === "livre" && <div className="mt-3 rounded-xl bg-[#f3f6fb] p-3">
-      <form className="flex gap-2" onSubmit={event => { event.preventDefault(); if (subject.trim()) void search(subject); }}><input aria-label="Assunto da foto" value={subject} onChange={event => setSubject(event.target.value)} className="h-9 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-[12px] text-[#0a2540] outline-none focus:border-[#0055ff]"/><button type="submit" ref={plainCase} disabled={Boolean(working)} className={soft + " !bg-white"}>Procurar</button></form>
+      <form className="flex gap-2" onSubmit={event => { event.preventDefault(); if (subject.trim()) void search(subject); }}><input aria-label="Quem ou o que procurar" value={subject} onChange={event => setSubject(event.target.value)} className="h-9 min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-[12px] text-[#0a2540] outline-none focus:border-[#0055ff]"/><button type="submit" ref={plainCase} disabled={Boolean(working)} className={soft + " !bg-white"}>Procurar</button></form>
       {working === "busca" ? <p role="status" className="mt-3 text-[12px] text-slate-600">Procurando…</p> : found && (found.length ? <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{found.map(photo => <button key={photo.url} type="button" ref={plainCase} disabled={Boolean(working)} onClick={() => void work("livre", async () => { const image = await framedPhoto(await (await fetch(photo.preview)).blob(), photo.credit); if (live.current) onImage(image, false); }, "Esta foto não abriu. Escolha outra.")} className="overflow-hidden rounded-lg bg-white text-left"><img src={photo.preview} alt="" className="aspect-video w-full object-cover"/><span className="block truncate px-2 py-1.5 text-[11px] text-slate-600" title={photo.credit}>{photo.credit}</span></button>)}</div> : <p className="mt-3 text-[12px] text-slate-600">Nada encontrado. Tente uma palavra mais simples.</p>)}
     </div>}
   </div>;

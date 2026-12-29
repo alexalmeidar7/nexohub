@@ -70,3 +70,8 @@ export function missingFacts(suggestion: string, source: string): string[] {
   }
   return [...new Set(wrong)];
 }
+/** Calls of the site in the middle of the article, which are not to be read on air. */
+export function cleanArticle(raw: string): string {
+  const call = /^(?:continua(?:r lendo)?(?: depois| ap[óo]s)?(?: d?a)? (?:publicidade|an[úu]ncio)|publicidade|an[úu]ncio|propaganda|leia (?:tamb[ée]m|mais)\b.*|veja (?:tamb[ée]m|mais)\b.*|saiba mais\b.*|assista(?: ao v[íi]deo)?\b.{0,60}|confira (?:tamb[ée]m)\b.*|(?:inscreva-se|assine|cadastre-se|siga|participe|receba|clique aqui|entre no (?:grupo|canal))\b.*(?:gratuit|newsletter|whatsapp|telegram|instagram|e-?mail|canal|grupo|not[íi]cias|manchete|google|assinante).*|(?:compartilhe|comente|coment[áa]rios)\b.{0,60}|\(?(?:reportagem|texto|edi[çc][ãa]o)\s*(?:adicional )?(?:de|por)\s*:?[^.]{0,160}\)?)[.:!]?$/i;
+  return raw.split(/\n/).filter(line => !call.test(squeeze(line))).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}

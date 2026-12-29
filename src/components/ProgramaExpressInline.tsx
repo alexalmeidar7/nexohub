@@ -14,8 +14,9 @@ import { toast } from "sonner";
 import { Zap, Plus, Trash2, Link2, Loader2, Image, Type, Check, X as XIcon, ChevronDown, ChevronUp, Pencil, Users, Search, UserPlus, ClipboardPaste, ArrowUp, ArrowDown, CheckCircle2, MessageSquare, FileText, HelpCircle, Video, ImagePlus, Upload, Bot, Save, List, RefreshCw, Megaphone, Newspaper, Calendar } from "lucide-react";
 import NoticiasFontesPopup from "./NoticiasFontesPopup";
 import { decodeHtmlEntities } from "@/lib/textEncoding";
-import { badHeadline, cleanHeadline, fitHeadline, newsSubtitle } from "@/lib/newsText";
-import { localMediaReference, localStation } from "@/lib/localSupabase";
+import { badHeadline, cleanArticle, cleanHeadline, fitHeadline, newsSubtitle } from "@/lib/newsText";
+import { applyHeadlines, baseTitle, canAdjust, checkHeadlines, LONG_LIMIT, newsBody, SHORT_LIMIT, type Headlines } from "@/lib/newsHeadlines";
+import { localMediaReference, localStation, localStationRequest } from "@/lib/localSupabase";
 import { NewsAutoArt, NewsImagePicker, NewsTextHelp } from "./roteiro/NewsHelp";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -85,10 +86,17 @@ interface NewsItem {
   imagemPngPendente?: boolean;
   /** The image is the art made here because the site had none: it follows the headline. */
   imagemArte?: boolean;
+  /** Photo the link brought: always the first choice. */
+  imagemSite?: string;
   resumo?: string;
   texto_materia?: string; // Journalistic style text for TP
   escalada: boolean;
   link?: string;
+  /** The two formats of the headline and what the program wrote last: what the person typed is never replaced. */
+  manchetes?: Headlines;
+  tituloBase?: string;
+  tituloAuto?: string;
+  subtituloAuto?: string;
 }
 
 interface Bloco {
@@ -1331,6 +1339,66 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       return updated;
     });
   };
+  // Subtitle on: headline of up to 5 words and a subtitle that completes it. Off: one headline that tells the news.
+  const headlineRef = useRef(headlineSettings); headlineRef.current = headlineSettings;
+  const blocosNow = useRef(blocos); blocosNow.current = blocos;
+  const headlineQueue = useRef(new Set<string>()), headlineTimer = useRef(0), headlineBusy = useRef(false), headlineLive = useRef(true);
+  const [headlineStatus, setHeadlineStatus] = useState<{ busy: boolean; text: string }>({ busy: false, text: "" });
+  useEffect(() => { headlineLive.current = true; return () => { headlineLive.current = false; window.clearTimeout(headlineTimer.current); }; }, []);
+  const newsKey = (n: NewsItem) => n.link || "texto:" + baseTitle(n);
+  /** Rewrites the news in the chosen format, keeping the opening list with the same names. */
+  const reformatNews = (settings: RoteiroHeadlineSettings, change: (n: NewsItem) => NewsItem = n => n, only?: Set<string>) => {
+    const renamed = new Map<string, string>();
+    const next = blocosNow.current.map(b => ({ ...b, noticias: b.noticias.map(n => {
+      if (only && !only.has(newsKey(n))) return n;
+      const made = applyHeadlines(change(n), settings);
+      if (n.escalada && made.titulo !== n.titulo) renamed.set(n.titulo, made.titulo);
+      return made;
+    }) }));
+    blocosNow.current = next; setBlocos(next);
+    if (renamed.size) setEscaladaList(list => list.map(item => renamed.has(item.titulo) ? { ...item, titulo: renamed.get(item.titulo)! } : item));
+  };
+  const askHeadlines = async () => {
+    const ask = localStationRequest();
+    if (headlineBusy.current || !ask) return;
+    headlineBusy.current = true;
+    let failed = 0, reason = "";
+    try {
+      const tried = new Map<string, number>();
+      while (headlineLive.current) {
+        const all = blocosNow.current.flatMap(b => b.noticias), waiting = [...new Map(all.filter(n => headlineQueue.current.has(newsKey(n)) && !n.manchetes && canAdjust(n)).map(n => [newsKey(n), n])).entries()].slice(0, 10);
+        if (!waiting.length) { headlineQueue.current.clear(); break; }
+        setHeadlineStatus({ busy: true, text: `Ajustando ${headlineQueue.current.size === 1 ? "a notícia" : headlineQueue.current.size + " notícias"}…` });
+        const answer = await ask("news-text", { items: waiting.map(([, n]) => ({ title: baseTitle(n), text: newsBody(n).slice(0, 2500) })), subtitleLimit: Math.min(160, headlineRef.current.subtitleLimit) }) as { items: { short: string; subtitle: string; long: string }[]; reason?: string };
+        if (!answer.items?.length) { reason = answer.reason ?? "unavailable"; failed += headlineQueue.current.size; headlineQueue.current.clear(); break; }
+        const made = new Map<string, Headlines>();
+        waiting.forEach(([key, n], index) => {
+          const ready = checkHeadlines(n, answer.items[index]), times = (tried.get(key) ?? 0) + 1; tried.set(key, times);
+          if (ready) made.set(key, ready);
+          // Asked once more when the answer broke a rule; then the headline of the site stays.
+          if (ready || times > 1) { headlineQueue.current.delete(key); if (!ready) failed++; }
+        });
+        if (headlineLive.current && made.size) reformatNews(headlineRef.current, n => made.has(newsKey(n)) ? { ...n, manchetes: made.get(newsKey(n)) } : n, new Set(made.keys()));
+      }
+    } catch { reason = "offline"; failed += headlineQueue.current.size; headlineQueue.current.clear(); }
+    finally {
+      headlineBusy.current = false;
+      if (headlineLive.current && headlineQueue.current.size) queueHeadlines([]);
+      if (headlineLive.current) setHeadlineStatus({ busy: false, text: !failed ? "" : `${failed === 1 ? "1 notícia ficou" : failed + " notícias ficaram"} com o título do site. ` + ({ limit: "O limite de hoje da inteligência artificial acabou.", off: "A inteligência artificial ainda não foi ligada no site da Nexo.", station: "Esta rádio ainda não foi autorizada na Gestão das curiosidades.", offline: "Sem internet agora." }[reason] ?? "Você pode escrever à mão ou tentar de novo.") });
+    }
+  };
+  const queueHeadlines = (keys: string[]) => {
+    if (!localStation()) return;
+    for (const key of keys) headlineQueue.current.add(key);
+    window.clearTimeout(headlineTimer.current);
+    // Several links pasted together are asked in one request.
+    headlineTimer.current = window.setTimeout(() => void askHeadlines(), 1500);
+  };
+  const pendingHeadlines = () => blocosNow.current.flatMap(b => b.noticias).filter(n => canAdjust(n) && !n.manchetes).map(newsKey);
+  const chooseSubtitle = (enabled: boolean) => {
+    const settings = normalizeHeadlineSettings({ ...headlineSettings, subtitleEnabled: enabled, titleLimit: enabled ? SHORT_LIMIT : LONG_LIMIT });
+    headlineRef.current = settings; setHeadlineSettings(settings); reformatNews(settings); queueHeadlines(pendingHeadlines());
+  };
   const addNoticia = (bi: number) => { setBlocos(prev => prev.map((b, i) => i === bi ? { ...b, noticias: [...b.noticias, { titulo: "", imagemUrl: "", escalada: false }] } : b)); };
   const removeNoticia = (bi: number, ni: number) => setNoticiaParaRemover({ bi, ni });
   const confirmarRemocaoNoticia = () => {
@@ -1402,7 +1470,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
         const decodeFull = (v: string) => { let s = v; for (let i = 0; i < 3; i++) { const d = decodeHtmlEntities(s); if (d === s) break; s = d; } return s; };
         
-        const extractedTitle = title ? fitHeadline(decodeFull(title), headlineSettings.titleLimit) : "";
+        const extractedTitle = title ? fitHeadline(decodeFull(title), Math.max(LONG_LIMIT, headlineRef.current.titleLimit)) : "";
         let extractedImage = decodeFull(image);
         if (extractedImage) {
           try {
@@ -1414,7 +1482,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           } catch (error) { console.warn("[Roteiro] Imagem não convertida; mantendo URL original", error); }
         }
         const extractedSummary = decodeFull(summary);
-        const extractedJournalisticText = data.journalisticText || "";
+        const extractedJournalisticText = cleanArticle(data.journalisticText || "");
         const extractedSubtitle = headlineSettings.subtitleEnabled ? newsSubtitle(decodeFull(title), extractedSummary, extractedJournalisticText, headlineSettings.subtitleLimit) : "";
 
         const resultItem: NewsItem = {
@@ -1437,19 +1505,22 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
                                       (n.resumo && n.resumo.length > 200);
 
             if (title && (forceReprocess || !n.titulo || n.titulo.length < 5)) {
-              updated.titulo = extractedTitle;
+              updated.titulo = updated.tituloAuto = extractedTitle;
+              updated.tituloBase = decodeFull(title);
+              updated.manchetes = undefined;
             }
-            if (headlineSettings.subtitleEnabled && (forceReprocess || !n.subtitulo || n.link !== url)) updated.subtitulo = extractedSubtitle;
+            if (headlineSettings.subtitleEnabled && (forceReprocess || !n.subtitulo || n.link !== url)) updated.subtitulo = updated.subtituloAuto = extractedSubtitle;
             // The site's photo takes the place of the art made here.
             if (image && (forceReprocess || !n.imagemUrl || n.imagemArte)) {
               updated.imagemUrl = extractedImage;
               updated.imagemArte = false;
+              updated.imagemSite = extractedImage;
             }
             if (summary && (forceReprocess || !hasSubstantialText)) {
               updated.resumo = extractedSummary;
             }
             if (data.journalisticText) {
-              updated.texto_materia = data.journalisticText;
+              updated.texto_materia = extractedJournalisticText;
             }
             updated.link = url;
             return updated;
@@ -1463,6 +1534,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           toast.warning("A IA não retornou o texto jornalístico. Tente reprocessar.");
         }
         
+        if (title) queueHeadlines([url]);
         if (title) toast.success(forceReprocess ? "Matéria reprocessada com sucesso!" : "Dados extraídos do link!"); 
         else toast.warning("Este site não informou o título. Escreva a tarja.");
         return resultItem;
@@ -2762,6 +2834,21 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
               <input id="roteiro-campo-fixo" value={campoFixo} onChange={e => setCampoFixo(e.target.value)} className="w-full h-10 px-4 text-[12px] outline-none" style={{ ...inputStyle, backgroundColor: "#FFFFFF", border: `2px solid ${NEXO_CYAN}`, color: NEXO_DARK, borderRadius: 999 }} placeholder="Primeiro texto do assunto no XML" />
             </div>
 
+            <section aria-labelledby="roteiro-subtitulo" className="rounded-2xl p-5" style={{ border: `1px solid ${NEXO_CYAN}33`, backgroundColor: NEXO_CARD_BG }}>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h3 id="roteiro-subtitulo" className="text-xs font-bold uppercase" style={{ color: NEXO_DARK, letterSpacing: 1 }}>Subtítulo</h3>
+                  <p className="mt-1.5 text-[12px]" style={{ color: "#475569" }}>{headlineSettings.subtitleEnabled ? "Título curto, de até 5 palavras, com um subtítulo que completa a notícia." : "Só o título, contando a notícia em uma frase."}</p>
+                </div>
+                <button type="button" role="switch" aria-checked={headlineSettings.subtitleEnabled} aria-labelledby="roteiro-subtitulo" disabled={headlineStatus.busy} onClick={() => chooseSubtitle(!headlineSettings.subtitleEnabled)}
+                  className="relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-60" style={{ backgroundColor: headlineSettings.subtitleEnabled ? "#0055ff" : "#cbd5e1" }}>
+                  <span className="absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow transition-transform" style={{ transform: headlineSettings.subtitleEnabled ? "translateX(20px)" : "none" }} />
+                </button>
+              </div>
+              {headlineStatus.text && <p role="status" className="mt-3 flex flex-wrap items-center gap-2 text-[12px] font-semibold" style={{ color: headlineStatus.busy ? "#0055ff" : "#7c4a00" }}>{headlineStatus.busy && <Loader2 size={13} className="animate-spin" />}{headlineStatus.text}
+                {!headlineStatus.busy && <button type="button" className="underline" style={{ color: "#0055ff" }} onClick={() => queueHeadlines(pendingHeadlines())}>Tentar de novo</button>}</p>}
+            </section>
+
             {/* Blocos */}
             <div className="space-y-4 min-w-0 w-full">
               {blocos.map((bloco, bi) => (
@@ -3140,9 +3227,9 @@ function NoticiaItem({ headlineSettings, onHeadlineSettings, noticia, bi, ni, in
         <div className="flex items-center gap-1 mb-1"><Type size={10} style={{ color: "var(--layout-icon-color)" }} /><span className="text-[10px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>Título / Tarja</span>{editedFields?.has(`noticia-${bi}-${ni}-titulo`) && <EditedCheck />}</div>
         <div className="flex gap-2 items-center"><input value={noticia.titulo} maxLength={headlineSettings.titleLimit} onChange={e => onUpdate(bi, ni, "titulo", e.target.value)} placeholder="Título da matéria" className="block flex-1 min-w-0 px-3 py-1.5 rounded-lg text-[11px] outline-none font-bold" style={{ ...inputStyle, fontWeight: 700 }} /><label className="text-[9px] shrink-0" style={{color:"#475569"}}>Limite<input aria-label="Limite da manchete" type="number" min={10} max={500} key={headlineSettings.titleLimit} defaultValue={headlineSettings.titleLimit} onBlur={e=>onHeadlineSettings(normalizeHeadlineSettings({...headlineSettings,titleLimit:Number(e.target.value)}))} className="ml-1 w-14 rounded p-1" style={inputStyle}/></label></div>
         <p className="text-right text-[9px] text-slate-500">{noticia.titulo.length}/{headlineSettings.titleLimit}</p>
-        {!headlineSettings.subtitleEnabled?<button type="button" className="text-[10px] font-semibold text-blue-600 mt-1" onClick={()=>onHeadlineSettings({...headlineSettings,subtitleEnabled:true})}>+ Inserir subtítulo</button>:<div className="mt-2 space-y-1"><div className="flex items-center justify-between text-[10px] font-semibold"><label style={{color:"#1a1a1a"}}>Subtítulo</label><button type="button" className="text-red-600" onClick={()=>onHeadlineSettings({...headlineSettings,subtitleEnabled:false})}>Remover subtítulo de todas</button></div><div className="flex items-center gap-2"><input value={noticia.subtitulo||""} maxLength={headlineSettings.subtitleLimit} onChange={e=>onUpdate(bi,ni,"subtitulo",e.target.value)} placeholder="Complemento da manchete" className="flex-1 min-w-0 rounded-lg px-3 py-1.5 text-[11px]" style={inputStyle}/><label className="text-[9px] shrink-0" style={{color:"#475569"}}>Limite<input aria-label="Limite do subtítulo" type="number" min={10} max={500} key={headlineSettings.subtitleLimit} defaultValue={headlineSettings.subtitleLimit} onBlur={e=>onHeadlineSettings(normalizeHeadlineSettings({...headlineSettings,subtitleLimit:Number(e.target.value)}))} className="ml-1 w-14 rounded p-1" style={inputStyle}/></label></div><p className="text-right text-[9px] text-slate-500">{(noticia.subtitulo||"").length}/{headlineSettings.subtitleLimit}</p></div>}
+        {headlineSettings.subtitleEnabled&&<div className="mt-2 space-y-1"><div className="flex items-center justify-between text-[10px] font-semibold"><label style={{color:"#1a1a1a"}}>Subtítulo</label></div><div className="flex items-center gap-2"><input value={noticia.subtitulo||""} maxLength={headlineSettings.subtitleLimit} onChange={e=>onUpdate(bi,ni,"subtitulo",e.target.value)} placeholder="Complemento da manchete" className="flex-1 min-w-0 rounded-lg px-3 py-1.5 text-[11px]" style={inputStyle}/><label className="text-[9px] shrink-0" style={{color:"#475569"}}>Limite<input aria-label="Limite do subtítulo" type="number" min={10} max={500} key={headlineSettings.subtitleLimit} defaultValue={headlineSettings.subtitleLimit} onBlur={e=>onHeadlineSettings(normalizeHeadlineSettings({...headlineSettings,subtitleLimit:Number(e.target.value)}))} className="ml-1 w-14 rounded p-1" style={inputStyle}/></label></div><p className="text-right text-[9px] text-slate-500">{(noticia.subtitulo||"").length}/{headlineSettings.subtitleLimit}</p></div>}
         {localStation() && <NewsTextHelp title={noticia.titulo} subtitle={noticia.subtitulo || ""} text={noticia.texto_materia || noticia.resumo || ""} titleLimit={headlineSettings.titleLimit} subtitleLimit={headlineSettings.subtitleLimit}
-          onChoose={next => { onUpdate(bi, ni, "titulo", fitHeadline(next.title, headlineSettings.titleLimit)); if (next.subtitle && !headlineSettings.subtitleEnabled) onHeadlineSettings({ ...headlineSettings, subtitleEnabled: true }); onUpdate(bi, ni, "subtitulo", fitHeadline(next.subtitle, headlineSettings.subtitleLimit)); }}/>}
+          onChoose={next => { onUpdate(bi, ni, "titulo", fitHeadline(next.title, headlineSettings.titleLimit)); if (headlineSettings.subtitleEnabled) onUpdate(bi, ni, "subtitulo", fitHeadline(next.subtitle, headlineSettings.subtitleLimit)); }}/>}
       </div>
       <div className="w-full min-w-0 max-w-full overflow-hidden">
         <div className="flex items-center gap-2 mb-1">
@@ -3215,7 +3302,7 @@ function NoticiaItem({ headlineSettings, onHeadlineSettings, noticia, bi, ni, in
         </div>
       </div>
       {autoArt}
-      {localStation() && <NewsImagePicker title={noticia.titulo || ""} text={noticia.texto_materia || noticia.resumo || ""} url={noticia.imagemUrl || ""} isArt={Boolean(noticia.imagemArte)} busy={isFetching}
+      {localStation() && <NewsImagePicker title={noticia.titulo || ""} text={noticia.texto_materia || noticia.resumo || ""} url={noticia.imagemUrl || ""} isArt={Boolean(noticia.imagemArte)} photo={noticia.manchetes?.photo} siteImage={noticia.imagemSite} busy={isFetching}
         onImage={(url, art) => { onUpdate(bi, ni, "imagemUrl", url); onUpdate(bi, ni, "imagemArte", art); }}/>}
       {noticia.imagemUrl && noticia.imagemUrl.startsWith("http") && <img src={noticia.imagemUrl} alt="" className="w-16 h-10 object-cover rounded" onError={e => (e.currentTarget.style.display = "none")} />}
       <label className="flex items-center gap-2 cursor-pointer select-none">

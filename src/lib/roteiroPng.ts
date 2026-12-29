@@ -2,7 +2,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { localMediaReference, localStation } from "./localSupabase";
 
 const LIMIT = 20 * 1024 * 1024;
-const MAX_PIXELS = 40_000_000;
+const MAX_PIXELS = 120_000_000;
+// The vMix shows 1920 x 1080. A press photo of 4500 px became a PNG larger than the station's store accepts and was lost.
+const SCREEN = 1920, STORE = 12 * 1024 * 1024;
 const inFlight = new Map<string, Promise<string>>();
 const completed = new Map<string, string>();
 const keyFor = (url: string, owner: string) => JSON.stringify([owner, url.trim()]);
@@ -59,10 +61,14 @@ async function drawPng(blob: Blob): Promise<Blob> {
       image=img; width=img.naturalWidth; height=img.naturalHeight;
     }
     if(!width||!height||width*height>MAX_PIXELS)throw new Error("Dimensões de imagem não suportadas");
-    const canvas=document.createElement("canvas");canvas.width=width;canvas.height=height;
-    const ctx=canvas.getContext("2d");if(!ctx)throw new Error("Conversão PNG indisponível");
-    ctx.drawImage(image,0,0);
-    const png=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
+    let scale=Math.min(1,SCREEN/Math.max(width,height)),png:Blob|null=null;
+    for(let attempt=0;attempt<4;attempt++,scale*=.75){
+      const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(width*scale));canvas.height=Math.max(1,Math.round(height*scale));
+      const ctx=canvas.getContext("2d");if(!ctx)throw new Error("Conversão PNG indisponível");
+      ctx.imageSmoothingQuality="high";ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      png=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
+      if(png&&png.size<=STORE)break;
+    }
     if(!png||png.size>LIMIT||!hasPngSignature(new Uint8Array(await png.slice(0,8).arrayBuffer())))throw new Error("PNG inválido ou muito grande");
     return png;
   } finally { bitmap?.close(); if(objectUrl)URL.revokeObjectURL(objectUrl); }
