@@ -11,13 +11,14 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
-import { Zap, Plus, Trash2, Link2, Loader2, Image, Type, Check, X as XIcon, ChevronDown, ChevronUp, Pencil, Users, Search, UserPlus, ClipboardPaste, ArrowUp, ArrowDown, CheckCircle2, MessageSquare, FileText, HelpCircle, Video, ImagePlus, Upload, Bot, Save, List, RefreshCw, Megaphone, Newspaper, Calendar } from "lucide-react";
+import { ArrowLeft, Zap, Plus, Trash2, Link2, Loader2, Type, Check, X as XIcon, ChevronDown, ChevronUp, Pencil, Users, Search, UserPlus, ClipboardPaste, ArrowUp, ArrowDown, CheckCircle2, MessageSquare, FileText, HelpCircle, Video, ImagePlus, Upload, Megaphone, Newspaper, Calendar } from "lucide-react";
 import NoticiasFontesPopup from "./NoticiasFontesPopup";
 import { decodeHtmlEntities } from "@/lib/textEncoding";
 import { badHeadline, cleanArticle, cleanHeadline, fitHeadline, newsSubtitle } from "@/lib/newsText";
 import { applyHeadlines, baseTitle, canAdjust, checkHeadlines, LONG_LIMIT, newsBody, SHORT_LIMIT, type Headlines } from "@/lib/newsHeadlines";
 import { localMediaReference, localStation, localStationRequest } from "@/lib/localSupabase";
-import { NewsAutoArt, NewsImagePicker, NewsTextHelp } from "./roteiro/NewsHelp";
+import { imageAddress, NewsEditor, NewsRow, pill } from "./roteiro/RoteiroNews";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { getApresentadores, type Apresentador } from "./ApresentadorForm";
@@ -46,10 +47,7 @@ interface Participante {
   instagram: string;
 }
 
-const BLOCK_COLORS = [
-  "#2ec1f7", "#f59e0b", "#10b981", "#ef4444", "#8b5cf6", "#ec4899", "#06b6d4", "#f97316",
-];
-
+const plainCase = (element: HTMLElement | null) => element?.style.setProperty("text-transform", "none", "important");
 // === Nexo Form Design System (mesmo padrão Blitz / ClientesPage) ===
 const NEXO_CYAN = "#268ffa";
 const NEXO_LIME = "#268ffa";
@@ -77,7 +75,7 @@ const nexoPillPrimary: React.CSSProperties = {
   color: "#FFFFFF",
   border: `2px solid ${NEXO_CYAN}`,
 };
-interface NewsItem {
+export interface NewsItem {
   titulo: string;
   subtitulo?: string;
   numero?: number;
@@ -98,6 +96,8 @@ interface NewsItem {
   tituloAuto?: string;
   subtituloAuto?: string;
 }
+
+type Detail = "programa" | "escalada" | { bi: number; ni: number };
 
 interface Bloco {
   noticias: NewsItem[];
@@ -536,15 +536,14 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [showLimparConfirm]);
-  const [openNoticia, setOpenNoticia] = useState<Record<number, number | null>>({});
-  const addToEscalada = useCallback((titulo: string, imagemUrl: string) => {
-    if (!titulo.trim()) { toast.warning("Notícia sem título"); return; }
-    setEscaladaList(prev => {
-      if (prev.some(e => e.titulo === titulo)) { toast.info("Já está na escalada"); return prev; }
-      toast.success("Adicionada à escalada");
-      return [...prev, { titulo, imagemUrl: imagemUrl || "" }];
-    });
-  }, []);
+  // What is open on the right side. On a small screen it covers the list (detailOpen).
+  const [detail, setDetail] = useState<Detail>("programa");
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [visit, setVisit] = useState(0);
+  const detailRef = useRef<HTMLDivElement>(null), dragged = useRef<{ bi: number; ni: number } | null>(null);
+  const showDetail = (next: Detail) => { setDetail(next); setDetailOpen(true); setVisit(n => n + 1); detailRef.current?.scrollTo?.({ top: 0 }); };
+  const openItem = typeof detail === "object" ? blocos[detail.bi]?.noticias[detail.ni] : undefined;
+  const openNews = typeof detail === "object" && openItem ? { ...detail, news: openItem, visit } : null;
   const [searchNome, setSearchNome] = useState("");
   const [searchResults, setSearchResults] = useState<Participante[]>([]);
   const [showResults, setShowResults] = useState(false);
@@ -553,56 +552,6 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
   const [newContact, setNewContact] = useState<{ nome: string; cargo: string; instagram: string; whatsapp: string }>({ nome: "", cargo: "", instagram: "", whatsapp: "" });
   const [savingContact, setSavingContact] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
-
-  // Scroll indicator for modal
-  const modalScrollRef = useRef<HTMLDivElement>(null);
-  const [modalScrollProgress, setModalScrollProgress] = useState(0);
-  const [showModalScrollIndicator, setShowModalScrollIndicator] = useState(false);
-  const [isModalScrollDragging, setIsModalScrollDragging] = useState(false);
-
-  const updateModalScrollIndicator = useCallback(() => {
-    const el = modalScrollRef.current;
-    if (!el || !renderAsModal) {
-      setShowModalScrollIndicator(false);
-      return;
-    }
-    const maxScroll = Math.max(el.scrollHeight - el.clientHeight, 0);
-    if (maxScroll <= 4) {
-      setShowModalScrollIndicator(false);
-      setModalScrollProgress(0);
-      return;
-    }
-    setShowModalScrollIndicator(true);
-    setModalScrollProgress(Math.min(Math.max(el.scrollTop / maxScroll, 0), 1));
-  }, [renderAsModal]);
-
-  useEffect(() => {
-    if (!renderAsModal || !novoRoteiroOpen) return;
-    const el = modalScrollRef.current;
-    if (!el) return;
-
-    let frame = 0;
-    const syncIndicator = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(updateModalScrollIndicator);
-    };
-
-    syncIndicator();
-    el.addEventListener("scroll", syncIndicator, { passive: true });
-    window.addEventListener("resize", syncIndicator);
-
-    const ro = new ResizeObserver(syncIndicator);
-    ro.observe(el);
-    if (el.firstElementChild) ro.observe(el.firstElementChild);
-
-    return () => {
-      cancelAnimationFrame(frame);
-      el.removeEventListener("scroll", syncIndicator);
-      window.removeEventListener("resize", syncIndicator);
-      ro.disconnect();
-    };
-  }, [renderAsModal, novoRoteiroOpen, updateModalScrollIndicator, blocos, escaladaList, participantes]);
-
 
   const filteredProgramas = useMemo(() => {
     if (!estudio) return programas;
@@ -817,7 +766,9 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       setEstudio(finalEstudio);
       setProgramaId(finalProgId);
       setSelectedProgTipo(finalTipo);
-      setBlocos(normalizeBlocos(editData.blocos));
+      const loaded = normalizeBlocos(editData.blocos), first = loaded.findIndex(b => b.noticias.some(n => n.titulo));
+      setBlocos(loaded);
+      setDetail(first >= 0 ? { bi: first, ni: loaded[first].noticias.findIndex(n => n.titulo) } : "programa"); setDetailOpen(false);
       setHeadlineSettings(normalizeHeadlineSettings(editData.dadosAdicionais?.headlineSettings));
       const savedMonitor = editData.dadosAdicionais?.monitorMetadata as {data?: unknown; diasemana?: unknown; fechamento?: unknown} | undefined;
       setMonitorMetadata(savedMonitor && typeof savedMonitor.data === "string" && typeof savedMonitor.diasemana === "string" && typeof savedMonitor.fechamento === "string" ? {data:savedMonitor.data,diasemana:savedMonitor.diasemana,fechamento:savedMonitor.fechamento} : null);
@@ -1130,6 +1081,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     setProgramaId("");
     setSelectedProgTipo(null);
     setBlocos([{ noticias: [{ titulo: "", imagemUrl: "", escalada: false }] }]);
+    setDetail("programa"); setDetailOpen(false);
     setFetchingLink(null);
     setSaving(false);
     setCollapsedBlocos(new Set());
@@ -1399,7 +1351,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     const settings = normalizeHeadlineSettings({ ...headlineSettings, subtitleEnabled: enabled, titleLimit: enabled ? SHORT_LIMIT : LONG_LIMIT });
     headlineRef.current = settings; setHeadlineSettings(settings); reformatNews(settings); queueHeadlines(pendingHeadlines());
   };
-  const addNoticia = (bi: number) => { setBlocos(prev => prev.map((b, i) => i === bi ? { ...b, noticias: [...b.noticias, { titulo: "", imagemUrl: "", escalada: false }] } : b)); };
+  const inOpening = (n: NewsItem) => Boolean(n.titulo) && (n.escalada || escaladaList.some(e => e.titulo === n.titulo));
+  const addNoticia = (bi: number) => { showDetail({ bi, ni: blocosNow.current[bi]?.noticias.length ?? 0 }); setCollapsedBlocos(prev => { const n = new Set(prev); n.delete(bi); return n; }); setBlocos(prev => prev.map((b, i) => i === bi ? { ...b, noticias: [...b.noticias, { titulo: "", imagemUrl: "", escalada: false }] } : b)); };
   const removeNoticia = (bi: number, ni: number) => setNoticiaParaRemover({ bi, ni });
   const confirmarRemocaoNoticia = () => {
     if (!noticiaParaRemover) return;
@@ -1407,22 +1360,29 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     const noticia = blocos[bi]?.noticias[ni];
     if (!noticia) return;
     noticiaRemovidaRef.current = true;
+    if (typeof detail === "object" && detail.bi === bi) {
+      const left = blocos[bi].noticias.length - 1;
+      if (detail.ni === ni) { setDetail(left ? { bi, ni: Math.min(ni, left - 1) } : "programa"); setDetailOpen(false); setVisit(n => n + 1); }
+      else if (detail.ni > ni) setDetail({ bi, ni: detail.ni - 1 });
+    }
     setBlocos(prev => prev.map((bloco, i) => i === bi ? { ...bloco, noticias: bloco.noticias.filter((_, j) => j !== ni) } : bloco));
     setNoticiaParaRemover(null);
     toast.info(editingId ? "Notícia retirada do roteiro. Aguarde o salvamento automático." : "Notícia retirada do roteiro. Salve para guardar a alteração.");
   };
   const addBloco = () => { setBlocos(prev => [...prev, { noticias: [{ titulo: "", imagemUrl: "", escalada: false }] }]); };
-  const removeBloco = (bi: number) => { setBlocos(prev => prev.filter((_, i) => i !== bi)); setCollapsedBlocos(prev => { const n = new Set(prev); n.delete(bi); return n; }); };
+  const removeBloco = (bi: number) => { if (typeof detail === "object" && detail.bi >= bi) setDetail(detail.bi === bi ? "programa" : { ...detail, bi: detail.bi - 1 }); setBlocos(prev => prev.filter((_, i) => i !== bi)); setCollapsedBlocos(prev => new Set([...prev].filter(i => i !== bi).map(i => i > bi ? i - 1 : i))); };
   const toggleCollapse = (bi: number) => { setCollapsedBlocos(prev => { const n = new Set(prev); if (n.has(bi)) n.delete(bi); else n.add(bi); return n; }); };
-  const moveNoticia = (bi: number, ni: number, dir: -1 | 1) => {
-    setBlocos(prev => prev.map((b, i) => {
-      if (i !== bi) return b;
-      const target = ni + dir;
-      if (target < 0 || target >= b.noticias.length) return b;
-      const noticias = [...b.noticias];
-      [noticias[ni], noticias[target]] = [noticias[target], noticias[ni]];
-      return { ...b, noticias };
-    }));
+  /** Changes the order, inside the block or to another one; the open news stays open. */
+  const moveNews = (from: { bi: number; ni: number }, to: { bi: number; ni: number }) => {
+    dragged.current = null;
+    const now = blocosNow.current, item = now[from.bi]?.noticias[from.ni];
+    // A link being read is written by position: the order waits for it.
+    if (!item || fetchingLink || to.ni < 0 || from.bi === to.bi && from.ni === to.ni) return;
+    const next = now.map(b => ({ ...b, noticias: [...b.noticias] }));
+    next[from.bi].noticias.splice(from.ni, 1);
+    next[to.bi].noticias.splice(to.ni, 0, item);
+    if (openItem) next.forEach((b, bi) => { const ni = b.noticias.indexOf(openItem); if (ni >= 0) { setDetail({ bi, ni }); setVisit(n => n + 1); } });
+    blocosNow.current = next; setBlocos(next);
   };
 
   const fetchFromLink = async (bi: number, ni: number, url: string, forceReprocess = false): Promise<NewsItem | null> => {
@@ -2160,225 +2120,12 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
   } as React.CSSProperties;
   if (renderAsModal && !novoRoteiroOpen) return null;
 
-  const card = (
-    <div
-      className="rounded-2xl overflow-hidden"
-      style={{
-        background: renderAsModal ? NEXO_CARD_BG : "#ffffff",
-        boxShadow: renderAsModal ? "0 20px 60px rgba(0,0,0,0.35)" : "0 4px 24px rgba(0,0,0,0.08)",
-        width: "100%",
-        fontFamily: "'Montserrat', sans-serif",
-        ...(renderAsModal
-          ? {
-              maxHeight: "calc(100vh - 48px)",
-              display: "flex",
-              flexDirection: "column",
-              position: "relative",
-            }
-          : {}),
-      }}
-    >
-      {renderAsModal && (
-        <button
-          onClick={() => setNovoRoteiroOpen(false)}
-          aria-label="Fechar"
-          style={{ position: "absolute", top: 12, right: 12, width: 32, height: 32, borderRadius: "50%", background: "rgba(255,255,255,0.9)", border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 20, boxShadow: "0 4px 12px rgba(0,0,0,0.2)" }}
-        >
-          <XIcon size={16} style={{ color: "#0A2540" }} />
-        </button>
-      )}
-      {/* Header */}
-      <div
-        className="px-6 py-4 flex items-center justify-between flex-shrink-0"
-        style={{
-          background: renderAsModal ? NEXO_CARD_BG : "linear-gradient(135deg, var(--layout-button-bg, #2563eb), color-mix(in srgb, var(--layout-button-bg, #2563eb) 70%, black 30%))",
-          color: renderAsModal ? NEXO_DARK : "#ffffff",
-          borderBottom: renderAsModal ? `1px solid rgba(10,37,64,0.08)` : "none",
-        }}
-      >
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg flex items-center justify-center" style={{ background: renderAsModal ? NEXO_CYAN : "rgba(255,255,255,0.15)", color: renderAsModal ? "#FFFFFF" : "inherit" }}>
-            <Zap size={18} />
-          </div>
-          <div>
-            <h3 className="text-base font-bold" style={{ letterSpacing: renderAsModal ? 2 : 0, textTransform: renderAsModal ? "uppercase" : "none", color: renderAsModal ? NEXO_DARK : "inherit" }}>{editingId ? "Editar Roteiro" : "Novo Roteiro"}</h3>
-            <p className="text-xs flex items-center gap-1.5" style={{ opacity: 1, color: renderAsModal ? "rgba(10,37,64,0.65)" : "rgba(255,255,255,0.92)", textShadow: renderAsModal ? "none" : "0 1px 3px rgba(0,0,0,0.4)" }}>
-              {imagesPending ? (imageFailures.length ? "Imagem PNG pendente — use Salvar para guardar o texto e os links" : "Preparando imagens PNG…") : autoSaving ? <><Loader2 size={10} className="animate-spin" /> Salvando...</> : lastAutoSaved ? <><CheckCircle2 size={10} style={{ color: "#22c55e" }} /> Salvo automaticamente</> : "Monte seu roteiro de forma rápida"}
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2" style={{ marginRight: renderAsModal ? 44 : 0 }}>
-          <button
-            onClick={() => {
-              const total = blocos.reduce((acc, b) => acc + b.noticias.filter(n => n.titulo || n.imagemUrl || n.texto_materia || (n as any).resumo).length, 0);
-              if (total === 0 && escaladaList.length === 0 && participantes.length === 0) { toast.info("Roteiro já está limpo"); return; }
-              setShowLimparConfirm(true);
-            }}
-            className="flex items-center gap-1.5 text-[11px] font-semibold py-1.5 px-3 hover:opacity-80 transition-all"
-            style={{ backgroundColor: renderAsModal ? "#FFFFFF" : "rgba(255,255,255,0.15)", color: renderAsModal ? "#dc2626" : "var(--layout-header-text, #ffffff)", border: renderAsModal ? `2px solid #dc2626` : "none", borderRadius: renderAsModal ? 999 : 8 }}
-            title="Limpa notícias, escaladas e convidados"
-          >
-            <Trash2 size={13} /> Limpar roteiro
-          </button>
-          <button
-            onClick={() => setShowNoticiasFontes(true)}
-            className="flex items-center gap-1.5 text-[11px] font-semibold py-1.5 px-3 hover:opacity-80 transition-all"
-            style={{ backgroundColor: renderAsModal ? "#FFFFFF" : "rgba(255,255,255,0.15)", color: renderAsModal ? NEXO_DARK : "var(--layout-header-text, #ffffff)", border: renderAsModal ? `2px solid ${NEXO_CYAN}` : "none", borderRadius: renderAsModal ? 999 : 8 }}
-          >
-            <Newspaper size={13} /> Notícias de Fontes
-          </button>
-        </div>
-      </div>
+  const programName = programas.find(p => p.id === programaId)?.nome || editData?.programaNome || "";
+  const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(editingId ? editData?.dataPrograma || "" : "");
+  const dayText = day ? ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"][new Date(+day[1], +day[2] - 1, +day[3]).getDay()] + ` ${day[3]}/${day[2]}` : "";
+  const heading = programName ? programName + (dayText ? ", " + dayText : "") : editingId ? "Editar roteiro" : "Novo roteiro";
 
-      <NoticiasFontesPopup
-        open={showNoticiasFontes}
-        onOpenChange={setShowNoticiasFontes}
-        blocosCount={blocos.length}
-        initialBlocoItems={Object.fromEntries(
-          blocos.map((b, i) => [
-            i,
-            (b.noticias || [])
-              .filter(n => (n.titulo || "").trim())
-              .map(n => ({ title: n.titulo, link: "", thumbnail: n.imagemUrl || "", pubDate: "", summary: (n as any).resumo || "" })),
-          ])
-        )}
-        onBlocoItemsChange={(bi, items) => {
-          setBlocos(prev => prev.map((b, i) => {
-            if (i !== bi) return b;
-            if (!items.length) return { ...b, noticias: [{ titulo: "", imagemUrl: "", escalada: false }] };
-            const next = items.map(it => {
-              const existing = (b.noticias || []).find(n => (n.titulo || "").trim() === (it.title || "").trim());
-              return existing || {
-                titulo: (it.title || "").replace(/\uFFFD/g, "").trim(),
-                imagemUrl: it.thumbnail || "",
-                escalada: false,
-                resumo: it.summary || "",
-                texto_materia: "",
-              } as any;
-            });
-            return { ...b, noticias: next };
-          }));
-        }}
-      />
-
-      {showLimparConfirm && (
-        <div
-          className="fixed inset-0 flex items-center justify-center"
-          style={{ zIndex: 100000, background: "rgba(0,0,0,0.6)" }}
-          onClick={() => setShowLimparConfirm(false)}
-        >
-          <div
-            className="bg-background rounded-lg shadow-2xl border p-6 max-w-md w-[90%]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 className="text-lg font-bold mb-2">Confirmar limpeza do roteiro</h2>
-            <p className="text-sm text-muted-foreground mb-4">
-              Isso removerá todas as notícias, escaladas e convidados, mantendo os apresentadores vinculados ao programa. Esta ação não pode ser desfeita. Deseja continuar?
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setShowLimparConfirm(false)}
-                className="px-4 py-2 rounded-md text-sm border hover:bg-muted"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={async () => {
-                  if (limpando) return;
-                  if (!programaId || !user) { toast.error("Escolha o programa antes de limpar o roteiro"); return; }
-                  setLimpando(true);
-                  try {
-                    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-                    // A save still running (e.g. waiting for a picture of the internet) never blocks the button for good.
-                    const giveUp = Date.now() + 8000;
-                    while (saveInProgressRef.current && Date.now() < giveUp) await new Promise(done => setTimeout(done, 200));
-                    if (saveInProgressRef.current) throw new Error("O roteiro ainda está sendo salvo. Espere terminar e tente de novo.");
-                    saveInProgressRef.current = true;
-                    limpezaRef.current = true;
-                    if (autoSaveInFlightRef.current) await Promise.race([autoSaveInFlightRef.current, new Promise(done => setTimeout(done, 8000))]);
-                    // A presenter missing from the registry does not stop the cleaning: those already in the script stay,
-                    // except the guests.
-                    const presenters = await loadPresentersForProg(programaId, false, true)
-                      ?? participantes.filter(p => !/convidad/i.test(p.cargo || ""));
-                    const clearedBlocos = blocos.map(b => ({ ...b, noticias: [emptyNewsItem()] }));
-                    if (editingId) {
-                      const blocosJson = JSON.stringify({ ...editData?.dadosAdicionais, blocos: clearedBlocos, participantes: presenters, escaladaList: [], campoFixo });
-                      const { data, error } = await supabase.from("roteiros").update({
-                        participantes: blocosJson, tickertitulos: "", conteudo_html: "",
-                        updated_at: new Date().toISOString(),
-                      } as any).eq("id", editingId).eq("user_id", effectiveUserId || user.id).select("id");
-                      if (error || !data?.length) throw error || new Error("Roteiro não encontrado");
-                    }
-                    noticiaRemovidaRef.current = true;
-                    setBlocos(clearedBlocos);
-                    setParticipantes(presenters);
-                    setEscaladaList([]);
-                    markEdited("participantes");
-                    setShowLimparConfirm(false);
-                    toast.success("Roteiro limpo; apresentadores mantidos");
-                  } catch (e) {
-                    console.error("Erro ao limpar roteiro:", e);
-                    const motivo = e instanceof Error ? e.message : (e as { message?: string } | null)?.message;
-                    toast.error("Não foi possível limpar o roteiro" + (motivo && /[ãáéíóúç ]/i.test(motivo) ? ": " + motivo : ". Tente de novo."));
-                  } finally {
-                    if (limpezaRef.current) { saveInProgressRef.current = false; limpezaRef.current = false; }
-                    setLimpando(false);
-                  }
-                }}
-                disabled={limpando}
-                className="px-4 py-2 rounded-md text-sm font-semibold text-white disabled:opacity-70"
-                style={{ background: "#dc2626" }}
-              >
-                {limpando ? "Limpando..." : "OK, limpar"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-
-
-
-
-      {afterHeader}
-      {!hideNovoToggle && (
-      <div className="px-6 pt-4 pb-2">
-        <div className="rounded-xl p-3" style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 3%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 14%, transparent)" }}>
-          <button
-            onClick={() => setNovoRoteiroOpen(o => !o)}
-            className="w-full flex items-center gap-2 hover:opacity-80 transition"
-            title={novoRoteiroOpen ? "Recolher" : "Expandir"}
-          >
-            <Zap size={12} style={{ color: "var(--layout-accent-color, #2563eb)" }} />
-            <span className="text-[11px] font-bold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>
-              {editingId ? "Editar Roteiro" : "Novo Roteiro"}
-            </span>
-            <span className="text-[10px] hidden sm:inline" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 50%, transparent)" }}>
-              · identificação, escalada, blocos
-            </span>
-            <span className="ml-auto">
-              {novoRoteiroOpen
-                ? <ChevronUp size={12} style={{ color: "var(--layout-accent-color, #2563eb)" }} />
-                : <ChevronDown size={12} style={{ color: "var(--layout-icon-color, #888)" }} />}
-            </span>
-          </button>
-        </div>
-      </div>
-      )}
-
-      {novoRoteiroOpen && (
-      <div className="relative flex-1 min-h-0 w-full flex flex-col overflow-hidden">
-        <div
-          ref={modalScrollRef}
-          className={`space-y-5 ${renderAsModal ? "flex-1 min-h-0 overflow-y-auto roteiro-modal-scroll pr-8" : ""}`}
-          style={{ padding: renderAsModal ? "28px 32px 32px" : "24px" }}
-        >
-
-        {/* Seção movida para RoteiroPrograma.tsx ou gerenciada via afterHeader se preferir, 
-            mas o usuário pediu para colocar ABAIXO da seção de automatização no Roteiro de Programa.
-            Removendo daqui para evitar duplicidade visual e confusão. */}
-
-
+  const programaSection = <>
         {/* Paste Script */}
         {showPastePopup && (
           <div className="rounded-xl p-3 space-y-2" style={{ border: "2px solid #268ffa", backgroundColor: "color-mix(in srgb, #268ffa 6%, transparent)" }}>
@@ -2523,7 +2270,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
             links: [...new Set(next.flatMap(b=>b.noticias).filter(n=>n.link && (!n.resumo || !n.texto_materia)).map(n=>n.link))] });
           setParticipantes(parsed.participantes);
           setEscaladaList(next.flatMap(b=>b.noticias.filter(n=>n.escalada).map(n=>({titulo:n.titulo,imagemUrl:n.imagemUrl}))));
-          setOpenNoticia({}); setCollapsedBlocos(new Set());
+          if (next[0]?.noticias.length && detail !== "escalada") setDetail({ bi: 0, ni: 0 });
+          setCollapsedBlocos(new Set());
           return true;
         }}/>}
 
@@ -2546,8 +2294,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           </div>
         )}
 
-        {/* Podcast-specific form */}
-        {isPodcast ? (
+  </>;
+  const podcastSection = (
           <div className="space-y-5">
             {/* ── Roteiro ── */}
             <div className="rounded-xl overflow-hidden" style={{ border: `1px solid ${NEXO_CYAN}22`, backgroundColor: `${NEXO_CYAN}08` }}>
@@ -2799,111 +2547,263 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
               </div>
             </div>
           </div>
-        ) : (
-          <>
-            {/* Escalada */}
-            <div className="rounded-2xl p-5" style={{ border: `1px solid ${NEXO_CYAN}33`, backgroundColor: NEXO_CARD_BG, fontFamily: "'Montserrat', sans-serif" }}>
-              <p className="text-xs font-bold flex items-center gap-1.5 mb-3" style={{ color: NEXO_DARK, letterSpacing: 1, textTransform: "uppercase" }}>
-                <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 22, height: 22, borderRadius: "50%", background: NEXO_CYAN, color: "#fff", fontSize: 11 }}>📢</span>
-                Escalada
-                {escaladaList.length > 0 && <span className="text-[10px] font-normal" style={{ color: `${NEXO_DARK}80`, letterSpacing: 0, textTransform: "none" }}>({escaladaList.length} {escaladaList.length === 1 ? "item" : "itens"})</span>}
-              </p>
-              <div className="space-y-2">
-                {escaladaList.map((item, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <span className="text-[11px] font-bold shrink-0 w-5 text-center" style={{ color: NEXO_CYAN }}>{idx + 1}.</span>
-                    <div className="flex flex-col shrink-0">
-                      <button onClick={() => { if (idx === 0) return; setEscaladaList(prev => { const c = [...prev]; [c[idx - 1], c[idx]] = [c[idx], c[idx - 1]]; return c; }); }} disabled={idx === 0} className="p-0.5 rounded hover:opacity-70 disabled:opacity-20" style={{ color: NEXO_CYAN }}><ArrowUp size={10} /></button>
-                      <button onClick={() => { if (idx === escaladaList.length - 1) return; setEscaladaList(prev => { const c = [...prev]; [c[idx], c[idx + 1]] = [c[idx + 1], c[idx]]; return c; }); }} disabled={idx === escaladaList.length - 1} className="p-0.5 rounded hover:opacity-70 disabled:opacity-20" style={{ color: NEXO_CYAN }}><ArrowDown size={10} /></button>
-                    </div>
-                    {item.imagemUrl && item.imagemUrl.startsWith("http") && (
-                      <img src={item.imagemUrl} alt="" className="w-10 h-7 object-cover rounded shrink-0" onError={e => (e.currentTarget.style.display = "none")} />
-                    )}
-                    <input value={item.titulo} onChange={e => setEscaladaList(prev => prev.map((v, i) => i === idx ? { ...v, titulo: e.target.value } : v))} className="flex-1 h-10 px-4 text-[12px] outline-none min-w-0" style={{ ...inputStyle, backgroundColor: "#FFFFFF", border: `2px solid ${NEXO_CYAN}`, color: NEXO_DARK, borderRadius: 999 }} placeholder="Título da manchete..." />
-                    <button onClick={() => setEscaladaList(prev => prev.filter((_, i) => i !== idx))} className="p-1 rounded-full hover:opacity-70 shrink-0" style={{ color: "#ef4444" }}><Trash2 size={12} /></button>
-                  </div>
-                ))}
-              </div>
-              <button onClick={() => setEscaladaList(prev => [...prev, { titulo: "", imagemUrl: "" }])} className="mt-3 hover:opacity-80" style={nexoPillGhost}>
-                <Plus size={12} /> Adicionar Manchete
+  );
+  const swapHeadlines = (a: number, b: number) => setEscaladaList(prev => { const c = [...prev]; [c[a], c[b]] = [c[b], c[a]]; return c; });
+  const escaladaSection = <section aria-label="Manchetes da escalada">
+    <h4 ref={plainCase} className="text-[17px] font-extrabold text-[#0a2540]">Escalada</h4>
+    <p className="mt-1 text-[13px] text-[#4a5b73]">As manchetes lidas na abertura do programa. Também dá para marcar cada notícia no botão Escalada.</p>
+    <div className="mt-4 space-y-2.5">
+      {escaladaList.map((item, idx) => <div key={idx} className="flex items-center gap-2">
+        <span className="w-5 shrink-0 text-center text-[14px] font-bold text-[#4a5b73]">{idx + 1}</span>
+        {imageAddress(item.imagemUrl) && <img src={imageAddress(item.imagemUrl)} alt="" className="h-11 w-[78px] shrink-0 rounded-lg object-cover" onError={e => (e.currentTarget.style.display = "none")} />}
+        <input aria-label={`Manchete ${idx + 1}`} value={item.titulo} placeholder="Título da manchete" onChange={e => setEscaladaList(prev => prev.map((v, i) => i === idx ? { ...v, titulo: e.target.value } : v))} className="h-11 min-w-0 flex-1 rounded-[10px] border border-[#cdd7e6] bg-white px-3.5 text-[15px] font-semibold text-[#0a2540] outline-none focus:border-[#0055ff] focus:ring-2 focus:ring-[#0055ff]/20" />
+        <button type="button" aria-label="Mover para cima" disabled={idx === 0} onClick={() => swapHeadlines(idx, idx - 1)} className="grid h-9 w-8 place-items-center rounded-lg text-[#4a5b73] hover:bg-[#eaf0fa] disabled:opacity-30"><ArrowUp size={15} /></button>
+        <button type="button" aria-label="Mover para baixo" disabled={idx === escaladaList.length - 1} onClick={() => swapHeadlines(idx, idx + 1)} className="grid h-9 w-8 place-items-center rounded-lg text-[#4a5b73] hover:bg-[#eaf0fa] disabled:opacity-30"><ArrowDown size={15} /></button>
+        <button type="button" aria-label="Tirar da escalada" onClick={() => { setEscaladaList(prev => prev.filter((_, i) => i !== idx)); if (item.titulo) setBlocos(prev => prev.map(b => ({ ...b, noticias: b.noticias.map(n => n.escalada && n.titulo === item.titulo ? { ...n, escalada: false } : n) }))); }} className="grid h-9 w-8 place-items-center rounded-lg text-[#b42318] hover:bg-[#fdeceb]"><Trash2 size={15} /></button>
+      </div>)}
+    </div>
+    <button type="button" ref={plainCase} onClick={() => setEscaladaList(prev => [...prev, { titulo: "", imagemUrl: "" }])} className={pill + "mt-4 bg-[#eaf0fa] text-[#0a2540] hover:bg-[#dbe6f7]"}><Plus size={15} />Adicionar manchete</button>
+  </section>;
+  const listButton = (key: "programa" | "escalada", icon: React.ReactNode, title: string, text: string) => {
+    const on = !openNews && (detail === key || key === "programa" && detail !== "escalada");
+    return <button type="button" ref={plainCase} aria-current={on || undefined} onClick={() => showDetail(key)} className={"flex w-full items-center gap-3 rounded-[14px] bg-white px-4 py-3 text-left " + (on ? "ring-2 ring-[#0055ff]" : "hover:bg-[#f8faff]")}>
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#e5eeff] text-[#0055ff]">{icon}</span>
+      <span className="min-w-0"><span className="block text-[14px] font-bold text-[#0a2540]">{title}</span><span className="block truncate text-[13px] text-[#4a5b73]">{text}</span></span>
+    </button>;
+  };
+
+  const card = (
+    <div
+      className={"flex w-full flex-col overflow-hidden rounded-3xl bg-white " + (renderAsModal ? "h-full shadow-[0_20px_60px_rgba(0,0,0,0.35)]" : "max-h-[82vh]")}
+      style={{ fontFamily: "'Montserrat', sans-serif" }}
+    >
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-[#e6ebf3] bg-white px-4 py-4 sm:px-7">
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#0055ff] text-white"><Zap size={20} color="#fff" /></span>
+        <div className="min-w-0 flex-1 basis-[55%] sm:basis-0">
+          <h3 ref={plainCase} className="truncate text-[19px] font-extrabold text-[#0a2540]">{heading}</h3>
+          <p role="status" className="flex items-center gap-1.5 text-[13px] text-[#4a5b73]">
+            {imagesPending ? (imageFailures.length ? "Uma imagem não ficou pronta. Salvar guarda o texto e os links." : "Preparando as imagens…") : autoSaving ? <><Loader2 size={13} className="animate-spin" />Salvando…</> : lastAutoSaved ? <><Check size={14} className="text-[#0b7a4b]" />Salvo automaticamente</> : editingId ? "Editar roteiro" : "Monte o roteiro e salve"}
+          </p>
+        </div>
+        <button type="button" ref={plainCase} title="Limpa notícias, escaladas e convidados"
+            onClick={() => {
+              const total = blocos.reduce((acc, b) => acc + b.noticias.filter(n => n.titulo || n.imagemUrl || n.texto_materia || (n as any).resumo).length, 0);
+              if (total === 0 && escaladaList.length === 0 && participantes.length === 0) { toast.info("Roteiro já está limpo"); return; }
+              setShowLimparConfirm(true);
+            }}
+            className={pill + "order-2 !h-11 text-[#b42318] hover:bg-[#fdeceb] sm:order-none"}><Trash2 size={15} />Limpar roteiro</button>
+        <button type="button" ref={plainCase} onClick={() => setShowNoticiasFontes(true)} className={pill + "order-2 !h-11 bg-[#0055ff] text-white hover:bg-[#0047d4] sm:order-none"}><Newspaper size={16} />Notícias de fontes</button>
+        {renderAsModal && <button type="button" onClick={() => setNovoRoteiroOpen(false)} aria-label="Fechar" className="order-1 grid sm:order-none h-10 w-10 place-items-center rounded-full text-[#4a5b73] hover:bg-[#eaf0fa]"><XIcon size={21} /></button>}
+      </div>
+
+      <NoticiasFontesPopup
+        open={showNoticiasFontes}
+        onOpenChange={open => { setShowNoticiasFontes(open); if (!open && !openNews) { const bi = blocosNow.current.findIndex(b => b.noticias[0]?.titulo); if (bi >= 0) setDetail({ bi, ni: 0 }); } }}
+        blocosCount={blocos.length}
+        initialBlocoItems={Object.fromEntries(
+          blocos.map((b, i) => [
+            i,
+            (b.noticias || [])
+              .filter(n => (n.titulo || "").trim())
+              .map(n => ({ title: n.titulo, link: "", thumbnail: n.imagemUrl || "", pubDate: "", summary: (n as any).resumo || "" })),
+          ])
+        )}
+        onBlocoItemsChange={(bi, items) => {
+          setBlocos(prev => prev.map((b, i) => {
+            if (i !== bi) return b;
+            if (!items.length) return { ...b, noticias: [{ titulo: "", imagemUrl: "", escalada: false }] };
+            const next = items.map(it => {
+              const existing = (b.noticias || []).find(n => (n.titulo || "").trim() === (it.title || "").trim());
+              return existing || {
+                titulo: (it.title || "").replace(/\uFFFD/g, "").trim(),
+                imagemUrl: it.thumbnail || "",
+                escalada: false,
+                resumo: it.summary || "",
+                texto_materia: "",
+              } as any;
+            });
+            return { ...b, noticias: next };
+          }));
+        }}
+      />
+
+      {showLimparConfirm && (
+        <div
+          className="fixed inset-0 flex items-center justify-center"
+          style={{ zIndex: 100000, background: "rgba(0,0,0,0.6)" }}
+          onClick={() => setShowLimparConfirm(false)}
+        >
+          <div
+            className="bg-background rounded-lg shadow-2xl border p-6 max-w-md w-[90%]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-bold mb-2">Confirmar limpeza do roteiro</h2>
+            <p className="text-sm text-muted-foreground mb-4">
+              Isso removerá todas as notícias, escaladas e convidados, mantendo os apresentadores vinculados ao programa. Esta ação não pode ser desfeita. Deseja continuar?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowLimparConfirm(false)}
+                className="px-4 py-2 rounded-md text-sm border hover:bg-muted"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={async () => {
+                  if (limpando) return;
+                  if (!programaId || !user) { toast.error("Escolha o programa antes de limpar o roteiro"); return; }
+                  setLimpando(true);
+                  try {
+                    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+                    // A save still running (e.g. waiting for a picture of the internet) never blocks the button for good.
+                    const giveUp = Date.now() + 8000;
+                    while (saveInProgressRef.current && Date.now() < giveUp) await new Promise(done => setTimeout(done, 200));
+                    if (saveInProgressRef.current) throw new Error("O roteiro ainda está sendo salvo. Espere terminar e tente de novo.");
+                    saveInProgressRef.current = true;
+                    limpezaRef.current = true;
+                    if (autoSaveInFlightRef.current) await Promise.race([autoSaveInFlightRef.current, new Promise(done => setTimeout(done, 8000))]);
+                    // A presenter missing from the registry does not stop the cleaning: those already in the script stay,
+                    // except the guests.
+                    const presenters = await loadPresentersForProg(programaId, false, true)
+                      ?? participantes.filter(p => !/convidad/i.test(p.cargo || ""));
+                    const clearedBlocos = blocos.map(b => ({ ...b, noticias: [emptyNewsItem()] }));
+                    if (editingId) {
+                      const blocosJson = JSON.stringify({ ...editData?.dadosAdicionais, blocos: clearedBlocos, participantes: presenters, escaladaList: [], campoFixo });
+                      const { data, error } = await supabase.from("roteiros").update({
+                        participantes: blocosJson, tickertitulos: "", conteudo_html: "",
+                        updated_at: new Date().toISOString(),
+                      } as any).eq("id", editingId).eq("user_id", effectiveUserId || user.id).select("id");
+                      if (error || !data?.length) throw error || new Error("Roteiro não encontrado");
+                    }
+                    noticiaRemovidaRef.current = true;
+                    setBlocos(clearedBlocos);
+                    setParticipantes(presenters);
+                    setEscaladaList([]);
+                    markEdited("participantes");
+                    setShowLimparConfirm(false);
+                    toast.success("Roteiro limpo; apresentadores mantidos");
+                  } catch (e) {
+                    console.error("Erro ao limpar roteiro:", e);
+                    const motivo = e instanceof Error ? e.message : (e as { message?: string } | null)?.message;
+                    toast.error("Não foi possível limpar o roteiro" + (motivo && /[ãáéíóúç ]/i.test(motivo) ? ": " + motivo : ". Tente de novo."));
+                  } finally {
+                    if (limpezaRef.current) { saveInProgressRef.current = false; limpezaRef.current = false; }
+                    setLimpando(false);
+                  }
+                }}
+                disabled={limpando}
+                className="px-4 py-2 rounded-md text-sm font-semibold text-white disabled:opacity-70"
+                style={{ background: "#dc2626" }}
+              >
+                {limpando ? "Limpando..." : "OK, limpar"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
 
-            <div className="rounded-2xl p-5" style={{ border: `1px solid ${NEXO_CYAN}33`, backgroundColor: NEXO_CARD_BG }}>
-              <label htmlFor="roteiro-campo-fixo" className="block text-xs font-bold uppercase mb-3" style={{ color: NEXO_DARK, letterSpacing: 1 }}>Campo fixo</label>
-              <input id="roteiro-campo-fixo" value={campoFixo} onChange={e => setCampoFixo(e.target.value)} className="w-full h-10 px-4 text-[12px] outline-none" style={{ ...inputStyle, backgroundColor: "#FFFFFF", border: `2px solid ${NEXO_CYAN}`, color: NEXO_DARK, borderRadius: 999 }} placeholder="Primeiro texto do assunto no XML" />
-            </div>
 
-            <section aria-labelledby="roteiro-subtitulo" className="rounded-2xl p-5" style={{ border: `1px solid ${NEXO_CYAN}33`, backgroundColor: NEXO_CARD_BG }}>
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <h3 id="roteiro-subtitulo" className="text-xs font-bold uppercase" style={{ color: NEXO_DARK, letterSpacing: 1 }}>Subtítulo</h3>
-                  <p className="mt-1.5 text-[12px]" style={{ color: "#475569" }}>{headlineSettings.subtitleEnabled ? "Título curto, de até 5 palavras, com um subtítulo que completa a notícia." : "Só o título, contando a notícia em uma frase."}</p>
-                </div>
-                <button type="button" role="switch" aria-checked={headlineSettings.subtitleEnabled} aria-labelledby="roteiro-subtitulo" disabled={headlineStatus.busy} onClick={() => chooseSubtitle(!headlineSettings.subtitleEnabled)}
-                  className="relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-60" style={{ backgroundColor: headlineSettings.subtitleEnabled ? "#0055ff" : "#cbd5e1" }}>
-                  <span className="absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow transition-transform" style={{ transform: headlineSettings.subtitleEnabled ? "translateX(20px)" : "none" }} />
-                </button>
+
+
+
+      {afterHeader}
+      {!hideNovoToggle && (
+      <div className="px-6 pt-4 pb-2">
+        <div className="rounded-xl p-3" style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 3%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 14%, transparent)" }}>
+          <button
+            onClick={() => setNovoRoteiroOpen(o => !o)}
+            className="w-full flex items-center gap-2 hover:opacity-80 transition"
+            title={novoRoteiroOpen ? "Recolher" : "Expandir"}
+          >
+            <Zap size={12} style={{ color: "var(--layout-accent-color, #2563eb)" }} />
+            <span className="text-[11px] font-bold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>
+              {editingId ? "Editar Roteiro" : "Novo Roteiro"}
+            </span>
+            <span className="text-[10px] hidden sm:inline" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 50%, transparent)" }}>
+              · identificação, escalada, blocos
+            </span>
+            <span className="ml-auto">
+              {novoRoteiroOpen
+                ? <ChevronUp size={12} style={{ color: "var(--layout-accent-color, #2563eb)" }} />
+                : <ChevronDown size={12} style={{ color: "var(--layout-icon-color, #888)" }} />}
+            </span>
+          </button>
+        </div>
+      </div>
+      )}
+
+      {novoRoteiroOpen && <>
+        {isPodcast
+          ? <div className="roteiro-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-6 sm:px-8">{programaSection}{podcastSection}</div>
+          : <div className="flex min-h-0 flex-1">
+            <div className={"roteiro-scroll min-h-0 w-full shrink-0 overflow-y-auto bg-[#f3f6fb] px-4 py-5 sm:px-6 lg:block lg:w-[42%] lg:max-w-[620px] " + (detailOpen ? "hidden" : "")}>
+              <div className="space-y-2">
+                {listButton("programa", <Users size={18}/>, "Programa e participantes", programaId ? [estudio, participantes.length ? `${participantes.length} ${participantes.length === 1 ? "participante" : "participantes"}` : "sem participantes"].filter(Boolean).join(" · ") : "Escolha o programa para começar")}
+                {listButton("escalada", <Megaphone size={18}/>, "Escalada", escaladaList.length ? `${escaladaList.length} ${escaladaList.length === 1 ? "manchete" : "manchetes"}` : "Nenhuma manchete")}
               </div>
-              {headlineStatus.text && <p role="status" className="mt-3 flex flex-wrap items-center gap-2 text-[12px] font-semibold" style={{ color: headlineStatus.busy ? "#0055ff" : "#7c4a00" }}>{headlineStatus.busy && <Loader2 size={13} className="animate-spin" />}{headlineStatus.text}
-                {!headlineStatus.busy && <button type="button" className="underline" style={{ color: "#0055ff" }} onClick={() => queueHeadlines(pendingHeadlines())}>Tentar de novo</button>}</p>}
-            </section>
-
-            {/* Blocos */}
-            <div className="space-y-4 min-w-0 w-full">
-              {blocos.map((bloco, bi) => (
-                <div key={bi} className="rounded-2xl p-4 min-w-0 w-full overflow-hidden" style={{ border: `1px solid ${NEXO_CYAN}33`, backgroundColor: NEXO_CARD_BG, fontFamily: "'Montserrat', sans-serif" }}>
-                  <div className="flex items-center justify-between mb-2 cursor-pointer min-w-0" onClick={() => toggleCollapse(bi)}>
-                    <p className="text-xs font-bold flex items-center gap-1.5" style={{ color: NEXO_DARK, letterSpacing: 1, textTransform: "uppercase" }}>
-                      <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 22, height: 22, borderRadius: "50%", background: BLOCK_COLORS[bi % BLOCK_COLORS.length], color: "#fff", fontSize: 11 }}>📺</span>
-                      BLOCO {bi + 1}
-                      <span className="text-[10px] font-normal" style={{ color: `${NEXO_DARK}80`, letterSpacing: 0, textTransform: "none" }}>({bloco.noticias.length} {bloco.noticias.length === 1 ? "notícia" : "notícias"})</span>
-                    </p>
-                    <div className="flex items-center gap-1">
-                      {blocos.length > 1 && <button onClick={(e) => { e.stopPropagation(); removeBloco(bi); }} className="p-1 rounded-full hover:opacity-70" style={{ color: "#ef4444" }}><Trash2 size={13} /></button>}
-                      {collapsedBlocos.has(bi) ? <ChevronDown size={14} style={{ color: NEXO_DARK }} /> : <ChevronUp size={14} style={{ color: NEXO_DARK }} />}
-                    </div>
-                  </div>
-                  {!collapsedBlocos.has(bi) && (
-                    <div className="space-y-3">
-                      {bloco.noticias.map((noticia, ni) => (
-                        <NoticiaItem key={ni} headlineSettings={headlineSettings} onHeadlineSettings={setHeadlineSettings} noticia={noticia} bi={bi} ni={ni} inputStyle={inputStyle} fetchingLink={fetchingLink} onUpdate={updateNoticia} imagePending={!isPreparedRoteiroImage(noticia.imagemUrl || "",imageOwner)} imageFailed={imageFailures.includes((noticia.imagemUrl||"").trim())} onRemove={removeNoticia} onFetchLink={fetchFromLink} canRemove editedFields={editingId ? editedFields : undefined} onRegenerateWeather={addWeatherInfo} onRegenerateFinance={addFinanceInfo} addingWeather={addingWeather} addingFinance={addingFinance} isOpen={openNoticia[bi] === ni} onToggleOpen={(open) => setOpenNoticia(prev => ({ ...prev, [bi]: open ? ni : null }))} onAddToEscalada={() => addToEscalada(noticia.titulo, noticia.imagemUrl)} alreadyInEscalada={escaladaList.some(e => e.titulo === noticia.titulo && !!noticia.titulo)} onMove={moveNoticia} canMoveUp={ni > 0} canMoveDown={ni < bloco.noticias.length - 1} />
-                      ))}
-                      <div className="flex flex-wrap gap-2">
-                        <button onClick={() => addNoticia(bi)} className="hover:opacity-80" style={nexoPillGhost}>
-                          <Plus size={12} /> Adicionar Notícia
-                        </button>
-                        <button
-                          onClick={() => addWeatherInfo(bi)}
-                          disabled={addingWeather}
-                          className="hover:opacity-80 disabled:opacity-50"
-                          style={nexoPillGhost}
-                        >
-                          {addingWeather ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
-                          Adicionar Previsão do Tempo
-                        </button>
-                        <button
-                          onClick={() => addFinanceInfo(bi)}
-                          disabled={addingFinance}
-                          className="hover:opacity-80 disabled:opacity-50"
-                          style={nexoPillGhost}
-                        >
-                          {addingFinance ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />}
-                          Adicionar Mercado Financeiro
-                        </button>
-                      </div>
-                    </div>
-                  )}
+              <div className="mt-3 flex flex-wrap gap-3">
+                <div className="min-w-[200px] flex-1 rounded-[14px] bg-white px-4 py-3 focus-within:ring-2 focus-within:ring-[#0055ff]">
+                  <label htmlFor="roteiro-campo-fixo" ref={plainCase} className="block text-[12px] font-semibold text-[#4a5b73]">Campo fixo</label>
+                  <input id="roteiro-campo-fixo" ref={element => { for (const name of ["border", "box-shadow", "outline"]) element?.style.setProperty(name, "none", "important"); }} value={campoFixo} title={campoFixo} onChange={e => setCampoFixo(e.target.value)} className="mt-1 w-full bg-transparent text-[14px] font-semibold text-[#0a2540] outline-none placeholder:font-normal placeholder:text-[#64748b]" placeholder="Primeiro texto do assunto no XML" />
                 </div>
-              ))}
+                <div className="flex items-center gap-4 rounded-[14px] bg-white px-4 py-3" title={headlineSettings.subtitleEnabled ? "Título curto, de até 5 palavras, com um subtítulo que completa a notícia." : "Só o título, contando a notícia em uma frase."}>
+                  <div><span id="roteiro-subtitulo" className="block text-[12px] font-semibold text-[#4a5b73]">Subtítulo</span><span className="mt-1 block text-[14px] font-semibold text-[#0a2540]">{headlineSettings.subtitleEnabled ? "Ligado" : "Desligado"}</span></div>
+                  <button type="button" role="switch" aria-checked={headlineSettings.subtitleEnabled} aria-labelledby="roteiro-subtitulo" disabled={headlineStatus.busy} onClick={() => chooseSubtitle(!headlineSettings.subtitleEnabled)}
+                    className="relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-60" style={{ backgroundColor: headlineSettings.subtitleEnabled ? "#0055ff" : "#94a3b8" }}>
+                    <span className="absolute left-1 top-1 h-5 w-5 rounded-full bg-white transition-transform" style={{ transform: headlineSettings.subtitleEnabled ? "translateX(20px)" : "none" }} />
+                  </button>
+                </div>
+              </div>
+              {headlineStatus.text && <p role="status" className="mt-3 flex flex-wrap items-center gap-2 text-[13px] font-semibold" style={{ color: headlineStatus.busy ? "#0055ff" : "#7c4a00" }}>{headlineStatus.busy && <Loader2 size={13} className="animate-spin" />}{headlineStatus.text}
+                {!headlineStatus.busy && <button type="button" ref={plainCase} className="underline" style={{ color: "#0055ff" }} onClick={() => queueHeadlines(pendingHeadlines())}>Tentar de novo</button>}</p>}
+
+              {blocos.map((bloco, bi) => <section key={bi} aria-label={`Bloco ${bi + 1}`} className="mt-5" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (dragged.current) moveNews(dragged.current, { bi, ni: bloco.noticias.length }); }}>
+                <div className="mb-2 flex items-center gap-2">
+                  <button type="button" ref={plainCase} aria-expanded={!collapsedBlocos.has(bi)} onClick={() => toggleCollapse(bi)} className="flex min-w-0 items-center gap-2 rounded-lg text-left">
+                    <span className="text-[17px] font-extrabold text-[#0a2540]">Bloco {bi + 1}</span>
+                    <span className="text-[13px] text-[#4a5b73]">{bloco.noticias.length} {bloco.noticias.length === 1 ? "notícia" : "notícias"}</span>
+                    {collapsedBlocos.has(bi) ? <ChevronDown size={16} className="text-[#4a5b73]" /> : <ChevronUp size={16} className="text-[#4a5b73]" />}
+                  </button>
+                  {blocos.length > 1 && <button type="button" onClick={() => removeBloco(bi)} aria-label={`Remover o bloco ${bi + 1}`} title="Remover o bloco" className="ml-auto grid h-9 w-9 place-items-center rounded-full text-[#b42318] hover:bg-[#fdeceb]"><Trash2 size={15} /></button>}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild><button type="button" ref={plainCase} className={pill + "bg-white text-[#0a2540] hover:bg-[#e5eeff] " + (blocos.length > 1 ? "" : "ml-auto")}>{addingWeather || addingFinance ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}Adicionar</button></DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="z-[120] min-w-[210px] bg-white font-sans text-[#0a2540]">
+                      <DropdownMenuItem onSelect={() => addNoticia(bi)}>Notícia</DropdownMenuItem>
+                      <DropdownMenuItem disabled={addingWeather} onSelect={() => void addWeatherInfo(bi)}>Previsão do tempo</DropdownMenuItem>
+                      <DropdownMenuItem disabled={addingFinance} onSelect={() => void addFinanceInfo(bi)}>Mercado financeiro</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+                {!collapsedBlocos.has(bi) && <div className="space-y-1.5">
+                  {bloco.noticias.map((noticia, ni) => <NewsRow key={ni} news={noticia} index={ni} selected={openNews?.bi === bi && openNews.ni === ni} busy={fetchingLink === `${bi}-${ni}`} imageFailed={imageFailures.includes((noticia.imagemUrl || "").trim())} showSubtitle={headlineSettings.subtitleEnabled}
+                    inOpening={inOpening(noticia)} canMoveUp={ni > 0 && !fetchingLink} canMoveDown={ni < bloco.noticias.length - 1 && !fetchingLink} draggable={!fetchingLink}
+                    onSelect={() => showDetail({ bi, ni })} onMove={step => moveNews({ bi, ni }, { bi, ni: ni + step })} onRemove={() => removeNoticia(bi, ni)}
+                    onAutoArt={url => { updateNoticia(bi, ni, "imagemUrl", url); updateNoticia(bi, ni, "imagemArte", true); }}
+                    onDragStart={() => { dragged.current = { bi, ni }; }} onDropHere={() => { if (dragged.current) moveNews(dragged.current, { bi, ni }); }} />)}
+                  {!bloco.noticias.length && <p className="rounded-[14px] border border-dashed border-[#b8c6da] px-4 py-5 text-center text-[13px] text-[#4a5b73]">Bloco sem notícias. Use Adicionar ou arraste uma notícia para cá.</p>}
+                </div>}
+              </section>)}
+              <button type="button" ref={plainCase} onClick={addBloco} className="mt-5 flex w-full items-center justify-center gap-2 rounded-[14px] border border-dashed border-[#8fb4ff] py-3 text-[14px] font-semibold text-[#0047d4] hover:bg-white"><Plus size={15} />Adicionar bloco {blocos.length + 1}</button>
             </div>
 
-            <button onClick={addBloco} className="w-full hover:opacity-80 flex items-center justify-center gap-2" style={{ ...nexoPillGhost, padding: "12px 20px", fontSize: 12, borderStyle: "dashed", width: "100%" }}>
-              <Plus size={14} /> Adicionar Bloco {blocos.length + 1}
-            </button>
-          </>
-        )}
-
+            <div ref={detailRef} className={"roteiro-scroll min-h-0 min-w-0 flex-1 overflow-y-auto bg-white px-4 py-5 sm:px-7 lg:block " + (detailOpen ? "" : "hidden")}>
+              <button type="button" ref={plainCase} onClick={() => setDetailOpen(false)} className={pill + "mb-4 bg-[#eaf0fa] text-[#0a2540] lg:hidden"}><ArrowLeft size={15} />Voltar à lista</button>
+              {/* Always mounted: the file monitor keeps reading while another item is open. */}
+              <div className={openNews || detail === "escalada" ? "hidden" : "space-y-5"}>{programaSection}
+                {programaId && <button type="button" ref={plainCase} onClick={() => blocos[0]?.noticias.length ? showDetail({ bi: 0, ni: 0 }) : addNoticia(0)} className={pill + "!h-11 bg-[#0055ff] text-white hover:bg-[#0047d4]"}>Ir para as notícias</button>}
+              </div>
+              {!openNews && detail === "escalada" && escaladaSection}
+              {openNews && <NewsEditor key={`${openNews.bi}-${openNews.ni}-${openNews.visit}`} news={openNews.news} settings={headlineSettings} onSettings={setHeadlineSettings} busy={fetchingLink === `${openNews.bi}-${openNews.ni}`}
+                imagePending={!isPreparedRoteiroImage(openNews.news.imagemUrl || "", imageOwner)} imageFailed={imageFailures.includes((openNews.news.imagemUrl || "").trim())} edited={field => Boolean(editingId) && editedFields.has(`noticia-${openNews.bi}-${openNews.ni}-${field}`)}
+                inOpening={inOpening(openNews.news)} refreshing={addingWeather || addingFinance} onUpdate={(field, value) => updateNoticia(openNews.bi, openNews.ni, field, value)}
+                onFetchLink={(url, again) => void fetchFromLink(openNews.bi, openNews.ni, url, again)} onRemove={() => removeNoticia(openNews.bi, openNews.ni)}
+                onRegenerate={() => void (openNews.news.titulo === "Tempo" ? addWeatherInfo : addFinanceInfo)(openNews.bi, openNews.ni)} />}
+            </div>
+          </div>}
+        <div className="flex shrink-0 justify-end gap-3 border-t border-[#e6ebf3] bg-white px-4 py-3 sm:px-7">
+          <button type="button" ref={plainCase} onClick={() => setShowSchedulePopup(true)} disabled={saving || !programaId} className={pill + "!h-11 flex-1 bg-[#eaf0fa] text-[14px] text-[#0a2540] hover:bg-[#dbe6f7] sm:flex-none sm:px-6"}><Calendar size={16} />{isPodcast ? "Agendar e salvar" : "Agendar"}</button>
+          {!isPodcast && <button type="button" ref={plainCase} onClick={() => { void handleSave(); }} disabled={saving || !programaId} className={pill + "!h-11 flex-1 bg-[#0055ff] text-[14px] text-white hover:bg-[#0047d4] sm:flex-none sm:px-9"}>{saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}{saving ? "Salvando..." : "Salvar"}</button>}
+        </div>
         <AlertDialog open={noticiaParaRemover !== null} onOpenChange={open => { if (!open) setNoticiaParaRemover(null); }}>
           <AlertDialogContent>
             <AlertDialogHeader>
@@ -2916,33 +2816,6 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-        {/* Save / Schedule */}
-        <div className="flex gap-3 w-full">
-          <button 
-            onClick={() => setShowSchedulePopup(true)} 
-            disabled={saving || !programaId} 
-            className="flex-1 flex items-center justify-center gap-2 disabled:opacity-40 hover:opacity-90 transition-transform active:scale-95" 
-            style={{ ...nexoPillPrimary, padding: "14px 24px", fontSize: 13, backgroundColor: NEXO_CYAN, color: "#FFFFFF" }}
-          >
-            <Calendar size={16} />
-            {isPodcast ? "Agendar e salvar" : "Agendar"}
-          </button>
-
-          {!isPodcast && <button 
-            onClick={() => { void handleSave(); }} 
-            disabled={saving || !programaId} 
-            className="flex-[2] flex items-center justify-center gap-2 disabled:opacity-40 hover:opacity-90 transition-transform active:scale-95" 
-            style={{ ...nexoPillPrimary, padding: "14px 24px", fontSize: 13 }}
-          >
-            {saving ? (
-              <Loader2 size={16} className="animate-spin" />
-            ) : (
-              <Check size={16} />
-            )}
-            {saving ? "Salvando..." : "Salvar"}
-          </button>}
-        </div>
-
         <Suspense fallback={null}>
           <AgendarRoteiroPopup 
             open={showSchedulePopup} 
@@ -2954,88 +2827,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
             submitLabel={isPodcast ? "Salvar e agendar" : "Agendar"}
           />
         </Suspense>
-
-      </div>
-
-      {/* Lateral Interactive Scrollbar */}
-      {renderAsModal && showModalScrollIndicator && (
-        <div
-          className="absolute inset-y-4 right-1.5 z-30 flex flex-col items-center justify-between pointer-events-auto select-none group/scroll"
-          style={{ width: "24px" }}
-        >
-          {/* Botão Top Quick Scroll */}
-          <button
-            type="button"
-            onClick={() => modalScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
-            className="w-5 h-5 rounded-full bg-white hover:bg-[#d0deff] text-[#0055ff] border border-[#d0deff] shadow-xs flex items-center justify-center opacity-0 group-hover/scroll:opacity-100 transition-all duration-200 cursor-pointer active:scale-90 shrink-0"
-            title="Rolar para o topo"
-          >
-            <ChevronUp className="w-3 h-3 stroke-[2.5]" />
-          </button>
-
-          {/* Trilho Interativo com Drag Suave e Tons de Azul */}
-          <div
-            className="relative flex-1 w-full flex items-stretch justify-center my-1 cursor-pointer"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              setIsModalScrollDragging(true);
-              const track = e.currentTarget;
-              const rect = track.getBoundingClientRect();
-              const scrollEl = modalScrollRef.current;
-              if (!scrollEl) return;
-              const thumbHeight = 44;
-              const availableHeight = Math.max(rect.height - thumbHeight, 1);
-              const setScrollFromY = (clientY: number) => {
-                const offsetY = clientY - rect.top - (thumbHeight / 2);
-                const ratio = Math.min(Math.max(offsetY / availableHeight, 0), 1);
-                scrollEl.scrollTop = ratio * (scrollEl.scrollHeight - scrollEl.clientHeight);
-              };
-              setScrollFromY(e.clientY);
-              const onMove = (ev: MouseEvent) => { ev.preventDefault(); setScrollFromY(ev.clientY); };
-              const onUp = () => {
-                setIsModalScrollDragging(false);
-                window.removeEventListener("mousemove", onMove);
-                window.removeEventListener("mouseup", onUp);
-              };
-              window.addEventListener("mousemove", onMove);
-              window.addEventListener("mouseup", onUp);
-            }}
-          >
-            {/* Linha do Trilho em Azul Suave (#d0deff) que expande no hover */}
-            <div className="absolute top-0 bottom-0 w-[4px] group-hover/scroll:w-[8px] rounded-full bg-[#d0deff]/50 group-hover/scroll:bg-[#d0deff]/80 transition-all duration-200" />
-
-            {/* Cursor de Rolagem em Azul Sólido (#0055ff) sem gradiente, expande no hover */}
-            <div
-              className={`absolute transition-all duration-200 rounded-full bg-[#0055ff] ${
-                isModalScrollDragging
-                  ? "w-[14px] bg-[#0042cc] shadow-[0_0_12px_rgba(0,85,255,0.5)] ring-2 ring-[#d0deff] cursor-grabbing"
-                  : "w-[6px] group-hover/scroll:w-[12px] hover:bg-[#0042cc] group-hover/scroll:shadow-[0_2px_10px_rgba(0,85,255,0.35)] cursor-grab"
-              }`}
-              style={{
-                height: "44px",
-                top: `calc(${modalScrollProgress} * (100% - 44px))`,
-                left: "50%",
-                transform: "translateX(-50%)",
-              }}
-            />
-          </div>
-
-          {/* Botão Bottom Quick Scroll */}
-          <button
-            type="button"
-            onClick={() => {
-              const el = modalScrollRef.current;
-              if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-            }}
-            className="w-5 h-5 rounded-full bg-white hover:bg-[#d0deff] text-[#0055ff] border border-[#d0deff] shadow-xs flex items-center justify-center opacity-0 group-hover/scroll:opacity-100 transition-all duration-200 cursor-pointer active:scale-90 shrink-0"
-            title="Rolar para o final"
-          >
-            <ChevronDown className="w-3 h-3 stroke-[2.5]" />
-          </button>
-        </div>
-      )}
-    </div>
-    )}
+      </>}
     </div>
   );
 
@@ -3052,7 +2844,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          padding: "24px 16px",
+          padding: "clamp(8px, 2vw, 24px)",
           overflow: "hidden",
         }}
       >
@@ -3060,8 +2852,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           style={{
             position: "relative",
             width: "100%",
-            maxWidth: 980,
-            maxHeight: "calc(100vh - 48px)",
+            maxWidth: 1480,
+            height: "100%",
             display: "flex",
             flexDirection: "column",
           }}
@@ -3074,243 +2866,4 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
   }
 
   return card;
-}
-
-
-/* Sub-component for each noticia row */
-function NoticiaItem({ headlineSettings, onHeadlineSettings, noticia, bi, ni, inputStyle, fetchingLink, onUpdate, imagePending, imageFailed, onRemove, onFetchLink, canRemove, editedFields, onRegenerateWeather, onRegenerateFinance, addingWeather, addingFinance, isOpen, onToggleOpen, onAddToEscalada, alreadyInEscalada, onMove, canMoveUp, canMoveDown }: {
-  headlineSettings: RoteiroHeadlineSettings; onHeadlineSettings: (settings: RoteiroHeadlineSettings) => void;
-  noticia: NewsItem; bi: number; ni: number;
-  inputStyle: React.CSSProperties; fetchingLink: string | null;
-  onUpdate: (bi: number, ni: number, field: keyof NewsItem, value: any) => void;
-  imagePending: boolean;
-  imageFailed: boolean;
-  onRemove: (bi: number, ni: number) => void;
-  onFetchLink: (bi: number, ni: number, url: string, force?: boolean) => void;
-  canRemove: boolean;
-  editedFields?: Set<string>;
-  onRegenerateWeather?: (bi: number, ni: number) => void;
-  onRegenerateFinance?: (bi: number, ni: number) => void;
-  addingWeather?: boolean;
-  addingFinance?: boolean;
-  isOpen: boolean;
-  onToggleOpen: (open: boolean) => void;
-  onAddToEscalada: () => void;
-  alreadyInEscalada: boolean;
-  onMove: (bi: number, ni: number, dir: -1 | 1) => void;
-  canMoveUp: boolean;
-  canMoveDown: boolean;
-}) {
-  const [linkInput, setLinkInput] = useState(noticia.link || "");
-  useEffect(() => { setLinkInput(noticia.link || ""); }, [noticia.link]);
-  const collapsed = !isOpen;
-  const setCollapsed = (v: boolean) => onToggleOpen(!v);
-  const isFetching = fetchingLink === `${bi}-${ni}`;
-  const [failedImageUrl, setFailedImageUrl] = useState("");
-  useEffect(() => {
-    const url = noticia.imagemUrl?.trim();
-    if (!url || !/^https?:\/\//i.test(url)) return;
-    let active = true;
-    const img = new window.Image();
-    img.onload = () => { if (active) setFailedImageUrl(old => old === url ? "" : old); };
-    img.onerror = () => { if (active) setFailedImageUrl(url); };
-    img.src = url;
-    return () => { active = false; img.onload = null; img.onerror = null; };
-  }, [noticia.imagemUrl]);
-  const imageWarning = !!noticia.titulo?.trim() && !isFetching && (!noticia.imagemUrl?.trim() || imageFailed || failedImageUrl === noticia.imagemUrl?.trim());
-
-  const handlePasteLink = (url: string) => { setLinkInput(url); if (url.startsWith("http")) onFetchLink(bi, ni, url); };
-  const handleKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const el = e.target as HTMLElement;
-    const tag = el.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) return;
-    const mod = e.altKey || e.ctrlKey || e.metaKey;
-    if (mod && e.key === "ArrowUp") { e.preventDefault(); if (canMoveUp) onMove(bi, ni, -1); }
-    else if (mod && e.key === "ArrowDown") { e.preventDefault(); if (canMoveDown) onMove(bi, ni, 1); }
-    else if ((e.key === "Delete" || (mod && e.key === "Backspace")) && canRemove) { e.preventDefault(); onRemove(bi, ni); }
-    else if (e.key === "Enter" && collapsed) { e.preventDefault(); setCollapsed(false); }
-    else if (e.key === "Escape" && !collapsed && noticia.titulo) { e.preventDefault(); setCollapsed(true); }
-  };
-  const prevTituloRef = useRef(noticia.titulo);
-
-  useEffect(() => {
-    if (noticia.titulo && !prevTituloRef.current && !collapsed && !isFetching) {
-      const timer = setTimeout(() => onToggleOpen(false), 3000);
-      return () => clearTimeout(timer);
-    }
-    prevTituloRef.current = noticia.titulo;
-  }, [noticia.titulo, collapsed, isFetching, onToggleOpen]);
-
-  // Open or closed, a news item without image receives the art by itself.
-  const autoArt = localStation() && <NewsAutoArt title={noticia.titulo || ""} text={noticia.texto_materia || noticia.resumo || ""} url={noticia.imagemUrl || ""} isArt={Boolean(noticia.imagemArte)} busy={isFetching} failed={imageFailed}
-    onImage={url => { onUpdate(bi, ni, "imagemUrl", url); onUpdate(bi, ni, "imagemArte", true); }}/>;
-  if (collapsed && noticia.titulo) {
-    return (
-      <div
-        tabIndex={0}
-        onKeyDown={handleKey}
-        title="Alt+↑/↓ mover · Delete remover · Enter abrir"
-        className={"rounded-lg px-3 py-2 flex items-center justify-between cursor-pointer hover:opacity-90 transition-all overflow-hidden focus:outline-none focus:ring-2"}
-        style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-bg, #ffffff) 80%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 15%, transparent)" }}
-        onClick={() => setCollapsed(false)}
-      >
-        {autoArt}
-        <div className="flex items-center gap-2 flex-1 min-w-0">
-          <p className="text-[10px] font-bold uppercase shrink-0" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 50%, transparent)" }}>Notícia {ni + 1}</p>
-          <p className="text-[12px] truncate font-bold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>{noticia.titulo}</p>
-          {noticia.escalada && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0" style={{ backgroundColor: "color-mix(in srgb, #268ffa 15%, transparent)", color: "#268ffa" }}>ESCALADA</span>}
-        </div>
-        <div className="flex items-center gap-1 shrink-0 ml-2">
-          {imageWarning && <span title="Notícia sem imagem válida para vMix" role="img" aria-label="Notícia sem imagem válida para vMix" className="inline-flex shrink-0 text-red-600 motion-safe:animate-pulse"><Image size={14} /></span>}
-          <button onClick={(e) => { e.stopPropagation(); onMove(bi, ni, -1); }} disabled={!canMoveUp} className="p-0.5 rounded hover:opacity-70 disabled:opacity-20" style={{ color: NEXO_CYAN }} title="Mover para cima (Alt+↑)"><ArrowUp size={12} /></button>
-          <button onClick={(e) => { e.stopPropagation(); onMove(bi, ni, 1); }} disabled={!canMoveDown} className="p-0.5 rounded hover:opacity-70 disabled:opacity-20" style={{ color: NEXO_CYAN }} title="Mover para baixo (Alt+↓)"><ArrowDown size={12} /></button>
-          <Pencil size={12} style={{ color: "var(--layout-icon-color, #888)" }} />
-          <button
-            onClick={(e) => { e.stopPropagation(); onAddToEscalada(); }}
-            disabled={alreadyInEscalada}
-            className="p-0.5 rounded hover:opacity-70 disabled:opacity-40"
-            style={{ color: alreadyInEscalada ? "#10b981" : NEXO_CYAN }}
-            title={alreadyInEscalada ? "Já está na escalada" : "Adicionar à escalada"}
-          >
-            <Megaphone size={12} />
-          </button>
-          {canRemove && <button onClick={(e) => { e.stopPropagation(); onRemove(bi, ni); }} className="p-0.5 rounded hover:opacity-70" style={{ color: "#ef4444" }} title="Remover (Delete)"><Trash2 size={12} /></button>}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div tabIndex={0} onKeyDown={handleKey} className={"rounded-lg p-2.5 space-y-2 w-full min-w-0 overflow-hidden focus:outline-none focus:ring-2"} style={{ backgroundColor: "color-mix(in srgb, var(--layout-page-bg, #ffffff) 80%, transparent)", border: "1px solid color-mix(in srgb, var(--layout-border-color, #333333) 15%, transparent)", maxWidth: "100%", boxSizing: "border-box" }}>
-      <div className="flex items-center justify-between min-w-0">
-        <p className="text-[10px] font-bold uppercase" style={{ color: "color-mix(in srgb, var(--layout-page-text, #1a1a1a) 50%, transparent)" }}>Notícia {ni + 1}</p>
-        <div className="flex items-center gap-1 shrink-0">
-          {imageWarning && <span title="Notícia sem imagem válida para vMix" role="img" aria-label="Notícia sem imagem válida para vMix" className="inline-flex shrink-0 text-red-600 motion-safe:animate-pulse"><Image size={14} /></span>}
-          <button onClick={() => onMove(bi, ni, -1)} disabled={!canMoveUp} className="p-0.5 rounded hover:opacity-70 disabled:opacity-20" style={{ color: NEXO_CYAN }} title="Mover para cima (Alt+↑)"><ArrowUp size={12} /></button>
-          <button onClick={() => onMove(bi, ni, 1)} disabled={!canMoveDown} className="p-0.5 rounded hover:opacity-70 disabled:opacity-20" style={{ color: NEXO_CYAN }} title="Mover para baixo (Alt+↓)"><ArrowDown size={12} /></button>
-          {noticia.titulo && <button onClick={() => setCollapsed(true)} className="p-0.5 rounded hover:opacity-70" style={{ color: "var(--layout-icon-color, #888)" }} title="Recolher (Esc)"><ChevronUp size={12} /></button>}
-          {canRemove && <button onClick={() => onRemove(bi, ni)} className="p-0.5 rounded hover:opacity-70" style={{ color: "#ef4444" }} title="Remover (Delete)"><Trash2 size={12} /></button>}
-        </div>
-      </div>
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-1.5 items-center w-full min-w-0 max-w-full overflow-hidden">
-        <div className="relative min-w-0 max-w-full overflow-hidden">
-          <Link2 size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: "var(--layout-icon-color, #888)" }} />
-          <input 
-            value={linkInput} 
-            onChange={e => {
-              const val = e.target.value;
-              setLinkInput(val);
-              // Auto-trigger fetch if it's a URL
-              if (val.trim().startsWith("http")) {
-                // Check if it's a new URL
-                if (val.trim() !== noticia.link) {
-                  setTimeout(() => handlePasteLink(val.trim()), 300);
-                }
-              }
-            }} 
-            onPaste={e => { 
-              const t = e.clipboardData.getData("text"); 
-              if (t && t.startsWith("http")) {
-                setTimeout(() => handlePasteLink(t.trim()), 50); 
-              }
-            }}
-            placeholder="Cole o link da matéria" 
-            className="block w-full min-w-0 max-w-full pl-7 pr-3 py-1.5 rounded-lg text-[11px] outline-none" 
-            style={{ ...inputStyle, width: "100%", maxWidth: "100%", boxSizing: "border-box", borderRadius: 10 }} 
-          />
-        </div>
-        <button onClick={() => handlePasteLink(linkInput)} disabled={isFetching || !linkInput} className="px-3.5 py-2 rounded-lg bg-[#0055ff] text-white font-bold text-[11px] inline-flex items-center justify-center gap-1 disabled:opacity-30 shrink-0">
-          {isFetching ? <Loader2 size={12} className="animate-spin" /> : <><Search size={11} /> Buscar</>}
-        </button>
-      </div>
-      <div className="w-full min-w-0 max-w-full overflow-hidden">
-        <div className="flex items-center gap-1 mb-1"><Type size={10} style={{ color: "var(--layout-icon-color)" }} /><span className="text-[10px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>Título / Tarja</span>{editedFields?.has(`noticia-${bi}-${ni}-titulo`) && <EditedCheck />}</div>
-        <div className="flex gap-2 items-center"><input value={noticia.titulo} maxLength={headlineSettings.titleLimit} onChange={e => onUpdate(bi, ni, "titulo", e.target.value)} placeholder="Título da matéria" className="block flex-1 min-w-0 px-3 py-1.5 rounded-lg text-[11px] outline-none font-bold" style={{ ...inputStyle, fontWeight: 700 }} /><label className="text-[9px] shrink-0" style={{color:"#475569"}}>Limite<input aria-label="Limite da manchete" type="number" min={10} max={500} key={headlineSettings.titleLimit} defaultValue={headlineSettings.titleLimit} onBlur={e=>onHeadlineSettings(normalizeHeadlineSettings({...headlineSettings,titleLimit:Number(e.target.value)}))} className="ml-1 w-14 rounded p-1" style={inputStyle}/></label></div>
-        <p className="text-right text-[9px] text-slate-500">{noticia.titulo.length}/{headlineSettings.titleLimit}</p>
-        {headlineSettings.subtitleEnabled&&<div className="mt-2 space-y-1"><div className="flex items-center justify-between text-[10px] font-semibold"><label style={{color:"#1a1a1a"}}>Subtítulo</label></div><div className="flex items-center gap-2"><input value={noticia.subtitulo||""} maxLength={headlineSettings.subtitleLimit} onChange={e=>onUpdate(bi,ni,"subtitulo",e.target.value)} placeholder="Complemento da manchete" className="flex-1 min-w-0 rounded-lg px-3 py-1.5 text-[11px]" style={inputStyle}/><label className="text-[9px] shrink-0" style={{color:"#475569"}}>Limite<input aria-label="Limite do subtítulo" type="number" min={10} max={500} key={headlineSettings.subtitleLimit} defaultValue={headlineSettings.subtitleLimit} onBlur={e=>onHeadlineSettings(normalizeHeadlineSettings({...headlineSettings,subtitleLimit:Number(e.target.value)}))} className="ml-1 w-14 rounded p-1" style={inputStyle}/></label></div><p className="text-right text-[9px] text-slate-500">{(noticia.subtitulo||"").length}/{headlineSettings.subtitleLimit}</p></div>}
-        {localStation() && <NewsTextHelp title={noticia.titulo} subtitle={noticia.subtitulo || ""} text={noticia.texto_materia || noticia.resumo || ""} titleLimit={headlineSettings.titleLimit} subtitleLimit={headlineSettings.subtitleLimit}
-          onChoose={next => { onUpdate(bi, ni, "titulo", fitHeadline(next.title, headlineSettings.titleLimit)); if (headlineSettings.subtitleEnabled) onUpdate(bi, ni, "subtitulo", fitHeadline(next.subtitle, headlineSettings.subtitleLimit)); }}/>}
-      </div>
-      <div className="w-full min-w-0 max-w-full overflow-hidden">
-        <div className="flex items-center gap-2 mb-1">
-          <FileText size={10} style={{ color: "var(--layout-icon-color)" }} />
-          <span className="text-[10px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>Matéria Completa (TP)</span>
-          
-          {noticia.link && !isFetching && (
-            <button 
-              onClick={() => onFetchLink(bi, ni, noticia.link!, true)}
-              className="ml-auto text-[9px] flex items-center gap-1 px-1.5 py-0.5 rounded border border-blue-200 text-blue-500 hover:bg-blue-50 transition-colors"
-              title="Gerar texto novamente usando IA"
-            >
-              <RefreshCw size={9} /> Reprocessar
-            </button>
-          )}
-
-          {!isFetching && (noticia.titulo === "Tempo" || noticia.titulo === "Mercado Financeiro") && (
-            <button 
-              onClick={() => {
-                if (noticia.titulo === "Tempo") onRegenerateWeather?.(bi, ni);
-                else onRegenerateFinance?.(bi, ni);
-              }}
-              className="ml-auto text-[9px] flex items-center gap-1 px-1.5 py-0.5 rounded border border-blue-200 text-blue-500 hover:bg-blue-50 transition-colors"
-              title={noticia.titulo === "Tempo" ? "Regerar com IA" : "Atualizar mercado"}
-            >
-              <RefreshCw size={9} /> {noticia.titulo === "Tempo" ? "Regerar com IA" : "Atualizar mercado"}
-            </button>
-          )}
-
-          {isFetching && (
-            <div className="flex-1 flex items-center gap-2">
-              <div className="flex-1 h-1.5 rounded-full bg-slate-200 overflow-hidden relative">
-                <div className="absolute inset-0 bg-blue-500 animate-pulse" style={{ width: "100%" }}></div>
-              </div>
-              <span className="text-[9px] text-blue-500 animate-pulse font-bold whitespace-nowrap uppercase">Gerando TP...</span>
-            </div>
-          )}
-          {editedFields?.has(`noticia-${bi}-${ni}-texto_materia`) && <EditedCheck />}
-        </div>
-        <textarea 
-          value={noticia.texto_materia || ""} 
-          onChange={e => onUpdate(bi, ni, "texto_materia", e.target.value)} 
-          placeholder={isFetching ? "Aguarde, a IA está analisando o link e gerando o texto jornalístico..." : "O texto da matéria completa aparecerá aqui automaticamente após colar o link."}
-          className={`block w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg text-[11px] outline-none resize-y transition-all ${isFetching ? 'ring-2 ring-blue-500 bg-blue-50/80 shadow-inner' : ''}`} 
-          rows={10} 
-          style={{ ...inputStyle, borderRadius: 10, width: "100%", maxWidth: "100%", boxSizing: "border-box" }} 
-        />
-      </div>
-
-      <div className="w-full min-w-0 max-w-full overflow-hidden">
-        <div className="flex items-center gap-1 mb-1">
-          <List size={10} style={{ color: "var(--layout-icon-color)" }} />
-          <span className="text-[10px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>Resumo</span>
-          {editedFields?.has(`noticia-${bi}-${ni}-resumo`) && <EditedCheck />}
-        </div>
-        <textarea 
-          value={noticia.resumo || ""} 
-          onChange={e => onUpdate(bi, ni, "resumo", e.target.value)} 
-          placeholder="Resumo curto da notícia..." 
-          className="block w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg text-[10px] outline-none resize-y" 
-          style={{ ...inputStyle, borderRadius: 10, width: "100%", maxWidth: "100%", boxSizing: "border-box" }} 
-          rows={3} 
-        />
-      </div>
-      <div className="w-full min-w-0 max-w-full overflow-hidden">
-        <div className="flex items-center gap-1 mb-1"><Image size={10} style={{ color: "var(--layout-icon-color)" }} /><span className="text-[10px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>URL Imagem</span>{editedFields?.has(`noticia-${bi}-${ni}-imagemUrl`) && <EditedCheck />}</div>
-        {imageWarning && <span role="status" className="block mb-1 text-[10px] font-semibold text-red-600">{imageFailed ? "Não foi possível confirmar o PNG. Confira o link ou reabra o roteiro para tentar novamente." : "Imagem ausente ou indisponível."}</span>}
-        {imagePending && !imageFailed && noticia.imagemUrl?.trim() && <span role="status" className="block mb-1 text-[10px] text-slate-500">Preparando PNG automaticamente…</span>}
-        <div className="flex min-w-0 items-center gap-2"><input value={localStation() && localMediaReference(noticia.imagemUrl || "") ? "" : noticia.imagemUrl} onChange={e => { onUpdate(bi, ni, "imagemUrl", e.target.value); if (noticia.imagemArte) onUpdate(bi, ni, "imagemArte", false); }} placeholder={localStation() ? "Cole o endereço de uma imagem" : "https://..."} className="block w-full min-w-0 max-w-full px-3 py-1.5 rounded-lg text-[11px] outline-none" style={{ ...inputStyle, width: "100%", maxWidth: "100%", boxSizing: "border-box" }} />
-        </div>
-      </div>
-      {autoArt}
-      {localStation() && <NewsImagePicker title={noticia.titulo || ""} text={noticia.texto_materia || noticia.resumo || ""} url={noticia.imagemUrl || ""} isArt={Boolean(noticia.imagemArte)} photo={noticia.manchetes?.photo} siteImage={noticia.imagemSite} busy={isFetching}
-        onImage={(url, art) => { onUpdate(bi, ni, "imagemUrl", url); onUpdate(bi, ni, "imagemArte", art); }}/>}
-      {noticia.imagemUrl && noticia.imagemUrl.startsWith("http") && <img src={noticia.imagemUrl} alt="" className="w-16 h-10 object-cover rounded" onError={e => (e.currentTarget.style.display = "none")} />}
-      <label className="flex items-center gap-2 cursor-pointer select-none">
-        <div onClick={() => onUpdate(bi, ni, "escalada", !noticia.escalada)} className="w-4 h-4 rounded border flex items-center justify-center transition-all cursor-pointer" style={{ borderColor: noticia.escalada ? "#268ffa" : "color-mix(in srgb, var(--layout-border-color, #333333) 40%, transparent)", backgroundColor: noticia.escalada ? "#268ffa" : "transparent" }}>
-          {noticia.escalada && <Check size={10} style={{ color: "var(--layout-header-text, #fff)" }} />}
-        </div>
-        <span className="text-[11px] font-semibold" style={{ color: "var(--layout-page-text, #1a1a1a)" }}>Escalada</span>
-      </label>
-    </div>
-  );
 }

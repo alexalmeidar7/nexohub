@@ -51,7 +51,7 @@ describe("exclusão individual de notícias", () => {
     fireEvent.change(screen.getByLabelText("Campo fixo"), { target: { value: "Abertura & notícias" } });
     fireEvent.click(screen.getAllByTitle("Remover (Delete)")[0]);
     fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
-    expect(screen.getByText("Notícia original")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Notícia 1: Notícia original" })).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByTitle("Remover (Delete)")[0]);
     fireEvent.click(screen.getByRole("button", { name: "Excluir notícia" }));
@@ -71,13 +71,13 @@ describe("exclusão individual de notícias", () => {
     render(<ProgramaExpressInline {...props} editData={{ ...props.editData, blocos: saved.blocos, dadosAdicionais: saved }} />);
     expect(await screen.findByLabelText("Campo fixo")).toHaveValue("Abertura & notícias");
     expect(screen.queryByText("Notícias arquivadas")).not.toBeInTheDocument();
-    expect(screen.getByText("Outra notícia")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Notícia 1: Outra notícia" })).toBeInTheDocument();
     expect(screen.queryByText("Notícia original")).not.toBeInTheDocument();
   }, 10000);
 
   it("salva a exclusão da última notícia sem exigir campo fixo", async () => {
     render(<ProgramaExpressInline {...props} editData={{ ...props.editData, blocos: [{ noticias: [noticia] }], dadosAdicionais: { noticiasArquivadas: arquivoAnterior } }} />);
-    await screen.findByText("Notícia original");
+    await screen.findByRole("button", { name: "Notícia 1: Notícia original" });
     fireEvent.click(screen.getByTitle("Remover (Delete)"));
     fireEvent.click(screen.getByRole("button", { name: "Excluir notícia" }));
     await waitFor(() => {

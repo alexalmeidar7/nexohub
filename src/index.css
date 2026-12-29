@@ -482,18 +482,11 @@ body.nexo-status-chip-on .nexo-radix-toast-viewport {
   scrollbar-color: var(--layout-scrollbar-color, #555555) transparent;
 }
 
-/* ====== Roteiro popup modal scrollbar ====== */
-.roteiro-modal-scroll {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+/* ====== Roteiro popup ====== */
+.roteiro-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #b8c6da transparent;
 }
-.roteiro-modal-scroll::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-
 
 /* ====== Form styling for masterview content area ====== */
 .mv-content-area {
