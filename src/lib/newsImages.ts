@@ -9,7 +9,7 @@ type Feed = (kind: "image" | "photos", value: string) => Promise<{ ok: boolean; 
 export type FreePhoto = { url: string; credit: string };
 const feed = () => window.houseMixDesktop?.tickerFeed as unknown as Feed | undefined;
 
-async function picture(source: Blob | string): Promise<ImageBitmap> {
+export async function picture(source: Blob | string): Promise<ImageBitmap> {
   const blob = typeof source === "string" ? await (await fetch(source)).blob() : source;
   try { return await createImageBitmap(blob); }
   catch {
@@ -55,7 +55,7 @@ function logoColor(logo: ImageBitmap): string {
   while (light(rgb) > .18) rgb = rgb.map(value => value * .94);
   return `rgb(${rgb.map(Math.round).join(",")})`;
 }
-function stationBrand() {
+export function stationBrand() {
   return brand ??= (async () => {
     const { data } = await supabase.from("empresa_config").select("*").maybeSingle();
     const address = String((data as { logo?: string } | null)?.logo ?? "");

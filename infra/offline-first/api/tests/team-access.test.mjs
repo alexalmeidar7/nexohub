@@ -113,3 +113,12 @@ test("short key, one account per computer and authorization from outside", { ski
   for (let n = 0; n < 12; n++) await enter({ password: "errada" });
   assert.equal((await enter()).status, 429); assert.equal((await call("/v1/operators/login", { method: "POST", body: { email: "dono@" + clean + ".com", password } })).status, 200, "nobody outside locks the station");
 });
+
+test("journalism shares the site's store but only keeps its own records", async () => {
+  const { teamMayKeep, teamMayWrite } = await import("../team-access.mjs");
+  const path = "/v1/programs/commercial/station-content/0f8fad5b-d9cb-469f-a165-70867728950e";
+  assert.equal(teamMayWrite(["noticias"], "PUT", path), true); assert.equal(teamMayWrite(["agenda"], "PUT", path), false);
+  assert.equal(teamMayKeep(["noticias"], "news_pauta", "news_pauta"), true); assert.equal(teamMayKeep(["noticias"], "site_config"), false);
+  // Deleting sends no kind: what is stored decides.
+  assert.equal(teamMayKeep(["noticias"], undefined, "site_banners"), false); assert.equal(teamMayKeep(["site"], "site_config"), true); assert.equal(teamMayKeep(undefined, "site_config"), true);
+});

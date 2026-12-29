@@ -7,6 +7,8 @@ type Answer = { data: unknown; error: { message: string } | null };
 type Stored = { id: string; version: number; data: { kind?: string; row?: Row } };
 const MEDIA = /^(?:housemix:\/\/desktop)?\/__housemix_program_media\/([a-f0-9]{64})(?:\?.*)?$/;
 
+export const AUTO_PAUTA_ID = "5e1f0a52-9f7c-4b0e-8a65-1c1c0c9b7a10";
+
 /** The site and WhatsApp screens keep their tables; behind them, records of the station's local database. */
 export function siteTables(request: LocalProgramsRequest): Record<string, LocalTable> {
   const table = (kind: string, singletonId?: string): LocalTable => ({ singletonId, records: {
@@ -26,6 +28,8 @@ export function siteTables(request: LocalProgramsRequest): Record<string, LocalT
     site_config: table("site_config", "5e1f0a52-9f7c-4b0e-8a65-1c1c0c9b7a01"), site_deploy_config: table("site_deploy_config", "5e1f0a52-9f7c-4b0e-8a65-1c1c0c9b7a02"),
     site_noticias: table("site_noticias"), site_categorias: table("site_categorias"), site_banners: table("site_banners"), site_deploy_history: table("site_deploy_history"),
     wa_flows: table("wa_flows"), wa_contacts: table("wa_contacts"), wa_messages: table("wa_messages"), wa_broadcasts: table("wa_broadcasts"),
+    // Jornalismo: the sources, the news brought by the Auto Pauta and its settings.
+    custom_news_sites: table("news_sources"), auto_pauta: table("news_pauta"), auto_pauta_config: table("news_auto", AUTO_PAUTA_ID),
   };
 }
 

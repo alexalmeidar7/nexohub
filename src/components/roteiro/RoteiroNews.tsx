@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, CheckCircle2, Image, ImagePlus, Loader2, Megaphone, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Palette, ArrowDown, ArrowUp, CheckCircle2, Image, ImagePlus, Loader2, Megaphone, RefreshCw, Search, Trash2 } from "lucide-react";
 import { localMediaReference, localStation } from "@/lib/localSupabase";
 import { fitHeadline } from "@/lib/newsText";
 import { normalizeHeadlineSettings, type RoteiroHeadlineSettings } from "@/lib/roteiroImportSettings";
@@ -66,8 +66,8 @@ export function NewsRow({ news, index, selected, busy, imageFailed, showSubtitle
 }
 
 /** The chosen news, with the preview of the lower third and every field. */
-export function NewsEditor({ news, settings, onSettings, busy, imagePending, imageFailed, edited, inOpening, refreshing, onUpdate, onFetchLink, onRemove, onRegenerate }: {
-  news: NewsItem; settings: RoteiroHeadlineSettings; onSettings: (next: RoteiroHeadlineSettings) => void; busy: boolean; imagePending: boolean; imageFailed: boolean; edited: (name: keyof NewsItem) => boolean; inOpening: boolean; refreshing: boolean;
+export function NewsEditor({ news, settings, onSettings, busy, imagePending, imageFailed, edited, inOpening, refreshing, onUpdate, onFetchLink, onRemove, onRegenerate, onCard }: {
+  onCard?: () => void; news: NewsItem; settings: RoteiroHeadlineSettings; onSettings: (next: RoteiroHeadlineSettings) => void; busy: boolean; imagePending: boolean; imageFailed: boolean; edited: (name: keyof NewsItem) => boolean; inOpening: boolean; refreshing: boolean;
   onUpdate: (name: keyof NewsItem, value: string | boolean) => void; onFetchLink: (url: string, again?: boolean) => void; onRemove: () => void; onRegenerate: () => void;
 }) {
   const local = localStation(), automatic = news.titulo === "Tempo" || news.titulo === "Mercado Financeiro";
@@ -95,6 +95,7 @@ export function NewsEditor({ news, settings, onSettings, busy, imagePending, ima
       <button type="button" ref={plainCase} aria-expanded={changing} onClick={() => setChanging(open => !open)} className={pill + (changing ? "bg-[#d5e3ff] text-[#0047d4]" : "bg-[#eaf0fa] text-[#0a2540] hover:bg-[#dbe6f7]")}><ImagePlus size={15}/>Trocar imagem</button>
       {local && <NewsTextHelp toolbar title={news.titulo} subtitle={news.subtitulo || ""} text={newsText(news)} titleLimit={settings.titleLimit} subtitleLimit={settings.subtitleLimit}
         onChoose={next => { onUpdate("titulo", fitHeadline(next.title, settings.titleLimit)); if (settings.subtitleEnabled) onUpdate("subtitulo", fitHeadline(next.subtitle, settings.subtitleLimit)); }}/>}
+      {onCard && <button type="button" ref={plainCase} disabled={!news.titulo?.trim()} onClick={onCard} className={pill + "bg-[#eaf0fa] text-[#0a2540] hover:bg-[#dbe6f7]"}><Palette size={15}/>Criar arte</button>}
       <button type="button" ref={plainCase} aria-pressed={inOpening} disabled={!news.titulo?.trim()} onClick={() => onUpdate("escalada", !inOpening)} className={pill + (inOpening ? "bg-[#0055ff] text-white hover:bg-[#0047d4]" : "bg-[#eaf0fa] text-[#0a2540] hover:bg-[#dbe6f7]")}><Megaphone size={15}/>{inOpening ? "Na escalada" : "Escalada"}</button>
       <button type="button" ref={plainCase} onClick={onRemove} className={pill + "text-[#b42318] hover:bg-[#fdeceb]"}><Trash2 size={15}/>Tirar</button>
     </div>

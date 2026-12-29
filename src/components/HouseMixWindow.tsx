@@ -44,11 +44,11 @@ export default function HouseMixWindow({
   useEffect(() => {
     if (!isOpen) return;
 
-    const calcDefaultPos = () => {
+    const calcDefaultPos = (event?: Event) => {
       const winWidth = Math.min(1600, window.innerWidth * 0.94);
       const defaultX = Math.max(10, (window.innerWidth - winWidth) / 2);
       const defaultY = topLimit(); // sits comfortably below the HouseMix header & date pill
-      setPosition((prev) => prev ? { ...prev, y: Math.max(prev.y, defaultY) } : { x: defaultX, y: defaultY });
+      setPosition((prev) => prev ? { x: event && prev.x + winWidth > window.innerWidth ? defaultX : prev.x, y: Math.max(prev.y, defaultY) } : { x: defaultX, y: defaultY });
     };
 
     calcDefaultPos();

@@ -25,6 +25,14 @@ export const compareVersions = (a: string, b: string) => { const x = a.split("."
 
 // What each version changed, kept in the program: the page also works without internet.
 const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
+  "1.0.137": [
+    "Roteiro agora é Jornalismo, com menu ao lado: Roteiros e Auto Pauta.",
+    "Auto Pauta: na hora da reunião, as notícias já chegam com imagem, título, subtítulo, resumo e texto.",
+    "Aprove, corrija ou recuse, e mande para o roteiro, para a arte ou para os dois.",
+    "Fontes nacionais prontas. Adicione, apague, desligue ou mude a ordem quando quiser.",
+    "Artes de feed e stories em três modelos, com a marca da rádio e botão Baixar.",
+    "Criar arte também dentro do roteiro: uma notícia ou o bloco inteiro.",
+  ],
   "1.0.136": [
     "O botão Atualizar agora volta a funcionar.",
     "House Mix e vMix Control fecham na hora.",

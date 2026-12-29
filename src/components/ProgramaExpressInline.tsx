@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { ArrowLeft, Zap, Plus, Trash2, Link2, Loader2, Type, Check, X as XIcon, ChevronDown, ChevronUp, Pencil, Users, Search, UserPlus, ClipboardPaste, ArrowUp, ArrowDown, CheckCircle2, MessageSquare, FileText, HelpCircle, Video, ImagePlus, Upload, Megaphone, Newspaper, Calendar } from "lucide-react";
 import NoticiasFontesPopup from "./NoticiasFontesPopup";
 import { decodeHtmlEntities } from "@/lib/textEncoding";
+import { scriptNewsHtml, scriptPeopleHtml, scriptTitleHtml, scriptXml } from "@/lib/scriptNews";
 import { badHeadline, cleanArticle, cleanHeadline, fitHeadline, newsSubtitle } from "@/lib/newsText";
 import { applyHeadlines, baseTitle, canAdjust, checkHeadlines, LONG_LIMIT, newsBody, SHORT_LIMIT, type Headlines } from "@/lib/newsHeadlines";
 import { localMediaReference, localStation, localStationRequest } from "@/lib/localSupabase";
@@ -23,8 +24,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { getApresentadores, type Apresentador } from "./ApresentadorForm";
 import { findClientAccountById, findClientAccountByEmail } from "@/lib/clientAuthAccounts";
-import { noticiasComCampoFixo } from "../../supabase/functions/_shared/roteiroNoticias.ts";
 
+const CardDialog = lazyRetry(() => import("./jornalismo/CardDialog"));
 const AgendarRoteiroPopup = lazyRetry(() => import("./AgendarRoteiroPopup"));
 
 
@@ -86,6 +87,9 @@ export interface NewsItem {
   imagemArte?: boolean;
   /** Photo the link brought: always the first choice. */
   imagemSite?: string;
+  /** Written by the Auto Pauta: the caption of the post and the name of the source. */
+  legenda?: string;
+  fonte?: string;
   /** Small picture that came with the feed: the one of the page takes its place. */
   miniatura?: string;
   resumo?: string;
@@ -542,6 +546,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
   const [detail, setDetail] = useState<Detail>("programa");
   const [detailOpen, setDetailOpen] = useState(false);
   const [visit, setVisit] = useState(0);
+  const [cards, setCards] = useState<NewsItem[] | null>(null);
   const detailRef = useRef<HTMLDivElement>(null), dragged = useRef<{ bi: number; ni: number } | null>(null);
   const showDetail = (next: Detail) => { setDetail(next); setDetailOpen(true); setVisit(n => n + 1); detailRef.current?.scrollTo?.({ top: 0 }); };
   const openItem = typeof detail === "object" ? blocos[detail.bi]?.noticias[detail.ni] : undefined;
@@ -989,8 +994,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       setAutoSaving(true);
       try {
         const pNome = programas.find(p => p.id === programaId)?.nome || "";
-        let html = `<h2 style="text-align:center;font-weight:bold;">PROGRAMA EXPRESS — ${pNome}</h2>`;
-        if (participantes.length > 0) { html += `<h3 style="font-weight:bold;margin-top:16px;">👥 PARTICIPANTES</h3><ul>`; participantes.forEach(p => { html += `<li><strong>${p.nome}</strong>${p.cargo ? ` — ${p.cargo}` : ""}${p.instagram ? ` (@${p.instagram.replace("@", "")})` : ""}</li>`; }); html += `</ul>`; }
+        let html = scriptTitleHtml(programaNome) + scriptPeopleHtml(participantes);
         if (escaladaList.length > 0) { html += `<h3 style="font-weight:bold;margin-top:16px;">📢 ESCALADA</h3><ul>`; escaladaList.forEach(e => { html += `<li><strong>${e.titulo}</strong></li>`; }); html += `</ul>`; }
         blocos.forEach((b, bi) => { html += `<h3 style="font-weight:bold;margin-top:16px;">📺 BLOCO ${bi + 1}</h3>`; b.noticias.forEach((n, ni) => { if (!n.titulo) return; html += `<div data-news-item="true" style="margin-bottom:12px;"><p><strong>Notícia ${ni + 1}:</strong> ${n.titulo}</p>`; if (n.resumo) html += `<p style="margin-top:4px;font-size:0.9em;opacity:0.9;">${n.resumo}</p>`; if (n.texto_materia) html += `<div style="margin-top:8px;padding:8px;background:#f8fafc;border-left:4px solid #3b82f6;font-size:0.95em;line-height:1.6;">${n.texto_materia.replace(/\n/g, "<br/>")}</div>`; if (n.imagemUrl) html += `<p><em>Imagem:</em> <a href="${n.imagemUrl}">${n.imagemUrl}</a></p>`; html += `</div>`; }); });
         const blocosJson = JSON.stringify({ ...editData?.dadosAdicionais, headlineSettings, monitorMetadata, blocos, participantes, escaladaList, campoFixo });
@@ -1533,50 +1537,10 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     } finally { readingChosen.current = false; }
   };
 
-  const escXml = (value: string | null | undefined) => String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
   const generateXml = (overrideBlocos?: Bloco[], overrideEscalada = escaladaList): string => {
-    const activeBlocos = overrideBlocos || blocos;
-    const now = new Date();
-    const localDateStr = now.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-    const localTimeStr = now.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hour12: false });
     const progObj = programas.find(p => p.id === programaId);
-    const targetDate = localDateStr;
-    const targetHorario = progObj?.horario_inicio?.slice(0, 5) || editData?.horario?.slice(0, 5) || localTimeStr;
-    const targetHorarioFim = progObj?.horario_fim?.slice(0, 5) || "";
-    const nowIso = now.toISOString();
-
-    let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<programaExpress>\n`;
-    xml += `  <programa>${escXml(programaNome)}</programa>\n`;
-    xml += `  <estudio>${escXml(estudio)}</estudio>\n`;
-    xml += `  <data>${targetDate}</data>\n`;
-    xml += `  <horario>${targetHorario}</horario>\n`;
-    xml += `  <hora>${targetHorario}</hora>\n`;
-    xml += `  <hora_inicio>${targetHorario}</hora_inicio>\n`;
-    if (targetHorarioFim) {
-      xml += `  <hora_fim>${targetHorarioFim}</hora_fim>\n`;
-    }
-    xml += `  <horario_geracao>${localTimeStr}</horario_geracao>\n`;
-    xml += `  <atualizado_em>${nowIso}</atualizado_em>\n`;
-    if (participantes.length > 0) { xml += `  <participantes>\n`; participantes.forEach((p) => { xml += `    <item>\n      <nome>${escXml(p.nome)}</nome>\n      <cargo>${escXml(p.cargo)}</cargo>\n      <instagram>${escXml(p.instagram)}</instagram>\n    </item>\n`; }); xml += `  </participantes>\n`; }
-    if (isPodcast) {
-      xml += `  <roteiro>\n`;
-      xml += `    <tituloTarja>${escXml(podcastData.tituloTarja)}</tituloTarja>\n`;
-      xml += `    <subtituloTarja>${escXml(podcastData.subtituloTarja)}</subtituloTarja>\n`;
-      xml += `    <introducao>${escXml(podcastData.introducao)}</introducao>\n`;
-      xml += `    <perguntas>\n`;
-      podcastData.perguntas.filter(p => p.trim()).forEach((p, i) => { xml += `      <pergunta ordem="${i + 1}">${escXml(p)}</pergunta>\n`; });
-      xml += `    </perguntas>\n`;
-      xml += `    <concluindo>${escXml(podcastData.concluindo)}</concluindo>\n`;
-      if (podcastData.apoioImagens.some(u => u.trim())) { xml += `    <apoioImagens>\n`; podcastData.apoioImagens.filter(u => u.trim()).forEach(u => { xml += `      <imagem>${escXml(u)}</imagem>\n`; }); xml += `    </apoioImagens>\n`; }
-      if (podcastData.apoioVideos.some(u => u.trim())) { xml += `    <apoioVideos>\n`; podcastData.apoioVideos.filter(u => u.trim()).forEach(u => { xml += `      <video>${escXml(u)}</video>\n`; }); xml += `    </apoioVideos>\n`; }
-      xml += `  </roteiro>\n`;
-    } else {
-      if (overrideEscalada.length > 0) { xml += `  <escalada>\n`; overrideEscalada.forEach((e, i) => { xml += `    <item ordem="${i + 1}">\n      <titulo>${escXml(e.titulo)}</titulo>\n      <imagem>${escXml(e.imagemUrl)}</imagem>\n    </item>\n`; }); xml += `  </escalada>\n`; }
-      activeBlocos.forEach((b, bi) => { xml += `  <bloco numero="${bi + 1}">\n`; noticiasComCampoFixo(b?.noticias || [], campoFixo, bi === 0).forEach((n: NewsItem, ni) => { if (!n?.titulo) return; xml += `    <noticia ordem="${ni + 1}">\n      <titulo>${escXml(n.titulo)}</titulo>\n      ${headlineSettings.subtitleEnabled ? `<subtitulo>${escXml(n.subtitulo)}</subtitulo>\n      ` : ""}<imagem>${escXml(n.imagemUrl)}</imagem>\n      <resumo>${escXml(n.resumo || "")}</resumo>\n      <texto_materia>${escXml(n.texto_materia || "")}</texto_materia>\n      <escalada>${n.escalada}</escalada>\n    </noticia>\n`; }); xml += `  </bloco>\n`; });
-    }
-    xml += `</programaExpress>`;
-    return xml;
+    return scriptXml({ program: programaNome, studio: estudio, start: progObj?.horario_inicio || editData?.horario, end: progObj?.horario_fim, people: participantes, opening: overrideEscalada, blocks: overrideBlocos || blocos,
+      fixed: campoFixo, subtitle: headlineSettings.subtitleEnabled, podcast: isPodcast ? podcastData : undefined });
   };
 
   const addWeatherInfo = async (bi: number, ni?: number) => {
@@ -1802,8 +1766,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         if (validPerguntas.length > 0) { html += `<h4 style="font-weight:bold;margin-top:12px;">❓ Perguntas</h4><ol>`; validPerguntas.forEach(p => { html += `<li>${p}</li>`; }); html += `</ol>`; }
         if (podcastData.concluindo) html += `<p><strong>Concluindo:</strong> ${podcastData.concluindo}</p>`;
       } else {
-        if (activeEscalada.length > 0) { html += `<h3 style="font-weight:bold;margin-top:16px;">📢 ESCALADA</h3><ul>`; activeEscalada.forEach(e => { html += `<li><strong>${e.titulo}</strong></li>`; }); html += `</ul>`; }
-        activeBlocos.forEach((b, bi) => { html += `<h3 style="font-weight:bold;margin-top:16px;">📺 BLOCO ${bi + 1}</h3>`; b.noticias.forEach((n, ni) => { if (!n.titulo) return; html += `<div data-news-item="true" style="margin-bottom:12px;"><p><strong>Notícia ${ni + 1}:</strong> ${n.titulo}</p>`; if (n.resumo) html += `<p style="margin-top:4px;font-size:0.9em;opacity:0.9;">${n.resumo}</p>`; if (n.texto_materia) html += `<div style="margin-top:8px;padding:8px;background:#f8fafc;border-left:4px solid #3b82f6;font-size:0.95em;line-height:1.6;">${n.texto_materia.replace(/\n/g, "<br/>")}</div>`; if (n.imagemUrl) html += `<p><em>Imagem:</em> <a href="${n.imagemUrl}">${n.imagemUrl}</a></p></div>`; }); });
+        html += scriptNewsHtml(activeEscalada, activeBlocos);
       }
 
       const blocosJson = isPodcast
@@ -2791,6 +2754,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
                       <DropdownMenuItem onSelect={() => addNoticia(bi)}>Notícia</DropdownMenuItem>
                       <DropdownMenuItem disabled={addingWeather} onSelect={() => void addWeatherInfo(bi)}>Previsão do tempo</DropdownMenuItem>
                       <DropdownMenuItem disabled={addingFinance} onSelect={() => void addFinanceInfo(bi)}>Mercado financeiro</DropdownMenuItem>
+                      {localStation() && bloco.noticias.some(n => n.titulo?.trim()) && <DropdownMenuItem className="border-t border-slate-200" onSelect={() => setCards(bloco.noticias.filter(n => n.titulo?.trim()))}>Artes do bloco</DropdownMenuItem>}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
@@ -2817,6 +2781,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
                 imagePending={!isPreparedRoteiroImage(openNews.news.imagemUrl || "", imageOwner)} imageFailed={imageFailures.includes((openNews.news.imagemUrl || "").trim())} edited={field => Boolean(editingId) && editedFields.has(`noticia-${openNews.bi}-${openNews.ni}-${field}`)}
                 inOpening={inOpening(openNews.news)} refreshing={addingWeather || addingFinance} onUpdate={(field, value) => updateNoticia(openNews.bi, openNews.ni, field, value)}
                 onFetchLink={(url, again) => void fetchFromLink(openNews.bi, openNews.ni, url, again)} onRemove={() => removeNoticia(openNews.bi, openNews.ni)}
+                onCard={localStation() ? () => setCards([openNews.news]) : undefined}
                 onRegenerate={() => void (openNews.news.titulo === "Tempo" ? addWeatherInfo : addFinanceInfo)(openNews.bi, openNews.ni)} />}
             </div>
           </div>}
@@ -2824,6 +2789,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           <button type="button" ref={plainCase} onClick={() => setShowSchedulePopup(true)} disabled={saving || !programaId} className={pill + "!h-11 flex-1 bg-[#eaf0fa] text-[14px] text-[#0a2540] hover:bg-[#dbe6f7] sm:flex-none sm:px-6"}><Calendar size={16} />{isPodcast ? "Agendar e salvar" : "Agendar"}</button>
           {!isPodcast && <button type="button" ref={plainCase} onClick={() => { void handleSave(); }} disabled={saving || !programaId} className={pill + "!h-11 flex-1 bg-[#0055ff] text-[14px] text-white hover:bg-[#0047d4] sm:flex-none sm:px-9"}>{saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}{saving ? "Salvando..." : "Salvar"}</button>}
         </div>
+        {cards && <Suspense fallback={null}><CardDialog news={cards.map(n => ({ titulo: n.titulo, subtitulo: n.subtitulo, imagemUrl: n.imagemUrl, imagemArte: n.imagemArte, resumo: n.resumo, texto: n.texto_materia || n.resumo, legenda: n.legenda, fonte: n.fonte }))} onClose={() => setCards(null)} /></Suspense>}
         <AlertDialog open={noticiaParaRemover !== null} onOpenChange={open => { if (!open) setNoticiaParaRemover(null); }}>
           <AlertDialogContent>
             <AlertDialogHeader>

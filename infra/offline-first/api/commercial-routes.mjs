@@ -1,3 +1,4 @@
+import { teamMayKeep } from './team-access.mjs';
 import { createHash,randomUUID } from 'node:crypto';
 import {
   adsCategoriesId, promoScreenId, broadcastId, commercialDomain, commercialUuid, commercialPatch, commercialMediaFields,presenterImages,
@@ -270,6 +271,7 @@ export function registerCommercialRoutes(route, db, active, onCommitted, waitFor
       const [current] = domain==='presenters'
         ? await tx`SELECT version,false AS inactive,data FROM housemix_presenter_catalog WHERE tenant_id=${tenant} AND id=${id}`
         : await tx`SELECT version,inactive,data FROM housemix_commercial_records WHERE tenant_id=${tenant} AND domain=${domain} AND id=${id}`;
+      if (domain==='station-content'&&!teamMayKeep(req.teamModules,patch.kind,current?.data?.kind)) return {status:403,error:'team_write_forbidden'};
       if ((current?.version??0)!==expectedVersion || current?.inactive || (inactive && !current)) return {status:409,error:'commercial_version_conflict'};
       if(tpText&&current?.data.ativo!==true)
         return {status:400,error:'invalid_commercial_operation'};

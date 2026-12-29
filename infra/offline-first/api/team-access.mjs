@@ -34,7 +34,7 @@ const WRITES = {
   promotions: ["promocoes"], campaigns: ["preroll"], "ads-categories": ["preroll"], broadcast: ["broadcast"], "studio-web": ["cenario"], "studio-images": ["cenario"],
   teleprompters: ["tp"], "promo-screen": ["configtelapromo"], "poll-history": ["enquete"], "battle-history": ["batalha"], "quiz-history": ["quiz"],
   "sorteio-premios": ["sorteios"], "sorteio-sorteios": ["sorteios"], "sorteio-premio-programas": ["sorteios"], ouvintes: ["ouvintes"], channels: ["playerconfig"],
-  "station-content": ["site", "atendimento", "redessociais"], "station-settings": ["previsao", "cenario", "linkbio", "noticias"],
+  "station-content": ["site", "atendimento", "redessociais", "noticias"], "station-settings": ["previsao", "cenario", "linkbio", "noticias"],
 };
 export function teamMayWrite(modules, method, path) {
   const has = list => list.some(name => modules.includes(name));
@@ -52,6 +52,9 @@ export function teamMayWrite(modules, method, path) {
   if (/^\/v1\/interactivity\//.test(path)) return has(["enquete", "batalha", "quiz", "telapromo"]);
   return false;
 }
+
+/** The journalism function shares the store of the site: it only changes its own records. */
+export const teamMayKeep = (modules, ...kinds) => !modules || ["site", "atendimento", "redessociais"].some(name => modules.includes(name)) || kinds.filter(Boolean).every(kind => String(kind).startsWith("news_"));
 
 export async function ensureTeam(db) {
   for (const { id, slug, name } of await db`SELECT id,slug,display_name AS name FROM tenants WHERE status='active' LIMIT 5`) {
@@ -134,6 +137,7 @@ export function registerTeamAccess(app, db, authenticateDevice, resolveSession, 
         LEFT JOIN housemix_team_access a ON a.tenant_id=o.tenant_id AND 'equipe:'||a.profile=o.user_subject
         WHERE s.session_hash=${createHash("sha256").update(req.get("x-housemix-operator-session")).digest()} AND s.user_subject LIKE 'equipe:%' LIMIT 1`;
       if (row && !teamMayWrite(row.modules ?? [], req.method, req.baseUrl + req.path)) return res.status(403).json({ error: "team_write_forbidden" });
+      if (row) req.teamModules = row.modules ?? [];
       next();
     } catch { res.status(503).json({ error: "database_unavailable" }); }
   });

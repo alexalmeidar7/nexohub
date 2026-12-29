@@ -24,6 +24,7 @@ import {supabase} from "@/integrations/supabase/client";
 import {LocalStationAuth} from "@/hooks/useAuth";
 import {installLocalSupabase} from "@/lib/localSupabase";
 import {STATION_SETTINGS_ID} from "@/lib/vmixData";
+import {startAutoPauta} from "@/lib/autoPauta";
 import {createPortal} from "react-dom";
 import WindowDock from "./WindowDock";
 import OnlineApproval from "./OnlineApproval";
@@ -45,7 +46,7 @@ const BlitzPage=lazy(()=>import("./BlitzPage"));
 const PlayerAdsPage=lazy(()=>import("./PlayerAdsPage"));
 const ApresentadorForm=lazy(()=>import("./ApresentadorForm"));
 const ConfiguracoesPage=lazy(()=>import("./ConfiguracoesPage"));
-const RoteiroPrograma=lazy(()=>import("./RoteiroPrograma"));
+const JornalismoPage=lazy(()=>import("./jornalismo/JornalismoPage"));
 const EnquetePage=lazy(()=>import("./EnquetePage"));
 const BatalhaMusicalPage=lazy(()=>import("./BatalhaMusicalPage"));
 const QuizPage=lazy(()=>import("./QuizPage"));
@@ -78,11 +79,11 @@ const FloatingOnAirPresenter=lazy(()=>import("./FloatingOnAirPresenter"));
 // The online House Mix pages (same keys and window titles as the online Dashboard) and the local module behind each.
 type LocalModule="programs"|"presenters"|"agenda"|"scripts"|"clients"|"blitz"|"logos"|"citations"|"promotions"|"campaigns"|
   "broadcast"|"studio-images"|"studio-web"|"teleprompters"|"promo-screen"|"sorteios"|"audience"|"reports"|"poll"|"battle"|"quiz";
-const localPages:Record<string,{title:string;module:LocalModule;wide?:boolean}>={
+const localPages:Record<string,{title:string;module:LocalModule;wide?:boolean;full?:boolean}>={
   programas:{title:"HOUSE MIX – CADASTRO DE PROGRAMAS",module:"programs"},
   apresentadores:{title:"HOUSE MIX – CADASTRO DE PARTICIPANTES",module:"presenters"},
   agenda:{title:"HOUSE MIX – AGENDA",module:"agenda"},
-  noticias:{title:"HOUSE MIX – ROTEIRO DE PROGRAMA",module:"scripts"},
+  noticias:{title:"HOUSE MIX – JORNALISMO",module:"scripts",full:true},
   clientes:{title:"HOUSE MIX – CADASTRO DE CLIENTES",module:"clients"},
   blitz:{title:"HOUSE MIX – BLITZ PROMOCIONAIS",module:"blitz"},
   logos:{title:"HOUSE MIX – LOGOS DOS PATROCINADORES",module:"logos"},
@@ -121,7 +122,7 @@ function usePhone(){
   return phone;
 }
 const pageTitles:Record<string,string>={programas:"Cadastro de Programas",apresentadores:"Cadastro de Participantes",agenda:"Agenda",
-  noticias:"Roteiro de Programa",clientes:"Cadastro de Clientes",blitz:"Blitz Promocionais",logos:"Comercial — Logos",
+  noticias:"Jornalismo",clientes:"Cadastro de Clientes",blitz:"Blitz Promocionais",logos:"Comercial — Logos",
   testemunhais:"Comercial — Citações",promocoes:"Comercial — Promoções",preroll:"ADS",broadcast:"vMix — Broadcast",cenario:"vMix — Cenários",
   tp:"Ferramentas — TP",configtelapromo:"Comercial — Config Tela Promo",sorteios:"Sorteios",relatorios:"Relatórios",enquete:"vMix — Enquete",
   batalha:"vMix — Batalha Musical",quiz:"vMix — Quiz",musica:"Música no Ar",vmix:"vMix — Controle de Transmissão"};
@@ -384,6 +385,9 @@ export default function LocalHouseMixWorkspace(){
     return pages&&isOnline()?new Set([...pages].filter(name=>!stationOnly.has(name))):pages;
   },[team,boundTeam]);
   const phone=usePhone();
+  // Auto Pauta: only the principal reads the sources, with any page open.
+  const reads=stationSession&&programLogins>0&&badge==="P"&&!allowed&&!isOnline();
+  useEffect(()=>reads?startAutoPauta():undefined,[reads]);
 
   if(account==="checking")return <div className="min-h-screen" style={{backgroundColor:"#080d18"}}/>;
   if(account==="signed-out")return <LoginScreen onLocalSignIn={refreshAccount}/>;
@@ -456,7 +460,7 @@ export default function LocalHouseMixWorkspace(){
                 switch(module){
                   // The online House Mix screens, unchanged: only the database behind them is the local one.
                   case "presenters": return original(<ApresentadorForm {...online}/>);
-                  case "scripts": return original(<RoteiroPrograma {...online}/>);
+                  case "scripts": return original(<JornalismoPage {...online}/>);
                   case "poll": return original(<EnquetePage {...online}/>);
                   case "battle": return original(<BatalhaMusicalPage {...online}/>);
                   case "quiz": return original(<QuizPage {...online}/>);
@@ -489,8 +493,8 @@ export default function LocalHouseMixWorkspace(){
                   default: return null;
                 }
               };
-              return windows&&createPortal(opened.filter(name=>localPages[name]).map(name=><HouseMixWindow key={name} title={localPages[name].title} wide={localPages[name].wide} isOpen={page===name} onClose={()=>close(name)} onMinimize={minimize}>
-                <div className="w-full space-y-8 text-slate-900" style={{fontFamily:"'Montserrat', sans-serif"}}><Suspense fallback={<ModulePageSkeleton variant="form"/>}>{screen(localPages[name].module)}</Suspense></div>
+              return windows&&createPortal(opened.filter(name=>localPages[name]).map(name=><HouseMixWindow key={name} title={localPages[name].title} wide={localPages[name].wide} bodyClassName={localPages[name].full?"min-h-0 flex-1 overflow-hidden rounded-b-2xl bg-[#f8fafc]":undefined} isOpen={page===name} onClose={()=>close(name)} onMinimize={minimize}>
+                <div className={"w-full text-slate-900 "+(localPages[name].full?"h-full":"space-y-8")} style={{fontFamily:"'Montserrat', sans-serif"}}><Suspense fallback={<ModulePageSkeleton variant="form"/>}>{screen(localPages[name].module)}</Suspense></div>
               </HouseMixWindow>),windows);
             }}/>
       </Suspense></div>

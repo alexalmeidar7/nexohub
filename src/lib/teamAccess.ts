@@ -14,7 +14,7 @@ export const TEAM_NAMES: Record<TeamProfile, { name: string; about: string; colo
 /** Only functions that open in the offline House Mix. */
 export const TEAM_MODULES: { group: string; items: [key: string, label: string][] }[] = [
   { group: "Cadastros", items: [["programas", "Programas"], ["apresentadores", "Participantes"], ["ouvintes", "Ouvintes"], ["clientes", "Clientes"], ["previsao", "Cidade Tempo"]] },
-  { group: "Roteiro, música e agenda", items: [["noticias", "Roteiro"], ["musica", "Música no Ar"], ["agenda", "Agenda"], ["blitz", "Blitz"], ["sorteios", "Sorteios"]] },
+  { group: "Roteiro, música e agenda", items: [["noticias", "Jornalismo"], ["musica", "Música no Ar"], ["agenda", "Agenda"], ["blitz", "Blitz"], ["sorteios", "Sorteios"]] },
   { group: "Comercial", items: [["testemunhais", "Citações"], ["promocoes", "Promoções"], ["logos", "Logos"], ["preroll", "Anúncios"], ["telapromo", "Tela do locutor"], ["configtelapromo", "Config da tela do locutor"]] },
   { group: "vMix", items: [["broadcast", "Broadcast"], ["cenario", "Cenários"], ["enquete", "Enquete"], ["batalha", "Batalha Musical"], ["quiz", "Quiz"]] },
   { group: "Site e atendimento", items: [["site", "Gestor de site"], ["playerconfig", "Player"], ["linkbio", "Link Bio"], ["redessociais", "Redes Sociais"], ["atendimento", "Atendimento"]] },

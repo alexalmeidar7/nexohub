@@ -115,7 +115,7 @@ export function stationTables(request: LocalProgramsRequest, settingsId: string)
     ...localMusicTables(),
     // Gestor de Site and WhatsApp.
     ...siteTables(request),
-    xml_upload_history: here, prompt_templates: here, programa_automacoes: here, custom_news_sites: here,
+    xml_upload_history: here, prompt_templates: here, programa_automacoes: here,
     selected_news: here, selected_cotacoes: here, escalada_news: here,
     news_cache: { rows: () => [], ignoreWrites: true },
   };

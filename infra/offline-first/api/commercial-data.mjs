@@ -37,7 +37,9 @@ export function prepareChannel(row) {
 }
 // Site (settings, news, categories, banners, server and history) and WhatsApp (flows, contacts, campaigns): one record each.
 export const contentDomains = Object.freeze({ 'station-content':'site_config' });
-export const contentKinds = ['site_config','site_noticias','site_categorias','site_banners','site_deploy_config','site_deploy_history','wa_flows','wa_contacts','wa_messages','wa_broadcasts'];
+export const contentKinds = ['site_config','site_noticias','site_categorias','site_banners','site_deploy_config','site_deploy_history','wa_flows','wa_contacts','wa_messages','wa_broadcasts',
+  // Jornalismo: sources of the news, what the Auto Pauta brought and its settings (with the brand of the cards).
+  'news_sources','news_pauta','news_auto'];
 function contentPatch(input) {
   const { kind, row } = input;
   return Object.keys(input).length === 2 && contentKinds.includes(kind) && row && typeof row === 'object' && !Array.isArray(row) &&

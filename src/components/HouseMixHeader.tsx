@@ -721,7 +721,7 @@ export default function HouseMixHeader({
                       currentPage === "noticias" ? "nexo-menu-active text-white font-bold bg-[#0846ba]" : "text-slate-200 hover:text-white hover:bg-white/10"
                     }`}
                   >
-                    <FileText size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>roteiro</span>
+                    <FileText size={13} strokeWidth={1.7} className="nexo-menu-icon shrink-0" aria-hidden="true"/><span>jornalismo</span>
                   </button>
                 ),
               },
