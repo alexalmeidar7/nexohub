@@ -34,3 +34,20 @@ describe("local automation reader",()=>{
     }finally{runtime.stop();vi.useRealTimers();}
   });
 });
+
+it("lê a linha Event 00 do MediaTouch em qualquer rádio, com a hora do arquivo",()=>{
+  const entry=(event:string,title:string,artist:string,time:string,ms="268657")=>`<Entry Event="${event}" Type="Playing" Category="INT" Id="1" Title="${title}" Artist="${artist}" Album="" Duration="${ms}" StartTime="${time}"/>`;
+  const file=(...rows:string[])=>`<PlayList>\n${rows.join("\n")}\n</PlayList>`,at=new Date(2026,11,27,22,1,25).getTime(),now=at+35000;
+  const old=entry("01","TEMPO AO TEMPO (MAI17)","LUCAS E ORELHA","Dom Dez 27 21:57:52 2026");
+  const read=(content:string,previous:any=null,time=now)=>observeLocalTrack("0f7a1f7e-0000-4000-8000-000000000001",{content,lastModified:time},previous,time);
+  const first=read(file(entry("00","Nothing Else Matters","Lionel Richie","Dom Dez 27 22:01:25 2026"),old))!;
+  expect(first.track).toMatchObject({musica:"Nothing Else Matters",artista:"Lionel Richie",duration_seconds:269,start_ms:at});
+  expect(read(file(entry("00","Nothing Else Matters","Lionel Richie","Dom Dez 27 22:01:25 2026"),old),first.observation)).toBeNull();
+  // A ordem das linhas não importa, e o "&" chega certo.
+  const next=read(file(old,entry("00","Eduardo &amp; Mônica","Legião Urbana","Dom Dez 27 22:05:54 2026","8000")),first.observation,at+270000)!;
+  expect(next.track).toMatchObject({musica:"Eduardo & Mônica",artista:"Legião Urbana",duration_seconds:8});
+  // Relógio da automação atrasado: a música nova entra pela hora em que o arquivo foi escrito; arquivo velho continua fora.
+  const late=file(entry("00","Fixação","Kid Abelha","Dom Dez 27 22:00:50 2026"));
+  expect(read(late,first.observation,at+60000)!.track).toMatchObject({musica:"Fixação",start_ms:at+60000});
+  expect(observeLocalTrack("x",{content:late,lastModified:at-1000},first.observation,at+60000)).toBeNull();
+});

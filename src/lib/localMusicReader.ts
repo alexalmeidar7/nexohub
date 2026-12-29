@@ -26,11 +26,13 @@ export function observeLocalTrack(owner:string,source:SourceRead,previous:Observ
   if(artista.length>500||musica.length>500)throw Error("Metadados da automação excedem o limite");
   const key=musicKey(artista,musica);
   const explicit=sourceStartMs(parseHorarioToTimestamp(parsed.horario));
-  const credible=explicit&&explicit<=now+5000&&now-explicit<43200000?explicit:0;
+  let credible=explicit&&explicit<=now+5000&&now-explicit<43200000?explicit:0;
   const minRepeat=Math.max(30000,Math.min(120000,(parsed.duracao||180)*750));
   if(previous&&key===previous.key&&(!credible||credible<previous.start+minRepeat))return null;
   const mtime=sourceStartMs(source.lastModified);
   const observed=mtime&&mtime<=now+5000?mtime:now;
+  // Another song in a file just written, with an earlier time: the clock of the automation computer is late. The file's own time counts.
+  if(previous&&credible&&credible<=previous.start&&key!==previous.key&&mtime>previous.start)credible=0;
   // Never fabricate a newer timestamp for a demonstrably old automation record.
   if(previous&&credible&&credible<=previous.start)return null;
   if(previous&&!credible&&mtime&&mtime<previous.start)return null;
