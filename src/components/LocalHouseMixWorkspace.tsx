@@ -22,9 +22,10 @@ import {setLocalStationDatabase} from "@/lib/stationDatabaseService";
 import LoginScreen from "./LoginScreen";
 import {supabase} from "@/integrations/supabase/client";
 import {LocalStationAuth} from "@/hooks/useAuth";
-import {installLocalSupabase} from "@/lib/localSupabase";
+import {installLocalSupabase,localStationRequest} from "@/lib/localSupabase";
 import {STATION_SETTINGS_ID} from "@/lib/vmixData";
 import {startAutoPauta} from "@/lib/autoPauta";
+import {startWholeHours} from "@/lib/wholeHours";
 import {createPortal} from "react-dom";
 import WindowDock from "./WindowDock";
 import OnlineApproval from "./OnlineApproval";
@@ -388,6 +389,8 @@ export default function LocalHouseMixWorkspace(){
   // Auto Pauta: only the principal reads the sources, with any page open.
   const reads=stationSession&&programLogins>0&&badge==="P"&&!allowed&&!isOnline();
   useEffect(()=>reads?startAutoPauta():undefined,[reads]);
+  // Hours of the programmes to the full hour, once per station.
+  useEffect(()=>{const request=localStationRequest();return reads&&request?startWholeHours(request):undefined;},[reads]);
 
   if(account==="checking")return <div className="min-h-screen" style={{backgroundColor:"#080d18"}}/>;
   if(account==="signed-out")return <LoginScreen onLocalSignIn={refreshAccount}/>;

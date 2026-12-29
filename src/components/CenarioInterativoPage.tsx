@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import { SealBackgroundPicker, sealBackground, type SealBackgroundConfig } from "@/components/SealBackgroundPicker";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -1132,7 +1133,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
       const now = new Date();
       // Timezone São Paulo
       const parts = new Intl.DateTimeFormat("en-US", {
-        timeZone: "America/Sao_Paulo",
+        timeZone: stationZone(),
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
@@ -1152,9 +1153,9 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
         "sexta-feira": "Sexta",
         sábado: "Sábado",
       };
-      const dayRaw = new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", weekday: "long" }).format(now).toLowerCase();
+      const dayRaw = new Intl.DateTimeFormat("pt-BR", { timeZone: stationZone(), weekday: "long" }).format(now).toLowerCase();
       const today = dayNameMap[dayRaw] || "Segunda";
-      const dateStr = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+      const dateStr = new Intl.DateTimeFormat("en-CA", { timeZone: stationZone(), year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
       const parseTimeToSec = (t: string | null | undefined): number => {
         if (!t) return -1;
@@ -1254,7 +1255,7 @@ export default function CenarioInterativoPage({ effectiveUserId }: { effectiveUs
           }
           const start = parseTimeToSec(p.horario_inicio);
           const end = parseTimeToSec(p.horario_fim);
-          return start >= 0 && end >= 0 && start <= nowSeconds && end <= nowSeconds && p.id !== onAir?.id;
+          return start >= 0 && end > start && end <= nowSeconds && p.id !== onAir?.id;
         })
         .sort((a, b) => parseTimeToSec(b.horario_fim) - parseTimeToSec(a.horario_fim))[0];
       setPreviousProgram(completedProgram ? { nome: completedProgram.nome, horario_inicio: completedProgram.horario_inicio, horario_fim: completedProgram.horario_fim } : null);

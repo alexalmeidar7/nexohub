@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import { applyLocalOnAirXml } from "./desktopLocalOnAir";
 type Desktop = NonNullable<Window["houseMixDesktop"]>;
 export interface PromotionBanner {
@@ -44,7 +45,7 @@ function readBanners(slug: string): LocalBanner[] {
 /** The 5-second disk timer is needed only for multiple eligible local banners. */
 export function hasRotatingPromotionBanners(slug: string, now = Date.now()) {
   const today = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit",
+    timeZone: stationZone(), year: "numeric", month: "2-digit", day: "2-digit",
   }).format(now);
   return readBanners(slug).filter(b => (!b.start || b.start <= today) &&
     (!b.end || b.end >= today)).length > 1;
@@ -56,7 +57,7 @@ export async function cachePromotionBanners(
   desktop: Pick<Desktop, "cacheImageFileUrl" | "getCachedImageFileUrl">,
   now = Date.now(),
 ) {
-  const today = new Intl.DateTimeFormat("en-CA", {timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+  const today = new Intl.DateTimeFormat("en-CA", {timeZone: stationZone(),year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
   const eligible = (p: PromotionBanner) => (!p.data_inicio || p.data_inicio <= today) && (!p.data_fim || p.data_fim >= today);
   const rows = promotions.filter(p => p.user_id === ownerId && (!p.data_fim || p.data_fim >= today)).sort((a, b) => a.id.localeCompare(b.id));
   const previous = new Map(readBanners(slug).map(b => [b.id, b]));
@@ -109,7 +110,7 @@ export function applyLocalPromotionBanner(xml: string, slug: string, now = Date.
     try { if (!localStorage.getItem(key(slug))) return xml; }
     catch { return xml; }
   }
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: stationZone(), year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
   const banners = readBanners(slug).filter(b => (!b.start || b.start <= today) && (!b.end || b.end >= today));
   const url = banners.length ? banners[Math.floor(now / BANNER_DURATION_MS) % banners.length].url : "";
   const escaped = url.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

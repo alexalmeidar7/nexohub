@@ -1,3 +1,5 @@
+import { stationNow } from "@/lib/stationZone";
+import { hourSeconds, onAirAt, sameHours } from "@/lib/programHours";
 import { useState, useEffect, useRef, useMemo, memo } from "react";
 import { X, Clock, Calendar, Loader2 } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -94,7 +96,7 @@ function DashboardGradeDialog({ open, onOpenChange, effectiveUserId }: Props) {
     }
   }, [loading, programas]);
 
-  const now = new Date();
+  const now = stationNow();
   const diaAtual = DIAS_MAP_FULL[now.getDay()];
   const currentTimeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`;
   const weekStart = startOfWeek(now, { weekStartsOn: 1 });
@@ -132,7 +134,7 @@ function DashboardGradeDialog({ open, onOpenChange, effectiveUserId }: Props) {
       const dias = p.diasSemana.map(d => dayShortToFull[d] || d);
       
       // Overlap logic: program starts before slot ends AND program ends after slot starts
-      const overlaps = p.horarioInicio < nextSlotTime && p.horarioFim > slotTime;
+      const overlaps = sameHours({ start: p.horarioInicio, end: p.horarioFim }, { start: slotTime, end: nextSlotTime });
       return dias.includes(dia) && overlaps;
     });
 
@@ -143,7 +145,7 @@ function DashboardGradeDialog({ open, onOpenChange, effectiveUserId }: Props) {
     if (variable) return variable;
 
     // Priority: show program that starts in this slot if any
-    const startsInSlot = matching.find(p => p.horarioInicio >= slotTime && p.horarioInicio < nextSlotTime);
+    const startsInSlot = matching.find(p => hourSeconds(p.horarioInicio) >= hourSeconds(slotTime) && hourSeconds(p.horarioInicio) < hourSeconds(slotTime) + 1800);
     if (startsInSlot) return startsInSlot;
 
     // Otherwise show fixed (non-variable) program
@@ -263,7 +265,7 @@ function DashboardGradeDialog({ open, onOpenChange, effectiveUserId }: Props) {
                         const cellData = spanMap[key];
                         if (!cellData) return <td key={dia} className="px-1 py-1 rounded-lg" />;
                         const { prog, rowSpan } = cellData;
-                        const isOnAir = prog && dia === diaAtual && currentTimeStr >= prog.horarioInicio && currentTimeStr < prog.horarioFim;
+                        const isOnAir = prog && dia === diaAtual && onAirAt(prog.horarioInicio, prog.horarioFim, hourSeconds(currentTimeStr));
                         const presenterName = getPresenterName(prog.apresentadorId);
                         return (
                           <td key={dia} rowSpan={rowSpan}

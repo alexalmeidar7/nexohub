@@ -1,3 +1,4 @@
+import { hourSeconds, onAirAt } from "@/lib/programHours";
 import {stationChannels,videoSourceKey,isRegisteredPositivaCast} from "@/components/player/tv/r30Channels";
 import {installWebSmartAudio} from "@/components/player/tv/r09SmartAudio";
 import { gatewayEnabled } from "@/lib/houseMixGateway";
@@ -369,7 +370,7 @@ function getCurrentProgram(programas: Programa[]): Programa | null {
       if (!p.ativo) return false;
       const dias = p.dias_semana || [];
       const inDay = dias.length === 0 || dias.includes(todayShort) || dias.includes(todayFull);
-      return inDay && currentTime >= p.horario_inicio.slice(0, 5) && currentTime < p.horario_fim.slice(0, 5);
+      return inDay && onAirAt(p.horario_inicio, p.horario_fim, hourSeconds(currentTime));
     }) || null
   );
 }
@@ -380,7 +381,7 @@ function getNextProgram(programas: Programa[], current: Programa | null): Progra
   const todayShort = DAY_MAP_SHORT[now.getDay()];
   const todayFull = DAY_MAP_FULL[now.getDay()];
 
-  const afterTime = current ? current.horario_fim.slice(0, 5) : currentTime;
+  const afterTime = !current ? currentTime : hourSeconds(current.horario_fim) > hourSeconds(current.horario_inicio) ? current.horario_fim.slice(0, 5) : "24:00";
   const todayNext = programas
     .filter((p) => p.ativo && p.horario_inicio.slice(0, 5) >= afterTime)
     .filter((p) => {
@@ -413,9 +414,8 @@ function getProgramProgress(prog: Programa | null): number {
   const [sh, sm] = prog.horario_inicio.split(":").map(Number);
   const [eh, em] = prog.horario_fim.split(":").map(Number);
   const startMin = sh * 60 + sm;
-  const endMin = eh * 60 + em;
+  const endMin = eh * 60 + em + (eh * 60 + em <= startMin ? 1440 : 0);
   const nowMin = now.getHours() * 60 + now.getMinutes();
-  if (endMin <= startMin) return 50;
   return Math.min(100, Math.max(0, ((nowMin - startMin) / (endMin - startMin)) * 100));
 }
 

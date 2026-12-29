@@ -1,3 +1,4 @@
+import {stationZone} from "./station-zone.mjs";
 import { stationComputer, stationEditor } from "./station-writers.mjs";
 import { fmScriptXml } from "./script-fm-xml.mjs";
 
@@ -219,7 +220,7 @@ export function registerScriptRoutes(route, db, active, onCommitted) {
     `;
     if (!current) return res.status(409).json({ error: "script_version_conflict" });
     const publishedAt = new Date().toISOString();
-    const xml = fmScriptXml(current.data, publishedAt);
+    const xml = fmScriptXml(current.data, publishedAt, await stationZone(db, tenant));
     if (!xml) return res.status(422).json({ error: "script_not_ready_for_fm" });
     return res.json({ xml, slug: current.slug, publishedAt });
   });

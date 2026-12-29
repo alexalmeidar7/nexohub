@@ -1,3 +1,5 @@
+import { stationNow } from "@/lib/stationZone";
+import { carriesOver, hoursSpan, onAirAt, secondsNow } from "@/lib/programHours";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { Radio, ChevronRight, Clock, Loader2, ArrowRight, Mic, Music, User } from "lucide-react";
 import { getApresentadores } from "./ApresentadorForm";
@@ -139,31 +141,21 @@ export async function getProgramas(userId?: string, userEmail?: string | null): 
 }
 
 export function findCurrentProgram(programas: Programa[]): { programa: Programa; progress: number } | null {
-  const now = new Date();
-  const diaAtual = DIAS_MAP[now.getDay()];
-  const horaAtual = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-
-  for (const p of programas) {
-    if (p.diasSemana.includes(diaAtual) && horaAtual >= p.horarioInicio && horaAtual < p.horarioFim) {
-      const [sh, sm] = p.horarioInicio.split(":").map(Number);
-      const [eh, em] = p.horarioFim.split(":").map(Number);
-      const startMin = sh * 60 + sm;
-      const endMin = eh * 60 + em;
-      const currentMin = now.getHours() * 60 + now.getMinutes();
-      const progress = Math.min(100, Math.max(0, ((currentMin - startMin) / (endMin - startMin)) * 100));
-      return { programa: p, progress };
-    }
-  }
-  return null;
+  const now = stationNow(), seconds = secondsNow(now), today = DIAS_MAP[now.getDay()], yesterday = DIAS_MAP[(now.getDay() + 6) % 7];
+  const running = programas.find(p => p.diasSemana.includes(today) && onAirAt(p.horarioInicio, p.horarioFim, seconds));
+  const found = running ?? programas.find(p => p.diasSemana.includes(yesterday) && carriesOver(p.horarioInicio, p.horarioFim, seconds));
+  const span = found && hoursSpan(found.horarioInicio, found.horarioFim); if (!found || !span) return null;
+  const at = running ? seconds : seconds + 86_400;
+  return { programa: found, progress: Math.min(100, Math.max(0, ((at - span.from) / (span.to - span.from)) * 100)) };
 }
 
 function findNextPrograms(programas: Programa[], count: number): Programa[] {
-  const now = new Date();
+  const now = stationNow();
   const diaAtual = DIAS_MAP[now.getDay()];
   const horaAtual = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
 
   const todays = programas
-    .filter(p => p.diasSemana.includes(diaAtual) && p.horarioInicio > horaAtual)
+    .filter(p => p.diasSemana.includes(diaAtual) && p.horarioInicio.slice(0, 5) > horaAtual)
     .sort((a, b) => a.horarioInicio.localeCompare(b.horarioInicio));
 
   if (todays.length >= count) {
@@ -412,8 +404,8 @@ export default function OnAirWidget({ compact = false, nextProgram, effectiveUse
     if (!onAir) return;
     const [eh, em] = onAir.programa.horarioFim.split(":").map(Number);
     const check = () => {
-      const now = new Date();
-      const endMin = eh * 60 + em;
+      const now = stationNow();
+      const endMin = eh * 60 + em || 1440;
       const curMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
       const remainingSec = Math.round((endMin - curMin) * 60);
       if (remainingSec <= 60 && remainingSec > -5) {

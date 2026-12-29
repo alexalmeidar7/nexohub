@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import RoteiroFileMonitor from "./RoteiroFileMonitor";
 import { DEFAULT_HEADLINE_SETTINGS, normalizeHeadlineSettings, fitRoteiroText, complementarySubtitle, type RoteiroHeadlineSettings, type ImportedRoteiro } from "@/lib/roteiroImportSettings";
 import { imageForRoteiroSave, restorePendingRoteiroImage, type RoteiroImageFields } from "@/lib/roteiroImagePersistence";
@@ -1810,8 +1811,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       const tickertitulos = allTitles.join("  •  ");
 
       const now = new Date();
-      const localDateStr = now.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
-      const localTimeStr = now.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hour12: false });
+      const localDateStr = now.toLocaleDateString("en-CA", { timeZone: stationZone() });
+      const localTimeStr = now.toLocaleTimeString("pt-BR", { timeZone: stationZone(), hour: "2-digit", minute: "2-digit", hour12: false });
       const nowIso = now.toISOString();
 
       const ownerId = effectiveUserId || user.id;

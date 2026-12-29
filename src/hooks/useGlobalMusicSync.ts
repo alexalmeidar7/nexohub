@@ -1,4 +1,5 @@
 // HOUSEMIX_PENDING_20261204
+import { stationZone } from "@/lib/stationZone";
 import { recordOfflinePlay, flushOfflinePlays } from "@/lib/musicOfflineJournal";
 // HOUSEMIX_MUSIC_AUTHORITY_20261203
 import { decodeMusicBytes } from "@/lib/musicByteEncoding";
@@ -265,9 +266,9 @@ export function useGlobalMusicSync(overrideUserId?: string | null, enabled: bool
         // Keep the existing online history path usable before the journal RPC is deployed.
         // The journal still retains distinct starts for replay, and existing rows are immutable.
         const date = new Date(start);
-        const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo" }).format(date);
+        const day = new Intl.DateTimeFormat("sv-SE", { timeZone: stationZone() }).format(date);
         const time = new Intl.DateTimeFormat("pt-BR", {
-          timeZone: "America/Sao_Paulo", timeStyle: "medium", hourCycle: "h23",
+          timeZone: stationZone(), timeStyle: "medium", hourCycle: "h23",
         }).format(date);
         const key = day + "|" + musicKey(track.artista, track.titulo);
         if (lastHistoryKey !== key) {

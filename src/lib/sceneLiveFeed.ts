@@ -1,11 +1,11 @@
+import { stationZone } from "@/lib/stationZone";
 import { supabase } from "@/integrations/supabase/client";
 import type { SceneLive } from "./sceneLayers";
 
 const FEED_INTERVAL_MS = 8_000;
-const timezone = "America/Sao_Paulo";
-const dateFormat = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" });
-const dayFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: timezone, weekday: "long" });
-const timeFormat = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const dateFormat = (timezone: string) => new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" });
+const dayFormat = (timezone: string) => new Intl.DateTimeFormat("pt-BR", { timeZone: timezone, weekday: "long" });
+const timeFormat = (timezone: string) => new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 type Listener = (data: SceneLive) => void;
 type Feed = { listeners: Set<Listener>; data?: SceneLive; timer?: ReturnType<typeof setTimeout>; controller: AbortController };
 const feeds = new Map<string, Feed>();
@@ -13,13 +13,13 @@ const feeds = new Map<string, Feed>();
 async function refresh(uid: string, feed: Feed) {
   const started = Date.now();
   try {
-    const now = new Date(started);
-    const day = dayFormat.format(now).replace(/-feira$/, "");
+    const now = new Date(started), zone = stationZone();
+    const day = dayFormat(zone).format(now).replace(/-feira$/, "");
     const params = new URLSearchParams({
       uid,
-      date: dateFormat.format(now),
+      date: dateFormat(zone).format(now),
       day: day.charAt(0).toUpperCase() + day.slice(1),
-      time: timeFormat.format(now),
+      time: timeFormat(zone).format(now),
     });
     const { data, error } = await supabase.functions.invoke(`public-cenario-data?${params}`, { method: "GET", signal: feed.controller.signal });
     if (feeds.get(uid) === feed && !error && data?.ok) {

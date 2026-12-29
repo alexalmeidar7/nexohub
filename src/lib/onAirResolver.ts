@@ -5,8 +5,8 @@
  *
  * Regras:
  *  - Se AGORA está dentro de [inicio, fim) → programa atual.
- *  - Se AGORA está a <= PRELOAD_SECONDS do fim do atual E existe um próximo
- *    no MESMO DIA começando dentro de 120s após o fim → devolve o próximo.
+ *  - Quando o próximo começa na mesma hora em que o atual termina, a troca é exatamente nessa hora.
+ *  - Se sobra um vão de até 120s entre os dois, o próximo entra no último minuto do atual.
  *  - Se NÃO há atual mas existe um próximo no mesmo dia começando em <= PRELOAD_SECONDS
  *    → devolve o próximo (evita gap na virada).
  *
@@ -37,6 +37,9 @@ function toSec(hhmm: string): number {
   const [h, m] = String(hhmm).slice(0, 5).split(":").map(Number);
   return (h || 0) * 3600 + (m || 0) * 60;
 }
+
+/** The end after the start: "00:00" is midnight, and an earlier hour is already the next day. */
+const endSec = (p: ProgramLike) => { const fim = toSec(p.horario_fim); return fim <= toSec(p.horario_inicio) ? fim + 86400 : fim; };
 
 /**
  * Retorna { weekday, hour, minute, second } para o `date` no `timezone` IANA.
@@ -101,10 +104,13 @@ export function resolveEffectiveOnAir<T extends ProgramLike>(
 
   const todays = programas
     .filter((p) => matchesDay(p.dias_semana, dayFull))
-    .map((p) => ({ p, ini: toSec(p.horario_inicio), fim: toSec(p.horario_fim) }))
+    .map((p) => ({ p, ini: toSec(p.horario_inicio), fim: endSec(p) }))
     .sort((a, b) => a.ini - b.ini);
+  // A programme of last night that goes on after midnight.
+  const lateShow = programas.filter((p) => matchesDay(p.dias_semana, DIAS_MAP[(weekday + 6) % 7]))
+    .map((p) => ({ p, ini: toSec(p.horario_inicio) - 86400, fim: endSec(p) - 86400 })).find((e) => nowSec < e.fim);
 
-  const currentEntry = todays.find((e) => nowSec >= e.ini && nowSec < e.fim);
+  const currentEntry = todays.find((e) => nowSec >= e.ini && nowSec < e.fim) ?? lateShow;
 
   let current: T | null = null;
   let next: T | null = null;
@@ -114,7 +120,7 @@ export function resolveEffectiveOnAir<T extends ProgramLike>(
     const secToEnd = currentEntry.fim - nowSec;
     if (secToEnd <= PRELOAD_SECONDS) {
       const immediateNext = todays.find(
-        (e) => e.ini >= currentEntry.fim && e.ini - currentEntry.fim <= NEXT_MAX_GAP_SECONDS,
+        (e) => e.ini > currentEntry.fim && e.ini - currentEntry.fim <= NEXT_MAX_GAP_SECONDS,
       );
       if (immediateNext) {
         current = immediateNext.p;

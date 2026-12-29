@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import { supabase } from '@/integrations/supabase/client';
 import { validMusic, musicKey } from '@/lib/musicAuthority';
 
@@ -62,8 +63,8 @@ export function cacheMusicHistory(owner:string,rows:JournalHistoryRow[]){if(vali
 export function withLocalMusicHistory(owner:string,remote:JournalHistoryRow[]):JournalHistoryRow[]{
   const local=readOfflinePlays(owner).filter(r=>!remote.some(h=>musicKey(h.artista,h.musica)===musicKey(r.artista,r.titulo)&&Math.abs(Date.parse(h.created_at)-r.start_ms)<=15000)).map(r=>{
     const date=new Date(r.start_ms);
-    const dia=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
-    const horario=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(date);
+    const dia=new Intl.DateTimeFormat('en-CA',{timeZone: stationZone(),year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
+    const horario=new Intl.DateTimeFormat('pt-BR',{timeZone: stationZone(),hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(date);
     return {id:`journal:${r.start_ms}`,artista:r.artista,musica:r.titulo,created_at:date.toISOString(),dia,horario,playback_start_ms:r.start_ms};
   });
   return [...remote,...local].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));

@@ -1,3 +1,4 @@
+import { stationNow, stationZone } from "@/lib/stationZone";
 import { createPortal as createPresetPortal } from "react-dom";
 import { recordVmixInteraction, flushVmixInteractions } from "@/lib/vmixInteractionAudit";
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
@@ -2028,10 +2029,7 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     };
 
     const checkSchedule = async () => {
-      const now = new Date();
-      const brasiliaOffset = -3 * 60;
-      const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
-      const brasiliaDate = new Date(utcMs + brasiliaOffset * 60000);
+      const brasiliaDate = stationNow();
       const hh = String(brasiliaDate.getHours()).padStart(2, "0");
       const mm = String(brasiliaDate.getMinutes()).padStart(2, "0");
       const jsDay = brasiliaDate.getDay();
@@ -3937,7 +3935,7 @@ function SwitcherUI({
 
   // Deriva o programa previsto no ar a partir da grade atual do estúdio selecionado.
   const scheduledProgramForAutomation = useMemo(() => {
-    const now = new Date(nowTick);
+    const now = stationNow(new Date(nowTick));
     const dayNames = ["dom", "seg", "ter", "qua", "qui", "sex", "sab"];
     const today = dayNames[now.getDay()];
     const minute = now.getHours() * 60 + now.getMinutes();
@@ -3975,7 +3973,7 @@ function SwitcherUI({
   const lastAutoPresetKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!connected || !savedUrl || !user?.id || isDefaultAutomationActive) return;
-    const now = new Date(nowTick);
+    const now = stationNow(new Date(nowTick));
     const dayNames = ["dom", "seg", "ter", "qua", "qui", "sex", "sab"];
     const todayPrograms = (programas || []).filter((programa: Programa) => {
       if (!matchesStudio(programa.estudio, studioName)) return false;
@@ -4068,7 +4066,7 @@ function SwitcherUI({
   const currentProgram = useMemo(() => {
     if (!programas || programas.length === 0) return null;
     
-    const now = new Date();
+    const now = stationNow();
     const currentTime = now.getHours() * 60 + now.getMinutes();
     const currentDay = now.getDay(); // 0-6 (Sun-Sat)
     
@@ -4130,7 +4128,7 @@ function SwitcherUI({
   // Próximo programa da grade (tolerante a acentos/formatos e com wrap para o próximo ciclo)
   const nextProgram = useMemo(() => {
     if (!programas || programas.length === 0) return null;
-    const now = new Date();
+    const now = stationNow();
     const nowMin = now.getHours() * 60 + now.getMinutes();
     const norm = (s?: string | null) =>
       (s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
@@ -4260,7 +4258,7 @@ function SwitcherUI({
     const start = timeToSeconds(headerCurrentProgram?.horario_inicio);
     const end = timeToSeconds(headerCurrentProgram?.horario_fim);
     if (start === null || end === null || !headerCurrentProgram) return 0;
-    const now = new Date(nowTick);
+    const now = stationNow(new Date(nowTick));
     const current = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
     const duration = end > start ? end - start : 86400 - start + end;
     const elapsed = end > start
@@ -4934,7 +4932,7 @@ function SwitcherUI({
 
           const now = new Date();
           const nowParts = new Intl.DateTimeFormat("pt-BR", {
-            timeZone: "America/Sao_Paulo",
+            timeZone: stationZone(),
             weekday: "short",
             hour: "2-digit",
             minute: "2-digit",
@@ -5038,7 +5036,7 @@ function SwitcherUI({
                   </div>
                   <div className={isAutomationRoute?"p-2 space-y-2":"p-4 space-y-4"}>
                     {(() => {
-                      const now = new Date();
+                      const now = stationNow();
                       const day = now.getDay();
                       const daysMap = ["dom", "seg", "ter", "qua", "qui", "sex", "sab"];
                       const todayStr = daysMap[day];
@@ -5110,7 +5108,7 @@ function SwitcherUI({
                           if (aOnAir !== bOnAir) return Number(bOnAir) - Number(aOnAir);
                           // Ordena apenas a grade válida para o dia atual; programas de outros dias
                           // não entram na sequência horária de hoje. Os anteriores ficam após os próximos.
-                          const now = new Date();
+                          const now = stationNow();
                           const currentMinutes = now.getHours() * 60 + now.getMinutes();
                           const startMinutes = (p: Programa) => {
                             const [hours, minutes] = String(p.horario_inicio || "00:00").slice(0, 5).split(":").map(Number);
@@ -5160,7 +5158,7 @@ function SwitcherUI({
                         // No PODCAST, o contador segue exclusivamente a duração do evento da agenda.
                         // Nos demais estúdios, mantém o contador da grade de programação.
                         const nowSecs = (() => {
-                          const d = new Date(nowTick);
+                          const d = stationNow(new Date(nowTick));
                           return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
                         })();
                         const endSecs = timeToSeconds(prog.horario_fim);

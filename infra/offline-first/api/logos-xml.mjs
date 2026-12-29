@@ -14,9 +14,9 @@ const localLogo = (value, available) => {
 };
 
 /** Same eligibility as eligibleLocalLogos in src/lib/desktopLogosXml.ts. */
-export function eligibleLogos({programs = [], logos = [], available}, now = new Date()) {
-  const program = selectLocalProgram(programs, now.getTime());
-  const today = rotationTime(now).today;
+export function eligibleLogos({programs = [], logos = [], available, timezone}, now = new Date()) {
+  const program = selectLocalProgram(programs, now.getTime(), timezone);
+  const today = rotationTime(now, timezone).today;
   const ready = program ? logos.filter(logo => logo.ativo && !logo.excluido && logo.programa_id === program.id &&
       logo.data_final && logo.data_final >= today && localLogo(logo.logo_url, available))
     .sort((a, b) => String(a.created_at ?? "").localeCompare(String(b.created_at ?? "")) || String(a.id).localeCompare(String(b.id))) : [];

@@ -93,7 +93,8 @@ export function programAt(programs, date, zone = ZONE) {
   const on = (row, day, late) => {
     const start = String(row.horario_inicio ?? "").slice(0, 5), end = String(row.horario_fim ?? "").slice(0, 5), days = (Array.isArray(row.dias_semana) ? row.dias_semana : []).map(item => plain(item).slice(0, 3));
     if (row.ativo === false || row.deleted_at || !start || !end || row.variavel === true && row.data_variavel !== day.date || !days.includes(DAYS[day.weekday].slice(0, 3)) && row.variavel !== true) return false;
-    return end >= start ? !late && now >= start && now <= end : late ? now <= end : now >= start;
+    // The minute of the end already belongs to the next programme; an end at 00:00 is midnight.
+    return end > start ? !late && now >= start && now < end : late ? now < end : now >= start;
   };
   const before = { date: new Date(Date.parse(today + "T12:00:00Z") - 86_400_000).toISOString().slice(0, 10), weekday: (weekday + 6) % 7 };
   const found = programs.filter(row => on(row, { date: today, weekday }, false) || on(row, before, true));

@@ -30,13 +30,17 @@ export function stationClock(now, zone = ZONE) {
   const get = type => parts.find(part => part.type === type).value;
   return { day: DAYS[get("weekday")], date: `${get("year")}-${get("month")}-${get("day")}`, time: `${get("hour")}:${get("minute")}`, second: get("second") };
 }
+const DAY_ORDER = Object.values(DAYS);
 /** The program on air, by the same rule as the original player (a dated program only on its date; it may cross midnight). */
 export function programOnAir(programs, clock) {
+  const before = DAY_ORDER[(DAY_ORDER.indexOf(clock.day) + 6) % 7], yesterday = new Date(Date.parse(clock.date) - 86_400_000).toISOString().slice(0, 10);
   return programs.find(program => {
     const from = String(program.horario_inicio ?? "").slice(0, 5), to = String(program.horario_fim ?? "").slice(0, 5);
     if (!from || !to) return false;
-    if (from <= to ? clock.time < from || clock.time >= to : clock.time < from && clock.time >= to) return false;
-    return program.variavel ? program.data_variavel === clock.date : Array.isArray(program.dias_semana) && program.dias_semana.includes(clock.day);
+    const late = to <= from && clock.time < to;
+    if (!late && (clock.time < from || (from < to && clock.time >= to))) return false;
+    const date = late ? yesterday : clock.date, day = late ? before : clock.day;
+    return program.variavel ? program.data_variavel === date : Array.isArray(program.dias_semana) && program.dias_semana.includes(day);
   }) ?? null;
 }
 

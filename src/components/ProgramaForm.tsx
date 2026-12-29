@@ -1,3 +1,5 @@
+import { stationNow } from "@/lib/stationZone";
+import { hourSeconds, onAirAt, sameHours } from "@/lib/programHours";
 import { notifyLocalOnAir } from "@/lib/desktopLocalOnAir";
 import LocalScripts from "./LocalScripts";
 import LocalInteractivityPanel from "./LocalInteractivityPanel";
@@ -430,7 +432,7 @@ function checkConflict(programas: Programa[], diasSemana: string[], horarioInici
     if (p.estudio !== estudio) continue;
     const sharedDays = p.diasSemana.filter(d => diasSemana.includes(d));
     if (sharedDays.length === 0) continue;
-    if (horarioInicio < p.horarioFim && horarioFim > p.horarioInicio) return p;
+    if (sameHours({ start: horarioInicio, end: horarioFim }, { start: p.horarioInicio, end: p.horarioFim })) return p;
   }
   return null;
 }
@@ -537,7 +539,7 @@ function GradeBody({ gradeSlots, diasSemana, diaAtual, currentTimeStr, getProgra
                 const { prog, rowSpan } = cellData;
                 const progInicio = prog?.horarioInicio || "00:00:00";
                 const progFim = prog?.horarioFim || "23:59:59";
-                const isOnAir = prog && dia === diaAtual && currentTimeStr >= progInicio && currentTimeStr < progFim;
+                const isOnAir = prog && dia === diaAtual && onAirAt(progInicio, progFim, hourSeconds(currentTimeStr));
                 const presenter = getPresenter(prog.apresentadorId);
                 return (
                   <td key={dia} rowSpan={rowSpan}
@@ -834,10 +836,10 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
 
 
   const [currentTimeStr, setCurrentTimeStr] = useState(() => {
-    const n = new Date();
+    const n = stationNow();
     return `${String(n.getHours()).padStart(2, "0")}:${String(n.getMinutes()).padStart(2, "0")}:${String(n.getSeconds()).padStart(2, "0")}`;
   });
-  const now = new Date();
+  const now = stationNow();
   const DIAS_MAP: Record<number, string> = { 1: "Segunda", 2: "Terça", 3: "Quarta", 4: "Quinta", 5: "Sexta", 6: "Sábado", 0: "Domingo" };
   const diaAtual = DIAS_MAP[now.getDay()];
   const todayDateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -845,7 +847,7 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
   // Atualiza o relógio a cada segundo para manter a agulha sincronizada
   useEffect(() => {
     const tick = () => {
-      const n = new Date();
+      const n = stationNow();
       setCurrentTimeStr(`${String(n.getHours()).padStart(2, "0")}:${String(n.getMinutes()).padStart(2, "0")}:${String(n.getSeconds()).padStart(2, "0")}`);
     };
     const interval = setInterval(tick, 1000);
@@ -1267,7 +1269,7 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
         const tbody = container.querySelector("tbody");
         if (!tbody) { needle.style.display = "none"; return; }
 
-        const n = new Date();
+        const n = stationNow();
         const currentMinutes = n.getHours() * 60 + n.getMinutes();
         const activeRow = tbody.querySelector<HTMLTableRowElement>('tr[data-needle-row="true"]');
         if (!activeRow) { needle.style.display = "none"; return; }
@@ -1406,7 +1408,7 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
     const nomeAtual = (nomeInputRef.current?.value ?? nomeDraftRef.current ?? nome).trim();
     if (!nomeAtual || (!user && !localMode)) return;
     if (!horarioInicio || !horarioFim) { setConflictMsg("Preencha o horário de início e fim."); return; }
-    if (horarioInicio >= horarioFim) { setConflictMsg("O horário de início deve ser antes do fim."); return; }
+    if (hourSeconds(horarioInicio) === hourSeconds(horarioFim)) { setConflictMsg("O programa precisa terminar depois de começar."); return; }
     if (!estudio.trim()) { setConflictMsg("Informe o estúdio."); return; }
 
     const effectiveOwnerId = localMode?.owner || currentClientAccount?.id || targetUserId || user!.id;
@@ -1518,7 +1520,7 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
 
     const fixedProgramas = programas.filter(p => !p.variavel);
     const conflict = checkConflict(fixedProgramas, diasSemana, horarioInicio, horarioFim, estudio.trim(), editingId || undefined);
-    if (conflict) { setConflictMsg(`Conflito com "${conflict.nome}" no mesmo estúdio e horário.`); return; }
+    if (conflict) { setConflictMsg(`${conflict.nome} já ocupa parte deste horário, das ${conflict.horarioInicio.slice(0, 5)} às ${conflict.horarioFim.slice(0, 5)}. Um programa pode começar na mesma hora em que o outro termina.`); return; }
 
     setSaving(true);
     const isExistingDbUuid = isUuid(editingId);
@@ -1793,7 +1795,7 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
       // Overlap logic: program starts before slot ends AND program ends after slot starts
       const pInicio = p.horarioInicio || "00:00:00";
       const pFim = p.horarioFim || "00:00:00";
-      const overlaps = pInicio < nextSlotTime && pFim > slotTime;
+      const overlaps = sameHours({ start: pInicio, end: pFim }, { start: slotTime, end: nextSlotTime });
       const days = Array.isArray(p.diasSemana) ? p.diasSemana : [];
       return days.includes(dia) && overlaps;
     });
@@ -2329,10 +2331,10 @@ export default function ProgramaForm({ effectiveUserId, showLocalScripts, showLo
           </Field>
 
           <Field label={<span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Clock size={12} /> Horário Início</span>}>
-            <input style={pillInput} type="time" step="1" value={horarioInicio} onChange={(e) => setHorarioInicio(e.target.value)} />
+            <input style={pillInput} type="time" value={horarioInicio.slice(0, 5)} onChange={(e) => setHorarioInicio(e.target.value)} />
           </Field>
           <Field label={<span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Clock size={12} /> Horário Fim</span>}>
-            <input style={pillInput} type="time" step="1" value={horarioFim} onChange={(e) => setHorarioFim(e.target.value)} />
+            <input style={pillInput} type="time" value={horarioFim.slice(0, 5)} onChange={(e) => setHorarioFim(e.target.value)} />
           </Field>
 
           <Field label="Descrição" span="col-span-full">

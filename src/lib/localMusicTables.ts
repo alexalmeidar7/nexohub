@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import type { LocalRecord, LocalTables } from "./localTableClient";
 
 /**
@@ -75,7 +76,7 @@ export function localMusicTables(call: LocalMusicCall = localMusicCall): LocalTa
       return ((value?.snapshot ?? value)?.history ?? []).map(row => {
         const date = new Date(Number(row.start_ms));
         return { id: String(row.id), artista: row.artista, musica: row.musica, created_at: date.toISOString(), playback_start_ms: Number(row.start_ms),
-          dia: date.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }), horario: date.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo" }) };
+          dia: date.toLocaleDateString("en-CA", { timeZone: stationZone() }), horario: date.toLocaleTimeString("pt-BR", { timeZone: stationZone() }) };
       });
     } },
   };

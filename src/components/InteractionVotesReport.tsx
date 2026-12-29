@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import { useEffect, useMemo, useState } from "react";
 import { useReportsData } from "@/lib/reportsData";
 import jsPDF from "jspdf";
@@ -7,7 +8,7 @@ import { finishedVotes, activeVote, previousDay } from "@/lib/interactionHistory
 
 type Choice = { label: string; image?: string; votes: number; artist?: string };
 type EventRow = { id: string; title: string; date: string; start: string; end: string; choices: Choice[] };
-const day = () => { const p = new Intl.DateTimeFormat("en-CA", {timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()); return ["year","month","day"].map(k=>p.find(v=>v.type===k)?.value||"").join("-"); };
+const day = () => { const p = new Intl.DateTimeFormat("en-CA", {timeZone: stationZone(),year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date()); return ["year","month","day"].map(k=>p.find(v=>v.type===k)?.value||"").join("-"); };
 const total = (row: EventRow) => row.choices.reduce((n, c) => n + c.votes, 0);
 const pct = (count: number, n: number) => n ? (100*count/n).toLocaleString("pt-BR",{maximumFractionDigits:1}) : "0";
 const winner = (r: EventRow) => {

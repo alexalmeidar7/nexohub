@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import StudioTvWall, { useArtSize, wallArtFit, wallArtSize } from "@/components/StudioTvWall";
 import {useLocalCommercial,type LocalProgramsRequest} from "@/hooks/useLocalCommercial";
 import { POSITIVA_USER_ID } from "@/lib/clientAuthAccounts";
@@ -206,7 +207,7 @@ export default forwardRef<{ addGrupo: () => void }, { effectiveUserId?: string |
     const dayNames = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
     const now = new Date();
     const tzParts = new Intl.DateTimeFormat("en-US", {
-      timeZone: "America/Sao_Paulo",
+      timeZone: stationZone(),
       weekday: "short",
       hour: "2-digit",
       minute: "2-digit",

@@ -1,9 +1,10 @@
+import { stationZone } from "@/lib/stationZone";
 import { CLIENT_ACCOUNTS } from "./clientAuthAccounts";
 
 export function getBrasiliaDateTime(): { today: string; currentTime: string } {
   try {
     const formatter = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "America/Sao_Paulo",
+      timeZone: stationZone(),
       year: "numeric",
       month: "2-digit",
       day: "2-digit",

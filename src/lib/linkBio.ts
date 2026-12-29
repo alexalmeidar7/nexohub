@@ -109,9 +109,9 @@ function resolveLinkBioLiveV8(payload: any): LinkBioOnAir | null {
       const start = String(p.horario_inicio || "").slice(0,5), end = String(p.horario_fim || "").slice(0,5);
       if (p.ativo === false || !start || !end || start === end) return false;
       const overnight = start > end;
-      if (!(overnight ? time >= start || time <= end : time >= start && time <= end)) return false;
+      if (!(overnight ? time >= start || time < end : time >= start && time < end)) return false;
       const day = new Date(date);
-      if (overnight && time <= end) day.setUTCDate(day.getUTCDate()-1);
+      if (overnight && time < end) day.setUTCDate(day.getUTCDate()-1);
       if (p.variavel) return String(p.data_variavel || "").slice(0,10) === day.toISOString().slice(0,10);
       return Array.isArray(p.dias_semana) && p.dias_semana.some((d: unknown) => normalize(d) === days[day.getUTCDay()]);
     }).sort((a: any,b: any) => Number(Boolean(b.variavel))-Number(Boolean(a.variavel)) || String(b.horario_inicio).localeCompare(String(a.horario_inicio)))[0];

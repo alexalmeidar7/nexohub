@@ -14,16 +14,16 @@ export function localXmlSlug(ownerId: string) { try { return localStorage.getIte
 const days = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 const norm = (s: string) => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const seconds = (s: string) => { const [h, m, sec = 0] = (s || "").split(":").map(Number); return h * 3600 + m * 60 + sec; };
-function clock(now: number) {
-  const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+function clock(now: number, timezone: string) {
+  const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
   const values = Object.fromEntries(fmt.formatToParts(now).map(p => [p.type, p.value]));
   const date = values.year + "-" + values.month + "-" + values.day;
   const day = new Date(date + "T12:00:00Z");
   const yesterday = new Date(day.getTime() - 86400000);
   return { date, yesterdayDate: yesterday.toISOString().slice(0, 10), day: days[day.getUTCDay()], yesterday: days[yesterday.getUTCDay()], time: seconds(values.hour + ":" + values.minute + ":" + values.second) };
 }
-export function selectLocalProgram(programs: Program[], now = Date.now()): Program | null {
-  const c = clock(now);
+export function selectLocalProgram(programs: Program[], now = Date.now(), timezone = "America/Sao_Paulo"): Program | null {
+  const c = clock(now, timezone);
   return programs.flatMap(p => {
     if (!p.ativo || !norm(p.estudio || "").includes("fm") || norm(p.estudio || "").includes("podcast")) return [];
     const start = seconds(p.horario_inicio), end = seconds(p.horario_fim);

@@ -1,5 +1,6 @@
 // The station and the master table on Nexo's site: new songs go once, new texts come back, the public Link Bio page is
 // published. Every 10 minutes, in one small batch. The song on air never waits for it, and a day offline loses nothing.
+import {stationZone} from "./station-zone.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { validTrack } from "./music-state.mjs";
 import { blockRules } from "./music-cleaning.mjs";
@@ -144,7 +145,7 @@ export function createMasterSync(db, { url = MASTER_URL, request = fetch, wake =
     }
     const { link_bio: linkBio } = settings.data;
     if (typeof linkBio.slug !== "string" || !linkBio.slug) return;
-    const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: await stationZone(db, station.id) });
     const programs = (await db`SELECT id,data FROM housemix_local_programs WHERE tenant_id=${station.id} AND data->>'ativo'='true' AND data->>'deleted_at' IS NULL ORDER BY id`)
       .map(({ id, data }) => ({ id, ...Object.fromEntries(["nome", "horario_inicio", "horario_fim", "dias_semana", "variavel", "data_variavel", "ativo", "apresentador_id", "apresentadores_ids", "selo"].map(field => [field, data[field] ?? null])) }));
     const used = new Set(programs.flatMap(row => [...(Array.isArray(row.apresentadores_ids) ? row.apresentadores_ids : []), row.apresentador_id]).filter(Boolean).map(String));

@@ -1,3 +1,4 @@
+import {stationZone} from "./station-zone.mjs";
 import {findCuriosity} from "./music-texts.mjs";
 import {renderLogosXml} from "./logos-xml.mjs";
 import {
@@ -40,7 +41,7 @@ const loaders = {
     return rows.map(row => ({...row.data, id: row.data?.id ?? row.id}));
   },
   // The most recent open activity created in the HMD takes precedence over the imported schedule.
-  async live(tx, tenant, kind, now) {
+  async live(tx, tenant, kind, now, timezone) {
     const rows = await tx`SELECT id,kind,state,title,choices,answer,scheduled_from,scheduled_until,media
       FROM housemix_interaction_activities WHERE tenant_id=${tenant} AND kind=${kind} AND state='open'
       ORDER BY scheduled_from DESC NULLS LAST,id LIMIT 20`;
@@ -51,7 +52,7 @@ const loaders = {
           SELECT choice,count(*) FROM housemix_listener_votes WHERE tenant_id=${tenant} AND activity_id=${row.id} GROUP BY choice
         ) v GROUP BY choice` : [];
       const totals = [0, 1].map(choice => votes.find(vote => vote.choice === choice)?.votes ?? 0);
-      const projected = projectLiveActivity(row, totals, now);
+      const projected = projectLiveActivity(row, totals, now, timezone);
       if (projected) return projected;
     }
     return null;
@@ -93,11 +94,11 @@ const loaders = {
   },
 };
 
-async function snapshot(tx, tenant, kind, now) {
+async function snapshot(tx, tenant, kind, now, timezone) {
   if (kind === "enquete" || kind === "batalha" || kind === "quiz") {
     const domain = kinds[kind];
     const [station, rows, live] = await Promise.all([
-      kind === "batalha" ? loaders.station(tx, tenant) : {}, loaders.history(tx, tenant, domain), loaders.live(tx, tenant, domain, now)]);
+      kind === "batalha" ? loaders.station(tx, tenant) : {}, loaders.history(tx, tenant, domain), loaders.live(tx, tenant, domain, now, timezone)]);
     return {...station, [{enquete: "polls", batalha: "battles", quiz: "quizzes"}[kind]]: rows, live};
   }
   if (kind === "logos") {
@@ -118,7 +119,7 @@ async function snapshot(tx, tenant, kind, now) {
     loaders.station(tx, tenant), loaders.profile(tx, tenant), loaders.programs(tx, tenant), loaders.presenters(tx, tenant), loaders.logos(tx, tenant),
     loaders.music(tx, tenant), loaders.weather(tx, tenant), loaders.scripts(tx, tenant),
     loaders.history(tx, tenant, "battle"), loaders.history(tx, tenant, "poll"), loaders.history(tx, tenant, "quiz"),
-    loaders.live(tx, tenant, "battle", now), loaders.live(tx, tenant, "poll", now), loaders.live(tx, tenant, "quiz", now)]);
+    loaders.live(tx, tenant, "battle", now, timezone), loaders.live(tx, tenant, "poll", now, timezone), loaders.live(tx, tenant, "quiz", now, timezone)]);
   return {...station, ...profile, programs, presenters, logos, ...music, weatherXml, city: weatherFields(weatherXml)?.cidade ?? "",
     scripts, battles, polls, quizzes, live: {battle, poll, quiz}};
 }
@@ -133,7 +134,8 @@ export async function renderLocalVmixXml(db, tenant, kind, {canPublish, req, now
   if (!Object.hasOwn(renderers, kind)) throw new Error("invalid_vmix_xml");
   const state = await db.begin("isolation level repeatable read read only", async tx => {
     if (canPublish && !await canPublish(tx, req, tenant)) return false;
-    const value = await snapshot(tx, tenant, kind, now);
+    const timezone = await stationZone(tx, tenant);
+    const value = {...await snapshot(tx, tenant, kind, now, timezone), timezone};
     // Only media present in the station store may be referenced: a missing
     // object would stop the desktop publisher from writing the whole file.
     const hashes = [...new Set([...JSON.stringify(value).matchAll(mediaReference)].map(match => match[1]))];

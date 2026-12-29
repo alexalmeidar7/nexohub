@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import { localStation } from "@/lib/localSupabase";
 import {useLocalCommercial,type LocalProgramsRequest} from "@/hooks/useLocalCommercial";
 import { DateInput } from "@/components/ui/date-input";
@@ -208,8 +209,8 @@ export default function BlitzPage({ effectiveUserId,localRequest }: { effectiveU
   const autoExpire = async (rows: Blitz[]) => {
     if (!targetUserId) return rows;
     const today = new Date();
-    const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(today);
-    const nowHM = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hour12: false }).format(today);
+    const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: stationZone(), year: "numeric", month: "2-digit", day: "2-digit" }).format(today);
+    const nowHM = new Intl.DateTimeFormat("en-GB", { timeZone: stationZone(), hour: "2-digit", minute: "2-digit", hour12: false }).format(today);
     const toExpire = rows.filter(b => !b.realizada && (b.dia < todayStr || (b.dia === todayStr && b.horario_fim && b.horario_fim.slice(0, 5) <= nowHM)));
     if (!toExpire.length) return rows;
     const ids = toExpire.map(b => b.id);
@@ -692,8 +693,8 @@ export default function BlitzPage({ effectiveUserId,localRequest }: { effectiveU
     void nowTick;
     if (b.realizada) return false;
     const now = new Date();
-    const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-    const nowHM = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
+    const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: stationZone(), year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+    const nowHM = new Intl.DateTimeFormat("en-GB", { timeZone: stationZone(), hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
     if (b.dia !== todayStr) return false;
     const ini = (b.horario || "").slice(0, 5);
     const fim = (b.horario_fim || "").slice(0, 5);
@@ -710,7 +711,7 @@ export default function BlitzPage({ effectiveUserId,localRequest }: { effectiveU
     const fim = (b.horario_fim || "").slice(0, 5);
     if (!fim) return null;
     const now = new Date();
-    const hms = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(now);
+    const hms = new Intl.DateTimeFormat("en-GB", { timeZone: stationZone(), hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(now);
     const [h, m, s] = hms.split(":").map(Number);
     const [fh, fm] = fim.split(":").map(Number);
     return (fh * 3600 + fm * 60) - (h * 3600 + m * 60 + s);

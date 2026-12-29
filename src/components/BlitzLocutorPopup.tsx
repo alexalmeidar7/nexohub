@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Siren, Minus, Check, ChevronLeft, ChevronRight, Clock, Users, Building2, X, Maximize2 } from "lucide-react";
@@ -23,7 +24,7 @@ const FONT = "'Montserrat', sans-serif";
 
 function nowHM() {
   const now = new Date();
-  const opts: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Sao_Paulo" };
+  const opts: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: stationZone() };
   return new Intl.DateTimeFormat("en-GB", opts).format(now);
 }
 

@@ -1,3 +1,4 @@
+import {stationZone} from "./station-zone.mjs";
 import {resolveBroadcastAseguir} from "../../../supabase/functions/_shared/broadcastAseguirSchedule.ts";
 import {localCommercialHash} from "./commercial-data.mjs";
 
@@ -66,8 +67,7 @@ function insertOnAir(config,clock,now,agenda,programs){
   return "";
 }
 
-export function renderBroadcastXml({config,programs,presenters,logos,music,tickerTitles,agenda=[],stationLogo=""}, now=new Date()) {
-  const timezone="America/Sao_Paulo";
+export function renderBroadcastXml({config,programs,presenters,logos,music,tickerTitles,agenda=[],stationLogo="",timezone="America/Sao_Paulo"}, now=new Date()) {
   const clock=onAir(programs,now,timezone);
   const {current,date}=clock;
   const pulse=resolveBroadcastAseguir(programs,now,timezone,config.aSeguirEnabled===true,config.aSeguirPulse);
@@ -109,6 +109,7 @@ export function registerBroadcastRoutes(route,db,canPublish) {
       const [row]=await tx`SELECT data FROM housemix_commercial_records
         WHERE tenant_id=${tenant} AND domain='broadcast' AND NOT inactive LIMIT 1`;
       if(!row)return null;
+      const timezone=await stationZone(tx,tenant);
       const [programs,presenters,logos,music,titles,agenda,profile]=await Promise.all([
         tx`SELECT id,data FROM housemix_local_programs WHERE tenant_id=${tenant} AND NOT (data ? 'deleted_at' AND data->>'deleted_at' IS NOT NULL) ORDER BY id`,
         tx`SELECT id,data FROM housemix_presenter_catalog WHERE tenant_id=${tenant}`,
@@ -124,12 +125,12 @@ export function registerBroadcastRoutes(route,db,canPublish) {
             AND jsonb_typeof(o.source_record->'tickertitulos')='string'
           ORDER BY r.data->>'airDate' DESC NULLS LAST, o.applied_version DESC,s.id LIMIT 1` : [],
         tx`SELECT data FROM housemix_commercial_records WHERE tenant_id=${tenant} AND domain='agenda' AND NOT inactive
-          AND data->>'tipo_evento'='live' AND data->>'data'=to_char(now() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD')
+          AND data->>'tipo_evento'='live' AND data->>'data'=to_char(now() AT TIME ZONE ${timezone},'YYYY-MM-DD')
           ORDER BY id`,
         tx`SELECT data->>'logo' AS logo FROM housemix_commercial_records WHERE tenant_id=${tenant} AND domain='station-profile' AND NOT inactive LIMIT 1`,
       ]);
       return {config:row.data,programs:programs.map(p=>({...p.data,id:p.id})),presenters:presenters.map(p=>({...p.data,id:p.id})),
-        logos:logos.map(p=>p.data),music:music[0]?.data,tickerTitles:titles[0]?.value,agenda:agenda.map(row=>row.data),stationLogo:profile[0]?.logo??""};
+        logos:logos.map(p=>p.data),music:music[0]?.data,tickerTitles:titles[0]?.value,agenda:agenda.map(row=>row.data),stationLogo:profile[0]?.logo??"",timezone};
     });
     if(state===false)return res.status(409).json({error:"station_authority_frozen"});
     if(!state)return res.status(404).json({error:"broadcast_not_configured"});

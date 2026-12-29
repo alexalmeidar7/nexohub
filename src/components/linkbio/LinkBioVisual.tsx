@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import { supabase } from "@/integrations/supabase/client";
 import { useRef, useEffect, useState } from "react";
 import {
@@ -105,11 +106,14 @@ function LinkBioOfferV14({ live, owner, preview }: { live: LinkBioOnAir | null; 
     const refresh = async () => {
       const query = new URLSearchParams({ slug: owner, section: "linkbio_sponsors", program_id: programId });
       const response = preview
-        ? await supabase.from("logos_patrocinadores").select("id,nome,logo_url").eq("user_id",owner).eq("programa_id",programId).eq("ativo",true).eq("excluido",false).gte("data_final",new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date())).order("id")
+        ? await supabase.from("logos_patrocinadores").select("id,nome,logo_url,data_final,ativo,excluido").eq("user_id",owner).eq("programa_id",programId).order("id")
         : await supabase.functions.invoke("public-player-data?" + query.toString(), { method: "GET" });
       const rows = preview ? response.data : response.data?.logos;
       if (!active || response.error || !Array.isArray(rows)) return;
-      const logos = (rows as {id:string;nome:string;logo_url:string}[]).filter(x => linkBioImageCandidates(x.logo_url).length);
+      // Same rule as the published page: a sponsor without an end date stays until somebody takes it off.
+      const day = new Intl.DateTimeFormat("sv-SE",{timeZone:stationZone(),year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+      const valid = (rows as {id:string;nome:string;logo_url:string;data_final?:string|null;ativo?:boolean|null;excluido?:boolean|null}[]).filter(x => !preview || (x.ativo !== false && x.excluido !== true && (!x.data_final || x.data_final.slice(0,10) >= day)));
+      const logos = valid.filter(x => linkBioImageCandidates(x.logo_url).length);
       setResult({key,logos});
     };
     void refresh(); const timer = window.setInterval(()=>{if(document.visibilityState === "visible")void refresh();},60000);

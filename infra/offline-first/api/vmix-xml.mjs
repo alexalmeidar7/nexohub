@@ -16,9 +16,9 @@ function normTime(value, fallback = "00:00") {
   return `${(hours || "0").padStart(2, "0")}:${(minutes || "00").slice(0, 2).padEnd(2, "0")}`;
 }
 
-export function saoPauloClock(now) {
+export function zonedClock(now, timezone = "America/Sao_Paulo") {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
-    timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit",
+    timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
   }).formatToParts(now).map(({type, value}) => [type, value]));
   const today = `${parts.year}-${parts.month}-${parts.day}`;
@@ -53,8 +53,8 @@ const byText = key => (a, b) => String(b[key] ?? "").localeCompare(String(a[key]
 const forDay = (rows, field, day, order) => rows.filter(row => String(row[field] ?? "").slice(0, 10) === day).sort(byText(order));
 
 // Today's item in its hours, or yesterday's that goes past midnight.
-function scheduled(rows, field, now, order) {
-  const clock = saoPauloClock(now);
+function scheduled(rows, field, now, order, timezone) {
+  const clock = zonedClock(now, timezone);
   return forDay(rows, field, clock.today, order).find(row => inWindow(row, clock.time)) ||
     forDay(rows, field, clock.yesterday, order).find(row => {
       const start = normTime(row.horario_inicio, "00:00"), end = normTime(row.horario_fim, "23:59");
@@ -63,17 +63,17 @@ function scheduled(rows, field, now, order) {
 }
 // An old activity left open, without day and hours, never holds the place of the one scheduled for now.
 const inPlace = (live, found) => live?.horario_inicio && live?.horario_fim ? live : found || live || null;
-export const selectPoll = (rows, now) => scheduled(rows, "data_enquete", now, "horario_inicio");
-export function selectBattle(rows, now, order = "horario_inicio") {
-  return scheduled(rows, "data_batalha", now, order);
+export const selectPoll = (rows, now, timezone) => scheduled(rows, "data_enquete", now, "horario_inicio", timezone);
+export function selectBattle(rows, now, order = "horario_inicio", timezone = undefined) {
+  return scheduled(rows, "data_batalha", now, order, timezone);
 }
-export function selectQuiz(rows, now, order = "created_at") {
-  return scheduled(rows, "data_quiz", now, order);
+export function selectQuiz(rows, now, order = "created_at", timezone = undefined) {
+  return scheduled(rows, "data_quiz", now, order, timezone);
 }
 const activeGeneralPoll = selectPoll;
 
-export function renderEnqueteXml({polls = [], live = null}, now = new Date()) {
-  const poll = inPlace(live, selectPoll(polls, now));
+export function renderEnqueteXml({polls = [], live = null, timezone}, now = new Date()) {
+  const poll = inPlace(live, selectPoll(polls, now, timezone));
   return `<?xml version="1.0" encoding="UTF-8"?>
 <items>
   <enquete>
@@ -90,8 +90,8 @@ export function renderEnqueteXml({polls = [], live = null}, now = new Date()) {
 }
 
 const percent = value => value !== undefined && value !== null ? `${value}%` : "0%";
-export function renderBatalhaXml({battles = [], live = null, stationName = "", available}, now = new Date()) {
-  const battle = inPlace(live, selectBattle(battles, now));
+export function renderBatalhaXml({battles = [], live = null, stationName = "", available, timezone}, now = new Date()) {
+  const battle = inPlace(live, selectBattle(battles, now, "horario_inicio", timezone));
   const field = key => battle ? battle[key] ?? "" : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <items>
@@ -117,8 +117,8 @@ const correctText = quiz => {
 };
 const quizFields = ["pergunta", "resposta1", "resposta2", "resposta3", "resposta4", "resposta_correta",
   "resposta_correta_texto", "horario_inicio", "horario_fim", "explicacao", "imagem_resposta"];
-export function renderQuizXml({quizzes = [], live = null, available}, now = new Date()) {
-  const quiz = inPlace(live, selectQuiz(quizzes, now));
+export function renderQuizXml({quizzes = [], live = null, available, timezone}, now = new Date()) {
+  const quiz = inPlace(live, selectQuiz(quizzes, now, "created_at", timezone));
   let xml = '<?xml version="1.0" encoding="UTF-8"?>\n<items>\n  <dados>\n';
   if (quiz) {
     const values = {
@@ -176,13 +176,13 @@ const toSeconds = time => {
   const [hour = "0", minute = "0", second = "0"] = String(time ?? "").split(":");
   return Number(hour) * 3600 + Number(minute) * 60 + Number(second);
 };
-const weekday = now => new Intl.DateTimeFormat("en-US", {timeZone: "America/Sao_Paulo", weekday: "short"}).format(now);
+const weekday = (now, timezone = "America/Sao_Paulo") => new Intl.DateTimeFormat("en-US", {timeZone: timezone, weekday: "short"}).format(now);
 const dayNames = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 
-export function vmixLiveProgram(programs, now) {
-  const index = {Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6}[weekday(now)] ?? 0;
+export function vmixLiveProgram(programs, now, timezone) {
+  const index = {Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6}[weekday(now, timezone)] ?? 0;
   const today = dayNames[index], yesterday = dayNames[(index + 6) % 7];
-  const current = toSeconds(saoPauloClock(now).seconds);
+  const current = toSeconds(zonedClock(now, timezone).seconds);
   const list = activePrograms(programs).filter(row => String(row.estudio ?? "").toLowerCase().includes("fm")).sort(byStart(-1));
   const inRange = row => {
     const start = toSeconds(row.horario_inicio), end = toSeconds(row.horario_fim);
@@ -193,8 +193,8 @@ export function vmixLiveProgram(programs, now) {
     list.find(row => (row.dias_semana || []).includes(today) && inRange(row)) || null;
 }
 
-export function renderVmixLiveXml({programs = [], presenters = [], logos = [], music = null, available}, now = new Date()) {
-  const onAir = vmixLiveProgram(programs, now);
+export function renderVmixLiveXml({programs = [], presenters = [], logos = [], music = null, available, timezone}, now = new Date()) {
+  const onAir = vmixLiveProgram(programs, now, timezone);
   const presenterId = onAir && ((onAir.apresentadores_ids && onAir.apresentadores_ids[0]) || onAir.apresentador_id);
   const presenter = presenterId ? presenters.find(row => row.id === presenterId) : null;
   const sponsors = onAir ? logos.filter(row => row.programa_id === onAir.id && row.ativo === true && row.excluido === false)
@@ -241,19 +241,19 @@ function scriptData(script) {
  * the text for it; `weatherXml` the last stored tempo.xml.
  */
 export function renderGeralXml(state, now = new Date()) {
-  const {slug = "", stationName: name = "", stationLogo = "", timezone = "", programs = [], presenters = [],
+  const {slug = "", stationName: name = "", stationLogo = "", timezone = "America/Sao_Paulo", programs = [], presenters = [],
     music = null, curiosity = "", weatherXml = "", city = "", scripts = [], battles = [], polls = [], quizzes = [],
     live = {}, news = [], logos = [], available} = state;
   const image = value => vmixImage(value, available);
-  const clock = saoPauloClock(now);
+  const clock = zonedClock(now, timezone);
   const programas = activePrograms(programs).sort(byStart(1));
   const apresentadores = presenters.filter(row => row.ativo === true);
-  const onAir = selectOnAirProgram(programas, now);
+  const onAir = selectOnAirProgram(programas, now, timezone);
   const sponsor = selectRotatingSponsor(logos.filter(row => row.ativo === true && row.excluido === false &&
-    row.data_final && row.data_final >= clock.today), onAir?.id || null, now);
-  const battle = inPlace(live.battle, selectBattle(battles, now, "horario_inicio"));
-  const poll = inPlace(live.poll, activeGeneralPoll(polls, now));
-  const quiz = inPlace(live.quiz, selectQuiz(quizzes, now, "horario_inicio"));
+    row.data_final && row.data_final >= clock.today), onAir?.id || null, now, timezone);
+  const battle = inPlace(live.battle, selectBattle(battles, now, "horario_inicio", timezone));
+  const poll = inPlace(live.poll, activeGeneralPoll(polls, now, timezone));
+  const quiz = inPlace(live.quiz, selectQuiz(quizzes, now, "horario_inicio", timezone));
   const next = onAir && programas.length > 1 ? programas[(programas.indexOf(onAir) + 1) % programas.length] : null;
   const presenterOf = program => {
     const id = program && (program.apresentador_id || (program.apresentadores_ids && program.apresentadores_ids[0]));
@@ -399,12 +399,12 @@ export function renderGeralXml(state, now = new Date()) {
  * A local activity opened in the HMD (housemix_interaction_activities) is
  * projected to the cloud row shape. `votes` are the totals per choice.
  */
-export function projectLiveActivity(activity, votes = [], now = new Date()) {
+export function projectLiveActivity(activity, votes = [], now = new Date(), timezone = undefined) {
   if (!activity || activity.state !== "open") return null;
   const from = activity.scheduled_from ? new Date(activity.scheduled_from) : null;
   const until = activity.scheduled_until ? new Date(activity.scheduled_until) : null;
   if (from && until && !(now >= from && now < until)) return null;
-  const hhmm = date => date ? saoPauloClock(date).time : "";
+  const hhmm = date => date ? zonedClock(date, timezone).time : "";
   const choices = Array.isArray(activity.choices) ? activity.choices : [];
   const media = activity.media && typeof activity.media === "object" ? activity.media : {};
   const base = {id: activity.id, horario_inicio: hhmm(from), horario_fim: hhmm(until)};

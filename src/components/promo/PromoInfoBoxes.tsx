@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X, Map as MapIcon, Navigation } from "lucide-react";
@@ -705,13 +706,13 @@ interface BlitzRow {
 
 function nowHMBrasilia() {
   return new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "America/Sao_Paulo",
+    hour: "2-digit", minute: "2-digit", hour12: false, timeZone: stationZone(),
   }).format(new Date());
 }
 
 function todayBrasilia() {
   return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit",
+    timeZone: stationZone(), year: "numeric", month: "2-digit", day: "2-digit",
   }).format(new Date());
 }
 

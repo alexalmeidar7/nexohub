@@ -1,4 +1,5 @@
-﻿import {onAir,escapeXml} from "./broadcast-routes.mjs";
+﻿import {stationZone} from "./station-zone.mjs";
+import {onAir,escapeXml} from "./broadcast-routes.mjs";
 
 const template = (name,url) => [
   "    <template>",
@@ -8,9 +9,8 @@ const template = (name,url) => [
   "    </template>",
 ];
 
-export function studioImagesXml(programs,groups,now=new Date()) {
+export function studioImagesXml(programs,groups,now=new Date(),timezone="America/Sao_Paulo") {
   const isFm=program=>typeof program.estudio==="string"&&program.estudio.toLowerCase().includes("fm");
-  const timezone="America/Sao_Paulo";
   const program=onAir(programs.filter(isFm),now,timezone).current??onAir(programs,now,timezone).current;
   const image=count=>{
     if(!program)return "";
@@ -36,9 +36,9 @@ export function registerStudioImagesRoutes(route,db,canPublish) {
           AND tv.value->>'imagem_url'='/__housemix_program_media/' || m.sha256
         WHERE g.tenant_id=${tenant} AND g.domain='studio-images' AND NOT g.inactive
         ORDER BY g.data->>'created_at' ASC NULLS LAST,g.id`;
-      return {programs:programs.map(row=>({...row.data,id:row.id})),groups:groups.map(row=>({...row.data,hash:row.hash}))};
+      return {programs:programs.map(row=>({...row.data,id:row.id})),groups:groups.map(row=>({...row.data,hash:row.hash})),timezone:await stationZone(tx,tenant)};
     });
     if(!snapshot)return res.status(409).json({error:"station_authority_frozen"});
-    return res.type("application/xml").send(studioImagesXml(snapshot.programs,snapshot.groups));
+    return res.type("application/xml").send(studioImagesXml(snapshot.programs,snapshot.groups,new Date(),snapshot.timezone));
   });
 }

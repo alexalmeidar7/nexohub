@@ -1,3 +1,4 @@
+import {stationZone} from "./station-zone.mjs";
 import { stationComputer, stationEditor } from "./station-writers.mjs";
 import {localCommercialHash} from "./commercial-data.mjs";
 const base = "/v1/interactivity";
@@ -188,10 +189,11 @@ export function registerInteractivityRoutes(app, db, authenticateDevice, resolve
       const time=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
       let scheduled_from=null,scheduled_until=null;
       if(scheduledInstant(day+"T00:00:00.000Z")&&time.test(from)&&time.test(until)&&from!==until){
+        const timezone=await stationZone(tx,tenant);
         const [schedule]=await tx`SELECT
-          (${day}::date+${from}::time) AT TIME ZONE 'America/Sao_Paulo' AS scheduled_from,
+          (${day}::date+${from}::time) AT TIME ZONE ${timezone} AS scheduled_from,
           (${day}::date+${until}::time+CASE WHEN ${until}<${from} THEN interval '1 day' ELSE interval '0 days' END)
-            AT TIME ZONE 'America/Sao_Paulo' AS scheduled_until`;
+            AT TIME ZONE ${timezone} AS scheduled_until`;
         ({scheduled_from,scheduled_until}=schedule);
       }
       const legacyMedia=kind==="battle"?{first:data.artista1_imagem,second:data.artista2_imagem}:

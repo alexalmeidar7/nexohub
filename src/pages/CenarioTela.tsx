@@ -1,3 +1,5 @@
+import { stationNow } from "@/lib/stationZone";
+import { hoursSpan, onAirAt, secondsNow } from "@/lib/programHours";
 import { sealBackground, type SealBackgroundConfig } from "@/components/SealBackgroundPicker";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Home, CloudSun, Car, DollarSign, MessageCircle, Thermometer, Droplets, CloudRain, CalendarDays, TrendingUp, TrendingDown, Minus, Loader2, ChevronUp, ChevronDown, Pen, Eraser, Clock, Music, Mic, Play, MapPin, Sun, Tag } from "lucide-react";
@@ -900,13 +902,13 @@ export default function CenarioTela() {
   useEffect(() => {
     if (!effectiveUserId || !isAuthenticated) return;
     const load = async () => {
-      const now = new Date();
+      const now = stationNow();
       const dayNames = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
       const today = dayNames[now.getDay()];
       const nowTime = now.toTimeString().slice(0, 5);
       const { data: progs } = await supabase.from("programas").select("id, nome, selo, horario_inicio, horario_fim, dias_semana, apresentador_id, apresentadores_ids, tipo_programa, thumb, capa").eq("user_id", effectiveUserId).eq("ativo", true);
-      const onAir = progs?.find(p => (p.dias_semana || []).includes(today) && p.horario_inicio <= nowTime && p.horario_fim > nowTime);
-      const completedProgram = progs?.filter(p => (p.dias_semana || []).includes(today) && p.horario_inicio <= nowTime && p.horario_fim <= nowTime).sort((a, b) => b.horario_fim.localeCompare(a.horario_fim))[0];
+      const onAir = progs?.find(p => (p.dias_semana || []).includes(today) && onAirAt(p.horario_inicio, p.horario_fim, secondsNow(now)));
+      const completedProgram = progs?.filter(p => (p.dias_semana || []).includes(today) && (hoursSpan(p.horario_inicio, p.horario_fim)?.to ?? Infinity) <= secondsNow(now)).sort((a, b) => b.horario_fim.localeCompare(a.horario_fim))[0];
       setPreviousProgram(completedProgram ? { nome: completedProgram.nome, horario_inicio: completedProgram.horario_inicio, horario_fim: completedProgram.horario_fim } : null);
       if (onAir) {
         let apresentadorNome = "";

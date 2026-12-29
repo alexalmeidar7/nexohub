@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import { supabase } from "@/integrations/supabase/client";
 import { applyHeadlines, SHORT_LIMIT, type Headlines } from "./newsHeadlines";
 import { normalizeHeadlineSettings } from "./roteiroImportSettings";
@@ -33,9 +34,9 @@ const escXml = (value: string | null | undefined) => String(value || "").replace
 type Podcast = { tituloTarja: string; subtituloTarja: string; introducao: string; perguntas: string[]; concluindo: string; apoioImagens: string[]; apoioVideos: string[] };
 /** The file the vMix reads (roteiro.xml), the same from the editor and from the Auto Pauta. */
 export function scriptXml({ program, studio, start, end, people, opening, blocks, fixed, subtitle, podcast }: { program: string; studio: string; start?: string | null; end?: string | null; people: Person[]; opening: { titulo: string; imagemUrl?: string }[]; blocks: Block[]; fixed: string; subtitle: boolean; podcast?: Podcast }): string {
-  const now = new Date(), clock = now.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hour12: false }), begins = start?.slice(0, 5) || clock, ends = end?.slice(0, 5) || "";
+  const now = new Date(), clock = now.toLocaleTimeString("pt-BR", { timeZone: stationZone(), hour: "2-digit", minute: "2-digit", hour12: false }), begins = start?.slice(0, 5) || clock, ends = end?.slice(0, 5) || "";
   let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<programaExpress>\n`;
-  xml += `  <programa>${escXml(program)}</programa>\n  <estudio>${escXml(studio)}</estudio>\n  <data>${now.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })}</data>\n  <horario>${begins}</horario>\n  <hora>${begins}</hora>\n  <hora_inicio>${begins}</hora_inicio>\n`;
+  xml += `  <programa>${escXml(program)}</programa>\n  <estudio>${escXml(studio)}</estudio>\n  <data>${now.toLocaleDateString("en-CA", { timeZone: stationZone() })}</data>\n  <horario>${begins}</horario>\n  <hora>${begins}</hora>\n  <hora_inicio>${begins}</hora_inicio>\n`;
   if (ends) xml += `  <hora_fim>${ends}</hora_fim>\n`;
   xml += `  <horario_geracao>${clock}</horario_geracao>\n  <atualizado_em>${now.toISOString()}</atualizado_em>\n`;
   if (people.length > 0) { xml += `  <participantes>\n`; people.forEach((p) => { xml += `    <item>\n      <nome>${escXml(p.nome)}</nome>\n      <cargo>${escXml(p.cargo)}</cargo>\n      <instagram>${escXml(p.instagram)}</instagram>\n    </item>\n`; }); xml += `  </participantes>\n`; }
@@ -64,7 +65,7 @@ export type ScriptState = { id: string; date: string; blocks: number[]; } | null
 const table = (name: string) => (supabase as unknown as { from: (table: string) => any }).from(name);
 const parse = (value: unknown): Record<string, unknown> => { try { let next = value; for (let turn = 0; turn < 2 && typeof next === "string"; turn++) next = JSON.parse(next); return next && typeof next === "object" && !Array.isArray(next) ? next as Record<string, unknown> : {}; } catch { return {}; } };
 const blocksOf = (data: Record<string, unknown>): Block[] => Array.isArray(data.blocos) ? data.blocos.map(b => ({ ...(b as Block), noticias: Array.isArray((b as Block)?.noticias) ? (b as Block).noticias.filter(Boolean) : [] })) : [];
-const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: stationZone() });
 
 export async function scriptPrograms(): Promise<ScriptProgram[]> {
   const { data, error } = await table("programas").select("*").order("horario_inicio"); if (error) throw new Error(error.message);

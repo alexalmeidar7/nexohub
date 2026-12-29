@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Loader2, Send, X } from "lucide-react";
@@ -25,7 +26,7 @@ function Box({ on, disabled, label, onChange, size = 24 }: { on: boolean; disabl
 export default function SendDialog({ item, onClose, onSent }: { item: PautaItem; onClose: () => void; onSent: (sent: NonNullable<PautaItem["enviado"]>) => Promise<void> }) {
   const [programs, setPrograms] = useState<ScriptProgram[] | null>(null), [programId, setProgramId] = useState(""), [state, setState] = useState<ScriptState | undefined>(undefined), [block, setBlock] = useState(0), [opening, setOpening] = useState(false), [clear, setClear] = useState(false);
   const [script, setScript] = useState(!item.enviado?.roteiro), [art, setArt] = useState(false), [formats, setFormats] = useState<Record<CardFormat, boolean>>({ feed: true, stories: true }), [brand, setBrand] = useState<CardBrand | null>(null), [busy, setBusy] = useState(false), [problem, setProblem] = useState("");
-  const program = programs?.find(p => p.id === programId), today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }), blocks = clear ? state?.blocks.map(() => 0) ?? [] : state?.blocks ?? [], old = Boolean(state && state.date && state.date < today && state.blocks.some(Boolean));
+  const program = programs?.find(p => p.id === programId), today = new Date().toLocaleDateString("en-CA", { timeZone: stationZone() }), blocks = clear ? state?.blocks.map(() => 0) ?? [] : state?.blocks ?? [], old = Boolean(state && state.date && state.date < today && state.blocks.some(Boolean));
   useEffect(() => { let live = true;
     void scriptPrograms().then(list => { if (live) { setPrograms(list); setProgramId(nextProgram(list)?.id ?? ""); } }).catch(() => { if (live) { setPrograms([]); setProblem("Não foi possível ler os programas."); } });
     void readConfig().catch(() => null).then(config => readBrand(config?.brand)).then(value => { if (live) setBrand(value); });

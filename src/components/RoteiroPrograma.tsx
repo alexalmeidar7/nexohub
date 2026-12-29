@@ -1,3 +1,4 @@
+import { stationZone } from "@/lib/stationZone";
 import { cleanRoteiroId } from "@/lib/roteiroPersistence";
 import { publishDesktopRoteiro, resolveDesktopRoteiroSlug } from "@/lib/desktopRoteiroPublish";
 import { useState, useEffect, Suspense, useMemo, useCallback, useRef } from "react";
@@ -333,7 +334,7 @@ export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId, 
     const updatePayload: any = {
       conteudo_html: txtEditText,
       participantes: JSON.stringify(updatedParticipantes),
-      data_programa: new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }),
+      data_programa: new Date().toLocaleDateString("en-CA", { timeZone: stationZone() }),
       updated_at: new Date().toISOString(),
     };
     if (tickertitulos !== null) updatePayload.tickertitulos = tickertitulos;

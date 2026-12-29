@@ -1,3 +1,4 @@
+import {stationZone} from "./station-zone.mjs";
 import { teamMayKeep } from './team-access.mjs';
 import { createHash,randomUUID } from 'node:crypto';
 import {
@@ -45,8 +46,9 @@ export async function storeCommercialMedia(tx, tenant, sha256, mime, content) {
 }
 
 export async function expireBlitz(tx, tenant, actor) {
-  const [stamp]=await tx`SELECT to_char(now() AT TIME ZONE 'America/Sao_Paulo','YYYY-MM-DD') AS day,
-    to_char(now() AT TIME ZONE 'America/Sao_Paulo','HH24:MI') AS slot, now() AS at`;
+  const timezone=await stationZone(tx,tenant);
+  const [stamp]=await tx`SELECT to_char(now() AT TIME ZONE ${timezone},'YYYY-MM-DD') AS day,
+    to_char(now() AT TIME ZONE ${timezone},'HH24:MI') AS slot, now() AS at`;
   const due=await tx`SELECT id,version,data FROM housemix_commercial_records WHERE tenant_id=${tenant} AND domain='blitz'
     AND NOT inactive AND coalesce(data->>'realizada','false')='false'
     AND data->>'dia' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
@@ -141,7 +143,7 @@ export function registerCommercialRoutes(route, db, active, onCommitted, waitFor
     const {kind,after}=req.query;
     if(!['poll','battle','quiz'].includes(kind)||(after!==undefined&&!commercialUuid(after)))
       return res.status(400).json({error:"invalid_interaction_history_page"});
-    const domain=kind+"-history";
+    const domain=kind+"-history",timezone=await stationZone(db,tenant);
     const rows=await db`SELECT id,
       coalesce(data->>'pergunta',nullif(concat_ws(' / ',data->>'artista1_nome',data->>'artista2_nome'),''),'') AS title,
       coalesce(data->>'data_enquete',data->>'data_batalha',data->>'data_quiz') AS day,
@@ -157,7 +159,7 @@ export function registerCommercialRoutes(route, db, active, onCommitted, waitFor
         AND left(data->>'horario_inicio',5) ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
         AND left(data->>'horario_fim',5) ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
         AND left(data->>'horario_inicio',5)<>left(data->>'horario_fim',5)
-        THEN CASE WHEN now() AT TIME ZONE 'America/Sao_Paulo'>=
+        THEN CASE WHEN now() AT TIME ZONE ${timezone}>=
           (data->>'data_quiz')::date+left(data->>'horario_fim',5)::time+
           CASE WHEN left(data->>'horario_fim',5)<left(data->>'horario_inicio',5)
             THEN interval '1 day' ELSE interval '0 days' END

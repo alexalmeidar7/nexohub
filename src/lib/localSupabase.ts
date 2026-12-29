@@ -1,3 +1,4 @@
+import { setStationZone, stationZone } from "@/lib/stationZone";
 import type { LocalProgramsRequest } from "@/hooks/useLocalCommercial";
 import { LocalChannel, localFunction, VIDEO_BUCKET, videoBucket } from "./localServices";
 import { localMusicTables } from "./localMusicTables";
@@ -21,7 +22,7 @@ const plain = (html: unknown) => {
 const SCRIPT_COLUMNS = ["programa_nome", "programa_id", "estudio", "titulo", "subtitulo", "tipo_programa", "data_programa", "horario",
   "conteudo_html", "participantes", "status", "tickertitulos", "agendado_para_envio", "enviado_agendamento", "xml_pushed_at",
   "configuracoes", "created_at", "updated_at"];
-const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: stationZone() });
 
 /** What the ticker, the agenda and geral.xml read, taken from the complete script. */
 export function scriptSummary(row: Row, inactive = false) {
@@ -57,6 +58,8 @@ const COMPANY_FIELDS = ["nome", "cnpj", "logo", "background_url", "endereco", "t
   "executiva_venda", "site", "instagram", "facebook", "youtube", "instagram_subs", "facebook_subs", "youtube_subs", "video_stream_api_url",
   "timezone", "audio_sources"];
 const SETTINGS_FIELDS = ["vmix_shortcuts", "vmix_input_mapping", "vmix_url", "vmix_user", "vmix_pass", "weather_city", "weather_lat", "weather_lon", "cenario_config"];
+const CLIENT_FIELDS = ["nome", "nome_empresarial", "cnpj", "cep", "endereco", "cidade", "estado", "telefone", "whatsapp_responsavel", "cliente_desde",
+  "nome_contato", "email_cobranca", "categoria", "logo_url", "programa_id", "data_final", "excluido", "excluido_at", "ativo"];
 const CHANNEL_FIELDS = ["name", "url", "type", "active", "cover_url", "background_url", "logo_url", "numero_canal", "catalog_name", "is_hd", "is_stereo",
   "classificacao_etaria", "horario_inicio", "horario_fim", "descricao", "estudio", "sort_order"];
 const only = (fields: string[]) => (_current: Row, patch: Row) => Object.fromEntries(Object.entries(patch).filter(([key]) => fields.includes(key)));
@@ -69,7 +72,10 @@ export function stationTables(request: LocalProgramsRequest, settingsId: string)
   };
   // Kept on this computer: personal lists of the script screen that never went to the vMix.
   const here = { browser: true };
+  const company = only(COMPANY_FIELDS), sponsorsData = only(CLIENT_FIELDS);
   return {
+    // Clientes and the logos of the sponsors of each programme (Link Bio, blitz, relatórios).
+    logos_patrocinadores: { domain: "clients", prepare: sponsorsData },
     apresentadores: { domain: "presenters", prepare: presenterRecord },
     programas: { rows: programs, ignoreWrites: true },
     enquetes_agendadas: { domain: "poll-history", readOnly: ["_historyCounts"] },
@@ -78,7 +84,7 @@ export function stationTables(request: LocalProgramsRequest, settingsId: string)
     agenda_eventos: { domain: "agenda", prepare: only(AGENDA_FIELDS) },
     user_settings: { domain: "station-settings", singletonId: settingsId, prepare: only(SETTINGS_FIELDS) },
     // Configurações: what the station imported, plus what is edited here.
-    empresa_config: { domain: "station-profile", singletonId: STATION_PROFILE_ID, prepare: only(COMPANY_FIELDS) },
+    empresa_config: { domain: "station-profile", singletonId: STATION_PROFILE_ID, prepare: (current, patch) => { setStationZone(patch.timezone); return company(current, patch); } },
     ouvintes: { domain: "ouvintes", stamp: true },
     // Link Bio: one page per station, kept with the station's settings.
     link_bio_pages: { singletonId: settingsId, records: {
@@ -145,6 +151,9 @@ export function installLocalSupabase(client: Client, request: LocalProgramsReque
   station = target;
   stationRequest = request;
   client.from = (table: string) => table in tables ? local.from(table) : cloudFrom.call(client, table);
+  // The whole House Mix follows the hours of the station, not the ones of Brasília; checked again for a change made elsewhere.
+  const readZone = () => void Promise.resolve(local.from("empresa_config").select("timezone").maybeSingle()).then(({ data }) => setStationZone((data as Row | null)?.timezone)).catch(() => undefined);
+  readZone(); setInterval(readZone, 60_000);
   const uploads = new Map<string, string>();
   const bucket = (name: string) => name === VIDEO_BUCKET ? videoBucket : ({
     upload: async (path: string, body: Blob | ArrayBuffer | Uint8Array, options?: { contentType?: string }) => {

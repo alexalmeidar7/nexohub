@@ -1,3 +1,5 @@
+import { todayInBrasilia } from "@/lib/brasiliaDate";
+import { stationNow } from "@/lib/stationZone";
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
@@ -31,10 +33,10 @@ export default function CenarioOnAirBadge({ effectiveUserId }: { effectiveUserId
                   findClientAccountByEmail(user?.email);
       const stationUid = acc?.id || acc?.parentUserId || ownerId;
 
-      const now = new Date();
+      const now = stationNow();
       const dayNames = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
       const today = dayNames[now.getDay()];
-      const dateStr = now.toISOString().split("T")[0];
+      const dateStr = todayInBrasilia();
       const nowSeconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
 
       const parseTimeToSec = (t: string) => {

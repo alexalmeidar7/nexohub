@@ -1,3 +1,4 @@
+import { hourSeconds, onAirAt, sameHours } from "@/lib/programHours";
 import { useState, useRef, useMemo, useEffect, memo, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { X, Clock, Radio, MapPin, Calendar, Tag, Shield, Sparkles, Loader2, ArrowLeft } from "lucide-react";
@@ -112,7 +113,7 @@ function PlayerGradeDialog({ programas, onClose }: Props) {
       const dias = (p.dias_semana || []).map(d => dayShortToFull[d] || d);
       
       // Overlap logic: program starts before slot ends AND program ends after slot starts
-      const overlaps = p.horario_inicio < nextSlotTime && p.horario_fim > slotTime;
+      const overlaps = sameHours({ start: p.horario_inicio, end: p.horario_fim }, { start: slotTime, end: nextSlotTime });
       return dias.includes(dia) && overlaps;
     });
 
@@ -123,7 +124,7 @@ function PlayerGradeDialog({ programas, onClose }: Props) {
     if (variable) return variable;
 
     // Priority: show program that starts in this slot if any
-    const startsInSlot = matching.find(p => p.horario_inicio >= slotTime && p.horario_inicio < nextSlotTime);
+    const startsInSlot = matching.find(p => hourSeconds(p.horario_inicio) >= hourSeconds(slotTime) && hourSeconds(p.horario_inicio) < hourSeconds(slotTime) + 1800);
     if (startsInSlot) return startsInSlot;
 
     // Otherwise show fixed (non-variable) program
@@ -359,7 +360,7 @@ function PlayerGradeDialog({ programas, onClose }: Props) {
                 const onAirKey = `${diaAtual}-${slot}`;
                 const isOnAirRow = spanMap[onAirKey] && (() => {
                   const p = spanMap[onAirKey].prog;
-                  return p && currentTimeStr >= p.horario_inicio && currentTimeStr < p.horario_fim;
+                  return p && onAirAt(p.horario_inicio, p.horario_fim, hourSeconds(currentTimeStr));
                 })();
 
                 return (
@@ -376,7 +377,7 @@ function PlayerGradeDialog({ programas, onClose }: Props) {
                       const cellData = spanMap[key];
                       if (!cellData) return <td key={dia} className="rounded-xl" style={{ background: "color-mix(in srgb, var(--layout-page-bg) 75%, transparent)" }} />;
                       const { prog, rowSpan } = cellData;
-                      const isOnAir = prog && dia === diaAtual && currentTimeStr >= prog.horario_inicio && currentTimeStr < prog.horario_fim;
+                      const isOnAir = prog && dia === diaAtual && onAirAt(prog.horario_inicio, prog.horario_fim, hourSeconds(currentTimeStr));
                       const color = getProgColor(prog.nome);
 
                       return (
