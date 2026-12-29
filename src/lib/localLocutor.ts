@@ -11,10 +11,10 @@ export type LocalLocutorSnapshot = {
   blitz?: LocalRow[];
   polls?: LocalRow[];
   battles?: LocalRow[];
-  shortcuts?: { id: string; nome: string; shortcut: string }[];
+  shortcuts?: { id: string; nome: string; shortcut: string; category?: string }[];
 };
 export type LocalLocutorRequest = (
-  operation: "status" | "join" | "forget" | "resume" | "login" | "logout" | "snapshot" | "media" | "interactivity" | "audience", value?: unknown,
+  operation: "status" | "join" | "forget" | "resume" | "login" | "logout" | "snapshot" | "media" | "interactivity" | "audience" | "vmix-keys" | "vmix-scores", value?: unknown,
 ) => Promise<unknown>;
 
 export const getLocalLocutor = () => (window as Window & {

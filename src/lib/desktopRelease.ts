@@ -31,6 +31,12 @@ const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
     "O subtítulo e a foto que faltavam chegam sozinhos ao vMix depois de salvar.",
     "A escalada também leva o subtítulo no XML.",
     "Artes: logo sem fundo, com fundo quadrado ou em círculo, na cor que você escolher.",
+    "Programas em hora cheia: um termina e o outro começa no mesmo horário. A grade antiga é ajustada sozinha.",
+    "Rádio em outro fuso: programa no ar, XML e vMix seguem o horário dela.",
+    "Locutor: teclado do vMix em três tipos, na tela ou no teclado do computador.",
+    "Locutor: pontos do apresentador na foto, subindo a cada comando.",
+    "vMix Control: topo novo, com as cores da capa, foto maior, relógio e tempo do programa.",
+    "Link Bio: a logo do patrocinador do programa voltou.",
   ],
   "1.0.137": [
     "Roteiro agora é Jornalismo, com menu ao lado: Roteiros e Auto Pauta.",

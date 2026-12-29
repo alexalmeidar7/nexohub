@@ -346,6 +346,18 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       if (Array.isArray(value?.rows)) return request("/v1/programs/vmix-clicks", {method:"POST",token,body:{rows:value.rows.slice(0,100)}});
       return request("/v1/programs/vmix-clicks?"+new URLSearchParams({from:String(value?.from??""),to:String(value?.to??"")}), {token,timeoutMs:20000});
     },
+    // The keyboard of the Locutor and the vMix Control that executes it, through the principal.
+    vmixKeys(token, value) {
+      const { action, id, button, ok, points, names, reason } = value ?? {}, base = "/v1/programs/vmix-keys";
+      if (domain !== "programs") throw new Error("invalid_local_domain");
+      if (action === "state") return request(base + "/state", {token});
+      if (action === "next") return request(base + "?wait_ms=20000", {token,timeoutMs:27000});
+      if (action === "press" && scriptId(id) && scriptId(button)) return request(base, {method:"POST",token,body:{id,button},timeoutMs:9000});
+      if (action === "active" && (button === null || scriptId(button))) return request(base + "/active", {method:"POST",token,body:{button}});
+      if (action === "take" && scriptId(id)) return request(`${base}/${id}/take`, {method:"POST",token,body:{}});
+      if (action === "result" && scriptId(id) && typeof ok === "boolean") return request(`${base}/${id}/result`, {method:"POST",token,body:{ok,points,names,reason}});
+      throw new Error("invalid_vmix_key");
+    },
     newsText(token, value) { if (domain !== "programs") throw new Error("invalid_local_domain"); return request("/v1/programs/news-text", {method:"POST",token,body:value,timeoutMs:50000}); },
     blitzHistory(token) {
       if (domain !== "programs") throw new Error("invalid_local_domain");

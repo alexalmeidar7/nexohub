@@ -1,6 +1,7 @@
 import { stationNow, stationZone } from "@/lib/stationZone";
 import { createPortal as createPresetPortal } from "react-dom";
-import { recordVmixInteraction, flushVmixInteractions } from "@/lib/vmixInteractionAudit";
+import { recordVmixInteraction, flushVmixInteractions, vmixStation } from "@/lib/vmixInteractionAudit";
+import { announceActive, isShortcut, receiveVmixKeys, type KeyResult } from "@/lib/vmixKeys";
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import Hls from "hls.js";
@@ -59,7 +60,8 @@ const getCustomButtonCategory = (button: any): string => {
 /** true quando um estúdio específico foi selecionado na conexão */
 export const isStudioScoped = (studioName?: string | null) => {
   const n = normStudio(studioName);
-  return n !== "" && n !== "vmix studio";
+  // "Estúdio Padrão" is the name given to a connection saved before the studios had names: it shows the whole station.
+  return n !== "" && n !== "vmix studio" && n !== "estudio padrao";
 };
 
 /** remove palavras genéricas ("estúdio", "studio", "sala") para comparar apenas o identificador */
@@ -883,8 +885,8 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
 
 
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent("vmix-connection-status", { detail: { connected } }));
-  }, [connected, forcedConnected]);
+    window.dispatchEvent(new CustomEvent("vmix-connection-status", { detail: { connected, connecting } }));
+  }, [connected, connecting, forcedConnected]);
 
   const effectiveConnected = connected || forcedConnected;
 
@@ -2311,9 +2313,10 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
     const { userId, email, program, points } = auditContextRef.current;
     if (!userId) {
       console.warn("Clique vMix via atalho sem usuário autenticado; registro não enviado");
-      return;
+      return { points: 0, names: [] as string[] };
     }
     const category = getCustomButtonCategory(btn).trim().toLocaleUpperCase("pt-BR");
+    const worth = (points as Record<string, number>)[category] ?? 1, names = (program?.apresentadores_lista || []).map((person: { nome: string }) => person.nome) as string[];
     try { recordVmixInteraction({
       user_id: userId,
       locutor_nome: program?.apresentadores_lista?.[0]?.nome || program?.apresentador_nome || null,
@@ -2323,34 +2326,50 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
       button_id: String(btn.id),
       button_name: String(btn.nome || "Botão personalizado"),
       button_category: category,
-      points: (points as Record<string, number>)[category] ?? 1,
+      points: worth,
       program_name: program?.nome || null,
-    }); } catch(error) { console.error("Falha ao guardar clique local",error);toast({title:"Clique não registrado localmente",variant:"destructive"}); }
+    }); } catch(error) { console.error("Falha ao guardar clique local",error);toast({title:"Clique não registrado localmente",variant:"destructive"}); return { points: 0, names: [] as string[] }; }
+    return { points: worth, names: names.length ? names : program?.apresentador_nome ? [program.apresentador_nome as string] : [] };
   };
   const logKeyboardClickRef = useRef(logKeyboardClick);
   logKeyboardClickRef.current = logKeyboardClick;
+
+  // A key of this keyboard or of the Locutor: the same button, the same points, the same commands.
+  const pressButton = async (btn: any): Promise<KeyResult> => {
+    if (normStudio(studioNameRef.current).includes("podcast") && hasStartStreamingCommand(btn)) {
+      toast({
+        title: "Execução protegida pela Agenda",
+        description: "No estúdio PODCAST, este botão StartStreaming é acionado somente pelo evento AO VIVO vinculado na Agenda.",
+        variant: "destructive",
+      });
+      return { ok: false, points: 0, names: [], reason: "Este botão só é acionado pela Agenda." };
+    }
+    setActiveCustomButton(btn.id);
+    const score = logKeyboardClickRef.current(btn);
+    const ok = Array.isArray(btn.commands) && btn.commands.length > 0 ? await runCommandsRef.current(btn.commands as any[], `Efeito: ${btn.nome}`) : true;
+    return { ok, ...score, reason: ok ? "" : "O vMix não respondeu." };
+  };
+  const pressButtonRef = useRef(pressButton);
+  pressButtonRef.current = pressButton;
+  // The keyboard of the Locutor, in any computer of the station.
+  useEffect(() => {
+    const station = vmixStation();
+    if (!station || !effectiveConnected || !window.houseMixDesktop?.localPrograms) return;
+    return receiveVmixKeys(station as never, async id => {
+      const btn = customButtonsRef.current.find((b: any) => b.id === id);
+      return btn ? pressButtonRef.current(btn) : { ok: false, points: 0, names: [], reason: "Este botão não está no vMix Control aberto." };
+    });
+  }, [effectiveConnected]);
+  useEffect(() => { const station = vmixStation(); if (station && activeCustomButton && window.houseMixDesktop?.localPrograms) announceActive(station as never, activeCustomButton); }, [activeCustomButton]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      const pressed = `${e.ctrlKey ? "Ctrl+" : ""}${e.altKey ? "Alt+" : ""}${e.shiftKey ? "Shift+" : ""}${e.key.toUpperCase()}`.toLowerCase();
-      const btn = customButtonsRef.current.find((b: any) => (b?.shortcut || "").toLowerCase() === pressed);
+      const btn = customButtonsRef.current.find((b: any) => isShortcut(e, b?.shortcut));
       if (!btn || e.repeat) return;
       e.preventDefault();
-      if (normStudio(studioNameRef.current).includes("podcast") && hasStartStreamingCommand(btn)) {
-        toast({
-          title: "Execução protegida pela Agenda",
-          description: "No estúdio PODCAST, este botão StartStreaming é acionado somente pelo evento AO VIVO vinculado na Agenda.",
-          variant: "destructive",
-        });
-        return;
-      }
-      setActiveCustomButton(btn.id);
-      logKeyboardClickRef.current(btn);
-      if (Array.isArray(btn.commands) && btn.commands.length > 0) {
-        void runCommandsRef.current(btn.commands as any[], `Efeito: ${btn.nome}`);
-      }
+      void pressButtonRef.current(btn);
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);

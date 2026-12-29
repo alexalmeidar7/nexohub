@@ -96,7 +96,7 @@ function createLocutorLocalSession(api, profile, watch) {
             weather: weather ? { weather_city: weather.weather_city, weather_lat: weather.weather_lat, weather_lon: weather.weather_lon } : null,
             blitz: blitz?.rows ?? [], polls: polls?.rows ?? [], battles: battles?.rows ?? [],
             shortcuts: (buttons?.rows ?? []).filter(row => typeof row.data?.shortcut === "string" && row.data.shortcut.trim())
-              .map(row => ({ id: row.id, nome: String(row.data.nome || "Botão personalizado"), shortcut: row.data.shortcut.trim() })) };
+              .map(row => ({ id: row.id, nome: String(row.data.nome || "Botão personalizado"), shortcut: row.data.shortcut.trim(), category: buttonCategory(row.data) })) };
         } else if (operation === "media") {
           result = await loadMedia(token, value, attempt);
         } else if (operation === "interactivity") {
@@ -104,6 +104,12 @@ function createLocutorLocalSession(api, profile, watch) {
           result = await api.interactivity(token, value);
         } else if (operation === "audience") {
           result = await api.audience(token, value);
+        } else if (operation === "vmix-keys") {
+          // The Locutor presses and looks; receiving keys belongs to the vMix Control.
+          if (value?.action !== "press" && value?.action !== "state") throw Error("invalid_locutor_local_operation");
+          result = await api.vmixKeys(token, value);
+        } else if (operation === "vmix-scores") {
+          result = await api.vmixScores(token);
         } else throw Error("invalid_locutor_local_operation");
         if (generation !== attempt || session !== token) throw Error("invalid_local_session");
         return result;
@@ -116,6 +122,8 @@ function createLocutorLocalSession(api, profile, watch) {
     },
   };
 }
+
+const buttonCategory = data => String(data.category || (Array.isArray(data.commands) ? data.commands.find(command => command?._buttonCategory)?._buttonCategory : "") || "OUTROS").trim();
 
 function unimported(error) {
   if (error.message === "commercial_import_required") return null;

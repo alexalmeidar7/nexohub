@@ -14,5 +14,5 @@ export async function readLocutorSnapshot(request:(operation:never,value?:never)
     ...["promotions","citations","promo-screen","station-profile","station-settings","blitz","poll-history","battle-history","vmix-buttons"].map(list)]) as [LocalLocutorSnapshot["programs"],...Page[]];
   return {programs,promotions,citations,promoScreen,company:company?.rows[0]?.data??null,
     weather:pick(settings?.rows[0]?.data,["weather_city","weather_lat","weather_lon"]),blitz:blitz?.rows??[],polls:polls?.rows??[],battles:battles?.rows??[],
-    shortcuts:(buttons?.rows??[]).filter(row=>typeof row.data.shortcut==="string"&&row.data.shortcut.trim()).map(row=>({id:row.id,nome:String(row.data.nome||"Botão personalizado"),shortcut:String(row.data.shortcut).trim()}))};
+    shortcuts:(buttons?.rows??[]).filter(row=>typeof row.data.shortcut==="string"&&row.data.shortcut.trim()).map(row=>({id:row.id,nome:String(row.data.nome||"Botão personalizado"),shortcut:String(row.data.shortcut).trim(),category:String(row.data.category||(Array.isArray(row.data.commands)?(row.data.commands as {_buttonCategory?:string}[]).find(command=>command?._buttonCategory)?._buttonCategory:"")||"OUTROS").trim()}))};
 }

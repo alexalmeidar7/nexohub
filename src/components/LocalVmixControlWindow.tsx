@@ -5,6 +5,7 @@ import {LocalVmixData} from "@/lib/vmixData";
 import {useDesktopMusicMode} from "@/hooks/useDesktopMusicMode";
 import {fetchTrackCover,getTrackCoverSync} from "@/lib/musicCoverResolver";
 import {Toaster as Sonner} from "@/components/ui/sonner";
+import {followStationZone} from "@/lib/stationZone";
 import {createDesktopRequest} from "./LocalHouseMixWorkspace";
 
 // The local vMix Control window: same VmixControl screen as online, fed by the station's database
@@ -24,6 +25,7 @@ export default function LocalVmixControlWindow(){
   },[request]);
   useEffect(()=>{void desktop?.localAccount?.("status").then(info=>setEmail(info?.email??"")).catch(()=>{});},[desktop]);
   useEffect(()=>{if(mode.kind==="local")void signIn();},[mode.kind,signIn]);
+  useEffect(()=>ready&&request?followStationZone(request as never):undefined,[ready,request]);
   // The song on air comes from the main screen through the desktop.
   useEffect(()=>{
     let live=true,current="";

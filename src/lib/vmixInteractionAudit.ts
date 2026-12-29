@@ -26,6 +26,8 @@ type StationRequest = (operation: "vmix-clicks" | "vmix-scores", value?: unknown
 let station: StationRequest | null = null;
 /** Local mode: the presses go to the station's own database, not to the cloud. */
 export const setVmixAuditStation = (request: StationRequest | null) => { station = request; };
+/** The database of this station, when the screen has one. */
+export const vmixStation = () => station;
 export type MonthScores = { month: string; rows: { month: string; name: string; points: number; clicks: number }[] };
 export const readVmixScores = async () => station ? await station("vmix-scores") as MonthScores : null;
 export const readVmixClicks = async (from: string, to: string) => station ? (await station("vmix-clicks", { from, to }) as { rows: VmixAuditRow[] }).rows : null;

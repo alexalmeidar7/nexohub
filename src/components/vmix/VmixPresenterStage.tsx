@@ -1,13 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Mic, Trophy } from "lucide-react";
+import { portraitFrame, readPerson, type Frame } from "@/lib/portraitFrame";
+import { Swap } from "./Swap";
 import { flushVmixInteractions, readPendingVmixInteractions, readVmixScores, VMIX_POINTS_EVENT, type VmixAuditRow } from "@/lib/vmixInteractionAudit";
 
 export type StagePresenter = { nome: string; foto?: string | null };
 /** Each presenter stays this long when the programme has more than one. */
 export const PRESENTER_MS = 4000;
 
-/** The presenter on air rises from the bottom edge; with more than one, they take turns. */
+/** width / height of the place of the photo, the same of .vb-stage. */
+const STAGE_RATIO = 220 / 252;
+function Portrait({ src, onError }: { src: string; onError: () => void }) {
+  const [frame, setFrame] = useState<Frame | null>(null);
+  useEffect(() => { let live = true; void readPerson(src).then(found => { if (live) setFrame(found ? portraitFrame(found.person, found.image, STAGE_RATIO, found.cutOut) : { left: 0, top: 0, width: 100 }); }); return () => { live = false; }; }, [src]);
+  return <img src={src} alt="" onError={onError} style={frame ? { left: `${frame.left}%`, top: `${frame.top}%`, width: `${frame.width}%` } : { visibility: "hidden" }}/>;
+}
+
+/** The presenter on air rises from the bottom edge and leaves by it; with more than one, they take turns. */
 export function PresenterStage({ presenters, onShow }: { presenters: StagePresenter[]; onShow: (name: string) => void }) {
   const key = presenters.map(person => person.nome + "|" + (person.foto ?? "")).join("\n");
   const [turn, setTurn] = useState(0);
@@ -20,11 +30,8 @@ export function PresenterStage({ presenters, onShow }: { presenters: StagePresen
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const person = presenters.length ? presenters[turn % presenters.length] : null, name = person?.nome || "";
   useEffect(() => { onShow(name); }, [name, onShow]);
-  const photo = person?.foto && !broken.has(person.foto) ? person.foto : "", mode = presenters.length > 1 ? " vb-turns" : "";
-  return <div className="vb-stage" title={presenters.map(item => item.nome).join(", ") || "Locutor"}>
-    <div key={"p" + turn + key} className={"vb-person" + mode}>{photo ? <img src={photo} alt="" onError={() => setBroken(old => new Set(old).add(photo))}/> : <span className="vb-mic"><Mic size={34}/></span>}</div>
-    <div key={"n" + turn + key} className={"vb-name" + mode}><span>{name || "Locutor"}</span></div>
-  </div>;
+  const photo = person?.foto && !broken.has(person.foto) ? person.foto : "";
+  return <Swap id={name + "|" + photo} className="vb-stage" ms={560}><div className="vb-person" title={name || "Locutor"}>{photo ? <Portrait src={photo} onError={() => setBroken(old => new Set(old).add(photo))}/> : <span className="vb-mic"><Mic size={44}/></span>}</div></Swap>;
 }
 
 const now = () => { const date = new Date(); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`; };
@@ -47,7 +54,16 @@ export function PresenterScore({ name, userId }: { name: string; userId?: string
     };
     frame.current = requestAnimationFrame(step);
   };
-  useEffect(() => { show(totals.current.get(name) ?? 0, false); }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Another presenter: the points of the last one leave and the new ones come in.
+  const before = useRef("");
+  useEffect(() => {
+    const had = before.current; before.current = name;
+    const target = () => show(totals.current.get(name) ?? 0, false), element = badge.current;
+    if (!had || had === name || !element?.animate) { target(); return; }
+    const out = element.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-14px)" }], { duration: 220, easing: "ease-in", fill: "forwards" });
+    const timer = window.setTimeout(() => { target(); out.cancel(); element.animate([{ opacity: 0, transform: "translateY(16px)" }, { opacity: 1, transform: "none" }], { duration: 420, easing: "cubic-bezier(.22,1,.36,1)" }); }, 230);
+    return () => { window.clearTimeout(timer); out.cancel(); target(); };
+  }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!userId) return;
     let live = true, arrived = new Map<string, number>();

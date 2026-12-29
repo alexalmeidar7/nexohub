@@ -8,7 +8,7 @@ export const lanWorkstationEnrollment = Symbol("lanWorkstationEnrollment");
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
 const stationReads = new RegExp("^/v1/(?:me|devices/station|operators/session|team(?:/me)?|programs(?:/(?!backup)[a-z0-9./-]+)?|telemetry/(?:dashboard|errors|report))$", "i");
 const stationWrites = {
-  POST: new RegExp(`^/v1/(?:programs/(?:commercial/media|vmix-clicks|news-text|feed|blitz-expiry|teleprompter-active|teleprompter-live|scripts/${uuid}/fm-xml)|` +
+  POST: new RegExp(`^/v1/(?:programs/(?:commercial/media|vmix-clicks|vmix-keys(?:/active|/${uuid}/(?:take|result))?|news-text|feed|blitz-expiry|teleprompter-active|teleprompter-live|scripts/${uuid}/fm-xml)|` +
     `telemetry/(?:errors|heartbeat|errors/${uuid}/resolve)|team/(?:[a-z]+/key|devices/${uuid}/(?:approve|remove)))$`, "i"),
   PUT: new RegExp(`^/v1/(?:team/[a-z]+|programs/(?:changes/checkpoint|${uuid}|scripts/${uuid}|commercial/[a-z-]+/${uuid}))$`, "i"),
 };
@@ -17,8 +17,8 @@ function programRoute(method, path) {
   return method === "POST" && sessionPosts.has(path) || stationWrites[method]?.test(path) === true;
 }
 const musicWrites = { PUT: new Set(["/v1/music/curiosities", "/v1/music/blocked", "/v1/music/blocked-images", "/v1/music/curiosity-now"]), POST: new Set(["/v1/music/curiosities/import", "/v1/music/cleaning"]) };
-/** The routes a computer of the station uses, for the entrance from outside (online-access.mjs). */
-export const stationRoute = (method, path) => programRoute(method, path) ||
+/** The routes a computer of the station uses, for the entrance from outside (online-access.mjs). The keyboard of the vMix stays inside the station. */
+export const stationRoute = (method, path) => programRoute(method, path) && !/^\/v1\/programs\/vmix-keys/i.test(path) ||
   method === "GET" && (/^\/v1\/(?:music|music\/(?:binding|changes|curiosities|missing-curiosities|blocked|cleaning)|distribution)$/.test(path) || /^\/v1\/interactivity\/(?:activities(?:\/[a-f0-9-]{36}\/results)?|chat|changes|head)$/.test(path)) ||
   musicWrites[method]?.has(path) === true || method === "PUT" && /^\/v1\/interactivity\/activities\/[a-f0-9-]{36}$/.test(path);
 // A full House Mix reads its XML feeds every few seconds and opens whole screens at once.

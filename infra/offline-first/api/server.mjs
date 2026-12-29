@@ -36,6 +36,7 @@ import { createOnlineStation } from "./online-tunnel.mjs";
 import { registerFeedRoute } from "./feed-route.mjs";
 import { startMusicCleaning } from "./music-cleaning.mjs";
 import { registerVmixScores } from "./vmix-scores.mjs";
+import { registerVmixKeys } from "./vmix-keys.mjs";
 import { createAudience, registerAudience } from "./audience.mjs";
 import { registerNewsText } from "./news-text.mjs";
 import { applySchemaUpgrades } from "./schema-upgrades.mjs";
@@ -332,6 +333,7 @@ const audience = createAudience(db);
 if (programsEnabled) {
   if(process.env.HOUSEMIX_PUBLIC_LOCAL_ADS_APPROVED==="true")registerPublicLocalAds(app,db);
   registerVmixScores(app, db, authenticateDevice, resolveOperatorSession);
+  registerVmixKeys(app, db, authenticateDevice, resolveOperatorSession);
   registerAudience(app, db, authenticateDevice, resolveOperatorSession, audience);
   registerFeedRoute(app, authenticateDevice, resolveOperatorSession);
   registerNewsText(app, db, authenticateDevice, resolveOperatorSession, process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {});

@@ -33,7 +33,7 @@ export default function LocalLocutorWindow(){
     onExit:()=>window.close(),
     async request(operation,value){
       if(operation==="snapshot")return readLocutorSnapshot(request as never);
-      if(operation==="media"||operation==="interactivity"||operation==="audience")return request(operation,value);
+      if(operation==="media"||operation==="interactivity"||operation==="audience"||operation==="vmix-keys"||operation==="vmix-scores")return request(operation,value);
       throw Error("invalid_locutor_local_operation");
     },
     subscribe(notify){const off=request.subscribeCommercial?.(snapshot=>notify({connected:Boolean(snapshot),changed:Boolean(snapshot)}));return()=>off?.();},

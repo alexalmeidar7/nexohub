@@ -1,4 +1,4 @@
-import { toast } from "sonner";
+import { showStatusNotice } from "./activityStatus";
 import type { LocalProgramsRequest } from "@/hooks/useLocalCommercial";
 import { hourSeconds, wholeSchedule } from "./programHours";
 
@@ -45,7 +45,7 @@ export function startWholeHours(request: LocalProgramsRequest): () => void {
   const run = async (wait: number) => {
     try {
       const count = await adjustWholeHours(request);
-      if (live && count) toast.success(count === 1 ? "1 programa foi ajustado para a hora cheia." : `${count} programas foram ajustados para a hora cheia.`, { description: "Agora um termina na mesma hora em que o outro começa. Confira em Cadastros, Programas.", duration: 20_000 });
+      if (live && count) showStatusNotice(count === 1 ? "1 programa ajustado para a hora cheia" : `${count} programas ajustados para a hora cheia`, "success");
     } catch (error) { console.warn("[Horários]", error); if (live) timer = window.setTimeout(() => void run(Math.min(wait * 2, 600_000)), wait); }
   };
   timer = window.setTimeout(() => void run(30_000), 6000);

@@ -1,6 +1,10 @@
 import LocutorArt from "@/components/promo/LocutorArt";
 import LocalLocutorArt from "@/components/promo/LocalLocutorArt";
 import LocutorInteractivity from "@/components/promo/LocutorInteractivity";
+import { inkOver } from "@/components/promo/VmixKeyboard";
+import { PresenterScore } from "@/components/vmix/VmixPresenterStage";
+import { setVmixAuditStation } from "@/lib/vmixInteractionAudit";
+import { setStationZone, stationNow } from "@/lib/stationZone";
 import "@/components/promo/locutor-footer.css";
 import { BACKUP_SESSION_KEY, dashboardAuthStorage } from "@/integrations/supabase/sessionStorage";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
@@ -17,7 +21,7 @@ import { findCurrentProgram } from "@/components/OnAirWidget";
 import { fetchStationDatabaseData, getStationDatabaseSync } from "@/lib/stationDatabaseService";
 import { getSnapshotTable } from "@/lib/supabaseDatabaseSnapshot";
 import { resolvePresenterForProgram, resolveSafePresenterPhoto } from "@/lib/onAirPresenterResolver";
-import { ChevronLeft, ChevronRight, Clock, Radio, Globe, Instagram, Youtube, Phone, MessageCircle, Play, Pause, Facebook, X, Maximize, Minimize, Calendar, ImageIcon, Gift, Pizza, Truck, Star, Trophy, Music, Heart, Sparkles, Beer, ShoppingBag, Ticket, Megaphone, PartyPopper, Plus, Minus, Headphones, MonitorPlay, Users, MessageSquareQuote, LogOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Radio, Globe, Instagram, Youtube, Phone, MessageCircle, Play, Pause, Facebook, X, Maximize, Minimize, Calendar, ImageIcon, Gift, Pizza, Truck, Star, Trophy, Music, Heart, Sparkles, Beer, ShoppingBag, Ticket, Megaphone, PartyPopper, Plus, Minus, Headphones, MonitorPlay, Users, MessageSquareQuote, LogOut, Mic } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import PromoSkeleton from "@/components/skeletons/PromoSkeleton";
 
@@ -485,7 +489,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
   const [syncOwner,setSyncOwner]=useState<string|null>(null);
   const [assetVersion,setAssetVersion]=useState(0);
   const versionImage=(value:string)=>{if(!value||!assetVersion)return value;try{const u=new URL(value,window.location.origin);if(u.pathname.includes('/storage/v1/object/public/')&&!u.searchParams.has('token')&&!u.searchParams.has('signature')){u.searchParams.set('nexo_v',String(assetVersion));return u.href}}catch{}return value};
-  const [customButtonShortcuts, setCustomButtonShortcuts] = useState<Array<{ id: string; nome: string; shortcut: string; estudio?: string | null }>>([]);
+  const [customButtonShortcuts, setCustomButtonShortcuts] = useState<Array<{ id: string; nome: string; shortcut: string; category?: string; estudio?: string | null }>>([]);
 
   // Busca os atalhos cadastrados em /vmix-control/switcher para esta emissora.
   useEffect(() => {
@@ -1147,6 +1151,12 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
     };
   }, [isPublicMode, userSlug, audienceUserId, syncOwner, localLocutor]);
 
+  // Points of the presenter: the scoreboard of the vMix Control, in the database of the station.
+  useMemo(() => {
+    if (!localLocutor || localPreview) return;
+    const { request } = localLocutor;
+    setVmixAuditStation(operation => operation === "vmix-scores" ? request("vmix-scores") : Promise.reject(new Error("invalid_locutor_local_operation")));
+  }, [localLocutor, localPreview]);
   useEffect(() => {
     if (!localLocutor) return;
     const { request, slug, onSessionLost } = localLocutor;
@@ -1186,6 +1196,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
             if (!live) return;
             setTelaPromoConfig({...defaultTelaPromoConfig,...settings,bg_image_url:image});
           }
+          setStationZone(snapshot.company?.timezone);
           const company = snapshot.company ?? {}, logo = value(company.logo).trim(), logoHash = media(logo).split("/").at(-1);
           let logoImage = /^data:image\//.test(logo) ? logo : "";
           if (logoHash) try { const image = await request("media", logoHash); if (typeof image === "string" && image.startsWith("data:image/")) logoImage = image; } catch { /* the name stays */ }
@@ -1423,7 +1434,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
 
   useEffect(() => {
     const update = () => {
-      const now = new Date();
+      const now = stationNow();
       const today = [now.getFullYear(), now.getMonth()+1, now.getDate()].map(part=>String(part).padStart(2,"0")).join("-");
       const schedule = localLocutor
         ? programas.filter(row => !row.variavel || row.dataVariavel === today)
@@ -1957,16 +1968,18 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
 
               const photo = presenter?.foto ? (localLocutor ? presenter.foto : resolveSafePresenterPhoto(presenter.nome, presenter.foto, validSlug || (isPositivaUser ? "POSITIVA FM" : "INTERATIVA FM"))) : null;
 
-              return photo ? (
+              const scored = localLocutor && !localPreview && presenter?.nome;
+              return photo || scored ? (
                 <div className="relative group/presenter flex-shrink-0">
                   <div
                     className="w-14 h-14 rounded-full overflow-hidden flex items-center justify-center"
                     style={{ background: telaPromoConfig.btn_color_b }}
                   >
-                    {localLocutor ? <LocalLocutorArt request={localLocutor.request} src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover object-top"/> :
+                    {!photo ? <Mic size={24}/> : localLocutor ? <LocalLocutorArt request={localLocutor.request} src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover object-top"/> :
                       <img src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover" style={{objectPosition:"center top"}} />}
                   </div>
-                  <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 text-[10px] px-2 py-0.5 rounded whitespace-nowrap opacity-0 group-hover/presenter:opacity-100 transition-opacity z-10 font-bold" style={{ background: promoDarkGradient, color: telaPromoConfig.btn_text_color }}>
+                  {scored && <div className="nexo-locutor-score" style={{"--score-ink":inkOver(telaPromoConfig.btn_color_b||"")} as React.CSSProperties}><PresenterScore name={presenter!.nome} userId={audienceUserId || "locutor"}/></div>}
+                  <div className="absolute -bottom-8 left-1/2 -translate-x-1/2 text-[10px] px-2 py-0.5 rounded whitespace-nowrap opacity-0 group-hover/presenter:opacity-100 transition-opacity z-10 font-bold" style={{ background: promoDarkGradient, color: telaPromoConfig.btn_text_color }}>
                     {presenter?.nome}
                   </div>
                 </div>
@@ -2336,7 +2349,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
         </DialogContent>
       </Dialog>
 
-      <LocutorInteractivity owner={audienceUserId} preview={locutorPreview||Boolean(localPreview)} shortcuts={customButtonShortcuts.length?<div className="space-y-2">{customButtonShortcuts.map(item=><div key={item.id} className="flex justify-between gap-3 text-xs"><span>{item.nome}</span><kbd>{item.shortcut}</kbd></div>)}</div>:<p>Nenhum atalho cadastrado.</p>}
+      <LocutorInteractivity owner={audienceUserId} preview={locutorPreview||Boolean(localPreview)} keys={customButtonShortcuts} shortcuts={customButtonShortcuts.length?<div className="space-y-2">{customButtonShortcuts.map(item=><div key={item.id} className="flex justify-between gap-3 text-xs"><span>{item.nome}</span><kbd>{item.shortcut}</kbd></div>)}</div>:<p>Nenhum atalho cadastrado.</p>}
         local={localLocutor&&!localPreview?{request:localLocutor.request,polls:localExtras.polls,battles:localExtras.battles}:undefined}
         update={localLocutor&&!localPreview?<LocutorUpdate/>:undefined}
         exit={localLocutor?.onExit&&!localPreview?<button type="button" onClick={()=>setLeaving(true)}><LogOut size={17}/>Sair</button>:undefined}/>

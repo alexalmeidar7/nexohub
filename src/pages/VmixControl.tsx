@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { LogOut, Loader2, Layout, Cpu, ChevronLeft, Clock, Wifi, WifiOff, Maximize2, Minimize2 } from "lucide-react";
@@ -8,7 +8,10 @@ import vmixControlLogo from "@/assets/logo-mixcontrol.png";
 import cleanVmixControlLogo from "@/assets/logo-vmixcontrol-clean.png";
 import nexoLogo from "@/assets/logo-nxo.png";
 import VmixControlSkeleton from "@/components/skeletons/VmixControlSkeleton";
+import { stationNow } from "@/lib/stationZone";
 import "@/styles/vmix-flat-palette.css";
+
+const LINK_TEXT = { ok: "vMix conectado", problem: "Problema na conexão com o vMix, tentando de novo", off: "vMix não conectado" } as const;
 
 type VmixControlProps = {
   forcedConnected?: boolean;
@@ -32,6 +35,7 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
   const [signing, setSigning] = useState(false);
   const [headerTime, setHeaderTime] = useState(() => new Date());
   const [vmixOnline, setVmixOnline] = useState(false);
+  const [vmixConnecting, setVmixConnecting] = useState(false), lostAt = useRef(Date.now());
   const [fullscreen, setFullscreen] = useState(false);
   const [operation, setOperation] = useState<{label:string; remote:boolean; message?:string}>({label:"",remote:false});
   useEffect(() => {
@@ -83,7 +87,11 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
 
   useEffect(() => {
     const timer = window.setInterval(() => setHeaderTime(new Date()), 1000);
-    const updateStatus = (event: Event) => setVmixOnline(Boolean((event as CustomEvent).detail?.connected));
+    const updateStatus = (event: Event) => {
+      const { connected, connecting } = (event as CustomEvent).detail ?? {};
+      setVmixConnecting(Boolean(connecting));
+      setVmixOnline(old => { if (old && !connected) lostAt.current = Date.now(); return Boolean(connected); });
+    };
     const updateStudio = (event: Event) => setHeaderStudioName(String((event as CustomEvent).detail?.studioName || "").trim());
     window.addEventListener("vmix-connection-status", updateStatus);
     window.addEventListener("vmix-studio-name", updateStudio);
@@ -107,6 +115,10 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
   const handleLogout = async () => {
     await signOut();
   };
+
+  // Green: the vMix answers. Yellow: connecting, just opened, or it stopped answering less than a minute ago. Red: no connection.
+  const link = vmixOnline ? "ok" : vmixConnecting || Date.now() - lostAt.current < 60_000 ? "problem" : "off";
+  const clock = [stationNow(headerTime).getHours(), stationNow(headerTime).getMinutes(), stationNow(headerTime).getSeconds()].map(part => String(part).padStart(2, "0")).join(":");
 
   if (loading) return <VmixControlSkeleton cleanLayout={cleanLayout} />;
 
@@ -210,9 +222,8 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
     <div className={`vmix-flat-palette min-h-screen flex flex-col ${automationMode && !isButtonDevicePreview ? "vmix-b-page" : ""}`} style={{ backgroundColor: "#111111" }}>
       <header className="w-full shrink-0 px-0 pt-1 sm:pt-2 relative z-20">
         <div className={`vb-head relative mx-auto flex w-full max-w-[1440px] min-h-[44px] items-center justify-between px-4 sm:px-6 ${automationMode && !isButtonDevicePreview ? "rounded-full border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.07)]" : isButtonDevicePreview ? "rounded-none" : "rounded-xl"}`} style={automationMode ? { backgroundColor: "rgba(13, 31, 62, 0.78)", backdropFilter: "blur(8px) saturate(115%)", WebkitBackdropFilter: "blur(8px) saturate(115%)" } : { backgroundColor: "#242424" }}>
-          <div className="flex min-w-0 max-w-[34%] items-center gap-3">
+          <div className="flex min-w-0 max-w-[34%] shrink-0 items-center gap-3">
             
-            {automationMode && !isButtonDevicePreview && <button type="button" onClick={() => void toggleFullscreen()} aria-label={fullscreen ? "Sair da tela cheia" : "Tela cheia"} title={fullscreen ? "Sair da tela cheia" : "Tela cheia"} className="inline-flex shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-white hover:bg-white/20">{fullscreen ? <Minimize2 size={13}/> : <Maximize2 size={13}/>}</button>}
             <img src={cleanVmixControlLogo} alt="Nexo vMix Control" className="pointer-events-none block h-auto max-h-[14px] w-auto min-w-0 object-contain object-left" />
           </div>
           {user && automationMode && !isButtonDevicePreview && (
@@ -223,8 +234,12 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
               </div>
 ) : null
           )}
-          {automationMode && operation.label && !isButtonDevicePreview && <div role="status" title={operation.message || operation.label} className={`mx-3 min-w-0 truncate text-[10px] font-bold uppercase ${operation.remote ? "text-amber-300" : "text-blue-200"}`}>{operation.label}</div>}
-          {user && (
+          {automationMode && !isButtonDevicePreview && <>
+            <div role="status" className="vb-link ml-4 mr-auto" data-state={link} title={operation.message || LINK_TEXT[link]}>{link === "off" ? <WifiOff size={15}/> : <Wifi size={15}/>}<span>{operation.label || "Operação local"}</span><span className="sr-only">{LINK_TEXT[link]}</span></div>
+            <time className="vb-clock" aria-label={clock}><s aria-hidden>88:88:88</s><span aria-hidden>{clock}</span></time>
+            <button type="button" onClick={() => void toggleFullscreen()} aria-label={fullscreen ? "Sair da tela cheia" : "Tela cheia"} title={fullscreen ? "Sair da tela cheia" : "Tela cheia"} className="inline-flex shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-white hover:bg-white/20">{fullscreen ? <Minimize2 size={13}/> : <Maximize2 size={13}/>}</button>
+          </>}
+          {user && !automationMode && (
             <div className="ml-auto flex shrink-0 items-center gap-1.5" title={vmixOnline ? "vMix conectado" : "vMix desconectado"}>
               {vmixOnline ? <Wifi size={13} className="text-emerald-400" /> : <WifiOff size={13} className="text-red-400" />}
               <span className={`text-[9px] font-bold uppercase tracking-wide ${vmixOnline ? "text-emerald-400" : "text-red-400"}`}>{vmixOnline ? "Conectado" : "Desconectado"}</span>

@@ -9,6 +9,11 @@ export function setStationZone(value: unknown) {
   if (typeof value !== "string" || !value) return;
   try { new Intl.DateTimeFormat("en", { timeZone: value }); known = value; } catch { /* an unknown name keeps the last one */ }
 }
+/** Follows the "Fuso horário" of the station's database, also when it is changed in another computer. */
+export function followStationZone(request: (operation: never, value?: never) => Promise<unknown>): () => void {
+  const read = () => void (request as unknown as (operation: string, value: string) => Promise<{ rows?: { data?: { timezone?: unknown } }[] }>)("commercial-list", "station-profile").then(page => setStationZone(page?.rows?.[0]?.data?.timezone)).catch(() => undefined);
+  read(); const timer = window.setInterval(read, 60_000); return () => window.clearInterval(timer);
+}
 /** A date whose getHours(), getDay()... are the station's. For the schedule only, never to save an instant. */
 export function stationNow(date = new Date()): Date {
   if (!known) return date;

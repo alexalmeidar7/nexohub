@@ -84,6 +84,6 @@ test("the vMix address and password of the station's settings never reach the Lo
     domain === "vmix-buttons" ? [{ id: "2", data: { nome: "Hora", shortcut: " F2 ", url: "http://vmix" } }, { id: "3", data: { nome: "Sem", shortcut: "" } }] : [] });
   const local = createLocutorLocalSession(api, profile, () => () => {}); await local.login({ resume: "volta" });
   const snapshot = await local.run("snapshot");
-  assert.deepEqual(snapshot.weather, { weather_city: "Goiânia", weather_lat: 1, weather_lon: 2 }); assert.deepEqual(snapshot.shortcuts, [{ id: "2", nome: "Hora", shortcut: "F2" }]);
+  assert.deepEqual(snapshot.weather, { weather_city: "Goiânia", weather_lat: 1, weather_lon: 2 }); assert.deepEqual(snapshot.shortcuts, [{ id: "2", nome: "Hora", shortcut: "F2", category: "OUTROS" }]);
   assert.doesNotMatch(JSON.stringify(snapshot), /segredo|vmix/);
 });
