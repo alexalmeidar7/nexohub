@@ -118,6 +118,7 @@ const weatherConsumption = { weatherReads: 0, weatherHits: 0, weatherEnqueued: 0
 let ndiBridge;
 // Local mode: reads one image of the station from its own database (photos, logos), for the renderer protocol.
 let localMediaReader = null;
+let videoStudio = null;
 let isQuitting = false;
 let desktopAutoUpdater = null;
 let updateCheckInFlight = false;
@@ -905,11 +906,27 @@ function configureDesktopIpc() {
     app.quit();
     return true;
   });
-  ipcMain.handle("housemix:smart-cut", (event, request) => {
-    if (!isTrustedDesktopRenderer(event)) throw new Error("untrusted_renderer");
-    return require("./smart-corte.cjs").cutVideo(request, phase => {
-      if (!event.sender.isDestroyed()) event.sender.send("housemix:smart-cut-progress", phase);
-    });
+  // The video editor: its programs come with the installer, and the renders keep going with the page closed.
+  const videoEditor = () => {
+    if (videoStudio) return videoStudio;
+    const runtime = path.join(app.isPackaged ? process.resourcesPath : __dirname, "runtime"), node = path.join(runtime, "node", process.platform === "win32" ? "node.exe" : "node");
+    const directory = path.join(app.getPath("userData"), "editor-de-video"), owner = () => mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const tools = require("./video-tools.cjs").createVideoTools({ bundled: process.env.HOUSEMIX_VIDEO_TOOLS || path.join(runtime, "video"), writable: path.join(directory, "programas"), node, log: writeLocalServerLog });
+    videoStudio = require("./video-editor.cjs").createVideoEditor({ directory, videos: app.getPath("videos"), tools, log: message => writeLocalServerLog("video editor " + message),
+      publish: value => { if (owner()) mainWindow.webContents.send("housemix:video-editor-news", value); },
+      dialogs: {
+        open: async () => (await dialog.showOpenDialog(owner(), { title: "Vídeo do computador", properties: ["openFile"], filters: [{ name: "Vídeos", extensions: ["mp4", "mov", "mkv", "avi", "wmv", "mts", "m2ts", "ts", "webm", "m4v", "mpg", "mpeg"] }] })).filePaths[0],
+        folder: async current => (await dialog.showOpenDialog(owner(), { title: "Pasta dos cortes", defaultPath: fs.existsSync(current) ? current : undefined, properties: ["openDirectory", "createDirectory"] })).filePaths[0],
+        save: async name => (await dialog.showSaveDialog(owner(), { title: "Salvar o vídeo", defaultPath: path.join(app.getPath("downloads"), name), filters: [{ name: "Vídeo MP4", extensions: ["mp4"] }] })).filePath,
+        show: file => shell.showItemInFolder(file),
+      } });
+    videoStudio.start();
+    return videoStudio;
+  };
+  if (localWorkspace && fs.existsSync(path.join(app.getPath("userData"), "editor-de-video", "editor.json"))) setTimeout(() => { try { videoEditor(); } catch (error) { writeLocalServerLog("video editor not started: " + error.message); } }, 60_000).unref();
+  ipcMain.handle("housemix:video-editor", (event, operation, value) => {
+    if (!isTrustedDesktopRenderer(event) || event.sender !== mainWindow?.webContents) throw new Error("untrusted_renderer");
+    return videoEditor().run(operation, value);
   });
   ipcMain.handle("housemix:open-external", async (_event, rawUrl) => {
     try {
@@ -2236,6 +2253,7 @@ app.on("before-quit", (event) => {
     return;
   }
   weatherReplica?.stop();
+  try { videoStudio?.stop(); } catch (error) { console.warn("Video editor:", error.message); }
   stopScenePage();
   clearInterval(planAReminder);
   ndiBridge?.stop();

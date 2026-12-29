@@ -65,6 +65,37 @@ rmSync(tunnel,{recursive:true,force:true});mkdirSync(tunnel,{recursive:true});
   assert(exists(tunnelExe),"could not download the Cloudflare program: "+last?.message);
 }
 
+// 2c. The programs of the video editor: yt-dlp (reads the YouTube) and FFmpeg (cuts and converts), from their official
+// releases on GitHub, checked against the fingerprint GitHub publishes for each file.
+const video=join(runtime,"video");
+rmSync(video,{recursive:true,force:true});mkdirSync(video,{recursive:true});
+{
+  const ask=async(url,ms)=>{const r=await fetch(url,{headers:{"user-agent":"housemix-build"},signal:AbortSignal.timeout(ms)});assert(r.ok,"HTTP "+r.status);return r;};
+  const official=async(repo,name)=>{let last;
+    for(let turn=1;turn<=4;turn++)try{
+      const release=await (await ask(`https://api.github.com/repos/${repo}/releases/latest`,30_000)).json(),asset=release.assets.find(a=>name.test(a.name));
+      assert(/^sha256:[0-9a-f]{64}$/.test(asset?.digest??"")&&asset.browser_download_url.startsWith(`https://github.com/${repo}/`),repo+" release");
+      const bytes=Buffer.from(await (await ask(asset.browser_download_url,1_200_000)).arrayBuffer());
+      assert.equal(sha256(bytes),asset.digest.slice(7),repo+" fingerprint");
+      console.log("Video program",asset.name,release.tag_name,bytes.length);return bytes;
+    }catch(error){last=error;console.log(repo+", try "+turn+": "+error.message);await new Promise(done=>setTimeout(done,5000*turn));}
+    throw new Error("could not download "+repo+": "+last?.message);};
+  write(join(video,"yt-dlp.exe"),await official("yt-dlp/yt-dlp",/^yt-dlp\.exe$/));
+  const zip=join(video,"ffmpeg.zip"),open=join(video,"ffmpeg");
+  // The version with shared libraries: the two programs use the same files, half the size of the other one.
+  const shared=/^ffmpeg-n[\d.]+-latest-win64-gpl-shared-[\d.]+\.zip$/,single=/^ffmpeg-(?:n[\d.]+|master)-latest-win64-gpl(?:-[\d.]+)?\.zip$/;
+  write(zip,await official("BtbN/FFmpeg-Builds",shared).catch(error=>{console.log(error.message);return official("BtbN/FFmpeg-Builds",single);}));mkdirSync(open);
+  run("powershell",["-NoProfile","-Command",`$ProgressPreference='SilentlyContinue';Expand-Archive -LiteralPath '${zip}' -DestinationPath '${open}' -Force`]);
+  const files=walk(open);
+  for(const f of files)if(/bin[\\/](?:ffmpeg\.exe|ffprobe\.exe|[\w.-]+\.dll)$/.test(f))cpSync(f,join(video,f.split(/[\\/]/).pop()));
+  for(const name of ["ffmpeg.exe","ffprobe.exe"])assert(exists(join(video,name)),"missing in the FFmpeg package: "+name);
+  const license=files.find(f=>/LICENSE(?:\.txt)?$/.test(f));if(license)cpSync(license,join(video,"FFMPEG-LICENSE.txt"));
+  rmSync(open,{recursive:true,force:true});rmSync(zip);
+  // Both really run in this Windows before going into the installer.
+  assert(/^\d{4}\.\d{2}\.\d{2}/.test(execFileSync(join(video,"yt-dlp.exe"),["--version"],{encoding:"utf8",timeout:120_000})),"yt-dlp does not run");
+  assert(/libx264/.test(execFileSync(join(video,"ffmpeg.exe"),["-hide_banner","-encoders"],{encoding:"utf8",timeout:120_000})),"FFmpeg without H.264");
+}
+
 // 3. Web bundle in the official mode (catalogue removed, privacy check in vite-plugins/privateStationData.ts).
 rmSync("dist",{recursive:true,force:true});
 run(process.execPath,["node_modules/vite/bin/vite.js","build","--mode","hmd-r5","--base=/"]);

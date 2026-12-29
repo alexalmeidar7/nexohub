@@ -163,6 +163,13 @@
         ]
       },
       {
+        "from": "desktop/runtime/video",
+        "to": "runtime/video",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
         "from": "desktop/runtime/tunnel",
         "to": "runtime/tunnel",
         "filter": [

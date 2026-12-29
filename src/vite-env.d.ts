@@ -73,6 +73,8 @@ interface Window {
       (kind: "rss", url: string): Promise<{ ok: boolean; stale?: boolean; error?: string; titles?: string[] }>;
       (kind: "weather", location: { lat: number; lon: number }): Promise<{ ok: boolean; stale?: boolean; error?: string; current?: { temperature_2m: number; weather_code: number }; daily?: { temperature_2m_min: number[]; temperature_2m_max: number[]; weather_code: number[] } | null }>;
     };
+    videoEditor?: (operation: string, value?: unknown) => Promise<unknown>;
+    onVideoEditor?: (callback: (value: unknown) => void) => () => void;
     runVmixBatch?: (base: string, paths: string[], username?: string, password?: string) => Promise<boolean[]>;
     serverSchedulesVmix?: boolean;
     platform: string;

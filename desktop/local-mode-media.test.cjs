@@ -6,6 +6,11 @@ test("local mode reaches only NDI helper and album art",()=>{
   for(const u of ["housemix://desktop/x","http://127.0.0.1:8765/ndi/sources","ws://127.0.0.1:8765/ndi/audio?source=a","https://itunes.apple.com/search?term=a","https://is1-ssl.mzstatic.com/a.jpg","https://api.deezer.com/search","https://e-cdns-images.dzcdn.net/a.jpg"])assert.equal(ok(u),true,u);
   for(const u of ["https://qazvgmgdidjhbvcuinpy.supabase.co/rest/v1/x","wss://a.supabase.co/x","http://127.0.0.1:8787/v1","http://127.0.0.1:8765/other","http://itunes.apple.com/","https://itunes.apple.com.evil.com/","https://evilmzstatic.com/","https://x@evil.com/"])assert.equal(ok(u),false,u);
 });
+test("the video editor: its own address in this computer and the player of the YouTube",()=>{
+  const key="a".repeat(24),id="0".repeat(8)+"-0000-4000-8000-"+"0".repeat(12);
+  for(const [u,t] of [[`http://127.0.0.1:5123/${key}/youtube?v=dQw4w9WgXcQ`,"subFrame"],[`http://127.0.0.1:5123/${key}/${id}`,"media"],["https://www.youtube.com/iframe_api","script"],["https://rr1---sn-x.googlevideo.com/videoplayback","xhr"],["https://i.ytimg.com/vi/a/mqdefault.jpg","image"]])assert.equal(ok(u,t),true,u);
+  for(const [u,t] of [[`http://127.0.0.1:5123/${key}/outra`,"subFrame"],[`http://127.0.0.1:5123/${key}/youtube`,"script"],["https://youtube.com.evil.com/x","script"],["http://www.youtube.com/x","script"],["https://www.google.com/search","xhr"]])assert.equal(ok(u,t),false,u);
+});
 test("the station's channels play, the paused cloud stays closed",()=>{
   for(const [u,t] of [["http://stream.radio.com:8000/live","media"],["https://stream.radio.com/live","media"],["https://cdn.radio.com/a/index.m3u8?x=1","xhr"],["https://cdn.radio.com/a/1.ts","xhr"]])assert.equal(ok(u,t),true,u);
   for(const [u,t] of [["http://stream.radio.com:8000/live","xhr"],["https://a.supabase.co/storage/v1/a.mp4","media"],["http://127.0.0.1:8787/v1","media"],["https://radio.com/a.m3u8","image"],["https://radio.com/a","script"]])assert.equal(ok(u,t),false,u);
