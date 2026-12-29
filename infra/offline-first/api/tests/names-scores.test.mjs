@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { applySchemaUpgrades } from "../schema-upgrades.mjs";
 import { createRepair, repairStation } from "../name-repair.mjs";
 import { matchKey } from "../music-match.mjs";
-import { clickRow, registerVmixScores } from "../vmix-scores.mjs";
+import { clickRow, equalizePresenters, registerVmixScores } from "../vmix-scores.mjs";
 import { findCuriosity } from "../music-texts.mjs";
 const X = "\uFFFD";
 test("the lost accent comes back only when there is no doubt", () => {
@@ -35,4 +35,18 @@ test("curiosities and plays of the station are repaired, and the month's points 
   assert.equal((await call("POST /v1/programs/vmix-clicks", { body: { rows: [row({ id }), row({ id }), row({ locutores: ["Ana"] }), { id: "ruim" }] } })).status, 200);
   const { out } = await call("GET /v1/programs/vmix-scores"); assert.deepEqual(out.rows.map(r => [r.name, r.points, r.clicks]), [["Ana", 3, 2], ["Beto", 1.5, 1]]); assert.equal(out.rows[0].month, out.month);
   const list = await call("GET /v1/programs/vmix-clicks", { query: { from: new Date(Date.now() - 864e5).toISOString(), to: new Date(Date.now() + 1e4).toISOString() } }); assert.equal(list.out.rows.length, 2); assert.equal(list.out.rows[0].button_name, "C1");
+});
+
+test("two presenters of the same programme: equal by the highest, once, and then together", { skip: !local }, async t => {
+  const db = postgres(url, { onnotice: () => {} }); t.after(() => db.end()); await applySchemaUpgrades(db);
+  const tenant = randomUUID(); await db`INSERT INTO tenants(id,slug,display_name) VALUES(${tenant},${"p-" + tenant.slice(0, 6)},'Positiva FM')`;
+  await db`INSERT INTO housemix_station_imports(tenant_id,source_station_id,source_owner_id,source_digest) VALUES(${tenant},${randomUUID()},${randomUUID()},repeat('c',64))`;
+  const person = async nome => { const id = randomUUID(); await db`INSERT INTO housemix_commercial_records(tenant_id,domain,id,version,data) VALUES(${tenant},'presenters',${id},1,${db.json({ nome })})`; return id; };
+  const [marcio, carol, solo] = [await person("Márcio Rodrigues"), await person("Carol"), await person("Reginaldo")];
+  for (const [nome, ids] of [["Bom dia", [marcio, carol]], ["Vale Night", [solo]]]) await db`INSERT INTO housemix_local_programs(tenant_id,id,version,data) VALUES(${tenant},${randomUUID()},1,${db.json({ nome, ativo: true, apresentadores_ids: ids })})`;
+  const press = (names, points) => db`INSERT INTO housemix_vmix_clicks(tenant_id,id,created_at,presenters,points,data) VALUES(${tenant},${randomUUID()},now(),${db.array(names)}::text[],${points},'{}')`;
+  const total = async () => Object.fromEntries((await db`SELECT p.name,sum(points)::float8 AS n FROM housemix_vmix_clicks c CROSS JOIN LATERAL unnest(c.presenters) AS p(name) WHERE tenant_id=${tenant} GROUP BY 1`).map(row => [row.name, row.n]));
+  await press(["Márcio Rodrigues"], 973); await press(["Carol"], 120.5); await press(["Reginaldo"], 40);
+  assert.equal(await equalizePresenters(db, tenant), 1); assert.deepEqual(await total(), { "Márcio Rodrigues": 973, Carol: 973, Reginaldo: 40 });
+  await press(["Márcio Rodrigues", "Carol"], 2); assert.equal(await equalizePresenters(db, tenant), 0); assert.deepEqual(await total(), { "Márcio Rodrigues": 975, Carol: 975, Reginaldo: 40 });
 });
