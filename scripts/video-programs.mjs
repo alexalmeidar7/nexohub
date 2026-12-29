@@ -1,5 +1,5 @@
 // The programs of the video editor for Windows: yt-dlp (reads the YouTube) and FFmpeg (cuts and converts), from their
-// official releases on GitHub, checked against the fingerprint GitHub publishes for each file.
+// official releases on GitHub, checked against the fingerprints they publish.
 //   node scripts/video-programs.mjs --out C:/NexoBuild/video [--test https://www.youtube.com/watch?v=...]
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -18,21 +18,22 @@ export function programsReady(dir) {
 export async function downloadPrograms(dir) {
   rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
   const ask = async (url, ms) => { const response = await fetch(url, { headers: { "user-agent": "housemix-build" }, signal: AbortSignal.timeout(ms) }); assert(response.ok, "HTTP " + response.status); return response; };
-  const official = async (repo, name) => {
+  // Straight from the page of downloads, with the list of fingerprints that each project publishes beside its files.
+  const official = async (repo, folder, sums, name) => {
     let last;
     for (let turn = 1; turn <= 4; turn++) try {
-      const release = await (await ask(`https://api.github.com/repos/${repo}/releases/latest`, 30_000)).json(), asset = release.assets.find(item => name.test(item.name));
-      assert(/^sha256:[0-9a-f]{64}$/.test(asset?.digest ?? "") && asset.browser_download_url.startsWith(`https://github.com/${repo}/`), repo + " release");
-      const bytes = Buffer.from(await (await ask(asset.browser_download_url, 1_200_000)).arrayBuffer());
-      assert.equal(sha256(bytes), asset.digest.slice(7), repo + " fingerprint");
-      console.log("   " + asset.name, release.tag_name, Math.round(bytes.length / 1048576) + " MB"); return bytes;
-    } catch (error) { last = error; console.log(`   ${repo}, tentativa ${turn}: ${error.message}`); await new Promise(done => setTimeout(done, 5000 * turn)); }
+      const base = `https://github.com/${repo}/releases/${folder}/`, list = (await (await ask(base + sums, 60_000)).text()).split(/\r?\n/).map(line => /^([0-9a-f]{64}) [ *](\S+)$/i.exec(line.trim())).filter(Boolean);
+      const [, sha, file] = list.filter(item => name.test(item[2])).sort((x, y) => y[2].localeCompare(x[2], "en", { numeric: true }))[0] ?? assert.fail("arquivo nao encontrado na lista de " + repo);
+      const bytes = Buffer.from(await (await ask(base + file, 1_200_000)).arrayBuffer());
+      assert(sha256(bytes) === sha.toLowerCase(), "o arquivo chegou diferente do original");
+      console.log("   " + file, Math.round(bytes.length / 1048576) + " MB: conferido"); return bytes;
+    } catch (error) { last = error; console.log(`   ${repo}, tentativa ${turn}: ${error.message}`); if (turn < 4) await new Promise(done => setTimeout(done, 5000 * turn)); }
     throw new Error("could not download " + repo + ": " + last?.message);
   };
-  writeFileSync(join(dir, "yt-dlp.exe"), await official("yt-dlp/yt-dlp", /^yt-dlp\.exe$/));
+  writeFileSync(join(dir, "yt-dlp.exe"), await official("yt-dlp/yt-dlp", "latest/download", "SHA2-256SUMS", /^yt-dlp\.exe$/));
   // The version with shared libraries: the two programs use the same files, half the size of the other one.
-  const shared = /^ffmpeg-n[\d.]+-latest-win64-gpl-shared-[\d.]+\.zip$/, single = /^ffmpeg-(?:n[\d.]+|master)-latest-win64-gpl(?:-[\d.]+)?\.zip$/, zip = join(dir, "ffmpeg.zip"), open = join(dir, "ffmpeg");
-  writeFileSync(zip, await official("BtbN/FFmpeg-Builds", shared).catch(error => { console.log(error.message); return official("BtbN/FFmpeg-Builds", single); })); mkdirSync(open);
+  const zip = join(dir, "ffmpeg.zip"), open = join(dir, "ffmpeg"), builds = ["BtbN/FFmpeg-Builds", "download/latest", "checksums.sha256"];
+  writeFileSync(zip, await official(...builds, /^ffmpeg-n[\d.]+-latest-win64-gpl-shared-[\d.]+\.zip$/).catch(() => official(...builds, /^ffmpeg-master-latest-win64-gpl\.zip$/))); mkdirSync(open);
   execFileSync("powershell", ["-NoProfile", "-Command", `$ProgressPreference='SilentlyContinue';Expand-Archive -LiteralPath '${zip}' -DestinationPath '${open}' -Force`], { stdio: "inherit" });
   const files = walk(open);
   for (const file of files) if (/bin[\\/](?:ffmpeg\.exe|ffprobe\.exe|[\w.-]+\.dll)$/.test(file)) cpSync(file, join(dir, file.split(/[\\/]/).pop()));
