@@ -11,13 +11,16 @@ const commercialDomains = new Set(["citations", "promotions", "campaigns", "ads-
 const commercialDomain = value => commercialDomains.has(value);
 const scriptId = value => typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 
-function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
+// `remote` ({ base(), origin, onRoute? }) is for the programs that also work outside the station: when the principal is
+// not in this network, the same requests go through the station's own address on the internet, and come back to the
+// network by themselves when it is found again.
+function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs", remote = null) {
   if (!["programs", "music"].includes(domain)) throw new Error("invalid_local_domain");
   if (env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS !== "true") return null;
   let origin = env.HOUSEMIX_PROGRAMS_API_URL ? new URL(env.HOUSEMIX_PROGRAMS_API_URL) : null;
   const deviceKey = env.HOUSEMIX_PROGRAMS_DEVICE_KEY;
   const owner = env.HOUSEMIX_PROGRAMS_OWNER_ID;
-  const tls = privateProgramTls(origin, env);
+  const tls = remote && !origin && !env.HOUSEMIX_PROGRAMS_LAN_CERT_PEM ? null : privateProgramTls(origin, env);
 
   if ((origin && (!["http:", "https:"].includes(origin.protocol) || (!/^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin.hostname) && !tls) ||
       origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash)) ||
@@ -27,23 +30,59 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
   }
   // This computer holds the station database (principal), or writes to the principal's over the pinned network link.
   const loopback = /^127\.(?:\d{1,3}\.){2}\d{1,3}$/.test(origin?.hostname ?? "");
-  const localWriterAllowed = loopback || Boolean(tls);
+  const localWriterAllowed = loopback || Boolean(tls) || Boolean(remote);
   const discovery = tls && (!origin || privateAddress(origin.hostname))
     ? { ca: tls.ca, port: Number(origin ? origin.port || "443" : env.HOUSEMIX_PROGRAMS_LAN_PORT || "8787") } : null;
   if (discovery && (!Number.isInteger(discovery.port) || discovery.port < 1 || discovery.port > 65_535)) throw new Error("invalid_programs_lan_port");
   if (discovery) origin = lastDiscoveredServer(discovery) || origin;
+  const internet = fetchRequest;
   if (tls) fetchRequest = pinnedProgramFetch(tls);
+  // Inside or outside the station: decided by the principal answering with its own certificate, never by the address.
+  let outside = false, decided = 0, deciding = null;
+  const inNetwork = async () => {
+    if (!discovery) return false;
+    const answers = async at => { try { await fetchRequest(new URL("/health", at), { method: "GET", redirect: "error", signal: AbortSignal.timeout(1500) }); return true; } catch { return false; } };
+    const known = origin, [near, found] = await Promise.all([known ? answers(known) : false, discoverLocalServer(discovery)]);
+    if (near) return true;
+    if (!found || !await answers(found)) return false;
+    origin = found; return true;
+  };
+  const decide = () => deciding ??= (async () => {
+    const inside = await inNetwork(), before = outside;
+    outside = !inside && Boolean(remote.base()); decided = inside || outside ? Date.now() : 0;
+    if (before !== outside || decided) remote.onRoute?.(outside ? "internet" : inside ? "network" : "none");
+  })().finally(() => { deciding = null; });
+  async function route() {
+    if (!remote) return false;
+    if (!decided) await decide();
+    else if (outside && Date.now() - decided > 30_000) { decided = Date.now(); void decide(); }
+    return outside;
+  }
+  async function sendOutside(path, options) {
+    const value = options(true);
+    let response;
+    try { response = await internet(new URL(path, remote.base()), { ...value, headers: { ...value.headers, origin: remote.origin } }); }
+    catch (error) { decided = 0; throw error; }
+    // The tunnel answers with its own page when the principal is off.
+    if (response.status >= 500 && !/^application\/json/i.test(response.headers.get("content-type") ?? "")) { decided = 0; await response.body?.cancel().catch(() => {}); throw new Error("local_station_not_discovered"); }
+    return response;
+  }
   async function ensureOrigin() {
     if (!origin && discovery) origin = await discoverLocalServer(discovery);
     if (!origin) throw new Error("local_station_not_discovered");
   }
-  async function sendWithRecovery(route, method, options) {
+  async function sendWithRecovery(path, method, options) {
+    if (await route()) return sendOutside(path, options);
     await ensureOrigin();
-    const send = () => fetchRequest(new URL(route, origin), options());
+    const send = () => fetchRequest(new URL(path, origin), options());
     try {
       return await send();
     } catch (error) {
       const code = error.code ?? error.cause?.code;
+      if (remote) {
+        decided = 0;
+        if ((method === "GET" ? discoveryErrors.has(code) || error.name === "TimeoutError" : neverSent.has(code)) && await route()) return sendOutside(path, options);
+      }
       // A write is repeated only when the connection was never made (the principal changed its address).
       if (!discovery || !(method === "GET" ? discoveryErrors : neverSent).has(code)) throw error;
       const replacement = await discoverLocalServer(discovery);
@@ -52,9 +91,9 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       return send();
     }
   }
-  async function request(route, { method = "GET", token, body, timeoutMs = 6000 } = {}) {
-    const response = await sendWithRecovery(route, method, () => ({
-      method, redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+  async function request(path, { method = "GET", token, body, timeoutMs = 6000 } = {}) {
+    const response = await sendWithRecovery(path, method, far => ({
+      method, redirect: "error", signal: AbortSignal.timeout(far ? Math.max(timeoutMs, 15_000) : timeoutMs),
       headers: {
         authorization: `Bearer ${deviceKey}`,
         ...(token ? { "x-housemix-operator-session": token } : {}),
@@ -70,6 +109,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     owner: owner.toLowerCase(),
     get serverHostname() { return origin?.hostname; },
     localWriterAllowed, loopback,
+    get outside() { return outside; },
     // Any answer means the computer with the station's database was found.
     async ping() { await sendWithRecovery("/health", "GET", () => ({ method: "GET", redirect: "error", signal: AbortSignal.timeout(5000) })); return true; },
     async session(credentials) {
@@ -110,6 +150,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       const { op, profile, modules, id } = value ?? {};
       if (domain !== "programs") throw new Error("invalid_team_request");
       if (op === "me") return request("/v1/team/me", { token });
+      if (op === "link") return request("/v1/team/link", { token });
       if (op === "list") return request("/v1/team", { token });
       if (op === "online") {
         if (typeof value.open !== "boolean") throw new Error("invalid_team_request");
@@ -119,7 +160,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
         if (!scriptId(id)) throw new Error("invalid_team_request");
         return request(`/v1/team/devices/${id}/${op === "refuse" ? "remove" : op}`, { method: "POST", token, body: {} });
       }
-      if (!/^(?:locutor|recepcao|producao|comercial|opec)$/.test(profile ?? "")) throw new Error("invalid_team_request");
+      if (!/^(?:locutor|recepcao|producao|comercial|opec|vmix|player)$/.test(profile ?? "")) throw new Error("invalid_team_request");
       if (op === "key") return request(`/v1/team/${profile}/key`, { method: "POST", token, body: {} });
       if (op === "modules" && Array.isArray(modules)) return request(`/v1/team/${profile}`, { method: "PUT", token, body: { modules } });
       throw new Error("invalid_team_request");
@@ -139,6 +180,11 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       return request("/v1/devices/workstation-invites", { method: "POST", token, body: {} });
     },
     read: token => request(`/v1/${domain}`, { token }),
+    // Only the position of the last change: asked often by the separate programs.
+    head(token, stream) {
+      if (domain !== "programs" || !["scripts", "commercial"].includes(stream)) throw new Error("invalid_local_stream");
+      return request(`/v1/programs/${stream}/head`, { token });
+    },
     // Local usage panel: device-authenticated, no operator session and no cloud call.
     telemetry(value) {
       const { op, month, id, name, module, detail } = value ?? {};
@@ -358,6 +404,17 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       if (action === "result" && scriptId(id) && typeof ok === "boolean") return request(`${base}/${id}/result`, {method:"POST",token,body:{ok,points,names,reason}});
       throw new Error("invalid_vmix_key");
     },
+    // The public Link Bio page: what is there now, or send it again.
+    linkBio(token, value) {
+      if (domain !== "programs") throw new Error("invalid_local_domain");
+      return value === "publish" ? request("/v1/programs/linkbio-publish", {method:"POST",token,body:{},timeoutMs:60_000}) : request("/v1/programs/linkbio-state", {token});
+    },
+    // The separate vMix Control: the principal sends the command, only to a vMix registered in the station.
+    async vmixCommand(token, { base, path, paths } = {}) {
+      if (domain !== "programs" || typeof base !== "string") throw new Error("invalid_vmix_command");
+      const answer = await request("/v1/programs/vmix-command", {method:"POST",token,body:{base,path,paths},timeoutMs:Array.isArray(paths)?12_000+paths.length*4500:9000});
+      return Array.isArray(paths) ? answer.results : answer.body;
+    },
     newsText(token, value) { if (domain !== "programs") throw new Error("invalid_local_domain"); return request("/v1/programs/news-text", {method:"POST",token,body:value,timeoutMs:50000}); },
     blitzHistory(token) {
       if (domain !== "programs") throw new Error("invalid_local_domain");
@@ -419,10 +476,11 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
       async function connect() {
         if (stopped) return;
         try {
-          if (origin && discovery && failures >= 2) {
+          const far = await route();
+          if (!far && origin && discovery && failures >= 2) {
             origin = await discoverLocalServer(discovery) || origin;
           }
-          await ensureOrigin();
+          if (!far) await ensureOrigin();
           if (stopped) return;
           let state = await replica.read();
           if (!state || recovery) {
@@ -433,12 +491,12 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
             recovery = false;
           }
           if (stopped) return;
-          const url = new URL(`/v1/${stream}/realtime`, origin);
-          url.protocol = origin.protocol === "https:" ? "wss:" : "ws:";
+          const at = far ? remote.base() : origin, url = new URL(`/v1/${stream}/realtime`, at);
+          url.protocol = at.protocol === "https:" ? "wss:" : "ws:";
           url.searchParams.set("after", state.cursor);
           const connection = new WebSocket(url, {
-            ...(tls || {}),
-            handshakeTimeout: 5000,
+            ...(far ? { origin: remote.origin } : tls || {}),
+            handshakeTimeout: far ? 15_000 : 5000,
             maxPayload: 4 * 1024 * 1024,
             headers: { authorization: `Bearer ${deviceKey}`, "x-housemix-operator-session": token },
           });
@@ -473,6 +531,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
           });
           connection.on("error", () => {});
           connection.once("close", (code, reason) => {
+            if (remote) decided = 0;
             if (code === 1008 && reason.toString() === "snapshot required") recovery = true;
             if (code === 1008 && reason.toString() === "session revoked") {
               stopped = true;

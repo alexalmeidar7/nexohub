@@ -126,6 +126,22 @@ export function createMasterSync(db, { url = MASTER_URL, request = fetch, wake =
     }
     channelsDone.add(station.id);
   }
+  const clean = station => db`UPDATE housemix_local_music_master SET page_problem=NULL,page_at=coalesce(page_at,now()) WHERE tenant_id=${station.id}`;
+  async function pageContent(station, linkBio) {
+    if (typeof linkBio?.slug !== "string" || !linkBio.slug) return null;
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: await stationZone(db, station.id) });
+    const programs = (await db`SELECT id,data FROM housemix_local_programs WHERE tenant_id=${station.id} AND data->>'ativo'='true' AND data->>'deleted_at' IS NULL ORDER BY id`)
+      .map(({ id, data }) => ({ id, ...Object.fromEntries(["nome", "horario_inicio", "horario_fim", "dias_semana", "variavel", "data_variavel", "ativo", "apresentador_id", "apresentadores_ids", "selo"].map(field => [field, data[field] ?? null])) }));
+    const used = new Set(programs.flatMap(row => [...(Array.isArray(row.apresentadores_ids) ? row.apresentadores_ids : []), row.apresentador_id]).filter(Boolean).map(String));
+    const people = (await db`SELECT id,data FROM housemix_presenter_catalog WHERE tenant_id=${station.id} ORDER BY id`).filter(row => used.has(String(row.id)))
+      .map(({ id, data }) => ({ id, nome: data.nome ?? "", foto: data.foto ?? "" }));
+    const sponsors = (await db`SELECT id,data FROM housemix_commercial_records WHERE tenant_id=${station.id} AND domain='clients' AND NOT inactive ORDER BY id`)
+      .filter(({ data }) => data.programa_id && data.ativo !== false && data.excluido !== true && data.logo_url && (!data.data_final || String(data.data_final).slice(0, 10) >= today))
+      .map(({ id, data }) => ({ id, nome: data.nome ?? "", logo_url: data.logo_url, programa_id: data.programa_id, data_final: data.data_final ?? null }));
+    const [company] = await db`SELECT data FROM housemix_commercial_records WHERE tenant_id=${station.id} AND domain='station-profile' AND NOT inactive LIMIT 1`;
+    return { slug: linkBio.slug, config: { ...linkBio, user_id: station.owner }, dados: { programas: programs, apresentadores: people, patrocinadores: sponsors,
+      empresa: { timezone: company?.data?.timezone ?? null, telefone_participacao: company?.data?.telefone_participacao ?? null } } };
+  }
   async function page(station) {
     const [settings] = await db`SELECT version,data FROM housemix_commercial_records WHERE tenant_id=${station.id} AND domain='station-settings' AND id=${stationSettingsId} AND NOT inactive`;
     if (!settings?.data?.link_bio) {
@@ -143,22 +159,10 @@ export function createMasterSync(db, { url = MASTER_URL, request = fetch, wake =
       });
       return;
     }
-    const { link_bio: linkBio } = settings.data;
-    if (typeof linkBio.slug !== "string" || !linkBio.slug) return;
-    const today = new Date().toLocaleDateString("en-CA", { timeZone: await stationZone(db, station.id) });
-    const programs = (await db`SELECT id,data FROM housemix_local_programs WHERE tenant_id=${station.id} AND data->>'ativo'='true' AND data->>'deleted_at' IS NULL ORDER BY id`)
-      .map(({ id, data }) => ({ id, ...Object.fromEntries(["nome", "horario_inicio", "horario_fim", "dias_semana", "variavel", "data_variavel", "ativo", "apresentador_id", "apresentadores_ids", "selo"].map(field => [field, data[field] ?? null])) }));
-    const used = new Set(programs.flatMap(row => [...(Array.isArray(row.apresentadores_ids) ? row.apresentadores_ids : []), row.apresentador_id]).filter(Boolean).map(String));
-    const people = (await db`SELECT id,data FROM housemix_presenter_catalog WHERE tenant_id=${station.id} ORDER BY id`).filter(row => used.has(String(row.id)))
-      .map(({ id, data }) => ({ id, nome: data.nome ?? "", foto: data.foto ?? "" }));
-    const sponsors = (await db`SELECT id,data FROM housemix_commercial_records WHERE tenant_id=${station.id} AND domain='clients' AND NOT inactive ORDER BY id`)
-      .filter(({ data }) => data.programa_id && data.ativo !== false && data.excluido !== true && data.logo_url && (!data.data_final || String(data.data_final).slice(0, 10) >= today))
-      .map(({ id, data }) => ({ id, nome: data.nome ?? "", logo_url: data.logo_url, programa_id: data.programa_id, data_final: data.data_final ?? null }));
-    const [company] = await db`SELECT data FROM housemix_commercial_records WHERE tenant_id=${station.id} AND domain='station-profile' AND NOT inactive LIMIT 1`;
-    const content = { slug: linkBio.slug, config: { ...linkBio, user_id: station.owner }, dados: { programas: programs, apresentadores: people, patrocinadores: sponsors,
-      empresa: { timezone: company?.data?.timezone ?? null, telefone_participacao: company?.data?.telefone_participacao ?? null } } };
+    const content = await pageContent(station, settings.data.link_bio);
+    if (!content) return;
     const hash = sha(JSON.stringify(content));
-    if (hash === station.page) return;
+    if (hash === station.page) return clean(station);
     // Images of the local database become addresses of the site; each one goes once.
     const images = { ...station.images };
     const walk = async value => {
@@ -179,8 +183,9 @@ export function createMasterSync(db, { url = MASTER_URL, request = fetch, wake =
       return value;
     };
     await call(station, "linkbio", { body: await walk(content) });
-    await db`UPDATE housemix_local_music_master SET page_hash=${hash} WHERE tenant_id=${station.id}`;
+    await db`UPDATE housemix_local_music_master SET page_hash=${hash},page_at=now(),page_problem=NULL WHERE tenant_id=${station.id}`;
   }
+  const problem = error => /^master_409_endereco/.test(error?.message) ? "address" : /^master_(?:401|403)/.test(error?.message) ? "station" : /^master_/.test(error?.message ?? "") ? "site" : "offline";
   let running = null;
   async function run() {
     const stations = await db`SELECT t.id,i.source_owner_id AS owner,coalesce(p.data->>'nome',t.display_name) AS name FROM tenants t
@@ -200,7 +205,7 @@ export function createMasterSync(db, { url = MASTER_URL, request = fetch, wake =
           await push(station, played);
           await counts(station, played);
           await channels(station);
-          await page(station);
+          await page(station).catch(async error => { await db`UPDATE housemix_local_music_master SET page_problem=${problem(error)} WHERE tenant_id=${station.id}`; throw error; });
         }
       } catch (error) { status = "erro"; onError(error); }
       await db`UPDATE housemix_local_music_master SET status=${String(status).slice(0, 40)},checked_at=now() WHERE tenant_id=${row.id}`;
@@ -208,7 +213,33 @@ export function createMasterSync(db, { url = MASTER_URL, request = fetch, wake =
     }
     return result;
   }
-  return { run: () => running ??= run().finally(() => { running = null; }) };
+  async function open(tenant) {
+    const [row] = await db`SELECT t.id,i.source_owner_id AS owner,m.secret,m.page_hash AS page,m.images,m.status,m.page_at,m.page_problem FROM tenants t JOIN housemix_music_imports i ON i.tenant_id=t.id
+      JOIN housemix_local_music_master m ON m.tenant_id=t.id WHERE t.id=${tenant}`;
+    return row ? { ...row, owner: String(row.owner).toLowerCase() } : null;
+  }
+  // The Link Bio goes to the site right after it is saved; the round of every 10 minutes stays as the second chance.
+  const publishing = new Map();
+  async function publish(tenant) {
+    if (running) await running.catch(() => {});
+    const station = await open(tenant);
+    if (station?.status !== "autorizada") { await start(); return state(tenant); }
+    try { await page(station); }
+    catch (error) { await db`UPDATE housemix_local_music_master SET page_problem=${problem(error)} WHERE tenant_id=${tenant}`; onError(error); }
+    return state(tenant);
+  }
+  async function state(tenant) {
+    const station = await open(tenant);
+    if (!station) return { state: "waiting", at: null };
+    const [settings] = await db`SELECT data FROM housemix_commercial_records WHERE tenant_id=${tenant} AND domain='station-settings' AND id=${stationSettingsId} AND NOT inactive`;
+    const content = await pageContent(station, settings?.data?.link_bio);
+    if (!content) return { state: "empty", at: station.page_at };
+    if (station.status && !["autorizada", "erro"].includes(station.status)) return { state: "problem", reason: "station", at: station.page_at };
+    if (sha(JSON.stringify(content)) === station.page) return { state: content.config.published === false ? "draft" : "published", at: station.page_at };
+    return { state: station.page_problem ? "problem" : "waiting", reason: station.page_problem ?? undefined, at: station.page_at };
+  }
+  const start = () => running ??= run().finally(() => { running = null; });
+  return { run: start, state, publish: tenant => { if (!publishing.has(tenant)) publishing.set(tenant, publish(tenant).finally(() => publishing.delete(tenant))); return publishing.get(tenant); } };
 }
 /** One question to Nexo's site in the name of this station (the texts of the news). Null when the station is not there yet. */
 export async function askMaster(db, tenant, route, body, { url = MASTER_URL, request = fetch, timeoutMs = 45_000 } = {}) {
@@ -223,5 +254,22 @@ export function startMasterSync(db, options = {}, { first = 45_000, every = 600_
   const sync = createMasterSync(db, options), tick = () => { void sync.run().catch(options.onError ?? (() => {})); };
   const start = setTimeout(tick, first), timer = setInterval(tick, every);
   start.unref?.(); timer.unref?.();
-  return { run: sync.run, stop: () => { clearTimeout(start); clearInterval(timer); } };
+  // Something of the station was saved: a few seconds later the page is compared and, only when it changed, sent.
+  const later = new Map();
+  const touch = (tenant, ms = 2500) => { clearTimeout(later.get(tenant)); const wait = setTimeout(() => { later.delete(tenant); void sync.publish(tenant).catch(options.onError ?? (() => {})); }, ms); wait.unref?.(); later.set(tenant, wait); };
+  return { run: sync.run, state: sync.state, publish: sync.publish, touch, stop: () => { clearTimeout(start); clearInterval(timer); for (const wait of later.values()) clearTimeout(wait); later.clear(); } };
+}
+
+/** The screen of the Link Bio: is what is saved already in the public page? */
+export function registerLinkBioState(app, authenticateDevice, resolveSession, sync) {
+  const route = (method, path, work) => app[method](path, authenticateDevice, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      if (!await resolveSession(req)) return res.status(401).json({ error: "invalid_local_session" });
+      const master = sync();
+      return res.json(master ? await work(master, req.device.tenant_id) : { state: "waiting", at: null });
+    } catch { if (!res.headersSent) return res.status(503).json({ error: "link_bio_unavailable" }); }
+  });
+  route("get", "/v1/programs/linkbio-state", (master, tenant) => master.state(tenant));
+  route("post", "/v1/programs/linkbio-publish", (master, tenant) => master.publish(tenant));
 }

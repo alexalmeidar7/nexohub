@@ -19,7 +19,9 @@ function certificatePem(value) {
 function validateProfile(profile) {
   if (!profile || !keyPattern.test(profile.deviceKey ?? "") || !Number.isInteger(profile.port) ||
       profile.port < 1024 || profile.port > 65535) throw Error("invalid_pairing_profile");
-  certificatePem(profile.certificate);
+  // A computer authorized from outside may still not know the principal's certificate: it only works by the internet.
+  if (profile.certificate !== undefined || !profile.online) certificatePem(profile.certificate);
+  if (profile.online !== undefined && !/^[a-z0-9.:-]{3,120}$/.test(profile.online)) throw Error("invalid_pairing_profile");
   if (profile.address !== undefined && !privateAddress(profile.address)) throw Error("invalid_pairing_profile");
   if (profile.status === "pending" && keyPattern.test(profile.invite ?? "")) return profile;
   if (profile.status === "rejected") return profile;
@@ -69,8 +71,8 @@ function createWorkstationPairing({ filename, encryption, discover = discoverLoc
       if (inFlight) throw Error("workstation_pairing_in_progress");
       inFlight = true;
       try {
-        if (profile?.status !== "paired" || !/^[a-z]{3,20}$/.test(profile.team ?? "")) throw Error("invalid_pairing_profile");
-        await save(validateProfile({ ...profile, certificate: certificatePem(profile.certificate) }));
+        if (profile?.status !== "paired" || !(profile.online || /^[a-z]{3,20}$/.test(profile.team ?? ""))) throw Error("invalid_pairing_profile");
+        await save(validateProfile({ ...profile, ...(profile.certificate ? { certificate: certificatePem(profile.certificate) } : {}) }));
         await unlink(recoveryFile).catch(() => {});
       } finally { inFlight = false; }
     },

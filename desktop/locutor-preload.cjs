@@ -10,6 +10,11 @@ contextBridge.exposeInMainWorld('locutorDesktop',Object.freeze({
   return ()=>ipcRenderer.removeListener('locutor:update-state',listener);
  },
  local:(operation,value)=>ipcRenderer.invoke('locutor:local',operation,value),
+ onAccess:callback=>{
+  const listener=(_event,state)=>callback(state);
+  ipcRenderer.on('locutor:access',listener);
+  return ()=>ipcRenderer.removeListener('locutor:access',listener);
+ },
  onLocalUpdate:callback=>{
   const listener=(_event,state)=>callback(state);
   ipcRenderer.on('locutor:local-update',listener);

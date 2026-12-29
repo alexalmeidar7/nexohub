@@ -50,6 +50,14 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
   const toggleFullscreen = async () => {
     try { if (window.houseMixDesktop) setFullscreen(await window.houseMixDesktop.toggleFullscreen()); else if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); } catch { /* native/browser may deny fullscreen */ }
   };
+  // The separate vMix Control outside the station says so in the same place.
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const program = (window as unknown as { houseMixModule?: { station(operation: string): Promise<{ route?: string }>; onAccess(listen: (news: { route?: string }) => void): () => void } }).houseMixModule;
+    if (!program) return;
+    void program.station("status").then(value => setAway(value.route === "internet")).catch(() => {});
+    return program.onAccess(news => { if (news.route) setAway(news.route === "internet"); });
+  }, []);
   const [headerStudioName, setHeaderStudioName] = useState("");
   const [showBridgePairing, setShowBridgePairing] = useState(false);
   const [bridgePairingCode, setBridgePairingCode] = useState("");
@@ -235,7 +243,7 @@ export default function VmixControl({ forcedConnected = false, cleanLayout = fal
 ) : null
           )}
           {automationMode && !isButtonDevicePreview && <>
-            <div role="status" className="vb-link ml-4 mr-auto" data-state={link} title={operation.message || LINK_TEXT[link]}>{link === "off" ? <WifiOff size={15}/> : <Wifi size={15}/>}<span>{operation.label || "Operação local"}</span><span className="sr-only">{LINK_TEXT[link]}</span></div>
+            <div role="status" className="vb-link ml-4 mr-auto" data-state={link} title={operation.message || LINK_TEXT[link]}>{link === "off" ? <WifiOff size={15}/> : <Wifi size={15}/>}<span>{away ? "Fora da rádio" : operation.label || "Operação local"}</span><span className="sr-only">{LINK_TEXT[link]}</span></div>
             <time className="vb-clock" aria-label={clock}><s aria-hidden>88:88:88</s><span aria-hidden>{clock}</span></time>
             <button type="button" onClick={() => void toggleFullscreen()} aria-label={fullscreen ? "Sair da tela cheia" : "Tela cheia"} title={fullscreen ? "Sair da tela cheia" : "Tela cheia"} className="inline-flex shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-white hover:bg-white/20">{fullscreen ? <Minimize2 size={13}/> : <Maximize2 size={13}/>}</button>
           </>}

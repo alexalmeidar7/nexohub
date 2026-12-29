@@ -1,4 +1,6 @@
-export type LocalLocutorStatus = { state: "paired" | "unpaired" | "setup" | "blocked"; canPair: boolean; email?: string; remembered?: boolean };
+export type LocalLocutorStatus = { state: "paired" | "unpaired" | "setup" | "blocked"; canPair: boolean; email?: string; remembered?: boolean; route?: StationRoute };
+export type StationRoute = "network" | "internet" | "none";
+export type AccessNews = { route: StationRoute } | { waiting: { station: string } | null };
 export type LocalLocutorSession = { slug: string; role: "operator" | "viewer" };
 type LocalRow = { id: string; data: Record<string, unknown> };
 export type LocalLocutorSnapshot = {
@@ -14,7 +16,7 @@ export type LocalLocutorSnapshot = {
   shortcuts?: { id: string; nome: string; shortcut: string; category?: string }[];
 };
 export type LocalLocutorRequest = (
-  operation: "status" | "join" | "forget" | "resume" | "login" | "logout" | "snapshot" | "media" | "interactivity" | "audience" | "vmix-keys" | "vmix-scores", value?: unknown,
+  operation: "status" | "join" | "join-cancel" | "forget" | "resume" | "login" | "logout" | "snapshot" | "media" | "interactivity" | "audience" | "vmix-keys" | "vmix-scores", value?: unknown,
 ) => Promise<unknown>;
 
 export const getLocalLocutor = () => (window as Window & {
@@ -24,3 +26,7 @@ export const getLocalLocutor = () => (window as Window & {
 export const getLocutorUpdates = () => (window as Window & {
   locutorDesktop?: { onLocalUpdate?: (callback: (value: { connected: boolean; expired?: boolean; changed?: boolean }) => void) => () => void };
 }).locutorDesktop?.onLocalUpdate;
+
+export const getLocutorNews = () => (window as Window & {
+  locutorDesktop?: { onAccess?: (callback: (value: AccessNews) => void) => () => void };
+}).locutorDesktop?.onAccess;

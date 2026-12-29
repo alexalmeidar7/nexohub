@@ -14,6 +14,9 @@ export const TEAM = Object.freeze({
   producao: ["apresentadores", "programas", "ouvintes", "previsao", "noticias", "musica", "agenda", "broadcast", "cenario", "batalha", "enquete", "cortevideo"],
   comercial: ["testemunhais", "promocoes", "configtelapromo", "telapromo", "shopping", "propostas", "logos", "preroll"],
   opec: ["testemunhais", "promocoes", "configtelapromo", "telapromo", "shopping", "propostas", "logos", "preroll"],
+  // The separate programs of the Downloads page.
+  vmix: ["vmix", "telapromo"],
+  player: ["player"],
 });
 export const teamSubject = profile => "equipe:" + profile;
 export const teamProfile = subject => typeof subject === "string" && subject.startsWith("equipe:") && Object.hasOwn(TEAM, subject.slice(7)) ? subject.slice(7) : null;
@@ -34,6 +37,7 @@ const WRITES = {
   promotions: ["promocoes"], campaigns: ["preroll"], "ads-categories": ["preroll"], broadcast: ["broadcast"], "studio-web": ["cenario"], "studio-images": ["cenario"],
   teleprompters: ["tp"], "promo-screen": ["configtelapromo"], "poll-history": ["enquete"], "battle-history": ["batalha"], "quiz-history": ["quiz"],
   "sorteio-premios": ["sorteios"], "sorteio-sorteios": ["sorteios"], "sorteio-premio-programas": ["sorteios"], ouvintes: ["ouvintes"], channels: ["playerconfig"],
+  "vmix-connections": ["vmix"], "vmix-buttons": ["vmix"], "vmix-presets": ["vmix"],
   "station-content": ["site", "atendimento", "redessociais", "noticias"], "station-settings": ["previsao", "cenario", "linkbio", "noticias"],
 };
 export function teamMayWrite(modules, method, path) {
@@ -45,7 +49,8 @@ export function teamMayWrite(modules, method, path) {
   if (/^\/v1\/programs\/(?:scripts\/|news-text$)/.test(path)) return has(["noticias"]);
   if (path === "/v1/programs/feed") return has(["noticias", "broadcast", "cenario", "previsao"]);
   if (path === "/v1/programs/vmix-keys") return has(["telapromo", "vmix"]);
-  if (path === "/v1/programs/vmix-clicks") return has(["vmix"]);
+  if (path === "/v1/programs/linkbio-publish") return has(["linkbio"]);
+  if (/^\/v1\/programs\/(?:vmix-clicks|vmix-command|vmix-keys\/.+)$/.test(path)) return has(["vmix"]);
   if (/^\/v1\/programs\/teleprompter-/.test(path)) return has(["tp", "noticias"]);
   if (/^\/v1\/programs\/[a-f0-9-]{36}$/i.test(path)) return has(["programas"]);
   if (/^\/v1\/music\//.test(path)) return has(["musica"]);
@@ -78,7 +83,7 @@ export const normalizeKey = value => String(value ?? "").toUpperCase().replace(/
 export const deriveKey = (key, salt) => scrypt(normalizeKey(key), Buffer.from(salt, "hex"), 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
 export const transcript = ({ nonce, certificate, email, deviceKey, label }) => ["housemix-equipe-1", nonce, certificate, email, sha(deviceKey), label];
 
-export function registerTeamAccess(app, db, authenticateDevice, resolveSession, { certificate = null, now = Date.now, isOnline = () => false, online = null } = {}) {
+export function registerTeamAccess(app, db, authenticateDevice, resolveSession, { certificate = null, pem = null, port = 8787, now = Date.now, isOnline = () => false, online = null } = {}) {
   const nonces = new Map(), failures = new Map(), secrets = new Map();
   const locked = who => { const list = (failures.get(who) ?? []).filter(at => at > now() - 600_000); failures.set(who, list); return list.length >= 8; };
   const failed = who => failures.get(who)?.push(now());
@@ -152,6 +157,19 @@ export function registerTeamAccess(app, db, authenticateDevice, resolveSession, 
       if (!profile) return res.json({ team: null });
       const [row] = await db`SELECT modules FROM housemix_team_access WHERE tenant_id=${req.device.tenant_id} AND profile=${profile}`;
       return res.json({ team: { profile, modules: row?.modules ?? [] } });
+    } catch { return res.status(503).json({ error: "team_unavailable" }); }
+  });
+  // What a program needs to work inside and outside the station: the identity of the principal in the network and the
+  // address of the station on the internet, when the owner has it on.
+  app.get("/v1/team/link", authenticateDevice, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      const account = await resolveSession(req);
+      if (!account) return res.status(401).json({ error: "invalid_local_session" });
+      const [row] = await db`SELECT t.slug,p.source_owner_id AS owner FROM tenants t JOIN housemix_station_imports p ON p.tenant_id=t.id WHERE t.id=${req.device.tenant_id}`;
+      if (!row) return res.status(409).json({ error: "workstation_station_not_ready" });
+      const state = online ? await online.status(req.device.tenant_id) : null;
+      return res.json({ tenant: req.device.tenant_id, slug: row.slug, sourceOwner: row.owner, team: teamProfile(account.user_subject), certificate: pem, port, host: state?.host ?? null });
     } catch { return res.status(503).json({ error: "team_unavailable" }); }
   });
   const owner = handler => [authenticateDevice, async (req, res) => {

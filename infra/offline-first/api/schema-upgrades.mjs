@@ -300,6 +300,12 @@ CREATE TABLE IF NOT EXISTS housemix_audience_samples (
 );
 CREATE INDEX IF NOT EXISTS housemix_audience_samples_time ON housemix_audience_samples(tenant_id,collected_at DESC);
 `},
+  {name: "047_local_modules", independent: true, present: "SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='housemix_local_music_master' AND column_name='page_problem') AS present", sql: `
+ALTER TABLE housemix_team_access DROP CONSTRAINT IF EXISTS housemix_team_access_profile_check;
+ALTER TABLE housemix_team_access ADD CONSTRAINT housemix_team_access_profile_check CHECK (profile IN ('locutor','recepcao','producao','comercial','opec','vmix','player'));
+ALTER TABLE housemix_local_music_master ADD COLUMN IF NOT EXISTS page_at timestamptz;
+ALTER TABLE housemix_local_music_master ADD COLUMN IF NOT EXISTS page_problem text;
+`},
 ];
 const LOCK = 7262033;
 

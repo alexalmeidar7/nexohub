@@ -62,7 +62,7 @@ export function registerVmixKeys(app, db, authenticateDevice, resolveSession, ke
       return await handler(req, res, req.device.tenant_id, account);
     } catch { if (!res.headersSent && !res.destroyed) return res.status(503).json({ error: "vmix_keys_unavailable" }); }
   });
-  const control = (req, account) => stationComputer(req.device) && ["owner", "admin", "operator"].includes(account.role) && !String(account.user_subject ?? "").startsWith("equipe:");
+  const control = (req, account) => stationComputer(req.device) && ["owner", "admin", "operator"].includes(account.role) && (account.user_subject === "equipe:vmix" || !String(account.user_subject ?? "").startsWith("equipe:"));
   route("get", "/v1/programs/vmix-keys/state", (req, res, tenant) => res.json(keys.state(tenant)));
   route("post", "/v1/programs/vmix-keys", async (req, res, tenant, account) => {
     const { id, button } = req.body ?? {};

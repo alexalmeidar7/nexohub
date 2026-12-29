@@ -2,9 +2,7 @@
 const {app,BrowserWindow,protocol,net,shell,ipcMain,dialog,safeStorage,session:electronSession}=require('electron');
 const path=require('node:path'),fs=require('node:fs'),{pathToFileURL}=require('node:url');
 const {resolveRendererRequestPath,isAllowedExternalUrl}=require('./runtime.cjs');
-const {createWorkstationPairing,workstationEnvironment}=require('./workstation-pairing.cjs');
-const {joinTeam}=require('./team-link.cjs');
-const {createLocalProgramApi}=require('./local-program-api.cjs');
+const {createStationConnection}=require('./station-connection.cjs');
 const {createLocutorLocalSession}=require('./locutor-local-session.cjs');
 const {createLocutorUpdates}=require('./locutor-updates.cjs');
 const {closeAtOnce}=require('./close-now.cjs');
@@ -31,24 +29,24 @@ if(lock)app.whenReady().then(async()=>{
  const root=path.join(app.getAppPath(),'dist');
  const serve=request=>{if(request.method!=='GET'&&request.method!=='HEAD')return new Response('Method not allowed',{status:405});const u=new URL(request.url);if(u.hostname!=='desktop'||!path.extname(u.pathname))return new Response('Not found',{status:404});const file=resolveRendererRequestPath(request.url,root,p=>fs.existsSync(p)&&fs.statSync(p).isFile());return file?net.fetch(pathToFileURL(file).href):new Response('Not found',{status:404});};
  protocol.handle('housemix',serve);
- const filename=path.join(app.getPath('userData'),'workstation-pairing.enc');
- let session,pairing,profile,blocked=false,pairingNow=false;
+ let session;
+ const send=(channel,value)=>{if(win&&!win.webContents.isDestroyed())win.webContents.send(channel,value);};
+ const label=(require('node:os').hostname().replace(/[\p{Cc}\p{Cf}]/gu,'').trim().slice(0,60)||'Computador')+' (Locutor)';
+ if(app.isPackaged)process.env.HOUSEMIX_PACKAGED='true';
  // The way back in, without the password: kept encrypted by Windows, for this station only.
- const rememberFile=path.join(app.getPath('userData'),'locutor-session.enc');
- const remembered=()=>{try{const value=JSON.parse(safeStorage.decryptString(fs.readFileSync(rememberFile)));return typeof value?.resume==='string'&&value.tenant===profile?.tenant?value:null;}catch{return null;}};
- const forget=()=>fs.rmSync(rememberFile,{force:true});
- const entered=value=>{const {resume,email,...safe}=value;if(typeof resume==='string')try{fs.writeFileSync(rememberFile,safeStorage.encryptString(JSON.stringify({resume,email,tenant:profile.tenant})));}catch{/* the password is asked next time */}return safe;};
- function connectLocutor(station){
-  const api=createLocalProgramApi(workstationEnvironment(station,{}));
-  return createLocutorLocalSession(api,station,(api,token,expire)=>{
+ const station=createStationConnection({directory:app.getPath('userData'),encryption:safeStorage,label,sessionFile:'locutor-session.enc',profiles:['locutor'],notify:value=>send('locutor:access',value)});
+ const entered=value=>{const {resume,email,...safe}=value;station.remember({resume,email});return safe;};
+ function connectLocutor(profile){
+  const api=station.api();
+  return createLocutorLocalSession({...api,async session(value){const logged=await api.session(value);void station.learn(api,logged.token);return logged;}},profile,(api,token,expire)=>{
    const streams=['programs','commercial'];
    const stops=[];
    const cursors=new Map();
-   const notify=(state)=>{if(win&&!win.webContents.isDestroyed())win.webContents.send('locutor:local-update',state);};
+   const notify=state=>send('locutor:local-update',state);
    try{
     for(const stream of streams){
-     const replica=openLocalJournalReplica(path.join(app.getPath('userData'),'local-cursors',station.tenant,stream),safeStorage,{
-      scope:station.tenant,applyEvent:()=>[],
+     const replica=openLocalJournalReplica(path.join(app.getPath('userData'),'local-cursors',profile.tenant,stream),safeStorage,{
+      scope:profile.tenant,applyEvent:()=>[],
      });
      stops.push(api.watch(token,replica,value=>{
       const changed=cursors.get(stream)!==value.cursor;
@@ -67,15 +65,7 @@ if(lock)app.whenReady().then(async()=>{
    return ()=>{for(const stop of stops)stop();};
   });
  }
- if(safeStorage.isEncryptionAvailable()){
-  pairing=createWorkstationPairing({filename,encryption:safeStorage});
-  try{
-   profile=await pairing.load();
-   if(profile?.status==='paired')session=connectLocutor(profile);
-  }catch{blocked=true;}
- }else{
-  blocked=fs.existsSync(filename);
- }
+ if(await station.load())session=connectLocutor(station.profile);
  // The station comes from the principal through this process. From the internet, only the public weather forecast.
  const localSession=electronSession.fromPartition('persist:housemix-locutor-local');
  if(localSession){
@@ -84,32 +74,25 @@ if(lock)app.whenReady().then(async()=>{
  }
  ipcMain.handle('locutor:local',async(event,operation,value)=>{
   requireLocutor(event);
-  if(operation==='status'){const kept=remembered();return {state:blocked?'blocked':session?'paired':'unpaired',canPair:!!pairing&&!blocked,remembered:!!kept,email:kept?.email??(profile?.team&&profile.slug?`${profile.team}.${profile.slug.toLowerCase().replace(/[^a-z0-9]/g,'')}@housemix.net`:undefined)};}
+  if(operation==='status'){const kept=station.remembered(),profile=station.profile;return {state:station.blocked?'blocked':session?'paired':'unpaired',canPair:station.canPair(),remembered:!!kept,route:station.route,email:kept?.email??(profile?.team&&profile.slug?`${profile.team}.${profile.slug.toLowerCase().replace(/[^a-z0-9]/g,'')}@housemix.net`:undefined)};}
   if(operation==='join'){
-   if(!pairing||blocked||pairingNow)throw Error('locutor_pairing_unavailable');
-   pairingNow=true;
-   try{
-    const label=require('node:os').hostname().replace(/[\p{Cc}\p{Cf}]/gu,'').trim().slice(0,110)||'Computador';
-    const joined=await joinTeam({email:value?.email,key:value?.key,label:label+' (Locutor)'});
-    await pairing.adopt(joined);
-    await session?.logout();forget();
-    profile=await pairing.load();session=connectLocutor(profile);
-    return true;
-   }finally{pairingNow=false;}
+   const way=await station.join(value??{});
+   await session?.logout();
+   session=connectLocutor(station.profile);
+   return way;
   }
+  if(operation==='join-cancel')return station.cancel();
   if(operation==='forget'){
-   if(!pairing||pairingNow)throw Error('locutor_pairing_unavailable');
    const confirmation=await dialog.showMessageBox(win,{type:'question',title:'House Mix Locutor',message:'Trocar a rádio deste Locutor?',detail:'Será preciso digitar de novo o e-mail, a senha e a chave. Nenhum dado da rádio é apagado.',buttons:['Trocar de rádio','Cancelar'],defaultId:1,cancelId:1});
    if(confirmation.response!==0)return false;
-   await session?.logout();forget();await pairing.remove();
-   session=undefined;profile=null;blocked=false;
+   await session?.logout();await station.remove();session=undefined;
    return true;
   }
   if(!session)throw Error('locutor_not_paired');
   if(operation==='login')return entered(await session.login({email:value?.email,password:value?.password,remember:true}));
-  if(operation==='resume'){const kept=remembered();if(!kept)throw Error('invalid_local_session');
-   try{return entered({...await session.login({resume:kept.resume}),email:kept.email});}catch(error){if(/invalid_local_session/.test(error.message))forget();throw error;}}
-  if(operation==='logout'){forget();return session.logout();}
+  if(operation==='resume'){const kept=station.remembered();if(!kept)throw Error('invalid_local_session');
+   try{return entered({...await session.login({resume:kept.resume}),email:kept.email});}catch(error){if(/invalid_local_session/.test(error.message))station.forget();throw error;}}
+  if(operation==='logout'){station.forget();return session.logout();}
   return session.run(operation,value);
  });
  ipcMain.handle('locutor:startup-get',event=>{requireLocutor(event);return process.platform==='win32'&&app.isPackaged&&app.getLoginItemSettings({path:process.execPath,args:[]}).openAtLogin;});

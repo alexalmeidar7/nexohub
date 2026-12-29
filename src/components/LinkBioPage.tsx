@@ -6,6 +6,7 @@ import { useUserSlug } from "@/hooks/useUserSlug";
 import { findClientAccountById } from "@/lib/clientAuthAccounts";
 import { supabase } from "@/integrations/supabase/client";
 import { localStation } from "@/lib/localSupabase";
+import { pageMessage, useLinkBioState } from "@/lib/linkBioState";
 import LinkBioAds from "@/components/linkbio/LinkBioAds";
 import LinkBioVisual, { LINK_BIO_ICON_MAP } from "@/components/linkbio/LinkBioVisual";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -135,6 +136,7 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
     });
     setButtonDraft(null);
   }
+  const { page, follow, again } = useLinkBioState(Boolean(localStation()) && hasSaved), pageNow = pageMessage(page, hasSaved);
   const publicUrl = useMemo(() => shortLinkBioUrl(config.slug || ""), [config.slug]);
 
   useEffect(() => {
@@ -268,8 +270,8 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
       setConfig(prev => ({ ...prev, slug, logo_url: logoUrl }));
       setPendingLogo(null);
       setHasSaved(true);
-      // The public page lives on the site: saving on the station's computer does not change it yet.
-      toast.success(localStation() ? "Link Bio salvo no banco da rádio" : config.published ? "Link Bio salvo e publicado!" : "Link Bio salvo como rascunho.");
+      if (localStation()) follow();
+      toast.success(localStation() ? config.published ? "Link Bio salvo. Publicando na internet." : "Link Bio salvo. A página fica fora do ar até você publicar." : config.published ? "Link Bio salvo e publicado!" : "Link Bio salvo como rascunho.");
     } catch (error: any) {
       console.error("[LinkBio] save error", error);
       toast.error(error?.code === "23505"
@@ -292,13 +294,13 @@ export default function LinkBioPage({ effectiveUserId }: Props) {
           <p className="mt-0.5 text-xs text-slate-500">A página de links da rádio para a bio do Instagram.</p></div>
       </div>
       <span className={"rounded-full px-3 py-1.5 text-xs font-semibold " +
-        (config.published && hasSaved ? "bg-green-50 text-green-700" : "bg-slate-100 text-slate-600")}>
-        {localStation() ? (hasSaved ? "Salvo na rádio" : "Não salvo") : config.published && hasSaved ? "Publicada" : "Não publicada"}
+        ((localStation() ? pageNow.good : config.published && hasSaved) ? "bg-green-50 text-green-800" : localStation() && page?.state === "problem" ? "bg-amber-100 text-amber-950" : "bg-slate-100 text-slate-700")}>
+        {localStation() ? pageNow.label : config.published && hasSaved ? "Publicada" : "Não publicada"}
       </span>
     </header>
-    {localStation() && <p role="note" className="mb-5 rounded-2xl bg-amber-50 px-5 py-3 text-sm font-medium text-amber-900">
-      O que você salva aqui fica guardado no banco da rádio. A página pública ainda não é atualizada por esta tela.
-    </p>}
+    {localStation() && pageNow.text && <div role="status" className={"mb-5 flex flex-wrap items-center gap-3 rounded-2xl px-5 py-3 text-sm font-medium " + (pageNow.good ? "bg-green-50 text-green-900" : page?.state === "problem" ? "bg-amber-50 text-amber-950" : "bg-slate-100 text-slate-800")}>
+      {page?.state === "waiting" && <Loader2 size={17} className="animate-spin"/>}<p className="min-w-[220px] flex-1">{pageNow.text}</p>
+      {page?.state === "problem" && <button type="button" onClick={again} className="rounded-full bg-[#0055ff] px-4 py-2 text-[13px] font-bold text-white">Tentar agora</button>}</div>}
 
     <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(330px,435px)]">
       <div className="min-w-0 space-y-4"><form className="space-y-4" onSubmit={event => void save(event)}>

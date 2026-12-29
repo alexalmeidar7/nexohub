@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { BriefcaseBusiness, Check, Clapperboard, Headphones, ListChecks, Loader2, Mic, X, type LucideIcon } from "lucide-react";
+import { BriefcaseBusiness, Check, Clapperboard, Headphones, ListChecks, Loader2, Mic, MonitorPlay, SlidersHorizontal, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import OnlineSection from "./OnlineSection";
 import LocalStationComputers from "./LocalStationComputers";
-import { accessMessage, TEAM_MODULES, TEAM_NAMES, teamSummary, type TeamCard, type TeamList, type TeamProfile } from "@/lib/teamAccess";
+import { accessMessage, TEAM_FIXED, TEAM_MODULES, TEAM_NAMES, teamSummary, type TeamCard, type TeamList, type TeamProfile } from "@/lib/teamAccess";
 
-const ICONS: Record<TeamProfile, LucideIcon> = { locutor: Mic, recepcao: Headphones, producao: Clapperboard, comercial: BriefcaseBusiness, opec: ListChecks };
+const ICONS: Record<TeamProfile, LucideIcon> = { locutor: Mic, recepcao: Headphones, producao: Clapperboard, comercial: BriefcaseBusiness, opec: ListChecks, vmix: SlidersHorizontal, player: MonitorPlay };
 type Desktop = NonNullable<Window["houseMixDesktop"]>;
 const asTyped = (element: HTMLElement | null) => element?.style.setProperty("text-transform", "none", "important");
 const painted = (color: string) => (element: HTMLElement | null) => element?.style.setProperty("background", color, "important");
@@ -60,14 +60,14 @@ export default function TeamAccessSection({ team, link, scrollHere = false }: { 
           <Row name="Chave" value={<b className="text-[18px] font-extrabold tracking-[2px] text-[#0055ff]">{card.key}</b>}>
             <button type="button" ref={asTyped} className={link2} onClick={() => copy(card.key, "Chave copiada.")}>Copiar</button>
             <button type="button" ref={asTyped} disabled={Boolean(busy)} className={link2} onClick={() => void act("key", { op: "key", profile: card.profile }, "Chave nova pronta.")}>Gerar outra</button></Row>
-          <p className="flex-1 border-t border-slate-200 py-3 text-[13px] text-slate-700"><b>Pode usar:</b> {teamSummary(card.modules)}</p>
+          <p className="flex-1 border-t border-slate-200 py-3 text-[13px] text-slate-700"><b>Pode usar:</b> {TEAM_FIXED.has(card.profile) ? `só o ${about.name}, dentro e fora da rádio` : teamSummary(card.modules)}</p>
           {linked > 0 && <ul className="mb-3 space-y-1.5">{card.computers.map(item => <li key={item.id} className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-[13px]">
             <span className={"h-2 w-2 shrink-0 rounded-full " + (item.online ? "bg-emerald-600" : "bg-slate-300")}/><span className="min-w-0 flex-1 truncate font-semibold">{item.label}</span>
             <span className="text-slate-500">{item.online ? "ligado agora" : "desligado"}</span>
             <button type="button" ref={asTyped} disabled={Boolean(busy)} className={link2} onClick={() => void act("remove", { op: "remove", id: item.id }, "Computador removido.")}>Remover</button></li>)}</ul>}
           <footer className="flex flex-wrap gap-2.5">
             <button type="button" onClick={() => copy(accessMessage(card), "Acesso copiado. A senha não vai na mensagem.")} className="rounded-full bg-[#0055ff] px-5 py-2.5 text-[13px] font-bold text-white hover:bg-[#0049dd]">Copiar acesso completo</button>
-            <button type="button" onClick={() => setChoosing(card)} className="rounded-full bg-[#eaf0fa] px-5 py-2.5 text-[13px] font-bold text-[#0a2540] hover:bg-[#dbe6f7]">Escolher funções</button></footer>
+            {!TEAM_FIXED.has(card.profile) && <button type="button" onClick={() => setChoosing(card)} className="rounded-full bg-[#eaf0fa] px-5 py-2.5 text-[13px] font-bold text-[#0a2540] hover:bg-[#dbe6f7]">Escolher funções</button>}</footer>
         </article>; })}</div>
     </section>
     {list && <OnlineSection list={list} busy={busy} act={act}/>}

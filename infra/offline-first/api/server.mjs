@@ -30,13 +30,14 @@ import { startTvPublic } from "./tv-public.mjs";
 import { seedKnownChannels } from "./tv-channel-seed.mjs";
 import { storeEmbeddedLogos } from "./station-logo.mjs";
 import { fillTexts, hideBlockedOnAir } from "./music-texts.mjs";
-import { startMasterSync } from "./master-sync.mjs";
+import { registerLinkBioState, startMasterSync } from "./master-sync.mjs";
 import { ensureTeam, registerTeamAccess } from "./team-access.mjs";
 import { createOnlineStation } from "./online-tunnel.mjs";
 import { registerFeedRoute } from "./feed-route.mjs";
 import { startMusicCleaning } from "./music-cleaning.mjs";
 import { registerVmixScores } from "./vmix-scores.mjs";
 import { registerVmixKeys } from "./vmix-keys.mjs";
+import { registerVmixCommand } from "./vmix-command.mjs";
 import { createAudience, registerAudience } from "./audience.mjs";
 import { registerNewsText } from "./news-text.mjs";
 import { applySchemaUpgrades } from "./schema-upgrades.mjs";
@@ -226,12 +227,14 @@ async function authenticateDevice(req, res, next) {
 
 const resolveOperatorSession = registerLocalOperatorRoutes(app, db, authenticateDevice);
 await ensureTeam(db).catch(() => console.warn("House Mix team access not prepared"));
+let master = null;
 // House Mix Online: off until the owner turns it on, in the principal.
 const online = process.env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS === "true" && process.env.HOUSEMIX_ENABLE_LOCAL_MUSIC === "true" && process.env.HOUSEMIX_ONLINE !== "false" ? createOnlineStation(db, app, {
-  ...(process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {}), onError: reason => console.warn("House Mix online: " + reason) }) : null;
+  ...(process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {}), attach: attachOnlineRealtime, onError: reason => console.warn("House Mix online: " + reason) }) : null;
 registerTeamAccess(app, db, authenticateDevice, resolveOperatorSession, {
   online,
   certificate: lanTls?.cert ? crypto.createHash("sha256").update(new crypto.X509Certificate(lanTls.cert).raw).digest("hex") : null,
+  pem: lanTls?.cert ? String(lanTls.cert).trim() : null, port,
   isOnline: (tenant, id) => distribution.devices(tenant).includes(id),
 });
 telemetry.register(app, authenticateDevice);
@@ -334,17 +337,19 @@ if (programsEnabled) {
   if(process.env.HOUSEMIX_PUBLIC_LOCAL_ADS_APPROVED==="true")registerPublicLocalAds(app,db);
   registerVmixScores(app, db, authenticateDevice, resolveOperatorSession);
   registerVmixKeys(app, db, authenticateDevice, resolveOperatorSession);
+  registerVmixCommand(app, db, authenticateDevice, resolveOperatorSession);
   registerAudience(app, db, authenticateDevice, resolveOperatorSession, audience);
+  registerLinkBioState(app, authenticateDevice, resolveOperatorSession, () => master);
   registerFeedRoute(app, authenticateDevice, resolveOperatorSession);
   registerNewsText(app, db, authenticateDevice, resolveOperatorSession, process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {});
   registerProgramRoutes(app, db, authenticateDevice, resolveOperatorSession,
     (tenant, res, ms) => waitForTenantChange(`programs:${tenant}`, res, ms),
     (tenant) => {
       for (const wake of changeWaiters.get(`programs:${tenant}`) || []) wake();
-      distribution.publish(tenant, "programs");
+      distribution.publish(tenant, "programs"); master?.touch(tenant);
     }, distribution, {
       wait:(tenant,res,ms)=>waitForTenantChange(`commercial:${tenant}`,res,ms),
-      wake:tenant=>{for(const wake of changeWaiters.get(`commercial:${tenant}`)||[]) wake();}
+      wake:tenant=>{for(const wake of changeWaiters.get(`commercial:${tenant}`)||[]) wake(); master?.touch(tenant);}
     });
 }
 
@@ -774,6 +779,14 @@ function attachCommercialRealtime(listener, allowUpgrade) {
     loadEvents: loadCommercialEvents, cursorExists: commercialCursorExists, acknowledge: acknowledgeCommercial,
   });
 }
+// The Locutor and the vMix Control outside the station follow the same live changes, through its tunnel.
+function attachOnlineRealtime(listener) {
+  const allowUpgrade = listener.allowUpgrade;
+  return [attachCommercialRealtime(listener, allowUpgrade), attachScriptRealtime(listener, allowUpgrade),
+    attachProgramRealtime(listener, db, authenticateProgramSocket, { distribution, allowUpgrade, skipPath: path => commercialStream(path) || scriptStream(path) || musicStream(path) }),
+    attachProgramRealtime(listener, db, authenticateProgramSocket, { distribution, allowUpgrade, stream: "music", skipPath: path => !musicStream(path),
+      loadEvents: loadMusicEvents, cursorExists: musicCursorExists, acknowledge: acknowledgeMusic })];
+}
 if (programsEnabled) {
   commercialRealtime = attachCommercialRealtime(server);
   scriptRealtime = attachScriptRealtime(server);
@@ -822,8 +835,9 @@ server.listen(port, host, () => {
     // Curiosities shared by all stations and the public Link Bio page. Only the principal runs this server.
     fillTexts(db).catch(() => console.warn("House Mix music texts not prepared")).then(() => {
       if (process.env.HOUSEMIX_MASTER === "false") return;
-      stopMaster = startMasterSync(db, { ...(process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {}), wake: wakeMusic,
-        onError: error => console.warn("House Mix master table: " + String(error?.message ?? error).replace(/[^A-Za-z0-9_ .-]/g, "").slice(0, 80)) }).stop;
+      master = startMasterSync(db, { ...(process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {}), wake: wakeMusic,
+        onError: error => console.warn("House Mix master table: " + String(error?.message ?? error).replace(/[^A-Za-z0-9_ .-]/g, "").slice(0, 80)) });
+      stopMaster = master.stop;
     });
   }
   if (programsEnabled) {

@@ -1,7 +1,8 @@
 // The House Mix opened from outside the station (housemix.nexobrasil.net), through the station's tunnel. It only exists
 // while the owner keeps it on (online-tunnel.mjs) and listens only on this computer: the tunnel is the one that reaches it.
 // Each phone or computer waits for the owner's authorization once; then it signs in like any computer of the station,
-// tied to that account. The vMix is never commanded from here.
+// tied to that account. The Locutor and the vMix Control outside the station also come this way: the vMix is commanded by
+// the principal (vmix-command.mjs), only at the addresses registered in the station.
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { stationRoute } from "./snapshot-lan.mjs";
@@ -9,7 +10,8 @@ import { checkOperatorPassword } from "./operator-login.mjs";
 
 export const ONLINE_ORIGIN = "https://housemix.nexobrasil.net";
 const hash = value => createHash("sha256").update(value, "utf8").digest();
-const outside = path => /^\/v1\/(?:devices|operators\/(?:provision|manage|revoke|renew)|telemetry|team\/(?:hello|join))(?:\/|$)/.test(path) || /^\/v1\/programs\/commercial\/vmix-/.test(path);
+const outside = path => /^\/v1\/(?:devices|operators\/(?:provision|manage|revoke|renew)|telemetry|team\/(?:hello|join))(?:\/|$)/.test(path);
+const entered = Symbol("entered");
 
 export function createOnlineAccess(db, app, { origin = process.env.HOUSEMIX_ONLINE_ORIGIN || ONLINE_ORIGIN, now = Date.now } = {}) {
   const tries = new Map(), budget = new Map(), seen = new Map();
@@ -73,10 +75,20 @@ export function createOnlineAccess(db, app, { origin = process.env.HOUSEMIX_ONLI
     app(req, res);
   });
   server.requestTimeout = 60_000; server.headersTimeout = 10_000; server.maxConnections = 256;
+  // Live changes for the programs outside: the same gate of the requests, once for each connection.
+  server.allowUpgrade = req => {
+    if (req[entered]) return true;
+    if (req.headers.origin !== origin) return false;
+    const who = String(req.headers["cf-connecting-ip"] ?? "tunel").slice(0, 64);
+    if (count(budget, who, 1200, 60_000)) return false;
+    budget.get(who).push(now());
+    delete req.headers.origin; mark(req.headers.authorization);
+    return req[entered] = true;
+  };
   return server;
 }
-export function startOnlineAccess(db, app, { port = 8793, onError = () => {}, ...options } = {}) {
-  const server = createOnlineAccess(db, app, options);
+export function startOnlineAccess(db, app, { port = 8793, onError = () => {}, attach = () => [], ...options } = {}) {
+  const server = createOnlineAccess(db, app, options), live = attach(server);
   server.on("error", onError); server.listen(port, "127.0.0.1");
-  return { stop: () => new Promise(resolve => { server.closeAllConnections?.(); server.close(() => resolve()); }) };
+  return { stop: () => new Promise(resolve => { for (const item of live) item?.close?.(); server.closeAllConnections?.(); server.close(() => resolve()); }) };
 }

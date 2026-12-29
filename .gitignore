@@ -62,3 +62,4 @@ dist-locutor/
 # Pacotes de emergência das rádios (dados reais): nunca no Git
 *.hmpkg
 CHAVES-NAO-ENVIAR.txt
+dist-modulo

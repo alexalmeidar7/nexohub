@@ -12,7 +12,7 @@ const sha = value => createHash("sha256").update(value).digest("hex");
 const mac = (secret, side, parts) => createHmac("sha256", secret).update(JSON.stringify([side, ...parts])).digest();
 const normalizeKey = value => String(value ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 const isTeamKey = value => /^[2-9A-HJ-NP-Z]{8}$/.test(normalizeKey(value)) && String(value).trim().length <= 12;
-const isTeamEmail = value => /^(?:locutor|recepcao|producao|comercial|opec)\.[a-z0-9]{1,63}@housemix\.net$/.test(String(value ?? "").trim().toLowerCase());
+const isTeamEmail = value => /^(?:locutor|recepcao|producao|comercial|opec|vmix|player)\.[a-z0-9]{1,63}@housemix\.net$/.test(String(value ?? "").trim().toLowerCase());
 const derive = (key, salt) => new Promise((resolve, reject) => scrypt(normalizeKey(key), Buffer.from(salt, "hex"), 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (error, value) => error ? reject(error) : resolve(value)));
 
 // The certificate is not verified by an authority here: its fingerprint goes inside both proofs.

@@ -15,7 +15,7 @@ const HOST = /^[a-z0-9-]{3,60}\.[a-z0-9.-]{3,80}$/;
 const program = () => process.env.HOUSEMIX_TUNNEL_PATH || join(dirname(fileURLToPath(import.meta.url)), "..", "tunnel", "housemix-tunel.exe");
 
 export function createOnlineStation(db, app, { url, request, exe = program(), port = Number(process.env.HOUSEMIX_ONLINE_PORT || 8793), spawn = spawnProcess,
-  onError = () => {}, retry = 60_000, quick = 5_000, settle = 45_000 } = {}) {
+  attach, onError = () => {}, retry = 60_000, quick = 5_000, settle = 45_000 } = {}) {
   let wanted = null, state = "off", reason = null, host = null, child = null, access = null, timer = null, turn = 0, stopped = false;
   const fail = why => { state = "error"; if (reason !== why) onError(why); reason = why; };
   function kill() { const old = child; child = null; if (old) { try { old.kill(); } catch { /* already gone */ } } }
@@ -65,7 +65,7 @@ export function createOnlineStation(db, app, { url, request, exe = program(), po
   function begin(tenant) {
     if (wanted === tenant) return;
     wanted = tenant; state = "starting"; reason = null;
-    access ??= startOnlineAccess(db, app, { port, onError: error => { onError("listener_" + (error?.code ?? "error")); fail("listener"); } });
+    access ??= startOnlineAccess(db, app, { port, ...(attach ? { attach } : {}), onError: error => { onError("listener_" + (error?.code ?? "error")); fail("listener"); } });
     void open();
   }
   async function end() {
