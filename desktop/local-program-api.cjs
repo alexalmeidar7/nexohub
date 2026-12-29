@@ -335,6 +335,12 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs") {
     },
     // Points of the presenters (vMix Control) and the texts suggested for a news item.
     vmixScores(token) { if (domain !== "programs") throw new Error("invalid_local_domain"); return request("/v1/programs/vmix-scores", {token}); },
+    // Listeners and viewers read by the principal: now, or a period for the reports.
+    audience(token, value) {
+      if (domain !== "programs") throw new Error("invalid_local_domain");
+      return value === "live" ? request("/v1/programs/audience/live", {token,timeoutMs:15000}) :
+        request("/v1/programs/audience?"+new URLSearchParams({from:String(value?.from??""),to:String(value?.to??"")}), {token,timeoutMs:20000});
+    },
     vmixClicks(token, value) {
       if (domain !== "programs") throw new Error("invalid_local_domain");
       if (Array.isArray(value?.rows)) return request("/v1/programs/vmix-clicks", {method:"POST",token,body:{rows:value.rows.slice(0,100)}});

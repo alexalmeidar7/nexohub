@@ -7,7 +7,7 @@ import { DateInput } from "@/components/ui/date-input";
 import { useEffect, useMemo, useState } from "react";
 import jsPDF from "jspdf";
 import { useAuth } from "@/hooks/useAuth";
-import { useReportsData } from "@/lib/reportsData";
+import { audienceWarning, useReportsData } from "@/lib/reportsData";
 import {
   BarChart3, Gift, History, Truck, Siren, Tag, MonitorPlay, Search,
   CalendarDays, Clock3, RefreshCw, Loader2, AlertCircle, Package, Download,
@@ -66,7 +66,8 @@ function Status({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
 
 export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: string | null } = {}) {
   const { user } = useAuth();
-  const { client: supabase, local } = useReportsData();
+  const { client: supabase, local, audienceNow } = useReportsData();
+  const [audienceNotice, setAudienceNotice] = useState("");
   const userId = effectiveUserId || user?.id || "";
   // O relatório da conta principal também inclui cliques do usuário autenticado quando ele opera como subusuário.
   const [stationOperatorIds,setStationOperatorIds]=useState<string[]>([]);
@@ -231,6 +232,14 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
     if (active !== "audiencia" || !userId) return;
     let cancelled = false;
     const loadLatest = async () => {
+      // Local mode: the principal computer reads the streaming servers at this moment.
+      if (audienceNow) {
+        const now = await audienceNow().catch(() => null);
+        if (cancelled) return;
+        setAudienceNotice(now ? audienceWarning(now) : "Não foi possível falar com o computador principal agora.");
+        setLiveAudience(now && (now.audio !== null || now.video !== null) ? { program: now.program, audio: now.audio, video: now.video, updatedAt: now.at, configured: true } : null);
+        return;
+      }
       const { data, error } = await (supabase.from("audiencia_amostras" as any)
         .select("coletado_em, programa, audio, video").eq("user_id", userId)
         .order("coletado_em", { ascending: false }).limit(1).maybeSingle() as any);
@@ -238,9 +247,9 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
       setLiveAudience(!error && data ? { program: data.programa, audio: data.audio, video: data.video, updatedAt: data.coletado_em, configured: true } : null);
     };
     void loadLatest();
-    const timer = setInterval(() => { void loadLatest(); }, 5 * 60_000);
+    const timer = setInterval(() => { void loadLatest(); }, audienceNow ? 30_000 : 5 * 60_000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [active, userId]);
+  }, [active, userId, audienceNow]);
 
   useEffect(() => {
     let lastDay = todayISO();
@@ -510,7 +519,7 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
                   </div>;
                 })()}
 
-                {active === "comercial" && userId && <SmartBreakReport radioId={userId} />}
+                {active === "comercial" && userId && !local && <SmartBreakReport radioId={userId} />}
                 {active === "comercial" && (() => {
                   const today = todayISO();
                   const allPromos = filtered(promos, ["nome", "texto", "oferecimento"]).slice().sort((a, b) => String(b.data_inicio || "").localeCompare(String(a.data_inicio || "")));
@@ -547,13 +556,14 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
                     <div className="rounded-2xl border border-emerald-100 bg-gradient-to-r from-emerald-50 to-white p-4">
                       <div className="mb-3 flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-wider text-emerald-700"><Radio size={15} /> Última audiência coletada · programa</div>
                       {liveAudience ? <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-                        <div className="min-w-0 flex-1"><div className="text-lg font-black text-slate-900">{liveAudience.program}</div><div className="mt-1 text-[10px] text-slate-500">{liveAudience.configured ? `Atualizado às ${new Date(liveAudience.updatedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} · coleta automática a cada 15 minutos` : "Cadastre as URLs dos streamings de áudio e/ou vídeo em Configurações para iniciar a leitura."}</div></div>
+                        <div className="min-w-0 flex-1"><div className="text-lg font-black text-slate-900">{liveAudience.program}</div><div className="mt-1 text-[10px] text-slate-500">{liveAudience.configured ? `Atualizado às ${new Date(liveAudience.updatedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} · ${local ? "guardada para os relatórios" : "coleta automática"} a cada 15 minutos` : "Cadastre as URLs dos streamings de áudio e/ou vídeo em Configurações para iniciar a leitura."}</div></div>
                         <div className="grid grid-cols-3 gap-2 lg:min-w-[390px]">
                           <div className="rounded-xl border border-white bg-white px-3 py-2"><div className="text-[9px] font-bold uppercase text-slate-400">Áudio</div><div className="mt-1 text-xl font-black text-blue-700">{liveAudience.audio === null ? "—" : liveAudience.audio.toLocaleString("pt-BR")}</div></div>
                           <div className="rounded-xl border border-white bg-white px-3 py-2"><div className="text-[9px] font-bold uppercase text-slate-400">Vídeo</div><div className="mt-1 text-xl font-black text-violet-700">{liveAudience.video === null ? "—" : liveAudience.video.toLocaleString("pt-BR")}</div></div>
                           <div className="rounded-xl border border-white bg-white px-3 py-2"><div className="text-[9px] font-bold uppercase text-slate-400">Total</div><div className="mt-1 text-xl font-black text-emerald-700">{liveAudience.audio === null && liveAudience.video === null ? "—" : ((liveAudience.audio || 0) + (liveAudience.video || 0)).toLocaleString("pt-BR")}</div></div>
                         </div>
-                      </div> : <div className="text-xs text-slate-500">Sem amostra disponível. Confira as fontes de streaming e o coletor automático.</div>}
+                      </div> : (!audienceNotice || !local) && <div className="text-xs text-slate-500">{local ? "Lendo a audiência…" : "Sem amostra disponível. Confira as fontes de streaming e o coletor automático."}</div>}
+                      {audienceNotice && <p role="status" className="mt-3 text-xs font-semibold text-amber-800">{audienceNotice}</p>}
                     </div>
                     <div className="flex flex-col gap-4 xl:flex-row xl:items-stretch">
                       <div className="min-w-0 flex-1 rounded-2xl border border-slate-200 bg-slate-50 p-4">
@@ -598,7 +608,7 @@ export default function RelatoriosPage({ effectiveUserId }: { effectiveUserId?: 
                   </div>
                 )}
 
-                {active === "curtidas" && <LikedSongsReport userId={userId} search={search} />}
+                {active === "curtidas" && (local ? <TableEmpty text="As curtidas são feitas no aplicativo do ouvinte. Elas voltam a aparecer aqui quando o aplicativo estiver ligado ao banco da rádio." /> : <LikedSongsReport userId={userId} search={search} />)}
                 {(active === "enquetes" || active === "batalha") && <InteractionVotesReport key={active} userId={userId} kind={active === "enquetes" ? "poll" : "battle"} search={search} />}
                 {active === "vmix" && <><div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 p-3"><div className="flex flex-wrap items-end gap-3">{vmixMonths.length > 0 && <label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">Mês<select aria-label="Mês dos pontos" value={vmixMonth} onChange={e => chooseVmixMonth(e.target.value)} className="h-9 min-w-[170px] rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700">{!vmixMonth && <option value="">Período escolhido</option>}{vmixMonths.map(month => <option key={month} value={month}>{new Date(`${month}-15T12:00:00`).toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</option>)}</select></label>}<label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">De<DateInput value={vmixStartDate} max={vmixEndDate || todayISO()} onChange={e => changeVmixStartDate(e.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700" /></label><label className="grid gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-500">Até<DateInput value={vmixEndDate} min={vmixStartDate} max={todayISO()} onChange={e => changeVmixEndDate(e.target.value)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700" /></label>{!local && <span className="pb-2 text-[10px] text-slate-500">Retenção disponível: 45 dias</span>}</div><button onClick={exportVmixPdf} disabled={!vmixPeriodEvents.length} className="inline-flex h-9 items-center gap-2 rounded-lg bg-blue-600 px-4 text-xs font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"><Download size={14} /> Exportar PDF</button></div>{vmixPeriodEvents.length ? <><div className="mb-4 grid gap-3 sm:grid-cols-4"><div className="rounded-xl bg-blue-50 p-4"><div className="text-[10px] font-bold uppercase text-blue-500">Cliques registrados</div><div className="mt-1 text-2xl font-black text-blue-700">{vmixPeriodEvents.length}</div></div><div className="rounded-xl bg-emerald-50 p-4"><div className="text-[10px] font-bold uppercase text-emerald-600">Pontos acumulados</div><div className="mt-1 text-2xl font-black text-emerald-700">{vmixTotalPoints.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</div></div><div className="rounded-xl bg-slate-50 p-4"><div className="text-[10px] font-bold uppercase text-slate-400">Locutores identificados</div><div className="mt-1 text-2xl font-black text-slate-800">{new Set(vmixPeriodEvents.flatMap(e => Array.isArray(e.locutores) && e.locutores.length ? e.locutores : [e.locutor_nome || e.apresentador_nome]).filter(Boolean)).size}</div></div><div className="rounded-xl bg-slate-50 p-4"><div className="text-[10px] font-bold uppercase text-slate-400">Botões diferentes</div><div className="mt-1 text-2xl font-black text-slate-800">{new Set(vmixPeriodEvents.map(e => e.button_id).filter(Boolean)).size}</div></div></div>{vmixRanking.length > 0 && <div className="mb-4 overflow-hidden rounded-xl border border-slate-100"><div className="border-b border-slate-100 bg-slate-50 px-4 py-3 text-[10px] font-extrabold uppercase tracking-wider text-slate-600">Ranking de pontuação por locutor no período</div><div className="divide-y divide-slate-100">{vmixRanking.map((item, index) => <div key={item.name} className="flex items-center gap-3 px-4 py-3"><div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-black ${index === 0 ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-500"}`}>{index + 1}º</div><div className="min-w-0 flex-1"><div className="truncate text-xs font-bold text-slate-800">{item.name}</div><div className="mt-1 text-[10px] text-slate-400">{item.buttons.size} botão(ões) diferentes · {item.clicks} cliques · último clique {dateTime(item.lastClick)}</div></div><div className="text-right"><div className="text-lg font-black text-emerald-700">{item.points.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</div><div className="text-[9px] font-bold uppercase text-slate-400">pontos</div></div></div>)}</div></div>}<div className="mb-3 flex flex-wrap gap-2 text-[10px] font-bold text-slate-600">{Array.from(vmixPeriodEvents.reduce<Map<string,{clicks:number;points:number}>>((m,e)=>{const category=String(e.button_category||"OUTROS");const value=m.get(category)||{clicks:0,points:0};value.clicks++;value.points+=Number(e.points)||0;m.set(category,value);return m;},new Map<string,{clicks:number;points:number}>())).sort((a,b)=>b[1].clicks-a[1].clicks).map(([category,value])=><span key={category} className="rounded-lg bg-blue-50 px-3 py-2 text-blue-700">{category}: {value.clicks} cliques · {value.points.toLocaleString("pt-BR")} pontos</span>)}</div><div className="overflow-x-auto rounded-xl border border-slate-100"><table className="w-full"><thead className="bg-slate-50"><tr><Th>Data</Th><Th>Horário</Th><Th>Programa</Th><Th>Locutor</Th><Th>Tecla apertada</Th><Th>Categoria</Th><Th>Pontuação</Th></tr></thead><tbody>{filtered(vmixPeriodEvents, ["locutor_nome", "apresentador_nome", "studio_name", "button_name", "button_category", "program_name"]).map(e => <tr key={e.id} className="border-t border-slate-100"><Td>{dateOnly(e.created_at)}</Td><Td><span className="font-bold">{e.created_at ? new Date(e.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—"}</span></Td><Td className="font-semibold">{e.program_name || "—"}</Td><Td className="font-bold">{(Array.isArray(e.locutores) && e.locutores.length > 1 ? e.locutores.join(", ") : e.locutor_nome) || e.apresentador_nome || e.user_email || "—"}</Td><Td>{e.button_name || "Botão personalizado"}</Td><Td>{e.button_category || "OUTROS"}</Td><Td><span className="inline-flex min-w-16 items-center justify-center rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-black text-emerald-700">{(Number(e.points) || 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}</span></Td></tr>)}</tbody></table></div></> : <TableEmpty text={vmixUnavailable ? "A tabela de interações não está disponível no banco. Os cliques deste dispositivo são guardados localmente e aguardam sincronização." : "Nenhum clique registrado neste período."} />}</>}
               </>

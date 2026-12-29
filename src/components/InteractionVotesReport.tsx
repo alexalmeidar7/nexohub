@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { useReportsData } from "@/lib/reportsData";
 import jsPDF from "jspdf";
 import { Download, RefreshCw } from "lucide-react";
 import { getBrasiliaDateTime } from "@/lib/scheduledItemUtils";
@@ -19,6 +19,7 @@ const winner = (r: EventRow) => {
 };
 
 export default function InteractionVotesReport({userId,kind,search}:{userId:string;kind:"poll"|"battle";search:string}) {
+  const {client:supabase,local}=useReportsData();
   const [start,setStart] = useState(()=>new Date(Date.parse(day()+"T00:00:00Z")-365*86400000).toISOString().slice(0,10));
   const [end,setEnd] = useState(day);
   const [version,setVersion] = useState(0);
@@ -50,7 +51,7 @@ export default function InteractionVotesReport({userId,kind,search}:{userId:stri
         } catch(e:any) {
           if(cancelled)return;
           console.warn("[Relatórios] Votos indisponíveis", e?.message);
-          setStatus("error");setMessage("Não foi possível consultar os votos reais. Verifique a migration autorizada, a conta da emissora e a conexão. Nenhum resultado foi estimado.");
+          setStatus("error");setMessage(local?"Não foi possível ler o banco da rádio agora. Toque em Atualizar.":"Não foi possível consultar os votos reais. Verifique a migration autorizada, a conta da emissora e a conexão. Nenhum resultado foi estimado.");
         }
       })();
     },250);

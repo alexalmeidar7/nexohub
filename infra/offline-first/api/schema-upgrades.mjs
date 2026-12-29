@@ -286,6 +286,20 @@ ALTER TABLE housemix_music_cleaning ADD COLUMN IF NOT EXISTS artist_url text;
 ALTER TABLE housemix_local_music_master ADD COLUMN IF NOT EXISTS online_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE housemix_device_access ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
 `},
+  {name: "046_local_audience", independent: true, present: "SELECT to_regclass('housemix_audience_samples') IS NOT NULL AS present", sql: `
+-- Listeners (audio) and viewers (video) read from the streaming servers every 15 minutes, for the reports.
+CREATE TABLE IF NOT EXISTS housemix_audience_samples (
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+  slot timestamptz NOT NULL,
+  collected_at timestamptz NOT NULL,
+  program text NOT NULL,
+  audio integer CHECK (audio BETWEEN 0 AND 10000000),
+  video integer CHECK (video BETWEEN 0 AND 10000000),
+  CHECK (audio IS NOT NULL OR video IS NOT NULL),
+  PRIMARY KEY (tenant_id,slot)
+);
+CREATE INDEX IF NOT EXISTS housemix_audience_samples_time ON housemix_audience_samples(tenant_id,collected_at DESC);
+`},
 ];
 const LOCK = 7262033;
 

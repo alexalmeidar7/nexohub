@@ -14,7 +14,7 @@ describe("Plano A · relatórios no banco local", () => {
       if (operation === "list") return { programs: [{ id: "00000000-0000-4000-8000-000000000001", data: { nome: "Manhã", horario_inicio: "06:00:00" } }] };
       throw new Error("unexpected " + operation);
     });
-    const db = createLocalTableClient(request, OWNER, reportsLocalTables(async () => (await request("list")).programs)) as any;
+    const db = createLocalTableClient(request, OWNER, reportsLocalTables(async () => (await request("list")).programs, request)) as any;
     expect((await db.from("promocoes").select("*").eq("user_id", OWNER).order("created_at", { ascending: false })).data[0].titulo).toBe("Promo");
     expect((await db.from("programas").select("id, nome").eq("user_id", OWNER)).data[0].nome).toBe("Manhã");
     // A domain that this station's API does not serve yet is an error, not a crash, and does not fall back to the cloud.

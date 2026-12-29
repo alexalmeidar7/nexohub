@@ -41,3 +41,4 @@
 !schema/043_local_music_cleaning.sql
 !schema/044_local_vmix_scores.sql
 !schema/045_local_online.sql
+!schema/046_local_audience.sql

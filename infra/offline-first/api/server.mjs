@@ -36,6 +36,7 @@ import { createOnlineStation } from "./online-tunnel.mjs";
 import { registerFeedRoute } from "./feed-route.mjs";
 import { startMusicCleaning } from "./music-cleaning.mjs";
 import { registerVmixScores } from "./vmix-scores.mjs";
+import { createAudience, registerAudience } from "./audience.mjs";
 import { registerNewsText } from "./news-text.mjs";
 import { applySchemaUpgrades } from "./schema-upgrades.mjs";
 import { resolveApiHost, resolveLocalDatabase, resolveSnapshotLan } from "./network-config.mjs";
@@ -327,9 +328,11 @@ const programsLanEnabled = process.env.HOUSEMIX_PROGRAMS_LAN_APPROVED === "true"
 if (programsLanEnabled && (!lan || !programsEnabled)) {
   throw new Error("Programs LAN requires local Programs and an approved private TLS listener.");
 }
+const audience = createAudience(db);
 if (programsEnabled) {
   if(process.env.HOUSEMIX_PUBLIC_LOCAL_ADS_APPROVED==="true")registerPublicLocalAds(app,db);
   registerVmixScores(app, db, authenticateDevice, resolveOperatorSession);
+  registerAudience(app, db, authenticateDevice, resolveOperatorSession, audience);
   registerFeedRoute(app, authenticateDevice, resolveOperatorSession);
   registerNewsText(app, db, authenticateDevice, resolveOperatorSession, process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {});
   registerProgramRoutes(app, db, authenticateDevice, resolveOperatorSession,
@@ -796,6 +799,7 @@ let stopVmix = async () => {};
 let stopTv = async () => {};
 let stopOnline = async () => {};
 let stopCleaning = async () => {};
+let stopAudience = async () => {};
 server.listen(port, host, () => {
   const scheduler = startVmixSchedule(db,process.env).catch(()=>{
     console.error("House Mix vMix scheduler disabled due to invalid configuration");
@@ -821,6 +825,7 @@ server.listen(port, host, () => {
     });
   }
   if (programsEnabled) {
+    if (process.env.HOUSEMIX_AUDIENCE !== "false") stopAudience = audience.start(() => console.warn("House Mix audience unavailable")).stop;
     storeEmbeddedLogos(db).catch(() => console.warn("House Mix station logo not moved to the image store"));
     stopBlitzExpiry = startBlitzExpiry(db, tenant => {
       distribution.publish(tenant, "commercial");
@@ -888,6 +893,7 @@ async function shutdown() {
   await stopTv();
   await stopOnline();
   await stopCleaning();
+  await stopAudience();
   stopDiscovery();
   stopBackup();
   stopNexo();
