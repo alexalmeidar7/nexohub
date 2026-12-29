@@ -5,6 +5,14 @@ const digest = (s) => crypto.createHash("sha256").update(s, "utf8").digest();
 export const SESSION_HOURS = 12;
 const publicUser = (row) => ({ subject: row.user_subject, email: row.email, role: row.role, status: row.status });
 
+/** The first e-mail of a team access had the code of the station (opec.radio4ac9…@housemix.net). It keeps working after the short one. */
+async function accountEmail(sql, tenantId, email) {
+  const [, profile, code] = /^([a-z]+)\.([a-z0-9]+)@housemix\.net$/.exec(email) ?? [];
+  if (!profile) return email;
+  const [row] = await sql`SELECT o.email FROM local_operator_accounts o JOIN tenants t ON t.id = o.tenant_id WHERE o.tenant_id = ${tenantId} AND o.user_subject = ${"equipe:" + profile}
+    AND regexp_replace(lower(t.slug), '[^a-z0-9]', '', 'g') = ${code}`;
+  return row?.email ?? email;
+}
 // A team account (team-access.mjs) has no password of its own: it uses the station owner's.
 async function samePassword(tx, tenantId, row, password) {
   if (!row.user_subject.startsWith("equipe:")) return verifyOperatorPassword(password, row.password_verifier);
@@ -17,6 +25,7 @@ async function samePassword(tx, tenantId, row, password) {
 export async function checkOperatorPassword(sql, tenantId, rawEmail, password) {
   let email;
   try { email = normalizeOperatorEmail(rawEmail); } catch { return null; }
+  email = await accountEmail(sql, tenantId, email);
   const [row] = await sql`SELECT user_subject, email, role, password_verifier FROM local_operator_accounts WHERE tenant_id = ${tenantId} AND email = ${email} AND status = 'active'`;
   return row && await samePassword(sql, tenantId, row, password) ? row : null;
 }
@@ -29,6 +38,7 @@ export async function operatorLogin(sql, { tenantId, deviceId, email: rawEmail, 
   try { email = normalizeOperatorEmail(rawEmail); } catch { return { reason: "invalid_email" }; }
   if (typeof password !== "string" || password.length > 256) return { reason: "invalid_password_format" };
   return sql.begin(async (tx) => {
+    email = await accountEmail(tx, tenantId, email);
     const rows = await tx`
       SELECT user_subject, email, role, status, password_verifier, failed_attempts, locked_until
       FROM local_operator_accounts WHERE tenant_id = ${tenantId} AND email = ${email} FOR UPDATE`;

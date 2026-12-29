@@ -6,6 +6,9 @@ import { applySchemaUpgrades } from "../schema-upgrades.mjs";
 import { createRepair, repairStation } from "../name-repair.mjs";
 import { matchKey } from "../music-match.mjs";
 import { clickRow, equalizePresenters, registerVmixScores } from "../vmix-scores.mjs";
+import { ensureTeam, shortName } from "../team-access.mjs";
+import { checkOperatorPassword, operatorLogin } from "../operator-login.mjs";
+import { hashOperatorPassword } from "../local-operator-password.mjs";
 import { findCuriosity } from "../music-texts.mjs";
 const X = "\uFFFD";
 test("the lost accent comes back only when there is no doubt", () => {
@@ -49,4 +52,18 @@ test("two presenters of the same programme: equal by the highest, once, and then
   await press(["Márcio Rodrigues"], 973); await press(["Carol"], 120.5); await press(["Reginaldo"], 40);
   assert.equal(await equalizePresenters(db, tenant), 1); assert.deepEqual(await total(), { "Márcio Rodrigues": 973, Carol: 973, Reginaldo: 40 });
   await press(["Márcio Rodrigues", "Carol"], 2); assert.equal(await equalizePresenters(db, tenant), 0); assert.deepEqual(await total(), { "Márcio Rodrigues": 975, Carol: 975, Reginaldo: 40 });
+});
+
+test("short e-mail of the team; the one with the code still opens", { skip: !local }, async t => {
+  assert.equal(shortName("INTERATIVA FM 94.9", "radio-4ac9c02c9eff47fcb963fd0d"), "interativafm"); assert.equal(shortName("Positiva FM", "radio-4ac9c02c9eff47fcb963fd0d"), "positivafm"); assert.equal(shortName("Rádio Jornal 96.5 FM", "radio-4ac9c02c9eff47fcb963fd0d"), "radiojornalfm");
+  assert.equal(shortName("Positiva FM 99.1", "radio03253125051e44c48bc972bf29c360f6"), "positivafm"); assert.equal(shortName("Radio 03253125", "radio03253125051e44c48bc972bf29c360f6"), "radio03253125051e44c48bc972bf29c360f6");
+  assert.equal(shortName("Outro nome", "positivafm"), "positivafm"); assert.equal(shortName("", "radio-4ac9c02c9eff47fcb963fd0d"), "radio4ac9c02c9eff47fcb963fd0d");
+  const db = postgres(url, { onnotice: () => {} }); t.after(() => db.end()); await applySchemaUpgrades(db); await db`UPDATE tenants SET status='inactive' WHERE status='active'`.catch(() => {});
+  const tenant = randomUUID(), slug = "radio-" + randomUUID().replaceAll("-", "").slice(0, 24), old = "opec." + slug.replace("-", "") + "@housemix.net";
+  await db`INSERT INTO tenants(id,slug,display_name,status) VALUES(${tenant},${slug},'INTERATIVA FM','active')`;
+  await db`INSERT INTO local_operator_accounts(tenant_id,user_subject,email,password_verifier,role,status) VALUES(${tenant},${randomUUID()},'dono@radio.com',${await hashOperatorPassword("senha-da-radio-1")},'owner','active')`;
+  await ensureTeam(db); await ensureTeam(db);
+  assert.equal((await db`SELECT email FROM local_operator_accounts WHERE tenant_id=${tenant} AND user_subject='equipe:opec'`)[0].email, "opec.interativafm@housemix.net");
+  for (const email of ["opec.interativafm@housemix.net", old]) { assert.ok(await checkOperatorPassword(db, tenant, email, "senha-da-radio-1"), email); assert.notEqual((await operatorLogin(db, { tenantId: tenant, email, password: "errada" })).reason, "email_not_found"); }
+  assert.equal(await checkOperatorPassword(db, tenant, "opec.outra@housemix.net", "senha-da-radio-1"), null);
 });

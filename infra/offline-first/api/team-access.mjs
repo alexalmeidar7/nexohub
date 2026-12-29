@@ -18,6 +18,13 @@ export const TEAM = Object.freeze({
 export const teamSubject = profile => "equipe:" + profile;
 export const teamProfile = subject => typeof subject === "string" && subject.startsWith("equipe:") && Object.hasOwn(TEAM, subject.slice(7)) ? subject.slice(7) : null;
 export const teamEmail = (profile, slug) => `${profile}.${String(slug).toLowerCase().replace(/[^a-z0-9]/g, "")}@${DOMAIN}`;
+/** "INTERATIVA FM 94.9" → "interativafm". Only for a station whose code is not readable; the old e-mail keeps working (operator-login.mjs). */
+export function shortName(name, slug) {
+  const code = String(slug).toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!/^radio[0-9a-f]{12,}$/.test(code)) return code;
+  const words = String(name ?? "").toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/\b\d+(?:[.,]\d+)?(?:\s*fm)?\s*$/, match => /fm/.test(match) ? " fm" : "").replace(/[^a-z0-9]/g, "").slice(0, 24);
+  return words.length >= 4 && !/^(?:radio|radiofm|emissora|housemix)$/.test(words) && !/\d{5}/.test(String(name)) ? words : code;
+}
 const newKey = () => Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
 const MODULE = /^[a-z][a-z0-9_:-]{1,40}$/;
 
@@ -47,12 +54,16 @@ export function teamMayWrite(modules, method, path) {
 }
 
 export async function ensureTeam(db) {
-  for (const { id, slug } of await db`SELECT id,slug FROM tenants WHERE status='active' LIMIT 5`) {
+  for (const { id, slug, name } of await db`SELECT id,slug,display_name AS name FROM tenants WHERE status='active' LIMIT 5`) {
+    const [station] = await db`SELECT data->>'nome' AS nome FROM housemix_commercial_records WHERE tenant_id=${id} AND domain='station-profile' AND NOT inactive LIMIT 1`;
     for (const [profile, modules] of Object.entries(TEAM)) {
       await db`INSERT INTO housemix_team_access(tenant_id,profile,access_key,salt,modules) VALUES(${id},${profile},${newKey()},${randomBytes(16).toString("hex")},${db.array(modules)}::text[]) ON CONFLICT DO NOTHING`;
       // The account has no password of its own: the login checks the station's (operator-login.mjs).
       await db`INSERT INTO local_operator_accounts(tenant_id,user_subject,email,password_verifier,role,status) VALUES(${id},${teamSubject(profile)},${teamEmail(profile, slug)},'station','operator','active')
         ON CONFLICT (tenant_id,user_subject) DO NOTHING`;
+      const short = teamEmail(profile, shortName(station?.nome || name, slug));
+      if (short !== teamEmail(profile, slug)) await db`UPDATE local_operator_accounts o SET email=${short} WHERE tenant_id=${id} AND user_subject=${teamSubject(profile)} AND email=${teamEmail(profile, slug)}
+        AND NOT EXISTS(SELECT 1 FROM local_operator_accounts x WHERE x.tenant_id=o.tenant_id AND x.email=${short})`;
     }
   }
 }
@@ -72,7 +83,7 @@ export function registerTeamAccess(app, db, authenticateDevice, resolveSession, 
     if (!profile || !Object.hasOwn(TEAM, profile)) return null;
     const [row] = await db`SELECT a.tenant_id,a.profile,a.access_key,a.salt,t.slug FROM housemix_team_access a JOIN tenants t ON t.id=a.tenant_id
       JOIN local_operator_accounts o ON o.tenant_id=a.tenant_id AND o.user_subject=${teamSubject(profile)} AND o.status='active'
-      WHERE a.profile=${profile} AND o.email=${email} AND t.status='active' LIMIT 1`;
+      WHERE a.profile=${profile} AND (o.email=${email} OR ${email}=a.profile||'.'||regexp_replace(lower(t.slug),'[^a-z0-9]','','g')||${"@" + DOMAIN}) AND t.status='active' LIMIT 1`;
     return row;
   };
   const text = (value, max) => typeof value === "string" && value.trim() && value.length <= max && !/[\p{Cc}\p{Cf}]/u.test(value) ? value.trim() : null;

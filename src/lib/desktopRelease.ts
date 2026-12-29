@@ -32,6 +32,8 @@ const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
     "O mini player volta para a home e toca os canais da rádio.",
     "Módulo do Locutor com o banco da rádio e atualização própria.",
     "Relatório de audiência volta a ler o áudio e o vídeo.",
+    "Roteiro: subtítulo liga e desliga para todas as notícias, e a foto procura quem está no título.",
+    "vMix Control: apresentadores do mesmo programa com a mesma pontuação.",
   ],
   "1.0.135": [
     "House Mix Online de volta: use fora da rádio, no celular ou no computador.",

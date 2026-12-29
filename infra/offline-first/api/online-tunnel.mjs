@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { askMaster } from "./master-sync.mjs";
 import { startOnlineAccess } from "./online-access.mjs";
+import { teamEmail } from "./team-access.mjs";
 
 const sha = value => createHash("sha256").update(value).digest("hex");
 const HOST = /^[a-z0-9-]{3,60}\.[a-z0-9.-]{3,80}$/;
@@ -28,9 +29,9 @@ export function createOnlineStation(db, app, { url, request, exe = program(), po
     let answer;
     try {
       const [station] = await db`SELECT slug FROM tenants WHERE id=${tenant}`;
-      const accounts = await db`SELECT email FROM local_operator_accounts WHERE tenant_id=${tenant} AND status='active' ORDER BY created_at LIMIT 100`;
+      const accounts = await db`SELECT email,user_subject FROM local_operator_accounts WHERE tenant_id=${tenant} AND status='active' ORDER BY created_at LIMIT 100`;
       // The entrance page finds the station by the e-mail: the site receives only their fingerprints.
-      answer = await askMaster(db, tenant, "tunel", { slug: station?.slug ?? "", emails: accounts.map(row => sha(String(row.email).trim().toLowerCase())) },
+      answer = await askMaster(db, tenant, "tunel", { slug: station?.slug ?? "", emails: [...new Set(accounts.flatMap(row => [row.email, ...(String(row.user_subject).startsWith("equipe:") ? [teamEmail(row.user_subject.slice(7), station?.slug ?? "")] : [])]).map(email => sha(String(email).trim().toLowerCase())))] },
         { ...(url ? { url } : {}), ...(request ? { request } : {}), timeoutMs: 40_000 });
     } catch { answer = undefined; }
     if (mine !== turn || stopped || wanted !== tenant) return;
