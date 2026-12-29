@@ -27,6 +27,7 @@ const { createImageDownloadCoordinator } = require("./image-download-coordinator
 const { startNdiBridge } = require("./ndi-bridge.cjs");
 const { localModeRequestAllowed, localMediaHash, createLocalMediaReader, createTrackArtwork } = require("./local-mode-media.cjs");
 const { fetchVmixApi, createVmixRunner } = require("./vmix-api.cjs");
+const { closeAtOnce } = require("./close-now.cjs");
 const vmixRunner = createVmixRunner();
 let drainingVmix = false, vmixGone = false, openAgain = false;
 // The station's local session (remembered token only, never the password), kept encrypted by Windows (DPAPI).
@@ -1761,20 +1762,10 @@ async function installDownloadedUpdate() {
     return false;
   }
 }
-// The X always closes. A busy or frozen page used to hold the window open, and the recovery below even brought it back:
-// the window leaves the screen at once and, if the page does not finish in a moment, it is ended.
-function closeAtOnce(win) {
-  if (win.houseMixClosing || win.isDestroyed()) return;
-  win.houseMixClosing = true;
-  const started = Date.now();
-  win.hide();
-  const late = setTimeout(() => { if (!win.isDestroyed()) { writeLocalServerLog("window did not answer the close, ended"); win.destroy(); } }, 1500);
-  win.once("closed", () => { clearTimeout(late); if (Date.now() - started > 1000) writeLocalServerLog(`window closed after ${Date.now() - started} ms`); });
-}
 // Recover only local application windows, without restarting the native host.
 function superviseDesktopRenderer(win, initialUrl) {
   const wc = win.webContents;
-  win.on("close", event => { if (!event.defaultPrevented) closeAtOnce(win); });
+  win.on("close", event => { if (!event.defaultPrevented) closeAtOnce(win, writeLocalServerLog); });
   let lastUrl = initialUrl;
   let retryTimer = null;
   let stableTimer = null;

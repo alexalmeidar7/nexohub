@@ -7,6 +7,7 @@ const {joinTeam}=require('./team-link.cjs');
 const {createLocalProgramApi}=require('./local-program-api.cjs');
 const {createLocutorLocalSession}=require('./locutor-local-session.cjs');
 const {createLocutorUpdates}=require('./locutor-updates.cjs');
+const {closeAtOnce}=require('./close-now.cjs');
 const {openLocalJournalReplica}=require('./local-journal-replica.cjs');
 const homologation=require('../package.json').name==='housemix-locutor-homologacao';
 const productName=homologation?'House Mix Locutor Homologacao':'House Mix - Locutor';
@@ -19,12 +20,12 @@ function requireLocutor(event){
  if(!win||event.sender!==win.webContents||event.senderFrame!==event.sender.mainFrame||event.senderFrame?.url!==entry)throw Error('untrusted_renderer');
 }
 if(!lock)app.quit();
-app.on('second-instance',()=>{if(win){if(win.isMinimized())win.restore();win.focus()}});
+app.on('second-instance',()=>{if(win&&!win.houseMixClosing){if(win.isMinimized())win.restore();win.focus()}});
 function create(localSession){
  win=new BrowserWindow({title:productName,width:1440,height:900,minWidth:900,minHeight:600,show:false,autoHideMenuBar:true,icon:path.join(__dirname,'assets','locutor.ico'),webPreferences:{preload:path.join(__dirname,'locutor-preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true,backgroundThrottling:false,...(localSession?{session:localSession}:{})}});
  win.removeMenu();win.webContents.setWindowOpenHandler(({url})=>{if(isAllowedExternalUrl(url))void shell.openExternal(url);return {action:'deny'}});
  win.webContents.on('will-navigate',(event,url)=>{if(url===entry)return;event.preventDefault();if(isAllowedExternalUrl(url))void shell.openExternal(url)});
- win.once('ready-to-show',()=>{win.maximize();win.show()});win.on('closed',()=>{win=null});void win.loadURL(entry);
+ win.once('ready-to-show',()=>{win.maximize();win.show()});const own=win;own.on('close',event=>{if(!event.defaultPrevented)closeAtOnce(own,message=>console.warn('Locutor:',message));});own.on('closed',()=>{win=null});void win.loadURL(entry);
 }
 if(lock)app.whenReady().then(async()=>{
  const root=path.join(app.getAppPath(),'dist');
@@ -120,4 +121,4 @@ if(lock)app.whenReady().then(async()=>{
   publish:state=>{if(win&&!win.webContents.isDestroyed())win.webContents.send('locutor:update-state',state);},log:message=>console.warn('Locutor update:',message)});
  ipcMain.handle('locutor:update',(event,operation)=>{requireLocutor(event);return updates.run(operation);});
  create(localSession);updates.start();
-});app.on('window-all-closed',()=>app.quit());
+});app.on('window-all-closed',()=>{setTimeout(()=>app.exit(0),5000).unref?.();app.quit();});

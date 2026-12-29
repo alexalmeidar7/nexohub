@@ -15,7 +15,7 @@ assert(!existsSync(out), "--out must not exist: " + out);
 execFileSync(process.execPath, ["node_modules/vite/bin/vite.js", "build", "--config", "vite.locutor.config.ts"], { stdio: "inherit" });
 assert(existsSync("dist-locutor/locutor.html"), "Locutor screen missing");
 const pkg = JSON.parse(readFileSync("package.json", "utf8")), icon = "desktop/assets/locutor.ico";
-const files = ["locutor-main", "locutor-preload", "locutor-local-session", "locutor-updates", "runtime", "workstation-pairing", "team-link", "local-program-api", "local-program-tls", "local-journal-replica", "lan-discovery"].map(name => `desktop/${name}.cjs`);
+const files = ["locutor-main", "locutor-preload", "locutor-local-session", "locutor-updates", "close-now", "runtime", "workstation-pairing", "team-link", "local-program-api", "local-program-tls", "local-journal-replica", "lan-discovery"].map(name => `desktop/${name}.cjs`);
 // Only what the main process loads: the screen already carries its own libraries.
 const modules = new Set(), queue = ["electron-updater", "ws"];
 while (queue.length) { const name = queue.shift(); if (modules.has(name) || !existsSync(join("node_modules", name, "package.json"))) continue; modules.add(name); queue.push(...Object.keys(JSON.parse(readFileSync(join("node_modules", name, "package.json"), "utf8")).dependencies ?? {})); }
