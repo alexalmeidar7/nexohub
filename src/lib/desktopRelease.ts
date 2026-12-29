@@ -5,6 +5,7 @@ export interface DesktopRelease {
   releaseUrl: string;
   sizeBytes: number;
   changes: string[];
+  locutorVersion?: string;
   locutorDownloadUrl?: string;
   locutorSizeBytes?: number;
   locutorPublishedAt?: string;
@@ -29,6 +30,8 @@ const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
     "House Mix e vMix Control fecham na hora.",
     "Esta página mostra a versão nova assim que ela sai.",
     "O mini player volta para a home e toca os canais da rádio.",
+    "Módulo do Locutor com o banco da rádio e atualização própria.",
+    "Relatório de audiência volta a ler o áudio e o vídeo.",
   ],
   "1.0.135": [
     "House Mix Online de volta: use fora da rádio, no celular ou no computador.",
@@ -118,9 +121,10 @@ export function parseLatestDesktopRelease(value: unknown): DesktopRelease | null
       }) as Record<string, unknown> | undefined
     : undefined;
   if (!asset) return null;
-  const locutorName = `House-Mix-Locutor-Standalone-${version}-Setup.exe`;
-  const locutorUrl = `https://github.com/alexalmeidar7/nexohub/releases/download/v${version}/${locutorName}`;
-  const locutor = (release.assets as Record<string, unknown>[]).find(item => item?.name === locutorName && item.browser_download_url === locutorUrl && typeof item.size === "number" && item.size > 0);
+  // The Locutor has its own version: a House Mix release may carry the same Locutor of the release before.
+  const locutor = (release.assets as Record<string, unknown>[]).find(item => /^House-Mix-Locutor-Standalone-\d+\.\d+\.\d+-Setup\.exe$/.test(String(item?.name)) &&
+    item.browser_download_url === `https://github.com/alexalmeidar7/nexohub/releases/download/v${version}/${item.name}` && typeof item.size === "number" && item.size > 0);
+  const locutorUrl = String(locutor?.browser_download_url ?? ""), locutorVersion = /-(\d+\.\d+\.\d+)-Setup/.exec(String(locutor?.name))?.[1];
   return {
     version,
     publishedAt,
@@ -128,6 +132,6 @@ export function parseLatestDesktopRelease(value: unknown): DesktopRelease | null
     releaseUrl: `https://github.com/alexalmeidar7/nexohub/releases/tag/v${version}`,
     sizeBytes: asset.size as number,
     changes: getDesktopReleaseChanges(release.body, version),
-    ...(locutor ? { locutorDownloadUrl: locutorUrl, locutorSizeBytes: locutor.size as number, locutorPublishedAt: typeof locutor.updated_at === "string" && !Number.isNaN(Date.parse(locutor.updated_at)) ? locutor.updated_at : typeof locutor.created_at === "string" && !Number.isNaN(Date.parse(locutor.created_at)) ? locutor.created_at : publishedAt } : {}),
+    ...(locutor ? { locutorVersion, locutorDownloadUrl: locutorUrl, locutorSizeBytes: locutor.size as number, locutorPublishedAt: typeof locutor.updated_at === "string" && !Number.isNaN(Date.parse(locutor.updated_at)) ? locutor.updated_at : typeof locutor.created_at === "string" && !Number.isNaN(Date.parse(locutor.created_at)) ? locutor.created_at : publishedAt } : {}),
   };
 }

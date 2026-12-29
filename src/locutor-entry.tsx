@@ -44,7 +44,7 @@ function Entry(){
  const lost=async()=>{setLocal(null);setStatus(null);try{setLocal(await request!('resume') as LocalLocutorSession);}catch{/* the login shows */}setStatus(await request!('status') as LocalLocutorStatus);};
  if(!request)return <Waiting text="Abra pelo House Mix Locutor."/>;
  if(local)return <Suspense fallback={<Waiting text="Carregando…"/>}>
-  <Locutor key={local.slug} localLocutor={{request,...local,onSessionLost:lost}} standaloneSettings={<LocutorSettings onLogout={logout}/>}/>
+  <Locutor key={local.slug} localLocutor={{request,...local,onSessionLost:lost,onExit:()=>void logout()}} standaloneSettings={<LocutorSettings onLogout={logout}/>}/>
  </Suspense>;
  if(!status)return <Waiting text={searching?'Procurando o computador principal da rádio…':'Abrindo o Locutor…'}/>;
  return <LocutorAccess request={request} status={status} onStatus={setStatus} onEnter={setLocal}/>;

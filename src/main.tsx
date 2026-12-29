@@ -130,6 +130,11 @@ else if (isLocalWorkspace && window.location.pathname.startsWith("/vmix-control"
     .then(([{default:Window},{MemoryRouter}])=>root.render(<MemoryRouter><Window/></MemoryRouter>))
     .catch(()=>root.render(<p>Não foi possível abrir o vMix Control.</p>));
 }
+else if (isLocalWorkspace && !isScenePage && window.location.pathname === "/locutor") {
+  void Promise.all([import("./components/LocalLocutorWindow"),import("react-router-dom"),import("@tanstack/react-query")])
+    .then(([{default:Window},{MemoryRouter},{QueryClient,QueryClientProvider}])=>root.render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><Window/></MemoryRouter></QueryClientProvider>))
+    .catch(()=>root.render(<p>Não foi possível abrir o Locutor.</p>));
+}
 else if (isLocalWorkspace && !isScenePage && window.location.pathname === "/cenario-relay") {
   const desktop = window.houseMixDesktop as unknown as { sceneRelay: Parameters<typeof import("./lib/sceneRelay").startSceneRelay>[0] };
   void import("./lib/sceneRelay").then(({ startSceneRelay }) => startSceneRelay(desktop.sceneRelay, desktop as never));

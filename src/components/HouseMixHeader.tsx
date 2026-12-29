@@ -1,3 +1,4 @@
+import {localStation,LOCAL_LOCUTOR} from "@/lib/localSupabase";
 import "./housemix-toolbar.css";
 import { Share2, BriefcaseBusiness, Wrench, ChartNoAxesColumn } from "lucide-react";
 import { useState, useRef, useEffect, useMemo, Suspense, lazy, Fragment } from "react";
@@ -458,7 +459,7 @@ export default function HouseMixHeader({
       const url = masterSlug ? `/${masterSlug}/player` : "/player";
       window.open(url, "_blank");
     } else if (action === "locutor") {
-      const url = masterSlug ? `/${masterSlug}/locutor` : "/locutor";
+      const url = localStation() ? LOCAL_LOCUTOR : masterSlug ? `/${masterSlug}/locutor` : "/locutor";
       window.open(url, "_blank");
     } else if (action === "tp") {
       window.open("/tp-externo", "_blank");
@@ -929,7 +930,7 @@ export default function HouseMixHeader({
                               <span>config módulo locutor</span>
                             </button>
                           )}
-                          <button
+                          {desktopDeviceBadge !== "Online" && <button
                             onClick={() => handleExternalAction("locutor")}
                             className="w-full text-left px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-between text-white/85 hover:bg-[#0055ff] hover:text-white cursor-pointer select-none active:bg-[#002680] transition-colors duration-75 ease-out"
                           >
@@ -938,7 +939,7 @@ export default function HouseMixHeader({
                               <span>abrir módulo locutor</span>
                             </div>
                             <ExternalLink size={11} className="text-white/50" />
-                          </button>
+                          </button>}
                           {!onlyAllowed && isPageVisible("shopping") && (
                             <button
                               type="button"

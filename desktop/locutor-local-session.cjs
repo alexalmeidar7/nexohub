@@ -83,18 +83,27 @@ function createLocutorLocalSession(api, profile, watch) {
       try {
         let result;
         if (operation === "snapshot") {
-          const [programs, promotions, citations, promoScreen] = await Promise.all([
+          const [programs, promotions, citations, promoScreen, company, settings, blitz, polls, battles, buttons] = await Promise.all([
             api.read(token),
             api.commercialList(token, "promotions").catch(unimported),
             api.commercialList(token, "citations").catch(unimported),
             api.commercialList(token, "promo-screen").catch(() => null),
+            ...["station-profile", "station-settings", "blitz", "poll-history", "battle-history", "vmix-buttons"].map(domain => api.commercialList(token, domain).catch(() => null)),
           ]);
-          result = { programs, promotions, citations, promoScreen };
+          // Only what this screen shows: the station's settings also hold the vMix address and password.
+          const weather = settings?.rows?.[0]?.data;
+          result = { programs, promotions, citations, promoScreen, company: company?.rows?.[0]?.data ?? null,
+            weather: weather ? { weather_city: weather.weather_city, weather_lat: weather.weather_lat, weather_lon: weather.weather_lon } : null,
+            blitz: blitz?.rows ?? [], polls: polls?.rows ?? [], battles: battles?.rows ?? [],
+            shortcuts: (buttons?.rows ?? []).filter(row => typeof row.data?.shortcut === "string" && row.data.shortcut.trim())
+              .map(row => ({ id: row.id, nome: String(row.data.nome || "Botão personalizado"), shortcut: row.data.shortcut.trim() })) };
         } else if (operation === "media") {
           result = await loadMedia(token, value, attempt);
         } else if (operation === "interactivity") {
           if (value?.method !== "GET" && value?.method !== "POST") throw Error("invalid_locutor_local_operation");
           result = await api.interactivity(token, value);
+        } else if (operation === "audience") {
+          result = await api.audience(token, value);
         } else throw Error("invalid_locutor_local_operation");
         if (generation !== attempt || session !== token) throw Error("invalid_local_session");
         return result;

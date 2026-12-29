@@ -39,6 +39,7 @@ const url = process.env.DATABASE_URL, local = url && new URL(url).hostname === "
 test("keeps one sample each quarter of hour", { skip: !local }, async t => {
   const db = postgres(url, { onnotice: () => {} }); t.after(() => db.end()); await applySchemaUpgrades(db);
   const tenant = randomUUID(); await db`INSERT INTO tenants(id,slug,display_name) VALUES(${tenant},${"a-" + tenant.slice(0, 6)},'Rádio')`;
+  await db`INSERT INTO housemix_station_imports(tenant_id,source_station_id,source_owner_id,source_digest) VALUES(${tenant},${randomUUID()},${randomUUID()},repeat('c',64))`;
   await db`INSERT INTO housemix_commercial_records(tenant_id,domain,id,version,data) VALUES(${tenant},'channels',${randomUUID()},1,${db.json({ type: "audio_live", active: true, url: "https://r.com/stream" })})`;
   let clock = Date.parse("2026-12-29T10:03:00Z"), people = 10;
   const audience = createAudience(db, { now: () => clock, request: async u => String(u).endsWith("status-json.xsl") ? new Response(ice({ listenurl: "http://r.com/stream", listeners: people }), { headers: { "content-type": "application/json" } }) : new Response("", { status: 404 }) });

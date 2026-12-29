@@ -20,6 +20,8 @@ interface Props {
   weatherLon: number | null;
   userId?: string | null;
   stationSlug?: string | null;
+  /** Station's database (local mode): nothing is asked from the cloud. */
+  local?: { blitz: BlitzRow[] };
 }
 
 // ------- Shared card style (elegante / clean, combinando com a barra de audiência) -------
@@ -158,8 +160,8 @@ function weatherLabel(code: number) {
   return "—";
 }
 
-function WeatherBox({ weatherCity, weatherLat, weatherLon, userId, stationSlug }: Props) {
-  const isPositiva = userId === "452ebd1e-61a0-42dd-bf80-231a3f426c83" || userId === "d17e65af-e407-466f-9b60-b55c43399513" || !weatherCity || weatherCity.toLowerCase().includes("goiânia");
+function WeatherBox({ weatherCity, weatherLat, weatherLon, userId, stationSlug, local }: Props) {
+  const isPositiva = !local && (userId === "452ebd1e-61a0-42dd-bf80-231a3f426c83" || userId === "d17e65af-e407-466f-9b60-b55c43399513" || !weatherCity || weatherCity.toLowerCase().includes("goiânia"));
   const effectiveCity = weatherCity || (isPositiva ? "Goiânia" : null);
   const effectiveLat = weatherLat ?? (isPositiva ? -16.6869 : null);
   const effectiveLon = weatherLon ?? (isPositiva ? -49.2648 : null);
@@ -177,7 +179,7 @@ function WeatherBox({ weatherCity, weatherLat, weatherLon, userId, stationSlug }
     const fetchIt = async () => {
       setLoading(true);
       let loaded = false;
-      try {
+      if (!local) try {
         const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3000));
         const supaPromise = supabase.functions.invoke("fetch-weather", {
           body: { action: "forecast", lat: effectiveLat, lon: effectiveLon, forecast_days: 6 },
@@ -216,7 +218,7 @@ function WeatherBox({ weatherCity, weatherLat, weatherLon, userId, stationSlug }
       cancel = true;
       clearInterval(iv);
     };
-  }, [effectiveLat, effectiveLon]);
+  }, [effectiveLat, effectiveLon, Boolean(local)]);
 
   useEffect(() => {
     setLocalTemperature(null);
@@ -428,11 +430,13 @@ function useFeriadosNacionais() {
   }, []);
 }
 
-function DatasBox({ userId }: { userId?: string | null }) {
+const LOCAL_STATE = "nexo-locutor-estado";
+function DatasBox({ userId, local }: { userId?: string | null; local?: boolean }) {
   const feriados = useFeriadosNacionais();
   const [userState, setUserState] = useState<string | null>(null);
 
   useEffect(() => {
+    if (local) { try { setUserState(localStorage.getItem(LOCAL_STATE)); } catch { /* national dates */ } return; }
     if (!userId) return;
     supabase
       .from("user_settings")
@@ -442,9 +446,10 @@ function DatasBox({ userId }: { userId?: string | null }) {
       .then(({ data }) => {
         if (data && (data as any).state_code) setUserState((data as any).state_code);
       });
-  }, [userId]);
+  }, [userId, local]);
 
   const saveUserState = async (state: string) => {
+    if (local) { setUserState(state); try { localStorage.setItem(LOCAL_STATE, state); } catch { /* this time only */ } return; }
     if (!userId) return;
     setUserState(state);
     await supabase
@@ -716,8 +721,9 @@ function fmtDataBR(iso: string) {
   return `${d}/${m}/${y}`;
 }
 
-function BlitzBox({ userId }: { userId?: string | null }) {
-  const [rows, setRows] = useState<BlitzRow[]>([]);
+function BlitzBox({ userId, local }: { userId?: string | null; local?: BlitzRow[] }) {
+  const [online, setRows] = useState<BlitzRow[]>([]);
+  const rows = local ?? online;
   const [tick, setTick] = useState(0);
   const [selected, setSelected] = useState<BlitzRow | null>(null);
   const [collapsed, toggleCollapsed] = useCollapsed("blitz");
@@ -729,7 +735,7 @@ function BlitzBox({ userId }: { userId?: string | null }) {
 
 
   useEffect(() => {
-    if (!userId) { setRows([]); return; }
+    if (!userId || local) { setRows([]); return; }
     let cancelled = false;
     const load = async () => {
       const { data } = await supabase.functions.invoke("public-blitz-data", {
@@ -745,7 +751,7 @@ function BlitzBox({ userId }: { userId?: string | null }) {
       .on("postgres_changes", { event: "*", schema: "public", table: "blitz_promocionais", filter: `user_id=eq.${userId}` }, load)
       .subscribe();
     return () => { cancelled = true; clearInterval(iv); supabase.removeChannel(ch); };
-  }, [userId]);
+  }, [userId, Boolean(local)]);
 
 
   const today = todayBrasilia();
@@ -938,15 +944,15 @@ function BlitzBox({ userId }: { userId?: string | null }) {
   );
 }
 
-export default function PromoInfoBoxes({ weatherCity, weatherLat, weatherLon, userId, stationSlug }: Props) {
+export default function PromoInfoBoxes({ weatherCity, weatherLat, weatherLon, userId, stationSlug, local }: Props) {
   return (
     <div
       className="grid gap-3 mb-3"
       style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}
     >
-      <WeatherBox weatherCity={weatherCity} weatherLat={weatherLat} weatherLon={weatherLon} userId={userId} stationSlug={stationSlug} />
-      <DatasBox userId={userId} />
-      <BlitzBox userId={userId} />
+      <WeatherBox weatherCity={weatherCity} weatherLat={weatherLat} weatherLon={weatherLon} userId={userId} stationSlug={stationSlug} local={local} />
+      <DatasBox userId={userId} local={Boolean(local)} />
+      <BlitzBox userId={userId} local={local?.blitz} />
     </div>
   );
 }

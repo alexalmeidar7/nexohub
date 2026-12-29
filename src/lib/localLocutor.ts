@@ -6,9 +6,15 @@ export type LocalLocutorSnapshot = {
   programs: { programs: LocalRow[]; presenters: Record<string, unknown>[] };
   promotions: { rows: LocalRow[] } | null;
   citations: { rows: LocalRow[] } | null;
+  company?: Record<string, unknown> | null;
+  weather?: Record<string, unknown> | null;
+  blitz?: LocalRow[];
+  polls?: LocalRow[];
+  battles?: LocalRow[];
+  shortcuts?: { id: string; nome: string; shortcut: string }[];
 };
 export type LocalLocutorRequest = (
-  operation: "status" | "join" | "forget" | "resume" | "login" | "logout" | "snapshot" | "media" | "interactivity", value?: unknown,
+  operation: "status" | "join" | "forget" | "resume" | "login" | "logout" | "snapshot" | "media" | "interactivity" | "audience", value?: unknown,
 ) => Promise<unknown>;
 
 export const getLocalLocutor = () => (window as Window & {

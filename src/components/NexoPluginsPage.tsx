@@ -53,7 +53,9 @@ export default function NexoPluginsPage({ onOpenAccess }: { onOpenAccess?: () =>
     ...(next && !computer?.kept.some(item => item.version === installed) ? [{ version: installed, date: "", kept: true, url: "" }] : []),
     ...(releases ?? []).filter(item => item.version !== installed && !computer?.kept.some(kept => kept.version === item.version)).map(item => ({ version: item.version, date: item.publishedAt, kept: false, url: item.downloadUrl }))]
     .filter(item => item.version !== current).sort((a, b) => compareVersions(b.version, a.version)).slice(0, 2);
-  const locutores = (releases ?? []).filter(item => item.locutorDownloadUrl), locutor = locutores[0];
+  // The Locutor has its own version: the same one may come in several House Mix releases.
+  const locutores = (releases ?? []).filter(item => item.locutorDownloadUrl).map(item => ({ ...item, version: item.locutorVersion ?? item.version }))
+    .filter((item, index, all) => all.findIndex(other => other.version === item.version) === index), locutor = locutores[0];
   const change = async () => {
     setBusy(true);
     try { await versions!({ op: "change", version: asking }); }

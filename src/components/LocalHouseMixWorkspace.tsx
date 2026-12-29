@@ -1,3 +1,4 @@
+import {readLocutorSnapshot} from "@/lib/locutorSnapshot";
 import {useCallback,useEffect,useMemo,useState,Suspense,lazy} from "react";
 import type {CommercialRow,LocalProgramsRequest} from "@/hooks/useLocalCommercial";
 import type {LocalMusicSnapshot} from "@/lib/localMusicProjection";
@@ -238,14 +239,7 @@ function DesktopPromoScreen({request,owner,slug}:{request:LocalProgramsRequest;o
     async request(operation,value){
       if(operation==="media")return request(operation,value);
       if(operation!=="snapshot")throw Error("invalid_preview_operation");
-      const list=async(domain:"promotions"|"citations"|"promo-screen")=>{
-        try{return await request("commercial-list",domain);}
-        catch(error){if(String(error).includes("commercial_import_required"))return null;throw error;}
-      };
-      const [programs,promotions,citations,promoScreen]=await Promise.all([
-        request("list"),list("promotions"),list("citations"),list("promo-screen"),
-      ]);
-      return {programs,promotions,citations,promoScreen};
+      return readLocutorSnapshot(request as never);
     },
     subscribe(notify){
       const off=request.subscribeCommercial?.(snapshot=>notify({connected:Boolean(snapshot),changed:Boolean(snapshot)}));

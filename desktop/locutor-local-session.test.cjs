@@ -37,6 +37,7 @@ test("Locutor grants only station-bound local reads and keeps credentials behind
   assert.match(require("node:fs").readFileSync(require("node:path").join(__dirname, "locutor-main.cjs"), "utf8"), /const \{resume,email,\.\.\.safe\}=value;/);
   assert.deepEqual(await local.run("snapshot"), {
     programs: { programs: [], presenters: [] }, promotions: { rows: [] }, citations: null, promoScreen: { rows: [] },
+    company: null, weather: null, blitz: [], polls: [], battles: [], shortcuts: [],
   });
   await assert.rejects(local.run("commercial-save"), /invalid_locutor_local_operation/);
   await assert.rejects(local.run("interactivity", {method:"PUT", path:"/activities/id"}), /invalid_locutor_local_operation/);
@@ -75,4 +76,14 @@ test("Locutor shares media reads only within an active station session", async (
   await local.login({});
   await local.run("media", hash);
   assert.equal(requests, 2);
+});
+
+test("the vMix address and password of the station's settings never reach the Locutor", async () => {
+  const { api, profile } = station();
+  api.commercialList = async (_token, domain) => ({ rows: domain === "station-settings" ? [{ id: "1", data: { weather_city: "Goiânia", weather_lat: 1, weather_lon: 2, vmix_url: "http://x", vmix_pass: "segredo" } }] :
+    domain === "vmix-buttons" ? [{ id: "2", data: { nome: "Hora", shortcut: " F2 ", url: "http://vmix" } }, { id: "3", data: { nome: "Sem", shortcut: "" } }] : [] });
+  const local = createLocutorLocalSession(api, profile, () => () => {}); await local.login({ resume: "volta" });
+  const snapshot = await local.run("snapshot");
+  assert.deepEqual(snapshot.weather, { weather_city: "Goiânia", weather_lat: 1, weather_lon: 2 }); assert.deepEqual(snapshot.shortcuts, [{ id: "2", nome: "Hora", shortcut: "F2" }]);
+  assert.doesNotMatch(JSON.stringify(snapshot), /segredo|vmix/);
 });

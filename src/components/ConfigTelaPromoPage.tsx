@@ -1,3 +1,4 @@
+import {LOCAL_LOCUTOR} from "@/lib/localSupabase";
 import { useLocalCommercial, type LocalProgramsRequest } from "@/hooks/useLocalCommercial";
 import LocutorPreview from "./promo/LocutorPreview";
 import { useState, useEffect } from "react";
@@ -328,7 +329,7 @@ export default function ConfigTelaPromoPage({ effectiveUserId, localRequest, ren
           className="h-11 px-6 rounded-full bg-[#ffffff] border-2 border-[#0055ff] text-[#002132] hover:bg-[#0055ff]/10 font-extrabold text-xs uppercase tracking-wider inline-flex items-center gap-2 cursor-pointer transition-all"
           onClick={() => {
             const targetId = effectiveUserId || user?.id;
-            window.open(`/user/${targetId}/nexohub/locutor`, "_blank");
+            window.open(localRequest ? LOCAL_LOCUTOR : `/user/${targetId}/nexohub/locutor`, "_blank");
           }}
         >
           <ExternalLink size={15} /> Abrir Módulo Locutor

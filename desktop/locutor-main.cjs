@@ -6,6 +6,7 @@ const {createWorkstationPairing,workstationEnvironment}=require('./workstation-p
 const {joinTeam}=require('./team-link.cjs');
 const {createLocalProgramApi}=require('./local-program-api.cjs');
 const {createLocutorLocalSession}=require('./locutor-local-session.cjs');
+const {createLocutorUpdates}=require('./locutor-updates.cjs');
 const {openLocalJournalReplica}=require('./local-journal-replica.cjs');
 const homologation=require('../package.json').name==='housemix-locutor-homologacao';
 const productName=homologation?'House Mix Locutor Homologacao':'House Mix - Locutor';
@@ -74,11 +75,11 @@ if(lock)app.whenReady().then(async()=>{
  }else{
   blocked=fs.existsSync(filename);
  }
- // The Locutor never opens the internet: everything comes from the principal through this process.
+ // The station comes from the principal through this process. From the internet, only the public weather forecast.
  const localSession=electronSession.fromPartition('persist:housemix-locutor-local');
  if(localSession){
   localSession.protocol.handle('housemix',serve);
-  localSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(_details,reply)=>reply({cancel:true}));
+  localSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*','ws://*/*','wss://*/*']},(details,reply)=>reply({cancel:!details.url.startsWith('https://api.open-meteo.com/v1/forecast?')}));
  }
  ipcMain.handle('locutor:local',async(event,operation,value)=>{
   requireLocutor(event);
@@ -113,5 +114,10 @@ if(lock)app.whenReady().then(async()=>{
  ipcMain.handle('locutor:startup-get',event=>{requireLocutor(event);return process.platform==='win32'&&app.isPackaged&&app.getLoginItemSettings({path:process.execPath,args:[]}).openAtLogin;});
  ipcMain.handle('locutor:startup-set',(event,enabled)=>{requireLocutor(event);if(process.platform!=='win32'||!app.isPackaged||typeof enabled!=='boolean')throw Error('Unsupported startup setting');app.setLoginItemSettings({openAtLogin:enabled,path:process.execPath,args:[]});return app.getLoginItemSettings({path:process.execPath,args:[]}).openAtLogin;});
  app.on('before-quit',()=>{void session?.logout();});
- create(localSession);if(app.isPackaged&&!homologation){try{const {autoUpdater}=require('electron-updater');autoUpdater.channel='locutor';autoUpdater.allowDowngrade=false;autoUpdater.autoDownload=true;autoUpdater.autoInstallOnAppQuit=true;autoUpdater.on('error',e=>console.warn('Locutor update:',e.message));void autoUpdater.checkForUpdates().catch(()=>{});const timer=setInterval(()=>void autoUpdater.checkForUpdates().catch(()=>{}),6*60*60*1000);timer.unref()}catch(e){console.warn('Locutor updater unavailable:',e.message)}}
+ // The Locutor has its own version (desktop/locutor-version.json) and never updates alone: it looks for a new one and
+ // the button of the screen installs it.
+ const updates=createLocutorUpdates({version:app.getVersion(),updater:app.isPackaged&&!homologation?()=>require('electron-updater').autoUpdater:null,
+  publish:state=>{if(win&&!win.webContents.isDestroyed())win.webContents.send('locutor:update-state',state);},log:message=>console.warn('Locutor update:',message)});
+ ipcMain.handle('locutor:update',(event,operation)=>{requireLocutor(event);return updates.run(operation);});
+ create(localSession);updates.start();
 });app.on('window-all-closed',()=>app.quit());

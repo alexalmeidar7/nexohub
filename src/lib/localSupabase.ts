@@ -126,6 +126,8 @@ type Station = { owner: string; slug: string };
 let station: Station | null = null;
 /** The station of this computer in local mode (null online). */
 export const localStation = () => station;
+/** "Abrir módulo locutor" in local mode: its own window with the station's database. */
+export const LOCAL_LOCUTOR = "/locutor?app=local-workspace";
 let stationRequest: LocalProgramsRequest | null = null;
 export const localStationRequest = () => stationRequest;
 

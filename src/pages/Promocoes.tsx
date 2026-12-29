@@ -1,6 +1,5 @@
 import LocutorArt from "@/components/promo/LocutorArt";
 import LocalLocutorArt from "@/components/promo/LocalLocutorArt";
-import LocalInteractivity, { type InteractivityRequest } from "@/components/LocalInteractivity";
 import LocutorInteractivity from "@/components/promo/LocutorInteractivity";
 import "@/components/promo/locutor-footer.css";
 import { BACKUP_SESSION_KEY, dashboardAuthStorage } from "@/integrations/supabase/sessionStorage";
@@ -12,12 +11,13 @@ import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { getEmpresaConfig, type EmpresaConfig } from "@/lib/empresaConfigService";
 import { resolveHouseMixSchedule } from "@/lib/houseMixSchedule";
+import LocutorUpdate from "@/components/promo/LocutorUpdate";
 import { getLocutorUpdates, type LocalLocutorRequest, type LocalLocutorSnapshot } from "@/lib/localLocutor";
 import { findCurrentProgram } from "@/components/OnAirWidget";
 import { fetchStationDatabaseData, getStationDatabaseSync } from "@/lib/stationDatabaseService";
 import { getSnapshotTable } from "@/lib/supabaseDatabaseSnapshot";
 import { resolvePresenterForProgram, resolveSafePresenterPhoto } from "@/lib/onAirPresenterResolver";
-import { ChevronLeft, ChevronRight, Clock, Radio, Globe, Instagram, Youtube, Phone, MessageCircle, Play, Pause, Facebook, X, Maximize, Minimize, Calendar, ImageIcon, Gift, Pizza, Truck, Star, Trophy, Music, Heart, Sparkles, Beer, ShoppingBag, Ticket, Megaphone, PartyPopper, Plus, Minus, Headphones, MonitorPlay, Users, MessageSquareQuote } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, Radio, Globe, Instagram, Youtube, Phone, MessageCircle, Play, Pause, Facebook, X, Maximize, Minimize, Calendar, ImageIcon, Gift, Pizza, Truck, Star, Trophy, Music, Heart, Sparkles, Beer, ShoppingBag, Ticket, Megaphone, PartyPopper, Plus, Minus, Headphones, MonitorPlay, Users, MessageSquareQuote, LogOut } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import PromoSkeleton from "@/components/skeletons/PromoSkeleton";
 
@@ -409,7 +409,7 @@ function getUniqueBanners(promocoes: Promocao[]) {
 export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standaloneSettings,localLocutor,localPreview}:{
   localPreview?:TelaPromoConfig;
   standaloneOwner?:string;standaloneAuthId?:string;standaloneSettings?:import("react").ReactNode;
-  localLocutor?:{request:LocalLocutorRequest;slug:string;role:"operator"|"viewer";onSessionLost:()=>Promise<void>;
+  localLocutor?:{request:LocalLocutorRequest;slug:string;role:"operator"|"viewer";onSessionLost:()=>Promise<void>;onExit?:()=>void;
     subscribe?: (listener:(value:{connected:boolean;changed?:boolean})=>void)=>()=>void};
 } = {}) {
   const { user } = useAuth();
@@ -424,16 +424,9 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
 
   const [loading, setLoading] = useState(true);
   const [localError, setLocalError] = useState("");
-  const [interactivityOpen, setInteractivityOpen] = useState(false);
-  const localInteraction = useCallback<InteractivityRequest>(async (method, path, body) => {
-    if (!localLocutor) throw Error("invalid_local_session");
-    try {
-      return await localLocutor.request("interactivity", {method,path,body});
-    } catch (error) {
-      if (/invalid_local_session|invalid_device_credentials/.test(String(error))) void localLocutor.onSessionLost();
-      throw error;
-    }
-  }, [localLocutor]);
+  const [localExtras, setLocalExtras] = useState<Pick<LocalLocutorSnapshot,"blitz"|"polls"|"battles"|"shortcuts">>({});
+  const localBoxes = useMemo(() => ({ blitz: (localExtras.blitz ?? []).map(({ id, data }) => ({ ...data, id }) as never).sort((a: any, b: any) => (String(a.dia) + a.horario).localeCompare(String(b.dia) + b.horario)) }), [localExtras.blitz]);
+  const [leaving, setLeaving] = useState(false);
   const [promocoes, setPromocoes] = useState<Promocao[]>([]);
   const [config, setConfig] = useState<EmpresaConfig>({} as EmpresaConfig);
   const [programas, setProgramas] = useState<ProgramaGrade[]>([]);
@@ -496,6 +489,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
 
   // Busca os atalhos cadastrados em /vmix-control/switcher para esta emissora.
   useEffect(() => {
+    if (localLocutor) return;
     if (!audienceUserId) {
       setCustomButtonShortcuts([]);
       return;
@@ -557,13 +551,14 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
   }, [userSlug, config?.nome, audienceUserId, user?.email, user?.id]);
 
   useEffect(() => {
-    if (!audienceDetailsOpen || !audienceUserId) return;
+    if (!audienceDetailsOpen || !audienceUserId && !localLocutor) return;
     let cancelled = false;
     (async () => {
       setAudienceChartLoading(true);
       const since = new Date();
       since.setHours(0, 0, 0, 0);
-      const { data } = await supabase
+      const { data } = localLocutor ? await localLocutor.request("audience", { from: since.toISOString(), to: new Date().toISOString() })
+        .then(value => ({ data: (value as { samples: Record<string, unknown>[] }).samples.map(({ coletado_em, ...row }) => ({ ...row, created_at: coletado_em })).reverse() }), () => ({ data: [] })) : await supabase
         .from("audiencia_historico")
         .select("programa, audio, video, created_at")
         .eq("user_id", audienceUserId as any)
@@ -584,7 +579,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
       setAudienceChartLoading(false);
     })();
     return () => { cancelled = true; };
-  }, [audienceDetailsOpen, audienceUserId]);
+  }, [audienceDetailsOpen, audienceUserId, localLocutor]);
 
   // Busca as logos cadastradas dos programas para usar nos botões de citação.
   useEffect(() => {
@@ -1166,7 +1161,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
     const list = (v: unknown): string[] => Array.isArray(v) ? v.filter(item => typeof item === "string") : [];
     const media = (v: unknown) => /^\/__housemix_program_media\/[a-f0-9]{64}$/.test(value(v)) ? value(v) : "";
     setConfig({ nome: slug } as EmpresaConfig);
-    setTelaPromoConfig({ ...defaultTelaPromoConfig, show_audience: false });
+    setTelaPromoConfig(defaultTelaPromoConfig);
     async function load() {
       if (!live) return;
       if (reading) { pending = true; return; }
@@ -1191,6 +1186,16 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
             if (!live) return;
             setTelaPromoConfig({...defaultTelaPromoConfig,...settings,bg_image_url:image});
           }
+          const company = snapshot.company ?? {}, logo = value(company.logo).trim(), logoHash = media(logo).split("/").at(-1);
+          let logoImage = /^data:image\//.test(logo) ? logo : "";
+          if (logoHash) try { const image = await request("media", logoHash); if (typeof image === "string" && image.startsWith("data:image/")) logoImage = image; } catch { /* the name stays */ }
+          if (!live) return;
+          setConfig({ nome: value(company.nome) || slug, logo: logoImage, backgroundUrl: "", endereco: value(company.endereco), telefoneComercial: value(company.telefone_comercial),
+            telefoneParticipacao: value(company.telefone_participacao), site: value(company.site), instagram: value(company.instagram), facebook: value(company.facebook), youtube: value(company.youtube), plano: "" } as EmpresaConfig);
+          const number = (item: unknown) => item === null || item === undefined || item === "" || !Number.isFinite(Number(item)) ? null : Number(item);
+          setWeatherInfo({ city: value(snapshot.weather?.weather_city) || null, lat: number(snapshot.weather?.weather_lat), lon: number(snapshot.weather?.weather_lon) });
+          setLocalExtras({ blitz: snapshot.blitz, polls: snapshot.polls, battles: snapshot.battles, shortcuts: snapshot.shortcuts });
+          setCustomButtonShortcuts(snapshot.shortcuts ?? []);
           setProgramas(snapshot.programs.programs.filter(({data}) =>
             data.ativo === true && !data.deleted_at && value(data.estudio).toLowerCase().includes("fm"),
           ).map(({id,data}) => ({
@@ -1257,6 +1262,21 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
     return () => { live = false; clearTimeout(timer); unsubscribe?.(); };
   }, [localLocutor]);
 
+  // Local mode: the principal computer reads how many people are listening and watching.
+  useEffect(() => {
+    if (!localLocutor || localPreview || telaPromoConfig.show_audience === false) return;
+    let live = true, timer: ReturnType<typeof setTimeout>;
+    const read = async () => {
+      try {
+        const now = await localLocutor.request("audience", "live") as { audio: number | null; video: number | null };
+        if (live) { setAudioCount(now.audio); setVideoCount(now.video); }
+      } catch { /* the last reading stays on the screen */ }
+      if (live) timer = setTimeout(read, 20_000);
+    };
+    void read();
+    return () => { live = false; clearTimeout(timer); };
+  }, [localLocutor, localPreview, telaPromoConfig.show_audience]);
+
   // Banner auto-rotate with progress tracking
   const BANNER_DURATION = 5000;
   const PROGRESS_INTERVAL = 50;
@@ -1294,6 +1314,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
   const audioSourcesKey = JSON.stringify(streamCfg.audioSources);
   useEffect(() => {
     const sources = streamCfg.audioSources;
+    if (localLocutor) return;
     if (locutorPreview || !audienceUserId || telaPromoConfig.show_audience===false) { setAudioCount(null); return; }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1329,6 +1350,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
   useEffect(() => {
     const sources = streamCfg.videoSources;
     const hasYoutube = Boolean(streamCfg.youtubeUrl || streamCfg.youtubeChannelId);
+    if (localLocutor) return;
     if (locutorPreview || !audienceUserId || telaPromoConfig.show_audience===false) { setVideoCount(null); return; }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2036,8 +2058,6 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
           {/* Logo + Fullscreen */}
           <div className="flex items-center gap-3">
             {standaloneSettings}
-            {localLocutor && <span className="text-sm">{localLocutor.slug}</span>}
-            {localLocutor && <Button onClick={()=>setInteractivityOpen(true)} variant="outline" size="sm">Interatividade</Button>}
             <button
               onClick={toggleFullscreen}
               className="w-8 h-8 rounded-full bg-black/40 hover:bg-black/70 text-white flex items-center justify-center transition-colors"
@@ -2052,13 +2072,14 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
         </div>
 
         {/* Boxes informativos acima da barra de audiência */}
-        {!localLocutor && <PromoInfoBoxes
+        <PromoInfoBoxes
           weatherCity={weatherInfo.city}
           weatherLat={weatherInfo.lat}
           weatherLon={weatherInfo.lon}
           userId={audienceUserId}
           stationSlug={validSlug}
-        />}
+          local={localLocutor ? localBoxes : undefined}
+        />
 
         {/* Citações disponíveis nos programas cadastrados para esta emissora. */}
         <nav aria-label="Citações e atalhos personalizados" className="w-full flex items-start justify-between gap-3 -mt-3">
@@ -2315,11 +2336,17 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
         </DialogContent>
       </Dialog>
 
-      {!localLocutor && <LocutorInteractivity owner={audienceUserId} preview={locutorPreview} shortcuts={customButtonShortcuts.length?<div className="space-y-2">{customButtonShortcuts.map(item=><div key={item.id} className="flex justify-between gap-3 text-xs"><span>{item.nome}</span><kbd>{item.shortcut}</kbd></div>)}</div>:<p>Nenhum atalho cadastrado.</p>}/>}
-      {localLocutor && <Dialog open={interactivityOpen} onOpenChange={setInteractivityOpen}>
-        <DialogContent className="max-h-[90vh] max-w-3xl overflow-auto">
-          <DialogHeader><DialogTitle>Interatividade local</DialogTitle></DialogHeader>
-          {interactivityOpen && <LocalInteractivity request={localInteraction} role={localLocutor.role}/>}
+      <LocutorInteractivity owner={audienceUserId} preview={locutorPreview||Boolean(localPreview)} shortcuts={customButtonShortcuts.length?<div className="space-y-2">{customButtonShortcuts.map(item=><div key={item.id} className="flex justify-between gap-3 text-xs"><span>{item.nome}</span><kbd>{item.shortcut}</kbd></div>)}</div>:<p>Nenhum atalho cadastrado.</p>}
+        local={localLocutor&&!localPreview?{request:localLocutor.request,polls:localExtras.polls,battles:localExtras.battles}:undefined}
+        update={localLocutor&&!localPreview?<LocutorUpdate/>:undefined}
+        exit={localLocutor?.onExit&&!localPreview?<button type="button" onClick={()=>setLeaving(true)}><LogOut size={17}/>Sair</button>:undefined}/>
+      {localLocutor?.onExit && <Dialog open={leaving} onOpenChange={setLeaving}>
+        <DialogContent className="max-w-sm border-slate-600 bg-[#17191e] text-white">
+          <DialogHeader><DialogTitle>Sair do Locutor?</DialogTitle></DialogHeader>
+          <div className="flex justify-end gap-3 pt-2">
+            <button type="button" className="rounded-lg bg-[#25282e] px-4 py-2.5 text-sm font-semibold" onClick={()=>setLeaving(false)}>Cancelar</button>
+            <button type="button" className="rounded-lg bg-[#d51e25] px-4 py-2.5 text-sm font-semibold" onClick={()=>{setLeaving(false);localLocutor.onExit?.();}}>Sair</button>
+          </div>
         </DialogContent>
       </Dialog>}
       <Dialog open={!!selectedPromo} onOpenChange={(open) => { 
