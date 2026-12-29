@@ -303,9 +303,13 @@ export function renderGeralXml(state, now = new Date()) {
   x.push("    </atual>", "  </previsao_tempo>");
   const script = scripts.find(row => String(row.data_programa || "").slice(0, 10) === clock.today) || null;
   const data = scriptData(script);
+  const subtitleOf = item => (data?.headlineSettings?.subtitleEnabled ?? true) ? String(item?.subtitulo ?? "").trim() : "";
+  const sameTitle = text => String(text ?? "").replace(/\s+/g, " ").trim().toLocaleLowerCase("pt-BR");
+  const allNews = (Array.isArray(data?.blocos) ? data.blocos : []).flatMap(block => Array.isArray(block?.noticias) ? block.noticias : []);
+  const openingSubtitle = title => sameTitle(title) ? subtitleOf(allNews.find(item => sameTitle(item?.titulo) === sameTitle(title) && subtitleOf(item))) : "";
   x.push(`  <roteiro ativo="${script ? "1" : "0"}">`, `    <programa>${esc(script?.programa_nome || "")}</programa>`,
     `    <estudio>${esc(script?.estudio || "")}</estudio>`, `    <data>${esc(script?.data_programa || clock.today)}</data>`,
-    `    <horario>${esc(script?.horario || "")}</horario>`, `    <subtitulo>${esc(script?.subtitulo || "")}</subtitulo>`,
+    `    <horario>${esc(script?.horario || "")}</horario>`, `    <subtitulo>${esc(/^express_xml::/.test(script?.subtitulo || "") ? "" : script?.subtitulo || "")}</subtitulo>`,
     `    <atualizado_em>${esc(script?.updated_at || script?.created_at || "")}</atualizado_em>`,
     `    <publicado_em>${esc(script?.xml_pushed_at || "")}</publicado_em>`, "    <participantes>");
   for (const person of Array.isArray(data.participantes) ? data.participantes : []) {
@@ -315,17 +319,15 @@ export function renderGeralXml(state, now = new Date()) {
   x.push("    </participantes>", "    <escalada>");
   (Array.isArray(data.escaladaList) ? data.escaladaList : []).forEach((item, i) => {
     x.push(`      <item ordem="${i + 1}">`, `        <titulo>${esc(typeof item === "string" ? item : item.titulo || "")}</titulo>`,
-      `        <imagem_url>${esc(image(typeof item === "string" ? "" : item.imagemUrl || ""))}</imagem_url>`, "      </item>");
+      `        <imagem_url>${esc(image(typeof item === "string" ? "" : item.imagemUrl || ""))}</imagem_url>`,
+      `        <subtitulo>${esc(openingSubtitle(typeof item === "string" ? item : item.titulo))}</subtitulo>`, "      </item>");
   });
   x.push("    </escalada>", "    <blocos>");
   (Array.isArray(data.blocos) ? data.blocos : []).forEach((block, bi) => {
     x.push(`      <bloco numero="${bi + 1}">`);
     (Array.isArray(block.noticias) ? block.noticias : []).forEach((item, ni) => {
       x.push(`        <noticia ordem="${ni + 1}">`, `          <titulo>${esc(item.titulo || "")}</titulo>`);
-      if (data?.headlineSettings?.subtitleEnabled === true || (data?.headlineSettings?.subtitleEnabled == null &&
-          typeof item.subtitulo === "string" && item.subtitulo.trim())) {
-        x.push(`          <subtitulo>${esc(item.subtitulo || "")}</subtitulo>`);
-      }
+      x.push(`          <subtitulo>${esc(subtitleOf(item))}</subtitulo>`);
       x.push(`          <imagem_url>${esc(image(item.imagemUrl || ""))}</imagem_url>`,
         `          <escalada>${item.escalada ? "1" : "0"}</escalada>`, "        </noticia>");
     });

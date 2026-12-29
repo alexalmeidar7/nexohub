@@ -9,3 +9,8 @@ export function noticiasComCampoFixo<T extends { titulo: string; imagemUrl: stri
     ? [fixed, ...noticias]
     : noticias;
 }
+/** The subtitle of an opening headline is the one of its news item. */
+export function subtituloDaEscalada(blocos: { noticias?: { titulo?: string; subtitulo?: string }[] }[], titulo: string): string {
+  const igual = (texto: unknown) => String(texto ?? "").replace(/\s+/g, " ").trim().toLocaleLowerCase("pt-BR"), nome = igual(titulo);
+  return nome ? blocos.flatMap(b => b?.noticias ?? []).find(n => igual(n?.titulo) === nome && n.subtitulo?.trim())?.subtitulo?.trim() ?? "" : "";
+}

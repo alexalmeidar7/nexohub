@@ -18,7 +18,7 @@ import HistoricoTable from "./HistoricoTable";
 import type { ExpressEditData } from "./ProgramaExpressInline";
 import { getProgramas } from "./ProgramaForm";
 import { findClientAccountById, findClientAccountByEmail } from "@/lib/clientAuthAccounts";
-import { noticiasComCampoFixo } from "../../supabase/functions/_shared/roteiroNoticias.ts";
+import { noticiasComCampoFixo, subtituloDaEscalada } from "../../supabase/functions/_shared/roteiroNoticias.ts";
 
 // Palette (nexo-form-design-system) — alinhado ao Cadastro de Cliente
 const CYAN = "#0055ff";
@@ -1149,6 +1149,7 @@ export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId }
       const escaladaItems: any[] = parts.escaladaList || [];
       const podcastData = parts.podcastData;
       const isPodcast = !!podcastData;
+      const withSubtitle = (n: any) => parts?.headlineSettings?.subtitleEnabled ?? Boolean(typeof n?.subtitulo === "string" && n.subtitulo.trim());
 
       // Construct valid XML for Programa Express / vMix
       let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<programaExpress>\n`;
@@ -1192,6 +1193,7 @@ export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId }
             xml += `    <item ordem="${i + 1}">\n`;
             xml += `      <titulo>${escXml(typeof e === "string" ? e : e.titulo || "")}</titulo>\n`;
             xml += `      <imagem>${escXml(typeof e === "string" ? "" : e.imagemUrl || "")}</imagem>\n`;
+            xml += `      <subtitulo>${escXml(subtituloDaEscalada(blocosList.map((b: any) => ({ noticias: (b.noticias || []).filter(withSubtitle) })), typeof e === "string" ? e : e.titulo || ""))}</subtitulo>\n`;
             xml += `    </item>\n`;
           });
           xml += `  </escalada>\n`;
@@ -1203,9 +1205,7 @@ export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId }
             if (!n?.titulo) return;
             xml += `    <noticia ordem="${ni + 1}">\n`;
             xml += `      <titulo>${escXml(n.titulo)}</titulo>\n`;
-            if (parts?.headlineSettings?.subtitleEnabled === true || (parts?.headlineSettings?.subtitleEnabled == null && typeof n.subtitulo === "string" && n.subtitulo.trim())) {
-              xml += `      <subtitulo>${escXml(n.subtitulo || "")}</subtitulo>\n`;
-            }
+            xml += `      <subtitulo>${escXml(withSubtitle(n) ? n.subtitulo || "" : "")}</subtitulo>\n`;
             xml += `      <resumo>${escXml(n.resumo || "")}</resumo>\n`;
             xml += `      <texto_materia>${escXml(n.texto_materia || "")}</texto_materia>\n`;
             xml += `      <imagem>${escXml(n.imagemUrl || "")}</imagem>\n`;

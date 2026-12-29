@@ -1,7 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { applyHeadlines, SHORT_LIMIT, type Headlines } from "./newsHeadlines";
 import { normalizeHeadlineSettings } from "./roteiroImportSettings";
-import { noticiasComCampoFixo } from "../../supabase/functions/_shared/roteiroNoticias.ts";
+import { noticiasComCampoFixo, subtituloDaEscalada } from "../../supabase/functions/_shared/roteiroNoticias.ts";
 import { isFmRoteiroStudio, publishDesktopRoteiro } from "./desktopRoteiroPublish";
 import { localStation } from "./localSupabase";
 
@@ -52,8 +52,8 @@ export function scriptXml({ program, studio, start, end, people, opening, blocks
     if (podcast.apoioVideos.some(u => u.trim())) { xml += `    <apoioVideos>\n`; podcast.apoioVideos.filter(u => u.trim()).forEach(u => { xml += `      <video>${escXml(u)}</video>\n`; }); xml += `    </apoioVideos>\n`; }
     xml += `  </roteiro>\n`;
   } else {
-    if (opening.length > 0) { xml += `  <escalada>\n`; opening.forEach((e, i) => { xml += `    <item ordem="${i + 1}">\n      <titulo>${escXml(e.titulo)}</titulo>\n      <imagem>${escXml(e.imagemUrl)}</imagem>\n    </item>\n`; }); xml += `  </escalada>\n`; }
-    blocks.forEach((b, bi) => { xml += `  <bloco numero="${bi + 1}">\n`; noticiasComCampoFixo((b?.noticias || []).map(n => ({ ...n, imagemUrl: n.imagemUrl || "", escalada: Boolean(n.escalada) })), fixed, bi === 0).forEach((n, ni) => { if (!n?.titulo) return; xml += `    <noticia ordem="${ni + 1}">\n      <titulo>${escXml(n.titulo)}</titulo>\n      ${subtitle ? `<subtitulo>${escXml(n.subtitulo)}</subtitulo>\n      ` : ""}<imagem>${escXml(n.imagemUrl)}</imagem>\n      <resumo>${escXml(n.resumo || "")}</resumo>\n      <texto_materia>${escXml(n.texto_materia || "")}</texto_materia>\n      <escalada>${n.escalada}</escalada>\n    </noticia>\n`; }); xml += `  </bloco>\n`; });
+    if (opening.length > 0) { xml += `  <escalada>\n`; opening.forEach((e, i) => { xml += `    <item ordem="${i + 1}">\n      <titulo>${escXml(e.titulo)}</titulo>\n      <imagem>${escXml(e.imagemUrl)}</imagem>\n      <subtitulo>${escXml(subtitle ? subtituloDaEscalada(blocks, e.titulo) : "")}</subtitulo>\n    </item>\n`; }); xml += `  </escalada>\n`; }
+    blocks.forEach((b, bi) => { xml += `  <bloco numero="${bi + 1}">\n`; noticiasComCampoFixo((b?.noticias || []).map(n => ({ ...n, imagemUrl: n.imagemUrl || "", escalada: Boolean(n.escalada) })), fixed, bi === 0).forEach((n, ni) => { if (!n?.titulo) return; xml += `    <noticia ordem="${ni + 1}">\n      <titulo>${escXml(n.titulo)}</titulo>\n      <subtitulo>${escXml(subtitle ? n.subtitulo : "")}</subtitulo>\n      <imagem>${escXml(n.imagemUrl)}</imagem>\n      <resumo>${escXml(n.resumo || "")}</resumo>\n      <texto_materia>${escXml(n.texto_materia || "")}</texto_materia>\n      <escalada>${n.escalada}</escalada>\n    </noticia>\n`; }); xml += `  </bloco>\n`; });
   }
   return xml + `</programaExpress>`;
 }
