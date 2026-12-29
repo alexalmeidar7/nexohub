@@ -14,7 +14,8 @@ export const imageAddress = (url = "") => localMediaReference(url) || (/^(https?
 
 /** True when the news has a headline and no image that opens. */
 function useImageProblem(news: NewsItem, failed: boolean, busy: boolean) {
-  const [broken, setBroken] = useState(""), url = news.imagemUrl?.trim() || "", address = imageAddress(url);
+  // Local mode opens no address of the internet: the picture shows as soon as the program brings it.
+  const [broken, setBroken] = useState(""), url = news.imagemUrl?.trim() || "", waiting = localStation() && /^https?:/i.test(url) && !localMediaReference(url), address = waiting ? "" : imageAddress(url);
   useEffect(() => {
     if (!address) return;
     let live = true; const img = new window.Image();

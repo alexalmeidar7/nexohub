@@ -34,6 +34,7 @@ const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
     "Relatório de audiência volta a ler o áudio e o vídeo.",
     "Roteiro com tela nova: lista com fotos e edição ao lado, com prévia da tarja.",
     "Roteiro: subtítulo liga e desliga para todas as notícias, e a foto procura quem está no título.",
+    "Notícias de fontes volta a carregar e traz a matéria inteira com a foto.",
     "Música no Ar lê também o arquivo do MediaTouch.",
     "vMix Control: apresentadores do mesmo programa com a mesma pontuação.",
   ],

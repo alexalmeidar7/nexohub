@@ -86,6 +86,8 @@ export interface NewsItem {
   imagemArte?: boolean;
   /** Photo the link brought: always the first choice. */
   imagemSite?: string;
+  /** Small picture that came with the feed: the one of the page takes its place. */
+  miniatura?: string;
   resumo?: string;
   texto_materia?: string; // Journalistic style text for TP
   escalada: boolean;
@@ -1471,10 +1473,11 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
             }
             if (headlineSettings.subtitleEnabled && (forceReprocess || !n.subtitulo || n.link !== url)) updated.subtitulo = updated.subtituloAuto = extractedSubtitle;
             // The site's photo takes the place of the art made here.
-            if (image && (forceReprocess || !n.imagemUrl || n.imagemArte)) {
+            if (image && (forceReprocess || !n.imagemUrl || n.imagemArte || n.miniatura && n.imagemOriginalUrl === n.miniatura || n.imagemUrl === n.miniatura)) {
               updated.imagemUrl = extractedImage;
               updated.imagemArte = false;
               updated.imagemSite = extractedImage;
+              updated.miniatura = undefined;
             }
             if (summary && (forceReprocess || !hasSubstantialText)) {
               updated.resumo = extractedSummary;
@@ -1508,6 +1511,26 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     } finally {
       setFetchingLink(null);
     }
+  };
+
+  /** News chosen in the sources come only with the headline: the page brings the text and the photo, one at a time. */
+  const readingChosen = useRef(false);
+  const fetchNow = useRef(fetchFromLink); fetchNow.current = fetchFromLink;
+  const readChosenNews = async () => {
+    if (readingChosen.current) return;
+    readingChosen.current = true;
+    const tried = new Set<string>();
+    try {
+      while (headlineLive.current) {
+        let next: { bi: number; ni: number; link: string } | null = null;
+        blocosNow.current.forEach((b, bi) => b.noticias.forEach((n, ni) => { if (!next && n.link && n.tituloAuto && !n.texto_materia && !tried.has(n.link)) next = { bi, ni, link: n.link }; }));
+        if (!next) break;
+        const { bi, ni, link } = next as { bi: number; ni: number; link: string };
+        tried.add(link);
+        await fetchNow.current(bi, ni, link);
+        await new Promise(done => window.setTimeout(done, 50));
+      }
+    } finally { readingChosen.current = false; }
   };
 
   const escXml = (value: string | null | undefined) => String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -2598,14 +2621,14 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
       <NoticiasFontesPopup
         open={showNoticiasFontes}
-        onOpenChange={open => { setShowNoticiasFontes(open); if (!open && !openNews) { const bi = blocosNow.current.findIndex(b => b.noticias[0]?.titulo); if (bi >= 0) setDetail({ bi, ni: 0 }); } }}
+        onOpenChange={open => { setShowNoticiasFontes(open); if (!open) window.setTimeout(() => void readChosenNews(), 0); if (!open && !openNews) { const bi = blocosNow.current.findIndex(b => b.noticias[0]?.titulo); if (bi >= 0) setDetail({ bi, ni: 0 }); } }}
         blocosCount={blocos.length}
         initialBlocoItems={Object.fromEntries(
           blocos.map((b, i) => [
             i,
             (b.noticias || [])
               .filter(n => (n.titulo || "").trim())
-              .map(n => ({ title: n.titulo, link: "", thumbnail: n.imagemUrl || "", pubDate: "", summary: (n as any).resumo || "" })),
+              .map(n => ({ title: n.titulo, link: n.link || "", thumbnail: n.imagemUrl || "", pubDate: "", summary: (n as any).resumo || "" })),
           ])
         )}
         onBlocoItemsChange={(bi, items) => {
@@ -2613,14 +2636,11 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
             if (i !== bi) return b;
             if (!items.length) return { ...b, noticias: [{ titulo: "", imagemUrl: "", escalada: false }] };
             const next = items.map(it => {
-              const existing = (b.noticias || []).find(n => (n.titulo || "").trim() === (it.title || "").trim());
-              return existing || {
-                titulo: (it.title || "").replace(/\uFFFD/g, "").trim(),
-                imagemUrl: it.thumbnail || "",
-                escalada: false,
-                resumo: it.summary || "",
-                texto_materia: "",
-              } as any;
+              const existing = b.noticias.find(n => it.link ? n.link === it.link : (n.titulo || "").trim() === (it.title || "").trim());
+              if (existing) return existing;
+              const titulo = cleanHeadline(decodeHtmlEntities((it.title || "").replace(/\uFFFD/g, "")), "", it.link || "");
+              const fresh: NewsItem = { titulo, tituloAuto: titulo, tituloBase: titulo, imagemUrl: it.thumbnail || "", miniatura: it.thumbnail || undefined, escalada: false, resumo: it.summary || "", texto_materia: "", link: it.link || undefined };
+              return fresh;
             });
             return { ...b, noticias: next };
           }));

@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { localStation } from "@/lib/localSupabase";
+import { downloadImage } from "@/lib/newsImages";
 import { Newspaper, Plus, Trash2, Loader2, X as XIcon, RefreshCw, ExternalLink, Globe, Settings, Pencil, Check, ChevronLeft, ChevronRight, Eye, Play, Pause, ChevronUp, ChevronDown, GripVertical } from "lucide-react";
 
 const NEXO_BLUE = "#268ffa";
@@ -186,7 +188,35 @@ function parseHtmlNews(html: string, baseUrl: string): NewsItem[] {
   return results.slice(0, 15);
 }
 
+/** Station's own database: this computer reads the source by itself, without any server of ours. */
+async function readHere(url: string): Promise<string> {
+  const read = window.houseMixDesktop?.tickerFeed as unknown as ((kind: string, value: string) => Promise<{ ok: boolean; content?: string }>) | undefined;
+  const answer = await read?.("page", url).catch(() => null);
+  return answer?.ok ? answer.content ?? "" : "";
+}
+
+/** In local mode the screens never open addresses of the internet: the picture comes through the program. */
+const pictures = new Map<string, Promise<string>>();
+let queue: Promise<unknown> = Promise.resolve();
+function FeedImage({ url }: { url: string }) {
+  const local = localStation(), [address, setAddress] = useState(local ? "" : url);
+  useEffect(() => {
+    if (!local) return;
+    let live = true;
+    if (!pictures.has(url)) {
+      const next = queue.then(async () => URL.createObjectURL(await downloadImage(url)));
+      queue = next.catch(() => {});
+      pictures.set(url, next);
+      next.catch(() => pictures.delete(url));
+    }
+    pictures.get(url)!.then(value => { if (live) setAddress(value); }, () => {});
+    return () => { live = false; };
+  }, [url, local]);
+  return address ? <img src={address} alt="" draggable={false} className="w-full h-full object-cover group-hover:scale-105 transition" loading="lazy" referrerPolicy="no-referrer" onError={() => setAddress("")} /> : <div className="w-full h-full flex items-center justify-center" style={{ color: "#94A3B8" }}><Newspaper size={38} /></div>;
+}
+
 async function callFetchRss(url: string, timeoutMs = 20000): Promise<string> {
+  if (localStation()) return readHere(url);
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
   const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
   if (!supabaseUrl || !supabaseKey) return "";
@@ -216,7 +246,7 @@ async function callFetchRss(url: string, timeoutMs = 20000): Promise<string> {
 
 async function fetchNews(rssUrl: string): Promise<NewsItem[]> {
   // Bust cache with timestamp so we always get fresh
-  const cacheBust = `${rssUrl}${rssUrl.includes("?") ? "&" : "?"}_ts=${Date.now()}`;
+  const cacheBust = localStation() ? rssUrl : `${rssUrl}${rssUrl.includes("?") ? "&" : "?"}_ts=${Date.now()}`;
   let rawContent = await callFetchRss(cacheBust);
 
   if (rawContent) {
@@ -227,7 +257,7 @@ async function fetchNews(rssUrl: string): Promise<NewsItem[]> {
     }
   }
 
-  if (!rawContent) {
+  if (!rawContent && !localStation()) {
     try {
       const res = await fetch(`${PROXY}${encodeURIComponent(cacheBust)}`, { cache: "no-store", signal: AbortSignal.timeout(12000) });
       rawContent = await res.text();
@@ -635,8 +665,7 @@ function NewsHorizontalScroller({
               >
                 <div className="w-full overflow-hidden" style={{ background: "#F1F5F9", aspectRatio: "4/3" }}>
                   {n.thumbnail ? (
-                    <img src={n.thumbnail} alt="" className="w-full h-full object-cover group-hover:scale-105 transition" loading="lazy" referrerPolicy="no-referrer"
-                      onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />
+                    <FeedImage key={n.thumbnail} url={n.thumbnail} />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center" style={{ color: "#94A3B8" }}>
                       <Newspaper size={38} />
@@ -990,7 +1019,9 @@ export default function NoticiasFontesPopup({ open, onOpenChange, blocosCount = 
 
   const loadSiteNews = async (s: Site) => {
     setLoadingSite((prev) => ({ ...prev, [s.id]: true }));
-    const news = await fetchNews(s.rss_url);
+    const clean = (address: string) => address.replace(/&amp;/g, "&").trim();
+    const news = (await fetchNews(s.rss_url)).map(n => ({ ...n, link: clean(n.link), thumbnail: clean(n.thumbnail) }));
+    readAt.current[s.id] = Date.now();
     setNewsBySite((prev) => ({ ...prev, [s.id]: news }));
     setLoadingSite((prev) => ({ ...prev, [s.id]: false }));
     // atualiza cache backend para essa fonte
@@ -1000,6 +1031,13 @@ export default function NoticiasFontesPopup({ open, onOpenChange, blocosCount = 
   useEffect(() => {
     if (open) loadSites(true);
   }, [open, user?.id]);
+
+  // Local mode: the source in view is read when it opens, and again after five minutes.
+  const readAt = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const site = sites.find((s) => s.id === activeTab);
+    if (open && localStation() && site && Date.now() - (readAt.current[site.id] ?? 0) > 5 * 60_000) void loadSiteNews(site);
+  }, [open, activeTab, sites]);
 
   useEffect(() => {
     if (!open) return;
