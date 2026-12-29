@@ -15,7 +15,7 @@ export default function JornalismoPage({ effectiveUserId }: { effectiveUserId?: 
       {item("roteiros", <FileText size={20} className="shrink-0"/>, "Roteiros", "Programas da rádio")}
       {item("pauta", <Newspaper size={20} className="shrink-0"/>, "Auto Pauta", waiting ? `${waiting} ${waiting === 1 ? "notícia esperando" : "notícias esperando"}` : "Notícias das fontes")}
     </nav>
-    <div className={"custom-housemix-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 md:p-6 " + (section === "roteiros" ? "" : "hidden")}><RoteiroPrograma effectiveUserId={effectiveUserId}/></div>
+    <div className={"min-h-0 min-w-0 flex-1 " + (section === "roteiros" ? "" : "hidden")}><RoteiroPrograma effectiveUserId={effectiveUserId} onPauta={() => setSection("pauta")}/></div>
     <div className={"min-h-0 min-w-0 flex-1 " + (section === "pauta" ? "" : "hidden")}><AutoPautaPage visible={section === "pauta"} onCount={setWaiting}/></div>
   </div>;
 }

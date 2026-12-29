@@ -14,7 +14,9 @@ import ModulePageSkeleton from "./skeletons/ModulePageSkeleton";
 const WhatsAppSendDialog = lazyRetry(() => import("./WhatsAppSendDialog"));
 import ProgramaExpressInline from "./ProgramaExpressInline";
 const AutomacaoProgramaSection = lazyRetry(() => import("./AutomacaoProgramaSection"));
-import HistoricoTable from "./HistoricoTable";
+import ScriptsList from "./roteiro/ScriptsList";
+import { scriptParts, type ScriptItem } from "@/lib/scriptsOfDay";
+const CardDialog = lazyRetry(() => import("./jornalismo/CardDialog"));
 import type { ExpressEditData } from "./ProgramaExpressInline";
 import { getProgramas } from "./ProgramaForm";
 import { findClientAccountById, findClientAccountByEmail } from "@/lib/clientAuthAccounts";
@@ -90,7 +92,7 @@ function findProgramaForRoteiro(r: any, progs: Programa[]): Programa | undefined
          progs.find(p => norm(p.nome).includes(target) || target.includes(norm(p.nome)));
 }
 
-export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId }: { effectiveUserId?: string | null } = {}) {
+export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId, onPauta }: { effectiveUserId?: string | null; onPauta?: () => void } = {}) {
   const { user } = useAuth();
   const [resolvedUserId, setResolvedUserId] = useState<string>("");
   const [programas, setProgramas] = useState<Programa[]>([]);
@@ -108,6 +110,9 @@ export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId }
   const [externalPasteText, setExternalPasteText] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"recentes" | "historico">("recentes");
   const [novoRoteiroOpen, setNovoRoteiroOpen] = useState(false);
+  const [editor, setEditor] = useState<{ key: string; programId?: string; focus?: { bi: number; ni: number } } | null>(null);
+  const [chosen, setChosen] = useState("");
+  const [cards, setCards] = useState<ScriptItem[] | null>(null);
   const [automacaoOpen, setAutomacaoOpen] = useState(false);
   const [agendados, setAgendados] = useState<any[]>([]);
 
@@ -1404,583 +1409,88 @@ export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId }
   };
 
 
-  const historicoSlot = useMemo(() => {
-    return (
-      <div className="px-6 pt-4 pb-2" style={MONT}>
-        <div style={{ background: CARD_BG, borderRadius: 24, padding: "18px 20px" }}>
-          <div className="flex items-center gap-3 mb-3 flex-wrap">
-            <div className="flex items-center gap-2">
-              <History size={14} style={{ color: CYAN }} />
-              <span style={{ ...MONT, fontSize: 13, fontWeight: 800, letterSpacing: 1.5, textTransform: "uppercase", color: DARK }}>
-                Roteiros Cadastrados
-              </span>
-              <span style={{ ...MONT, fontSize: 10, fontWeight: 800, padding: "3px 10px", borderRadius: 999, background: "#FFFFFF", border: `2px solid ${CYAN}`, color: CYAN }}>
-                {historico.length}
-              </span>
-            </div>
-          </div>
-          {historico.length === 0 ? (
-            <div className="text-center py-8" style={{ background: "#FFFFFF", borderRadius: 16, border: `1px dashed ${CYAN}` }}>
-              <FileText size={28} className="mx-auto mb-2 opacity-40" style={{ color: DARK }} />
-              <p style={{ ...MONT, fontSize: 13, fontWeight: 700, color: DARK, margin: "0 0 6px" }}>Nenhum roteiro cadastrado no momento</p>
-              <p style={{ ...MONT, fontSize: 11, color: "#64748B", margin: 0 }}>Clique em "+ Novo Roteiro" acima para criar um novo roteiro.</p>
-            </div>
-          ) : activeTab === "historico" ? (
+  const shareScript = async (r: any) => {
+    let parts: any = null;
+    try { let raw = r.participantes; if (typeof raw === "string") raw = JSON.parse(raw); if (typeof raw === "string") raw = JSON.parse(raw); parts = raw; } catch { parts = []; }
+    const parsed = Array.isArray(parts) ? { blocos: [], participantes: parts } : (parts || {});
+    const pList: any[] = parsed.participantes || [];
+    const blocosList: any[] = parsed.blocos || [];
+    const dataStr = r.data_programa ? String(r.data_programa).slice(0, 10).split("-").reverse().join("/") : format(new Date(), "dd/MM/yyyy");
+    const prog = programas.find(p => p.nome === r.programa_nome);
+    const horarioInicio = prog?.horario_inicio?.slice(0, 5) || r.horario || "";
+    const allLinks: string[] = [];
+    blocosList.forEach((b: any) => (b.noticias || []).forEach((n: any) => { if (n.link) allLinks.push(n.link); }));
+    const linkMap = new Map<string, string>();
+    if (allLinks.length > 0) {
+      toast.info("Encurtando links...");
+      try { const { data: shortData } = await supabase.functions.invoke("format-whatsapp", { body: { urls: allLinks } }); if (shortData?.shortened) allLinks.forEach((url, i) => linkMap.set(url, shortData.shortened[i])); } catch { allLinks.forEach(url => linkMap.set(url, url)); }
+    }
+    let msg = `*${r.programa_nome || "Programa"}*\n📅 ${dataStr}${horarioInicio ? ` às ${horarioInicio}` : ""}\n\n`;
+    if (pList.length > 0) { msg += `👥 *Participantes:*\n`; pList.forEach((p: any) => { msg += `• ${p.nome}${p.cargo ? ` — ${p.cargo}` : ""}${p.instagram ? ` (${p.instagram.startsWith("@") ? p.instagram : "@" + p.instagram})` : ""}\n`; }); msg += `\n`; }
+    const escaladaItems = blocosList.flatMap((b: any) => (b.noticias || []).filter((n: any) => n.escalada).map((n: any) => n.titulo)).filter(Boolean);
+    if (escaladaItems.length > 0) { msg += `📢 *Escalada:*\n`; escaladaItems.forEach((t: string, i: number) => { msg += `${i + 1}. ${t}\n`; }); msg += `\n`; }
+    blocosList.forEach((b: any, bi: number) => { const noticias = (b.noticias || []).filter((n: any) => n.titulo); if (noticias.length === 0) return; msg += `📺 *BLOCO ${bi + 1}:*\n`; noticias.forEach((n: any) => { msg += `• ${n.titulo}`; if (n.link) msg += `\n  🔗 ${linkMap.get(n.link) || n.link}`; msg += `\n`; }); msg += `\n`; });
+    msg += `_Nos vemos no programa ;)_`;
+    setWhatsAppHistoricoData({ titulo: r.titulo || "Roteiro", programaNome: r.programa_nome || "", estudio: r.estudio || "", data: dataStr, horario: r.horario || "", participantes: pList, conteudoTexto: "", _expressFormatted: msg });
+    setShowWhatsAppDialog(true);
+  };
+  /** Sends the script to the file the vMix reads. A scheduled one leaves the schedule. */
+  const sendScript = async (r: any) => {
+    const ok = await regenerateXmlForRoteiro(r);
+    if (!ok) { toast.error("Não foi possível mandar ao vMix. Tente de novo."); return; }
+    const id = cleanRoteiroId(String(r.id || "").replace(/^express_/, ""));
+    if (id) await supabase.from("roteiros").update({ xml_pushed_at: new Date().toISOString(), ...(r.agendado_para_envio ? { agendado_para_envio: null, enviado_agendamento: true } : {}) } as any).eq("id", id);
+    toast.success(`${r.programa_nome || "Roteiro"} está no vMix.`);
+    await fetchHistorico();
+  };
+  const editScript = (r: any, focus?: { bi: number; ni: number }) => {
+    let blocos: any[] = [], participantes: any[] = [], escaladaList: any[] = [], podcastData: any;
+    try {
+      let parsed = r.participantes; for (let turn = 0; turn < 2 && typeof parsed === "string"; turn++) parsed = JSON.parse(parsed);
+      if (parsed?.blocos) { blocos = parsed.blocos; participantes = parsed.participantes || []; escaladaList = parsed.escaladaList || []; podcastData = parsed.podcastData || undefined; } else blocos = Array.isArray(parsed) ? parsed : [];
+    } catch { blocos = []; }
+    const prog = findProgramaForRoteiro(r, programas);
+    let existingXmlPath: string | undefined;
+    if (r.subtitulo?.startsWith("express_xml::")) try { existingXmlPath = new URL(r.subtitulo.replace("express_xml::", "")).pathname.match(/\/object\/public\/empresa-assets\/(.+)$/)?.[1]; } catch { /* made in this computer */ }
+    setExpressEditData({ roteiroId: r.id, estudio: r.estudio || prog?.estudio || "", programaId: prog?.id || r.programa_id || "", programaNome: prog?.nome || r.programa_nome || "", blocos, participantes, escaladaList,
+      dadosAdicionais: dadosAdicionaisRoteiro(r.participantes), existingXmlPath, podcastData, ...(r.agendado_para_envio ? { agendaEventoId: r.id } : {}), horario: r.horario || prog?.horario_inicio || "", dataPrograma: r.data_programa || "" });
+    // Each script opens a clean editor.
+    setEditor({ key: `editar:${r.id}:${Date.now()}`, focus }); setNovoRoteiroOpen(true);
+  };
+  const newScript = (programId = "") => {
+    setAutomacaoOpen(false); setExpressEditData(null);
+    // A new script left in the middle continues from where it stopped.
+    setEditor(old => old?.key.startsWith("novo:") && old.programId === programId ? old : { key: `novo:${Date.now()}`, programId });
+    setNovoRoteiroOpen(true);
+  };
 
-            <HistoricoTable 
-              historico={historico} 
-              onEdit={(r) => {
-                let blocos = []; let editParticipantes: any[] = []; let editEscaladaList: any[] = []; let editPodcastData: any = undefined;
-                try { 
-                  const parsed = typeof r.participantes === "string" ? JSON.parse(r.participantes) : r.participantes || []; 
-                  if (parsed && parsed.blocos) { 
-                    blocos = parsed.blocos; 
-                    editParticipantes = parsed.participantes || []; 
-                    editEscaladaList = parsed.escaladaList || []; 
-                    editPodcastData = parsed.podcastData || undefined; 
-                  } else { 
-                    blocos = Array.isArray(parsed) ? parsed : []; 
-                  } 
-                } catch { 
-                  blocos = []; 
-                }
-                const prog = findProgramaForRoteiro(r, programas);
-                let existingXmlPath: string | undefined;
-                if (r.subtitulo?.startsWith("express_xml::")) {
-                  try {
-                    const xmlUrl = r.subtitulo.replace("express_xml::", "");
-                    const urlObj = new URL(xmlUrl);
-                    const pathMatch = urlObj.pathname.match(/\/object\/public\/empresa-assets\/(.+)$/);
-                    if (pathMatch) existingXmlPath = pathMatch[1];
-                  } catch {}
-                }
-                setExpressEditData({ 
-                  roteiroId: r.id, 
-                  estudio: r.estudio || prog?.estudio || "", 
-                  programaId: prog?.id || r.programa_id || "", 
-                  programaNome: prog?.nome || r.programa_nome || "",
-                  blocos, 
-                  participantes: editParticipantes, 
-                  escaladaList: editEscaladaList, 
-                  dadosAdicionais: dadosAdicionaisRoteiro(r.participantes),
-                  existingXmlPath, 
-                  podcastData: editPodcastData,
-                  horario: r.horario || prog?.horario_inicio || "",
-                  dataPrograma: r.data_programa || "",
-                });
-                setNovoRoteiroOpen(true);
-                // Scroll to top to see the edit form
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-                // Force sync with parent component's scroll ref if possible
-                const dashboardContent = document.querySelector('.overflow-y-auto.flex-1');
-                if (dashboardContent) dashboardContent.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-            />
-          ) : (
-          (() => {
-            const normKey = (s: string) =>
-              (s || "")
-                .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-                .replace(/\s+/g, " ")
-                .trim()
-                .toUpperCase();
-            // agrupa por estúdio normalizado (evita seções duplicadas por caixa/acento/espaços)
-            const grupos = new Map<string, { label: string; itens: any[] }>();
-            historico.forEach(r => {
-              const raw = ((r.estudio || "").replace(/\s+/g, " ").trim()) || "Sem estúdio";
-              const key = normKey(raw) || "SEM ESTUDIO";
-              const existing = grupos.get(key);
-              if (existing) existing.itens.push(r);
-              else grupos.set(key, { label: raw, itens: [r] });
-            });
-            const estudios = Array.from(grupos.keys()).sort((a, b) =>
-              grupos.get(a)!.label.localeCompare(grupos.get(b)!.label, "pt-BR")
-            );
-            return (
-              <div className="flex flex-col gap-3">
-                {estudios.map(est => (
-                  <div key={est}>
-                    <div className="flex items-center gap-2 mb-2 px-0.5">
-                      <span style={{ display: "inline-block", width: 6, height: 14, borderRadius: 999, background: CYAN }} />
-                      <span style={{ ...MONT, fontSize: 11, fontWeight: 800, letterSpacing: 1.5, textTransform: "uppercase", color: DARK }}>
-                        {grupos.get(est)!.label}
-                      </span>
-                      <span style={{ ...MONT, fontSize: 10, fontWeight: 800, padding: "3px 10px", borderRadius: 999, background: "#FFFFFF", border: `2px solid ${CYAN}`, color: CYAN }}>
-                        {grupos.get(est)!.itens.length}
-                      </span>
-                      <div className="flex-1 h-px" style={{ background: `linear-gradient(to right, ${CYAN}55, transparent)` }} />
-                    </div>
-                    <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
-                      {grupos.get(est)!.itens.map(r => {
-
-                        const [yy, mm, dd] = (r.data_programa || "").split("-").map(Number);
-                        const dataFormatada = yy ? format(new Date(yy, (mm || 1) - 1, dd || 1), "dd/MM/yyyy") : "";
-                        const hasXml = (typeof r.subtitulo === "string" && r.subtitulo.startsWith("express_xml::")) || String(r.id || "").startsWith("express_") || !!r.participantes;
-                        const isAuto = typeof r.titulo === "string" && r.titulo.includes("[AUTO]");
-                        return (
-                          <div
-                            key={r.id}
-                            className="group flex-shrink-0 flex flex-col gap-2 transition-colors duration-150"
-                            style={{
-                              ...MONT,
-                              minWidth: 196,
-                              maxWidth: 214,
-                              padding: 11,
-                              borderRadius: 16,
-                              background: "#FFFFFF",
-                              border: `2px solid ${isAuto ? "#8b5cf6" : CYAN}`,
-                              boxShadow: "0 2px 10px rgba(10, 37, 64, 0.06)",
-                            }}
-                            onMouseEnter={(event) => {
-                              event.currentTarget.style.backgroundColor = "#EEF4FF";
-                            }}
-                            onMouseLeave={(event) => {
-                              event.currentTarget.style.backgroundColor = "#FFFFFF";
-                            }}
-                          >
-                            <div className="flex items-start gap-1.5">
-                              <p style={{ ...MONT, flex: 1, fontSize: 13, fontWeight: 800, color: CYAN, lineHeight: 1.25, margin: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                                {r.programa_nome || "Sem programa"}
-
-                              </p>
-                              {isAuto && (
-                                <span style={{ ...MONT, fontSize: 9, fontWeight: 800, padding: "3px 8px", borderRadius: 999, background: "#8b5cf6", color: "#fff", letterSpacing: 1 }} title="Gerado por Automação">
-                                  AUTO
-                                </span>
-                              )}
-                            </div>
-                            {(() => {
-                              const updStr = formatLocal(r.updated_at, "short");
-                              const updFull = formatLocal(r.updated_at, "full");
-                              let parts: any = null;
-                              try { let raw = r.participantes; if (typeof raw === "string") raw = JSON.parse(raw); if (typeof raw === "string") raw = JSON.parse(raw); parts = raw; } catch { parts = {}; }
-                              const parsed = Array.isArray(parts) ? { blocos: [], participantes: parts } : (parts || {});
-                              const pList: any[] = parsed.participantes || [];
-                              const blocosList: any[] = parsed.blocos || [];
-                              const escaladaItems: any[] = parsed.escaladaList || [];
-                              // Primeiro título real do roteiro (sem o rótulo "PROGRAMA EXPRESS —")
-                              let firstTitle = "";
-                              const pickTitle = (t: any) => {
-                                const s = String(t || "").replace(/^PROGRAMA EXPRESS\s*[-—]\s*/i, "").trim();
-                                return s;
-                              };
-                              if (escaladaItems.length > 0) firstTitle = pickTitle(escaladaItems[0]?.titulo || escaladaItems[0]);
-                              if (!firstTitle) {
-                                for (const b of blocosList) {
-                                  const n = (b.noticias || []).find((x: any) => x.titulo);
-                                  if (n) { firstTitle = pickTitle(n.titulo); break; }
-                                }
-                              }
-                              const participantesStr = pList.map((p: any) => p.nome).filter(Boolean).join(", ");
-                              return (
-                                <>
-                                  {updStr && (
-                                    <div style={{ ...MONT, fontSize: 10, color: "#64748B", fontWeight: 700 }}>
-                                      Atualizado em: <span style={{ color: DARK }}>{updStr}</span>
-                                    </div>
-                                  )}
-                                  {participantesStr && (
-                                    <p style={{ ...MONT, fontSize: 10, lineHeight: 1.4, color: "#475569", margin: 0, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-                                      👥 {participantesStr}
-                                    </p>
-                                  )}
-                                  {firstTitle && (
-                                    <p style={{ ...MONT, fontSize: 11, fontWeight: 700, lineHeight: 1.35, color: DARK, margin: 0, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
-                                      {firstTitle}
-                                    </p>
-                                  )}
-                                  {(() => {
-                                    const pushedStr = formatLocal((r as any).xml_pushed_at, "full");
-                                    const hasPushed = !!pushedStr;
-                                    return (
-                                      <div className="flex items-center gap-1.5 flex-wrap" style={{ ...MONT, fontSize: 10, fontWeight: 700 }}>
-                                        <span style={{ padding: "3px 8px", borderRadius: 999, background: CARD_BG, color: DARK, border: `1px solid ${CYAN}` }} title="Última edição (fuso local)">
-                                          Editado: {updFull || "—"}
-                                        </span>
-                                        <span
-                                          style={{
-                                            padding: "3px 8px",
-                                            borderRadius: 999,
-                                            background: hasPushed ? "#d9ff65" : CARD_BG,
-                                            color: hasPushed ? "#0f172a" : "#94a3b8",
-                                            border: `1px solid ${hasPushed ? "#a3e635" : "#cbd5e1"}`,
-                                          }}
-                                          title="Envio ao XML (fuso local)"
-                                        >
-                                          XML: {hasPushed ? pushedStr : "não enviado"}
-                                        </span>
-                                      </div>
-                                    );
-                                  })()}
-                                </>
-                              );
-                            })()}
-                            <div className="flex items-center gap-1 mt-auto pt-1">
-                              <button onClick={async () => {
-                                let parts: any = null;
-                                try { let raw = r.participantes; if (typeof raw === "string") raw = JSON.parse(raw); if (typeof raw === "string") raw = JSON.parse(raw); parts = raw; } catch { parts = []; }
-                                const parsed = Array.isArray(parts) ? { blocos: [], participantes: parts } : (parts || {});
-                                const pList: any[] = parsed.participantes || [];
-                                const blocosList: any[] = parsed.blocos || [];
-                                const dataStr = format(new Date(r.data_programa), "dd/MM/yyyy");
-                                const prog = programas.find(p => p.nome === r.programa_nome);
-                                const horarioInicio = prog?.horario_inicio?.slice(0, 5) || r.horario || "";
-                                const allLinks: string[] = [];
-                                blocosList.forEach((b: any) => (b.noticias || []).forEach((n: any) => { if (n.link) allLinks.push(n.link); }));
-                                const linkMap = new Map<string, string>();
-                                if (allLinks.length > 0) {
-                                  toast.info("Encurtando links...");
-                                  try { const { data: shortData } = await supabase.functions.invoke("format-whatsapp", { body: { urls: allLinks } }); if (shortData?.shortened) allLinks.forEach((url, i) => linkMap.set(url, shortData.shortened[i])); } catch { allLinks.forEach(url => linkMap.set(url, url)); }
-                                }
-                                let msg = `*${r.programa_nome || "Programa"}*\n📅 ${dataStr}${horarioInicio ? ` às ${horarioInicio}` : ""}\n\n`;
-                                if (pList.length > 0) { msg += `👥 *Participantes:*\n`; pList.forEach((p: any) => { msg += `• ${p.nome}${p.cargo ? ` — ${p.cargo}` : ""}${p.instagram ? ` (${p.instagram.startsWith("@") ? p.instagram : "@" + p.instagram})` : ""}\n`; }); msg += `\n`; }
-                                const escaladaItems = blocosList.flatMap((b: any) => (b.noticias || []).filter((n: any) => n.escalada).map((n: any) => n.titulo)).filter(Boolean);
-                                if (escaladaItems.length > 0) { msg += `📢 *Escalada:*\n`; escaladaItems.forEach((t: string, i: number) => { msg += `${i + 1}. ${t}\n`; }); msg += `\n`; }
-                                blocosList.forEach((b: any, bi: number) => { const noticias = (b.noticias || []).filter((n: any) => n.titulo); if (noticias.length === 0) return; msg += `📺 *BLOCO ${bi + 1}:*\n`; noticias.forEach((n: any) => { msg += `• ${n.titulo}`; if (n.link) msg += `\n  🔗 ${linkMap.get(n.link) || n.link}`; msg += `\n`; }); msg += `\n`; });
-                                msg += `_Nos vemos no programa ;)_`;
-                                setWhatsAppHistoricoData({ titulo: r.titulo || "Roteiro", programaNome: r.programa_nome || "", estudio: r.estudio || "", data: dataStr, horario: r.horario || "", participantes: pList, conteudoTexto: "", _expressFormatted: msg });
-                                setShowWhatsAppDialog(true);
-                              }} style={{ width: 28, height: 28, borderRadius: "50%", background: CYAN, border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", transition: "transform 0.15s ease, box-shadow 0.15s ease", boxShadow: "0 2px 6px rgba(0, 85, 255, 0.28)" }} title="Enviar por WhatsApp">
-                                <MessageSquare size={13} style={{ color: "#FFFFFF" }} />
-                              </button>
-                              {hasXml && (
-                                <button onClick={async () => {
-                                  toast.info("Enviando para o XML...");
-                                  const ok = await regenerateXmlForRoteiro(r);
-                                  if (ok) {
-                                    const now = new Date().toISOString();
-                                    try {
-                                      const cleanId = String(r.id || "").replace(/^express_/, "");
-                                      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
-                                      if (isUuid) {
-                                        await supabase.from("roteiros").update({ xml_pushed_at: now }).eq("id", cleanId);
-                                      }
-                                    } catch {}
-                                    toast.success("O XML atualizado com sucesso!");
-                                    fetchHistorico();
-                                  } else toast.error("Falha ao enviar XML");
-                                }} style={{ width: 28, height: 28, borderRadius: "50%", background: CYAN, border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", transition: "transform 0.15s ease, box-shadow 0.15s ease", boxShadow: "0 2px 6px rgba(0, 85, 255, 0.28)" }} title="Enviar para o XML">
-                                  <Send size={13} style={{ color: "#FFFFFF" }} />
-                                </button>
-                              )}
-                              <button onClick={() => {
-                                let blocos = []; let editParticipantes: any[] = []; let editEscaladaList: any[] = []; let editPodcastData: any = undefined;
-                                try { const parsed = typeof r.participantes === "string" ? JSON.parse(r.participantes) : r.participantes || []; if (parsed && parsed.blocos) { blocos = parsed.blocos; editParticipantes = parsed.participantes || []; editEscaladaList = parsed.escaladaList || []; editPodcastData = parsed.podcastData || undefined; } else { blocos = Array.isArray(parsed) ? parsed : []; } } catch { blocos = []; }
-                                const prog = findProgramaForRoteiro(r, programas);
-                                let existingXmlPath: string | undefined;
-                                if (r.subtitulo?.startsWith("express_xml::")) {
-                                  try {
-                                    const xmlUrl = r.subtitulo.replace("express_xml::", "");
-                                    const urlObj = new URL(xmlUrl);
-                                    const pathMatch = urlObj.pathname.match(/\/object\/public\/empresa-assets\/(.+)$/);
-                                    if (pathMatch) existingXmlPath = pathMatch[1];
-                                  } catch {}
-                                }
-                                setExpressEditData({
-                                  roteiroId: r.id,
-                                  estudio: r.estudio || prog?.estudio || "",
-                                  programaId: prog?.id || r.programa_id || "",
-                                  programaNome: prog?.nome || r.programa_nome || "",
-                                  blocos,
-                                  participantes: editParticipantes,
-                                  escaladaList: editEscaladaList,
-                                  dadosAdicionais: dadosAdicionaisRoteiro(r.participantes),
-                                  existingXmlPath,
-                                  podcastData: editPodcastData,
-                                  horario: r.horario || prog?.horario_inicio || "",
-                                  dataPrograma: r.data_programa || "",
-                                });
-                                setNovoRoteiroOpen(true);
-                              }} style={{ width: 28, height: 28, borderRadius: "50%", background: CYAN, border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", transition: "transform 0.15s ease, box-shadow 0.15s ease", boxShadow: "0 2px 6px rgba(0, 85, 255, 0.28)" }} title="Editar">
-                                <Pencil size={13} style={{ color: "#FFFFFF" }} />
-                              </button>
-                              <button onClick={() => excluirRoteiro(r.id)} style={{ marginLeft: "auto", width: 28, height: 28, borderRadius: "50%", background: CYAN, border: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", transition: "transform 0.15s ease, box-shadow 0.15s ease", boxShadow: "0 2px 6px rgba(0, 85, 255, 0.28)" }} title="Excluir">
-                                <Trash2 size={13} style={{ color: "#FFFFFF" }} />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            );
-          })()
-        )}
-
-
-
-
-
-
-
-          <div className="mt-8 mb-4 flex items-center gap-3">
-            <Calendar size={14} style={{ color: CYAN }} />
-            <span style={{ ...MONT, fontSize: 13, fontWeight: 800, letterSpacing: 1.5, textTransform: "uppercase", color: DARK }}>
-              Roteiros Agendados
-            </span>
-          </div>
-          {agendados.length === 0 ? (
-            <div className="text-center py-8" style={{ background: "#F8FAFC", borderRadius: 16 }}>
-              <span style={{ ...MONT, fontSize: 11, color: "#94A3B8" }}>
-                Nenhum roteiro agendado
-              </span>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-3">
-              {agendados.map((r) => {
-                const prog = programas.find(p => p.id === r.programa_id);
-                return (
-                  <div key={r.id} className="relative flex items-stretch gap-4 pl-0">
-                    {/* ── Timeline: Data e depois Horário ── */}
-                    <div className="flex flex-col items-center shrink-0" style={{ width: 96 }}>
-                      <div
-                        className="w-full flex flex-col items-center justify-center py-2"
-                        style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: 12 }}
-                      >
-                        <span style={{ ...MONT, fontSize: 9, fontWeight: 800, letterSpacing: 1, color: "#94A3B8", textTransform: "uppercase" }}>
-                          {new Date(r.agendado_para_envio).toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "")}
-                        </span>
-                        <span style={{ ...MONT, fontSize: 20, fontWeight: 900, lineHeight: 1.1, color: DARK }}>
-                          {new Date(r.agendado_para_envio).toLocaleDateString("pt-BR", { day: "2-digit" })}
-                        </span>
-                        <span style={{ ...MONT, fontSize: 9, fontWeight: 800, letterSpacing: 1, color: "#94A3B8", textTransform: "uppercase" }}>
-                          {new Date(r.agendado_para_envio).toLocaleDateString("pt-BR", { month: "short" }).replace(".", "")}
-                        </span>
-                      </div>
-                      <div
-                        className="mt-1.5 w-full flex items-center justify-center gap-1 py-1"
-                        style={{ background: CYAN, borderRadius: 999 }}
-                      >
-                        <Clock size={11} color="#fff" />
-                        <span style={{ ...MONT, fontSize: 11, fontWeight: 900, color: "#fff", letterSpacing: 0.5 }}>
-                          {new Date(r.agendado_para_envio).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
-                        </span>
-                      </div>
-                      <div className="flex-1 w-px my-1" style={{ background: "#E2E8F0" }} />
-                    </div>
-                    <div className="flex-1 flex items-center gap-4 p-4 rounded-xl border border-slate-100 hover:border-cyan-200 transition-colors">
-                    <div className="flex-1">
-                      <div className="flex flex-col">
-                        <div className="flex items-center gap-2">
-                          <h4 style={{ ...MONT, fontSize: 13, fontWeight: 700, color: DARK, margin: 0 }}>
-                            {r.programa_nome || 'Programa'}
-                          </h4>
-                          {r.titulo && r.titulo !== `PROGRAMA EXPRESS — ${r.programa_nome}` && (
-                            <span style={{ ...MONT, fontSize: 10, color: "#64748B", fontWeight: 600 }}>
-                              • {r.titulo.replace("PROGRAMA EXPRESS — ", "")}
-                            </span>
-                          )}
-                        </div>
-                        {(() => {
-                          let pNames = "";
-                          try {
-                            const parsed = typeof r.participantes === "string" ? JSON.parse(r.participantes) : r.participantes || {};
-                            const pList = parsed.participantes || (Array.isArray(parsed) ? parsed : []);
-                            pNames = pList.map((p: any) => p.nome).filter(Boolean).join(", ");
-                          } catch (e) {
-                            console.error("Erro ao processar participantes agendados:", e);
-                          }
-                          return pNames ? (
-                            <span style={{ ...MONT, fontSize: 10, color: CYAN, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 }}>
-                              {pNames}
-                            </span>
-                          ) : null;
-                        })()}
-                      </div>
-                      <p style={{ ...MONT, fontSize: 10, color: "#94A3B8", marginTop: 4, margin: 0, textTransform: "uppercase", letterSpacing: 0.6, fontWeight: 700 }}>
-                        Envio automático do XML no horário agendado
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button 
-                        onClick={async () => {
-                          toast.info("Enviando para o vMix...");
-                          const ok = await regenerateXmlForRoteiro(r);
-                          if (ok) {
-                            const now = new Date().toISOString();
-                            try {
-                              const cleanId = String(r.id || "").replace(/^express_/, "");
-                              const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
-                              if (isUuid) {
-                                await supabase.from("roteiros").update({ 
-                                  xml_pushed_at: now,
-                                  agendado_para_envio: null,
-                                  enviado_agendamento: true 
-                                }).eq("id", cleanId);
-                              }
-                            } catch {}
-                            toast.success("Roteiro enviado para o vMix com sucesso!");
-                            fetchHistorico();
-                          } else {
-                            toast.error("Falha ao enviar para o vMix");
-                          }
-                        }} 
-                        className="p-2 hover:bg-cyan-50 rounded-lg text-cyan-500 transition-colors" 
-                        title="Enviar para o vMix agora"
-                      >
-                        <Send size={16} />
-                      </button>
-                      <button onClick={() => {
-                        let blocos = []; let editParticipantes: any[] = []; let editEscaladaList: any[] = []; let editPodcastData: any = undefined;
-                        try { const parsed = typeof r.participantes === "string" ? JSON.parse(r.participantes) : r.participantes || []; if (parsed && parsed.blocos) { blocos = parsed.blocos; editParticipantes = parsed.participantes || []; editEscaladaList = parsed.escaladaList || []; editPodcastData = parsed.podcastData || undefined; } else { blocos = Array.isArray(parsed) ? parsed : []; } } catch { blocos = []; }
-                        const prog = findProgramaForRoteiro(r, programas);
-                        let existingXmlPath: string | undefined;
-                        if (r.subtitulo?.startsWith("express_xml::")) {
-                          try {
-                            const xmlUrl = r.subtitulo.replace("express_xml::", "");
-                            const urlObj = new URL(xmlUrl);
-                            const pathMatch = urlObj.pathname.match(/\/object\/public\/empresa-assets\/(.+)$/);
-                            if (pathMatch) existingXmlPath = pathMatch[1];
-                          } catch {}
-                        }
-                        setExpressEditData({
-                          roteiroId: r.id,
-                          estudio: r.estudio || prog?.estudio || "",
-                          programaId: prog?.id || r.programa_id || "",
-                          programaNome: prog?.nome || r.programa_nome || "",
-                          blocos,
-                          participantes: editParticipantes,
-                          escaladaList: editEscaladaList,
-                          dadosAdicionais: dadosAdicionaisRoteiro(r.participantes),
-                          existingXmlPath,
-                          podcastData: editPodcastData,
-                          agendaEventoId: r.id,
-                          horario: r.horario || prog?.horario_inicio || "",
-                          dataPrograma: r.data_programa || "",
-                        });
-                        setNovoRoteiroOpen(true);
-                      }} className="p-2 hover:bg-slate-100 rounded-lg text-slate-500 transition-colors" title="Editar Agendamento">
-                        <Pencil size={16} />
-                      </button>
-                      <button 
-                        onClick={() => cancelAgendamento(r.id)}
-                        className="p-2 hover:bg-red-50 rounded-lg text-red-500 transition-colors"
-                        title="Cancelar Agendamento"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-      </div>
-    </div>
-  );
-}, [historico, agendados, programas, activeTab, regenerating, cancelAgendamento]);
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  if (loading) return <ModulePageSkeleton variant="form" />;
-
-  const ORANGE = "#fe8900";
+  // A change in the programmes reloads the list without closing the script being written.
+  if (loading && !programas.length) return <ModulePageSkeleton variant="form" />;
 
   return (
-    <div className="animate-fade-in space-y-5 w-full max-w-none mx-0" style={MONT}>
-      {/* Header handled by Dashboard Portal */}
-      <div id="module-header-title" style={{ display: "none" }}>
-        vMix — Roteiro de Programa
-      </div>
-      <div className="px-6 pt-4 pb-2">
-        <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
-          {!novoRoteiroOpen && (
-            <button
-              onClick={() => { setAutomacaoOpen(false); setExpressEditData(null); setNovoRoteiroOpen(true); }}
-              style={{
-                ...MONT,
-                height: 64,
-                padding: "0 22px",
-                borderRadius: 20,
-                background: CYAN,
-                color: "#FFFFFF",
-                border: `2px solid ${CYAN}`,
-                fontSize: 13,
-                fontWeight: 800,
-                letterSpacing: 1.5,
-                textTransform: "uppercase",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 10,
-                cursor: "pointer",
-                boxShadow: "0 6px 20px rgba(0, 191, 240, 0.35)",
-                transition: "all 0.2s ease",
-              }}
-              title="Abrir formulário de novo roteiro"
-            >
-              <Zap size={16} />
-              Novo Roteiro
-            </button>
-          )}
-        </div>
-      </div>
+    <div className="h-full w-full" style={MONT}>
+      {!novoRoteiroOpen && <ScriptsList programs={programas} scripts={historico} scheduled={agendados} selected={chosen} onSelect={setChosen} onNew={newScript} onEdit={editScript} onSend={sendScript} onShare={shareScript} onPauta={onPauta}
+        onRemove={r => r.agendado_para_envio ? cancelAgendamento(r.id) : excluirRoteiro(r.id)} onCards={r => setCards(scriptParts(r).blocks.flatMap(b => b.noticias).filter(n => n.titulo?.trim()))} />}
+      {cards && <Suspense fallback={null}><CardDialog news={cards.map(n => ({ titulo: n.titulo, subtitulo: n.subtitulo, imagemUrl: n.imagemUrl, imagemArte: n.imagemArte, resumo: n.resumo, texto: n.texto_materia || n.resumo, legenda: n.legenda, fonte: n.fonte }))} onClose={() => setCards(null)} /></Suspense>}
 
-      
-
-
-
-      {!novoRoteiroOpen && historicoSlot}
-
-      {/* Modal: Novo Roteiro */}
-      <Suspense fallback={null}>
+      {editor && <Suspense fallback={null}>
         <ProgramaExpressInline
+          key={editor.key}
           programas={programas}
           estudios={estudios}
-          onFinish={async () => { setExpressEditData(null); setNovoRoteiroOpen(false); await fetchHistorico(); }}
+          onFinish={async () => { setExpressEditData(null); setNovoRoteiroOpen(false); setEditor(null); await fetchHistorico(); }}
           editData={expressEditData}
           novoOpen={novoRoteiroOpen}
-          onNovoOpenChange={(v) => { setNovoRoteiroOpen(v); if (!v) setExpressEditData(null); }}
+          onNovoOpenChange={(v) => { setNovoRoteiroOpen(v); if (!v && editor.key.startsWith("editar:")) { setExpressEditData(null); setEditor(null); void fetchHistorico(); } }}
           hideNovoToggle
-          renderAsModal
+          inPage
+          presetProgramId={editor.programId}
+          focusNews={editor.focus}
           externalPasteText={externalPasteText}
           onExternalPasteConsumed={() => setExternalPasteText(null)}
           effectiveUserId={resolvedUserId || propEffectiveUserId || user?.id}
         />
-      </Suspense>
+      </Suspense>}
 
       {/* Modal: Automação de Programa */}
       {automacaoOpen && createPortal(
@@ -2000,7 +1510,7 @@ export default function RoteiroPrograma({ effectiveUserId: propEffectiveUserId }
               <Suspense fallback={null}>
                 <AutomacaoProgramaSection
                   programas={programas}
-                  onGenerateRoteiro={(text) => { setAutomacaoOpen(false); setExternalPasteText(text); setNovoRoteiroOpen(true); }}
+                  onGenerateRoteiro={(text) => { setAutomacaoOpen(false); newScript(); setExternalPasteText(text); }}
                   open
                   onOpenChange={setAutomacaoOpen}
                   hideToggle

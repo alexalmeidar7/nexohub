@@ -159,6 +159,12 @@ interface Props {
   onNovoOpenChange?: (v: boolean) => void;
   hideNovoToggle?: boolean;
   renderAsModal?: boolean;
+  /** Inside the page Roteiros: fills the space given to it, with a way back to the list. */
+  inPage?: boolean;
+  /** New script already with this programme chosen. */
+  presetProgramId?: string;
+  /** The news that opens first. */
+  focusNews?: { bi: number; ni: number };
   effectiveUserId?: string | null;
 }
 
@@ -418,7 +424,7 @@ function UpdateNewsLinksSection({ blocos, inputStyle, onUpdateBloco, fetchFromLi
 }
 
 
-export default function ProgramaExpressInline({ programas, estudios, onFinish, editData, afterHeader, externalPasteText, onExternalPasteConsumed, novoOpen, onNovoOpenChange, hideNovoToggle, renderAsModal, effectiveUserId }: Props) {
+export default function ProgramaExpressInline({ programas, estudios, onFinish, editData, afterHeader, externalPasteText, onExternalPasteConsumed, novoOpen, onNovoOpenChange, hideNovoToggle, renderAsModal, inPage, presetProgramId, focusNews, effectiveUserId }: Props) {
   const { user } = useAuth();
   const [estudio, setEstudio] = useState("");
   const [programaId, setProgramaId] = useState("");
@@ -776,7 +782,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       setSelectedProgTipo(finalTipo);
       const loaded = normalizeBlocos(editData.blocos), first = loaded.findIndex(b => b.noticias.some(n => n.titulo));
       setBlocos(loaded);
-      setDetail(first >= 0 ? { bi: first, ni: loaded[first].noticias.findIndex(n => n.titulo) } : "programa"); setDetailOpen(false);
+      if (focusNews && loaded[focusNews.bi]?.noticias[focusNews.ni]) { setDetail(focusNews); setDetailOpen(true); }
+      else { setDetail(first >= 0 ? { bi: first, ni: loaded[first].noticias.findIndex(n => n.titulo) } : "programa"); setDetailOpen(false); }
       setHeadlineSettings(normalizeHeadlineSettings(editData.dadosAdicionais?.headlineSettings));
       const savedMonitor = editData.dadosAdicionais?.monitorMetadata as {data?: unknown; diasemana?: unknown; fechamento?: unknown} | undefined;
       setMonitorMetadata(savedMonitor && typeof savedMonitor.data === "string" && typeof savedMonitor.diasemana === "string" && typeof savedMonitor.fechamento === "string" ? {data:savedMonitor.data,diasemana:savedMonitor.diasemana,fechamento:savedMonitor.fechamento} : null);
@@ -984,10 +991,24 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
   const limpezaRef = useRef(false);
   const [limpando, setLimpando] = useState(false);
   const autoSaveInFlightRef = useRef<Promise<void> | null>(null);
+  // What was typed in the last two seconds is saved when leaving, not lost.
+  const autoSavePending = useRef<(() => void) | null>(null);
+  // Opening a script and leaving it as it was saves nothing: it would look changed after being sent to the vMix.
+  const savedContent = useRef("");
+  const leave = () => {
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    if (editingId && !saveInProgressRef.current) autoSavePending.current?.();
+    void autoSaveInFlightRef.current?.then(() => window.dispatchEvent(new CustomEvent("nexohub:roteiros-updated")));
+    setNovoRoteiroOpen(false);
+  };
   useEffect(() => {
     if (monitorEnabled || !editingId || !initialized || !user || !programaId || !novoRoteiroOpen || isPodcast || imagesPending) return;
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    autoSaveTimerRef.current = setTimeout(() => {
+    const content = JSON.stringify([editingId, estudio, programaId, blocos, participantes, escaladaList, campoFixo, headlineSettings]);
+    if (!savedContent.current) savedContent.current = content;
+    if (savedContent.current === content) { autoSavePending.current = null; return; }
+    const saveNow = () => {
+      autoSavePending.current = null;
       if (saveInProgressRef.current || imageUrls(blocos,escaladaList).some(url=>!isPreparedRoteiroImage(url,imageOwner))) return;
       const autoSave = async () => {
       if (!hasInformationalContent(blocos) && !campoFixo.trim() && !noticiaRemovidaRef.current) return;
@@ -1012,7 +1033,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
         } as any).eq("id", editingId).eq("user_id", effectiveUserId || user.id).select("id");
         if (saveError || !savedRows?.length) throw saveError || new Error("O roteiro não foi encontrado na conta atual");
 
-        setLastAutoSaved(Date.now());
+        savedContent.current = content; setLastAutoSaved(Date.now());
       } catch (e) { console.error("Auto-save error:", e); toast.error("Salvamento automático não concluído. Use Salvar para conferir a gravação."); }
       finally { setAutoSaving(false); }
       };
@@ -1023,7 +1044,9 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
       })();
       autoSaveInFlightRef.current = pending;
       void pending.finally(() => { if (autoSaveInFlightRef.current === pending) autoSaveInFlightRef.current = null; });
-    }, 2000);
+    };
+    autoSavePending.current = saveNow;
+    autoSaveTimerRef.current = setTimeout(saveNow, 2000);
     return () => { if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editingId, estudio, programaId, blocos, participantes, escaladaList, campoFixo, initialized, novoRoteiroOpen, imagesPending, imageRevision, imageOwner, monitorEnabled, headlineSettings]);
@@ -1038,6 +1061,12 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     }
     await loadPresentersForProg(selectedProgId, true);
   };
+
+  const presetRef = useRef(false);
+  useEffect(() => {
+    if (presetRef.current || !presetProgramId || editData || !programas.some(p => p.id === presetProgramId)) return;
+    presetRef.current = true; void handleSelectPrograma(presetProgramId);
+  }, [presetProgramId, editData, programas]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const addParticipante = (p: Participante) => {
     if (participantes.some(x => x.nome === p.nome)) { toast.info("Participante já adicionado"); return; }
@@ -2112,7 +2141,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     borderRadius: 999,
     fontFamily: "'Montserrat', sans-serif",
   } as React.CSSProperties;
-  if (renderAsModal && !novoRoteiroOpen) return null;
+  if ((renderAsModal || inPage) && !novoRoteiroOpen) return null;
 
   const programName = programas.find(p => p.id === programaId)?.nome || editData?.programaNome || "";
   const day = /^(\d{4})-(\d{2})-(\d{2})/.exec(editingId ? editData?.dataPrograma || "" : "");
@@ -2568,11 +2597,12 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
   const card = (
     <div
-      className={"flex w-full flex-col overflow-hidden rounded-3xl bg-white " + (renderAsModal ? "h-full shadow-[0_20px_60px_rgba(0,0,0,0.35)]" : "max-h-[82vh]")}
+      className={"relative flex w-full flex-col overflow-hidden bg-white " + (inPage ? "h-full" : "rounded-3xl ") + (inPage ? "" : renderAsModal ? "h-full shadow-[0_20px_60px_rgba(0,0,0,0.35)]" : "max-h-[82vh]")}
       style={{ fontFamily: "'Montserrat', sans-serif" }}
     >
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-[#e6ebf3] bg-white px-4 py-4 sm:px-7">
-        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#0055ff] text-white"><Zap size={20} color="#fff" /></span>
+        {inPage ? <button type="button" ref={plainCase} onClick={leave} className={pill + "!h-11 bg-[#eaf0fa] text-[#0a2540] hover:bg-[#dbe6f7]"}><ArrowLeft size={16} />Roteiros</button>
+          : <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#0055ff] text-white"><Zap size={20} color="#fff" /></span>}
         <div className="min-w-0 flex-1 basis-[55%] sm:basis-0">
           <h3 ref={plainCase} className="truncate text-[19px] font-extrabold text-[#0a2540]">{heading}</h3>
           <p role="status" className="flex items-center gap-1.5 text-[13px] text-[#4a5b73]">
@@ -2587,10 +2617,10 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
             }}
             className={pill + "order-2 !h-11 text-[#b42318] hover:bg-[#fdeceb] sm:order-none"}><Trash2 size={15} />Limpar roteiro</button>
         <button type="button" ref={plainCase} onClick={() => setShowNoticiasFontes(true)} className={pill + "order-2 !h-11 bg-[#0055ff] text-white hover:bg-[#0047d4] sm:order-none"}><Newspaper size={16} />Notícias de fontes</button>
-        {renderAsModal && <button type="button" onClick={() => setNovoRoteiroOpen(false)} aria-label="Fechar" className="order-1 grid sm:order-none h-10 w-10 place-items-center rounded-full text-[#4a5b73] hover:bg-[#eaf0fa]"><XIcon size={21} /></button>}
+        {renderAsModal && <button type="button" onClick={leave} aria-label="Fechar" className="order-1 grid sm:order-none h-10 w-10 place-items-center rounded-full text-[#4a5b73] hover:bg-[#eaf0fa]"><XIcon size={21} /></button>}
       </div>
 
-      <NoticiasFontesPopup
+      <NoticiasFontesPopup inPage={inPage}
         open={showNoticiasFontes}
         onOpenChange={open => { setShowNoticiasFontes(open); if (!open) window.setTimeout(() => void readChosenNews(), 0); if (!open && !openNews) { const bi = blocosNow.current.findIndex(b => b.noticias[0]?.titulo); if (bi >= 0) setDetail({ bi, ni: 0 }); } }}
         blocosCount={blocos.length}
@@ -2620,8 +2650,8 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
 
       {showLimparConfirm && (
         <div
-          className="fixed inset-0 flex items-center justify-center"
-          style={{ zIndex: 100000, background: "rgba(0,0,0,0.6)" }}
+          className={(inPage ? "absolute" : "fixed") + " inset-0 flex items-center justify-center"}
+          style={{ zIndex: inPage ? 40 : 100000, background: "rgba(10,37,64,0.55)" }}
           onClick={() => setShowLimparConfirm(false)}
         >
           <div
@@ -2728,7 +2758,7 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
           ? <div className="roteiro-scroll min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-6 sm:px-8">{programaSection}{podcastSection}</div>
           : <div className="flex min-h-0 flex-1">
             <div className={"roteiro-scroll min-h-0 w-full shrink-0 overflow-y-auto bg-[#f3f6fb] px-4 py-5 sm:px-6 lg:block lg:w-[42%] lg:max-w-[620px] " + (detailOpen ? "hidden" : "")}>
-              <div className="space-y-2">
+              <div className={inPage ? "grid gap-2 xl:grid-cols-2" : "space-y-2"}>
                 {listButton("programa", <Users size={18}/>, "Programa e participantes", programaId ? [estudio, participantes.length ? `${participantes.length} ${participantes.length === 1 ? "participante" : "participantes"}` : "sem participantes"].filter(Boolean).join(" · ") : "Escolha o programa para começar")}
                 {listButton("escalada", <Megaphone size={18}/>, "Escalada", escaladaList.length ? `${escaladaList.length} ${escaladaList.length === 1 ? "manchete" : "manchetes"}` : "Nenhuma manchete")}
               </div>
@@ -2825,10 +2855,10 @@ export default function ProgramaExpressInline({ programas, estudios, onFinish, e
     </div>
   );
 
-  if (renderAsModal) {
+  if (renderAsModal && !inPage) {
     return createPortal(
       <div
-        onMouseDown={(e) => { if (e.target === e.currentTarget) setNovoRoteiroOpen(false); }}
+        onMouseDown={(e) => { if (e.target === e.currentTarget) leave(); }}
         style={{
           position: "fixed",
           inset: 0,

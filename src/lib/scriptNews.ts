@@ -75,6 +75,11 @@ async function current(program: ScriptProgram) {
   if (error) throw new Error(error.message);
   return data as (Record<string, unknown> & { id: string }) | null;
 }
+/** The programme of the script the vMix reads now. */
+export async function shownInVmix(slug: string): Promise<string> {
+  const file = await Promise.resolve(window.houseMixDesktop?.readXml?.(slug, "roteiro.xml")).catch(() => "");
+  return typeof file === "string" && file ? new DOMParser().parseFromString(file, "application/xml").querySelector("programaExpress > programa")?.textContent?.trim() ?? "" : "";
+}
 /** How many news each block of the program's script has now. Null: it has no script yet. */
 export async function scriptState(program: ScriptProgram): Promise<ScriptState> {
   const row = await current(program); if (!row) return null;
@@ -96,21 +101,19 @@ export async function sendToScript(news: NewsForScript, program: ScriptProgram, 
     const ids = program.apresentadores_ids?.length ? program.apresentadores_ids : program.apresentador_id ? [program.apresentador_id] : [];
     if (ids.length) { const { data: list } = await table("apresentadores").select("*").in("id", ids); people = ((list ?? []) as (Person & { id: string; categoria?: string })[]).sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)).map(p => ({ nome: p.nome, cargo: p.cargo || (p.categoria === "Apresentador" ? "Locutor / Apresentador" : p.categoria || "Locutor"), instagram: p.instagram ? "@" + p.instagram.replace(/^@/, "") : "" })); }
   }
+  // The vMix has one file for the whole station. While it shows the script of another programme, that one stays there.
+  const station = localStation(), desktop = window.houseMixDesktop, fm = Boolean(station && desktop && isFmRoteiroStudio(program.estudio)), shown = fm ? await shownInVmix(station!.slug) : "";
+  const publishes = fm && (!shown || shown === program.nome.trim()); let onAir = publishes ? "" : shown;
   const now = new Date().toISOString(), saved = { programa_nome: program.nome, programa_id: program.id, estudio: program.estudio, tipo_programa: program.tipo_programa || row?.tipo_programa || "Jornalístico", data_programa: today(),
-    horario: String(program.horario_inicio ?? row?.horario ?? "").slice(0, 5) || new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }), status: "feito", agendado_para_envio: null, xml_pushed_at: now, updated_at: now,
+    horario: String(program.horario_inicio ?? row?.horario ?? "").slice(0, 5) || new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }), status: "feito", agendado_para_envio: null, xml_pushed_at: publishes ? now : row?.xml_pushed_at ?? null, updated_at: now,
     conteudo_html: scriptTitleHtml(program.nome) + scriptPeopleHtml(people) + scriptNewsHtml(first, blocks), tickertitulos: scriptTicker(blocks),
     participantes: JSON.stringify({ ...data, headlineSettings: settings, blocos: blocks, participantes: people, escaladaList: first, campoFixo: data.campoFixo ?? "" }) };
   const id = row?.id ?? crypto.randomUUID();
   const { error } = row ? await table("roteiros").update(saved).eq("id", id) : await table("roteiros").insert({ id, titulo: `PROGRAMA EXPRESS — ${program.nome}`, subtitulo: `express_xml::local_${id}`, ...saved });
   if (error) throw new Error(/conflict/i.test(error.message) ? "O roteiro mudou em outro computador. Tente de novo." : error.message);
   window.dispatchEvent(new CustomEvent("nexohub:roteiros-updated", { detail: { roteiro: { id, titulo: `PROGRAMA EXPRESS — ${program.nome}`, ...row, ...saved } } }));
-  // The vMix has one file for the whole station. While it shows the script of another programme, that one stays there.
-  let onAir = "";
-  const station = localStation(), desktop = window.houseMixDesktop;
-  if (station && desktop && isFmRoteiroStudio(program.estudio)) try {
-    const file = await Promise.resolve(desktop.readXml?.(station.slug, "roteiro.xml")).catch(() => ""), shown = typeof file === "string" && file ? new DOMParser().parseFromString(file, "application/xml").querySelector("programaExpress > programa")?.textContent?.trim() ?? "" : "";
-    if (shown && shown !== program.nome.trim()) onAir = shown;
-    else await publishDesktopRoteiro(station.slug, program.estudio, scriptXml({ program: program.nome, studio: program.estudio, start: program.horario_inicio, end: program.horario_fim, people, opening: first as { titulo: string }[], blocks, fixed: String(data.campoFixo ?? ""), subtitle: settings.subtitleEnabled }), now, saved.conteudo_html, saved.horario, station.owner);
+  if (publishes) try {
+    await publishDesktopRoteiro(station!.slug, program.estudio, scriptXml({ program: program.nome, studio: program.estudio, start: program.horario_inicio, end: program.horario_fim, people, opening: first as { titulo: string }[], blocks, fixed: String(data.campoFixo ?? ""), subtitle: settings.subtitleEnabled }), now, saved.conteudo_html, saved.horario, station!.owner);
   } catch (error) { console.warn("[Roteiro] Salvo, mas o arquivo do vMix não foi escrito:", error); onAir = "?"; }
   return { id, onAir };
 }

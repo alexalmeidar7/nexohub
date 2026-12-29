@@ -25,6 +25,13 @@ export const compareVersions = (a: string, b: string) => { const x = a.split("."
 
 // What each version changed, kept in the program: the page also works without internet.
 const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
+  "1.0.138": [
+    "Roteiros com tela nova: programas do dia de um lado e o roteiro inteiro do outro.",
+    "Criar e editar roteiro na própria tela, sem abrir outra janela.",
+    "O subtítulo e a foto que faltavam chegam sozinhos ao vMix depois de salvar.",
+    "A escalada também leva o subtítulo no XML.",
+    "Artes: logo sem fundo, com fundo quadrado ou em círculo, na cor que você escolher.",
+  ],
   "1.0.137": [
     "Roteiro agora é Jornalismo, com menu ao lado: Roteiros e Auto Pauta.",
     "Auto Pauta: na hora da reunião, as notícias já chegam com imagem, título, subtítulo, resumo e texto.",

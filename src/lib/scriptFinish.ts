@@ -8,7 +8,7 @@ import { prepareRoteiroImage } from "./roteiroPng";
 import { normalizeHeadlineSettings, type RoteiroHeadlineSettings } from "./roteiroImportSettings";
 import { localStation, localStationRequest } from "./localSupabase";
 import { publishDesktopRoteiro, isFmRoteiroStudio } from "./desktopRoteiroPublish";
-import { scriptNewsHtml, scriptPeopleHtml, scriptTicker, scriptTitleHtml, scriptXml } from "./scriptNews";
+import { scriptNewsHtml, scriptPeopleHtml, scriptTicker, scriptTitleHtml, scriptXml, shownInVmix } from "./scriptNews";
 
 /**
  * "Salvar" closes the script at once. What was still being made for its news (subtitle, headline of the AI, photo) used to
@@ -89,13 +89,11 @@ export async function finishScript(id: string): Promise<{ changed: number; witho
   const without = settings.subtitleEnabled ? blocks.flatMap(b => b.noticias).filter(n => n && missingSubtitle(n)).length : 0;
   if (!changed) return { changed, without };
   const people = (Array.isArray(data.participantes) ? data.participantes : []) as { nome: string }[], opening = ((Array.isArray(data.escaladaList) ? data.escaladaList : []) as { titulo: string; imagemUrl?: string }[]).map(e => { const n = renamed.get(e.titulo); return n ? { ...e, titulo: n.titulo, imagemUrl: e.imagemUrl || n.imagemUrl || "" } : e; });
-  const name = String(last.programa_nome ?? ""), studio = String(last.estudio ?? ""), at = new Date().toISOString();
-  const patch = { participantes: JSON.stringify({ ...data, blocos: blocks, escaladaList: opening }), conteudo_html: scriptTitleHtml(name) + scriptPeopleHtml(people) + scriptNewsHtml(opening, blocks), tickertitulos: scriptTicker(blocks), updated_at: at };
+  const name = String(last.programa_nome ?? ""), studio = String(last.estudio ?? ""), at = new Date().toISOString(), publishes = !last.agendado_para_envio && isFmRoteiroStudio(studio) && await shownInVmix(station.slug) === name.trim();
+  const patch = { ...(publishes ? { xml_pushed_at: at } : {}), participantes: JSON.stringify({ ...data, blocos: blocks, escaladaList: opening }), conteudo_html: scriptTitleHtml(name) + scriptPeopleHtml(people) + scriptNewsHtml(opening, blocks), tickertitulos: scriptTicker(blocks), updated_at: at };
   const { error } = await table("roteiros").update(patch).eq("id", id); if (error) throw new Error(error.message);
   window.dispatchEvent(new CustomEvent("nexohub:roteiros-updated", { detail: { roteiro: { ...last, ...patch } } }));
-  const desktop = window.houseMixDesktop, file = !last.agendado_para_envio && isFmRoteiroStudio(studio) ? await Promise.resolve(desktop?.readXml?.(station.slug, "roteiro.xml")).catch(() => "") : "";
-  const shown = typeof file === "string" && file ? new DOMParser().parseFromString(file, "application/xml").querySelector("programaExpress > programa")?.textContent?.trim() : "";
-  if (shown && shown === name.trim()) {
+  if (publishes) {
     const { data: programs } = await table("programas").select("*").eq("nome", name), program = ((programs ?? []) as { estudio?: string; horario_inicio?: string; horario_fim?: string }[]).find(p => p.estudio === studio) ?? programs?.[0];
     await publishDesktopRoteiro(station.slug, studio, scriptXml({ program: name, studio, start: program?.horario_inicio ?? String(last.horario ?? ""), end: program?.horario_fim, people, opening, blocks, fixed: String(data.campoFixo ?? ""), subtitle: settings.subtitleEnabled }), at, patch.conteudo_html, String(last.horario ?? ""), station.owner);
   }

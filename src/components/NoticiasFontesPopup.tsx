@@ -638,6 +638,8 @@ function NewsHorizontalScroller({
 
 
 interface Props {
+  /** Fills the script editor instead of opening over everything. */
+  inPage?: boolean;
   open: boolean;
   onOpenChange: (v: boolean) => void;
   blocosCount?: number;
@@ -647,7 +649,7 @@ interface Props {
 }
 
 
-export default function NoticiasFontesPopup({ open, onOpenChange, blocosCount = 0, onAddNoticiaToBloco, initialBlocoItems, onBlocoItemsChange }: Props) {
+export default function NoticiasFontesPopup({ inPage = false, open, onOpenChange, blocosCount = 0, onAddNoticiaToBloco, initialBlocoItems, onBlocoItemsChange }: Props) {
   const { user } = useAuth();
   const [sites, setSites] = useState<Site[]>([]);
   const [newsBySite, setNewsBySite] = useState<Record<string, NewsItem[]>>({});
@@ -896,10 +898,10 @@ export default function NoticiasFontesPopup({ open, onOpenChange, blocosCount = 
   if (!open) return null;
 
   const modal = (
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4" style={{ background: "rgba(10,37,64,0.55)", backdropFilter: "blur(4px)" }} onClick={() => onOpenChange(false)}>
+    <div className={inPage ? "absolute inset-0 z-30 flex bg-white" : "fixed inset-0 z-[10000] flex items-center justify-center p-4"} style={inPage ? undefined : { background: "rgba(10,37,64,0.55)", backdropFilter: "blur(4px)" }} onClick={inPage ? undefined : () => onOpenChange(false)}>
       <div
-        className="w-full max-w-5xl max-h-[90vh] rounded-2xl overflow-hidden flex flex-col"
-        style={{ background: "#FFFFFF", fontFamily: "'Montserrat', sans-serif", boxShadow: "0 24px 60px rgba(10,37,64,0.35)" }}
+        className={"w-full overflow-hidden flex flex-col " + (inPage ? "h-full" : "max-w-5xl max-h-[90vh] rounded-2xl")}
+        style={{ background: "#FFFFFF", fontFamily: "'Montserrat', sans-serif", boxShadow: inPage ? "none" : "0 24px 60px rgba(10,37,64,0.35)" }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -1100,10 +1102,10 @@ export default function NoticiasFontesPopup({ open, onOpenChange, blocosCount = 
 
       {/* Settings sub-popup */}
       {showSettings && (
-        <div className="fixed inset-0 z-[10001] flex items-center justify-center p-4" style={{ background: "rgba(10,37,64,0.55)", backdropFilter: "blur(4px)" }} onClick={closeSettings}>
+        <div className={inPage ? "absolute inset-0 z-40 flex justify-center bg-white" : "fixed inset-0 z-[10001] flex items-center justify-center p-4"} style={inPage ? undefined : { background: "rgba(10,37,64,0.55)", backdropFilter: "blur(4px)" }} onClick={inPage ? undefined : closeSettings}>
           <div
-            className="w-full max-w-lg max-h-[85vh] rounded-2xl overflow-hidden flex flex-col"
-            style={{ background: "#fff", fontFamily: "'Montserrat', sans-serif", boxShadow: "0 24px 60px rgba(10,37,64,0.35)" }}
+            className={"w-full overflow-hidden flex flex-col " + (inPage ? "h-full max-w-2xl" : "max-w-lg max-h-[85vh] rounded-2xl")}
+            style={{ background: "#fff", fontFamily: "'Montserrat', sans-serif", boxShadow: inPage ? "none" : "0 24px 60px rgba(10,37,64,0.35)" }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-4 flex items-center justify-between" style={{ background: "#FFFFFF", borderBottom: `1px solid ${NEXO_BORDER}` }}>
@@ -1280,5 +1282,5 @@ export default function NoticiasFontesPopup({ open, onOpenChange, blocosCount = 
     </div>
   );
 
-  return createPortal(modal, document.body);
+  return inPage ? modal : createPortal(modal, document.body);
 }

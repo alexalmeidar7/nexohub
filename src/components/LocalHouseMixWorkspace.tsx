@@ -493,7 +493,7 @@ export default function LocalHouseMixWorkspace(){
                   default: return null;
                 }
               };
-              return windows&&createPortal(opened.filter(name=>localPages[name]).map(name=><HouseMixWindow key={name} title={localPages[name].title} wide={localPages[name].wide} bodyClassName={localPages[name].full?"min-h-0 flex-1 overflow-hidden rounded-b-2xl bg-[#f8fafc]":undefined} isOpen={page===name} onClose={()=>close(name)} onMinimize={minimize}>
+              return windows&&createPortal(opened.filter(name=>localPages[name]).map(name=><HouseMixWindow key={name} title={localPages[name].title} wide={localPages[name].wide} tall={localPages[name].full} bodyClassName={localPages[name].full?"min-h-0 flex-1 overflow-hidden rounded-b-2xl bg-[#f8fafc]":undefined} isOpen={page===name} onClose={()=>close(name)} onMinimize={minimize}>
                 <div className={"w-full text-slate-900 "+(localPages[name].full?"h-full":"space-y-8")} style={{fontFamily:"'Montserrat', sans-serif"}}><Suspense fallback={<ModulePageSkeleton variant="form"/>}>{screen(localPages[name].module)}</Suspense></div>
               </HouseMixWindow>),windows);
             }}/>
