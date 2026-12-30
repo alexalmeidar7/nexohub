@@ -63,7 +63,7 @@ function createModuleStation({ connection, send, setTimer = setTimeout, clearTim
   const PROGRAMS = {
     list: (api, used) => api.read(used), "commercial-list": (api, used, v) => api.commercialList(used, v), "commercial-save": (api, used, v) => api.commercialSave(used, v), "commercial-upload": (api, used, v) => api.commercialUpload(used, v),
     "operator-session": (api, used) => api.operatorSession(used), interactivity: (api, used, v) => api.interactivity(used, v), "vmix-scores": (api, used) => api.vmixScores(used), "vmix-clicks": (api, used, v) => api.vmixClicks(used, v),
-    "vmix-keys": (api, used, v) => api.vmixKeys(used, v), audience: (api, used, v) => api.audience(used, v), "studio-scene": (api, used, v) => api.studioScene(used, v), "blitz-history": (api, used) => api.blitzHistory(used),
+    "vmix-keys": (api, used, v) => api.vmixKeys(used, v), "presenter-swap": (api, used, v) => api.presenterSwap(used, v), audience: (api, used, v) => api.audience(used, v), "studio-scene": (api, used, v) => api.studioScene(used, v), "blitz-history": (api, used) => api.blitzHistory(used),
     "script-list": (api, used, v) => api.scripts(used, v), "agenda-script": (api, used, v) => api.agendaScript(used, v), "script-ticker": (api, used, v) => api.scriptTicker(used, v),
   };
   async function readMedia(sha) {

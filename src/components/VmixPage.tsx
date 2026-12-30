@@ -7,6 +7,7 @@ import { useNavigate } from "react-router-dom";
 import Hls from "hls.js";
 import { supabase } from "@/integrations/supabase/client";
 import { useVmixData } from "@/lib/vmixData";
+import { activeSwap, usePresenterSwaps } from "@/lib/presenterSwap";
 import { claimVmixAutomation, releaseVmixAutomation, setVmixExecutorReady } from "@/lib/vmixAutomationClaim";
 import { readMusicData, MUSIC_DATA_EVENT } from "@/lib/musicStorageKeys";
 import { getZonedNow } from "@/lib/onAirResolver";
@@ -20,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { useVmixCategories, VmixCategoryCreator, VmixCategoryPanel } from "@/components/vmix/VmixCategories";
 import NdiWebrtcMonitor from "@/components/vmix/NdiWebrtcMonitor";
 import VmixNowBar, { categoryName as readableCategory } from "./vmix/VmixNowBar";
+import ScoreSoundSettings from "./vmix/ScoreSoundSettings";
 import VmixButtonSizes, { useButtonSizes } from "./vmix/VmixButtonSizes";
 import StudioPreview from "@/components/vmix/StudioPreview";
 
@@ -798,7 +800,14 @@ export default function VmixPage({ forcedConnected = false, cleanLayout = false,
   }, [selectedConnectionId, user?.id]);
 
   // Programas from DB
-  const [programas, setProgramas] = useState<Programa[]>([]);
+  const [programasGrade, setProgramas] = useState<Programa[]>([]);
+  // The Locutor said who is in the studio: photo, name and points go to that person until this programme ends.
+  const { swaps } = usePresenterSwaps(vmixData.request);
+  const programas = useMemo(() => !swaps.length ? programasGrade : programasGrade.map(program => {
+    const swap = activeSwap(swaps, String(program.id)); if (!swap) return program;
+    const people = swap.presenters.map(person => ({ nome: person.nome, foto: person.foto || null }));
+    return { ...program, apresentador_nome: people[0].nome, apresentador_foto: people[0].foto, apresentadores_lista: people };
+  }), [programasGrade, swaps]);
   const programasRequestRef = useRef(0);
 
   // Scenes state
@@ -3737,6 +3746,7 @@ function SwitcherUI({
   const audioThresholdInitializedRef = useRef<Record<string, boolean>>({});
   const [audioMeterLevels, setAudioMeterLevels] = useState<Record<string, { left: number; right: number; available: boolean; updatedAt: number }>>({});
 
+  const readMaster = useCallback(async () => { if (!connected || !savedUrl) throw new Error("vmix_offline"); return normalizeVmixXmlText(await vmixFetch("/api/")); }, [connected, savedUrl, vmixFetch]);
   // Lê os medidores reais meterF1 (Left) e meterF2 (Right) da API XML do vMix.
   // A consulta só roda quando há monitores de áudio e a conexão com o vMix está ativa.
   useEffect(() => {
@@ -4414,7 +4424,7 @@ function SwitcherUI({
       {isAutomationRoute && !isButtonDevicePreview && <div ref={setPresetSlot} className="vb-programs min-w-0"/>}
       </div>
       {isAutomationRoute && !isButtonDevicePreview && (
-        <div className="vb-preview"><StudioPreview connectionId={selectedConnectionId} remote={remoteOperator === true} inputs={inputs} baseUrl={savedUrl || vmixUrl} targetSelector="#custom-buttons-panel" onRefreshSources={reloadInputsAndSources} /></div>
+        <div className="vb-preview"><StudioPreview connectionId={selectedConnectionId} remote={remoteOperator === true} inputs={inputs} baseUrl={savedUrl || vmixUrl} targetSelector="#custom-buttons-panel" onRefreshSources={reloadInputsAndSources} readXml={readMaster} /></div>
       )}
       </div>
 
@@ -5438,7 +5448,7 @@ function SwitcherUI({
                               <Upload size={13} /> Importar botões
                             </button>
                             <div className="my-1 border-t border-white/10" />
-                            {isAutomationRoute ? <VmixButtonSizes sizes={buttonSizes} onChange={setButtonSizes}/> : <button
+                            {isAutomationRoute ? <><VmixButtonSizes sizes={buttonSizes} onChange={setButtonSizes}/><ScoreSoundSettings place="vmix"/></> : <button
                               type="button"
                               onClick={() => { cycleCustomBtnTextScale(); setCustomButtonToolsOpen(false); }}
                               className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[10px] font-bold text-white/80 hover:bg-white/8"

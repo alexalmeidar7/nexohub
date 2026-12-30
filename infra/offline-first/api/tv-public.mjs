@@ -1,3 +1,4 @@
+import { swapPresenters } from "./presenter-swap.mjs";
 import { createServer } from "node:http";
 import { stationFolderNames } from "../../../desktop/local-xml-targets.cjs";
 import { createTrackArtwork } from "../../../desktop/local-mode-media.cjs";
@@ -81,8 +82,8 @@ export function createTvService(db, { now = Date.now, request = fetch } = {}) {
   /** Everything public of the station, plus the images those records use. */
   const catalog = target => cached("catalog:" + target.slug, 10_000, () => db.begin("isolation level repeatable read read only", async tx => {
     const tenant = target.id;
-    const programs = await tx`SELECT id,data FROM housemix_local_programs WHERE tenant_id=${tenant} AND data->>'ativo'='true'
-      AND data->>'deleted_at' IS NULL ORDER BY data->>'horario_inicio',id LIMIT 500`;
+    const programs = await swapPresenters(tx, tenant, await tx`SELECT id,data FROM housemix_local_programs WHERE tenant_id=${tenant} AND data->>'ativo'='true'
+      AND data->>'deleted_at' IS NULL ORDER BY data->>'horario_inicio',id LIMIT 500`);
     const presenters = await tx`SELECT id,data FROM housemix_presenter_catalog WHERE tenant_id=${tenant}
       AND coalesce(data->>'ativo','true')<>'false' ORDER BY id LIMIT 2000`;
     const records = await tx`SELECT domain,id,data FROM housemix_commercial_records WHERE tenant_id=${tenant} AND NOT inactive

@@ -306,6 +306,19 @@ ALTER TABLE housemix_team_access ADD CONSTRAINT housemix_team_access_profile_che
 ALTER TABLE housemix_local_music_master ADD COLUMN IF NOT EXISTS page_at timestamptz;
 ALTER TABLE housemix_local_music_master ADD COLUMN IF NOT EXISTS page_problem text;
 `},
+  {name: "048_local_presenter_swaps", independent: true, present: "SELECT to_regclass('housemix_presenter_swaps') IS NOT NULL AS present", sql: `
+-- "Quem está no estúdio?": another presenter does only this edition of the programme. The grid itself never changes.
+CREATE TABLE IF NOT EXISTS housemix_presenter_swaps (
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+  program_id uuid NOT NULL,
+  presenters uuid[] NOT NULL CHECK (cardinality(presenters) BETWEEN 1 AND 6),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  created_by text NOT NULL DEFAULT '',
+  CHECK (expires_at > created_at AND expires_at < created_at + interval '25 hours'),
+  PRIMARY KEY (tenant_id,program_id)
+);
+`},
 ];
 const LOCK = 7262033;
 

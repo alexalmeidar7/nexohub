@@ -31,6 +31,7 @@ const DIAS_MAP: Record<number, string> = {
   1: "Segunda", 2: "Terça", 3: "Quarta", 4: "Quinta", 5: "Sexta", 6: "Sábado", 0: "Domingo",
 };
 
+import { withPresenterSwaps } from "@/lib/presenterSwap";
 import { fetchStationDatabaseData, getStationDatabaseSync } from "@/lib/stationDatabaseService";
 
 export function getProgramasSync(userId?: string, userEmail?: string | null): Programa[] {
@@ -324,7 +325,7 @@ export default function OnAirWidget({ compact = false, nextProgram, effectiveUse
     const update = async () => {
       const uid = targetUserId || user?.id;
       const [programasData, apresentadoresData] = await Promise.all([
-        getProgramas(uid, user?.email),
+        getProgramas(uid, user?.email).then(withPresenterSwaps),
         getApresentadores(uid, user?.email)
       ]);
       

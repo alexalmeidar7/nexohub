@@ -1,7 +1,10 @@
 import LocutorArt from "@/components/promo/LocutorArt";
 import LocalLocutorArt from "@/components/promo/LocalLocutorArt";
 import LocutorInteractivity from "@/components/promo/LocutorInteractivity";
+import { toast } from "sonner";
 import { inkOver } from "@/components/promo/VmixKeyboard";
+import PresenterPicker from "@/components/promo/PresenterPicker";
+import { activeSwap, swapProblem, usePresenterSwaps } from "@/lib/presenterSwap";
 import { PresenterScore } from "@/components/vmix/VmixPresenterStage";
 import { setVmixAuditStation } from "@/lib/vmixInteractionAudit";
 import { setStationZone, stationNow } from "@/lib/stationZone";
@@ -21,7 +24,7 @@ import { findCurrentProgram } from "@/components/OnAirWidget";
 import { fetchStationDatabaseData, getStationDatabaseSync } from "@/lib/stationDatabaseService";
 import { getSnapshotTable } from "@/lib/supabaseDatabaseSnapshot";
 import { resolvePresenterForProgram, resolveSafePresenterPhoto } from "@/lib/onAirPresenterResolver";
-import { ChevronLeft, ChevronRight, Clock, Radio, Globe, Instagram, Youtube, Phone, MessageCircle, Play, Pause, Facebook, X, Maximize, Minimize, Calendar, ImageIcon, Gift, Pizza, Truck, Star, Trophy, Music, Heart, Sparkles, Beer, ShoppingBag, Ticket, Megaphone, PartyPopper, Plus, Minus, Headphones, MonitorPlay, Users, MessageSquareQuote, LogOut, Mic } from "lucide-react";
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Clock, Radio, Globe, Instagram, Youtube, Phone, MessageCircle, Play, Pause, Facebook, X, Maximize, Minimize, Calendar, ImageIcon, Gift, Pizza, Truck, Star, Trophy, Music, Heart, Sparkles, Beer, ShoppingBag, Ticket, Megaphone, PartyPopper, Plus, Minus, Headphones, MonitorPlay, Users, MessageSquareQuote, LogOut, Mic } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import PromoSkeleton from "@/components/skeletons/PromoSkeleton";
 
@@ -433,12 +436,15 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
   const [leaving, setLeaving] = useState(false);
   const [promocoes, setPromocoes] = useState<Promocao[]>([]);
   const [config, setConfig] = useState<EmpresaConfig>({} as EmpresaConfig);
-  const [programas, setProgramas] = useState<ProgramaGrade[]>([]);
+  const [programasGrade, setProgramas] = useState<ProgramaGrade[]>([]), [choosing, setChoosing] = useState(false);
+  // Who is really in the studio, when it is not the one of the grid. It is only of the edition on air.
+  const { swaps, change: changePresenter } = usePresenterSwaps(localLocutor?.request);
+  const programas = useMemo(() => !swaps.length ? programasGrade : programasGrade.map(program => { const swap = activeSwap(swaps, program.id); return swap ? { ...program, apresentadorId: swap.presenters[0].id, apresentadoresIds: swap.presenters.map(person => person.id) } : program; }), [programasGrade, swaps]);
   const hadOnlineProgramsRef = useRef(false);
   const [testemunhais, setTestemunhaisRaw] = useState<Testemunhal[]>([]);
   const [lastCitationReadAt, setLastCitationReadAt] = useState<Date | null>(null);
   const setTestemunhais = (rows: Testemunhal[]) => { setTestemunhaisRaw(rows); setLastCitationReadAt(new Date()); };
-  const [onAirProgram, setOnAirProgram] = useState<{ nome: string; horarioInicio: string; horarioFim: string; progress: number; apresentadorId: string; diasSemana?: string[] } | null>(null);
+  const [onAirProgram, setOnAirProgram] = useState<{ nome: string; horarioInicio: string; horarioFim: string; progress: number; apresentadorId: string; id?: string; diasSemana?: string[] } | null>(null);
   const [apresentadores, setApresentadores] = useState<any[]>([]);
   const [currentBannerIndex, setCurrentBannerIndex] = useState(0);
   const [selectedPromo, setSelectedPromo] = useState<Promocao | null>(null);
@@ -1462,6 +1468,7 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
       }
       if (current) {
         setOnAirProgram({
+          id: (current.programa as any).id,
           nome: current.programa.nome || "",
           horarioInicio: (current.programa as any).horarioInicio,
           horarioFim: (current.programa as any).horarioFim,
@@ -1968,17 +1975,19 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
 
               const photo = presenter?.foto ? (localLocutor ? presenter.foto : resolveSafePresenterPhoto(presenter.nome, presenter.foto, validSlug || (isPositivaUser ? "POSITIVA FM" : "INTERATIVA FM"))) : null;
 
-              const scored = localLocutor && !localPreview && presenter?.nome;
-              return photo || scored ? (
+              const scored = localLocutor && !localPreview && presenter?.nome, canSwap = Boolean(localLocutor && !localPreview && onAirProgram?.id);
+              return photo || scored || canSwap ? (
                 <div className="relative group/presenter flex-shrink-0">
                   <div
                     className="w-14 h-14 rounded-full overflow-hidden flex items-center justify-center"
-                    style={{ background: telaPromoConfig.btn_color_b }}
+                    {...(canSwap ? { role: "button", tabIndex: 0, title: "Trocar quem está no estúdio", "aria-label": `${presenter?.nome || "Locutor"}: trocar quem está no estúdio`, onClick: () => setChoosing(true), onKeyDown: (event: React.KeyboardEvent) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setChoosing(true); } } } : {})}
+                    style={{ background: telaPromoConfig.btn_color_b, cursor: canSwap ? "pointer" : undefined }}
                   >
                     {!photo ? <Mic size={24}/> : localLocutor ? <LocalLocutorArt request={localLocutor.request} src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover object-top"/> :
                       <img src={photo} alt={presenter?.nome || "Locutor no Ar"} className="w-full h-full object-cover" style={{objectPosition:"center top"}} />}
                   </div>
-                  {scored && <div className="nexo-locutor-score" style={{"--score-ink":inkOver(telaPromoConfig.btn_color_b||"")} as React.CSSProperties}><PresenterScore name={presenter!.nome} userId={audienceUserId || "locutor"}/></div>}
+                  {canSwap && <span className="pp-badge" aria-hidden="true"><ArrowLeftRight size={12}/></span>}
+                  {scored && <div className="nexo-locutor-score" style={{"--score-ink":inkOver(telaPromoConfig.btn_color_b||"")} as React.CSSProperties}><PresenterScore name={presenter!.nome} userId={audienceUserId || "locutor"} sound="locutor"/></div>}
                   <div className="absolute -bottom-8 left-1/2 -translate-x-1/2 text-[10px] px-2 py-0.5 rounded whitespace-nowrap opacity-0 group-hover/presenter:opacity-100 transition-opacity z-10 font-bold" style={{ background: promoDarkGradient, color: telaPromoConfig.btn_text_color }}>
                     {presenter?.nome}
                   </div>
@@ -2014,6 +2023,13 @@ export default function PromocoesKiosk({standaloneOwner,standaloneAuthId,standal
                   </div>
                 </div>
               )}
+              {localLocutor && activeSwap(swaps, onAirProgram?.id) && <div className="pp-note" style={{ color: telaPromoConfig.header_text_color }}><span>Só neste programa</span><button type="button" onClick={() => void changePresenter(onAirProgram!.id!, []).catch(error => toast.error(swapProblem(error)))}>Desfazer</button></div>}
+              {localLocutor && choosing && onAirProgram?.id && (() => {
+                const grade = programasGrade.find(program => program.id === onAirProgram.id), usual = [...new Set([grade?.apresentadorId, ...(grade?.apresentadoresIds ?? [])].filter(Boolean) as string[])], today = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"][stationNow().getDay()];
+                const hours = (id: string) => { const own = programasGrade.filter(program => (program.apresentadorId === id || program.apresentadoresIds?.includes(id)) && program.diasSemana?.includes(today)).sort((a, b) => a.horarioInicio.localeCompare(b.horarioInicio))[0]; return own ? `${own.horarioInicio.slice(0, 5)} às ${own.horarioFim.slice(0, 5)}` : ""; };
+                const people = apresentadores.filter(person => person.nome).map(person => ({ id: person.id, nome: person.nome, foto: person.foto, hours: hours(person.id) })).sort((a, b) => Number(usual.includes(b.id)) - Number(usual.includes(a.id)) || (a.hours || "99").localeCompare(b.hours || "99") || a.nome.localeCompare(b.nome));
+                return <PresenterPicker request={localLocutor.request} program={onAirProgram.nome} people={people} usual={usual} current={activeSwap(swaps, onAirProgram.id)?.presenters.map(person => person.id) ?? usual} accent={telaPromoConfig.btn_color_b || "#0055ff"} ink={inkOver(telaPromoConfig.btn_color_b || "")} onChange={ids => changePresenter(onAirProgram.id!, ids)} onClose={() => setChoosing(false)}/>;
+              })()}
             </div>
 
 

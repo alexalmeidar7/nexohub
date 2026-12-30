@@ -1,3 +1,4 @@
+import { swapPresenters } from "./presenter-swap.mjs";
 import {stationZone} from "./station-zone.mjs";
 import {resolveBroadcastAseguir} from "../../../supabase/functions/_shared/broadcastAseguirSchedule.ts";
 import {localCommercialHash} from "./commercial-data.mjs";
@@ -129,7 +130,7 @@ export function registerBroadcastRoutes(route,db,canPublish) {
           ORDER BY id`,
         tx`SELECT data->>'logo' AS logo FROM housemix_commercial_records WHERE tenant_id=${tenant} AND domain='station-profile' AND NOT inactive LIMIT 1`,
       ]);
-      return {config:row.data,programs:programs.map(p=>({...p.data,id:p.id})),presenters:presenters.map(p=>({...p.data,id:p.id})),
+      return {config:row.data,programs:(await swapPresenters(tx,tenant,programs)).map(p=>({...p.data,id:p.id})),presenters:presenters.map(p=>({...p.data,id:p.id})),
         logos:logos.map(p=>p.data),music:music[0]?.data,tickerTitles:titles[0]?.value,agenda:agenda.map(row=>row.data),stationLogo:profile[0]?.logo??"",timezone};
     });
     if(state===false)return res.status(409).json({error:"station_authority_frozen"});

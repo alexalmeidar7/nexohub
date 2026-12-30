@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Mic, Trophy } from "lucide-react";
 import { portraitFrame, readPerson, type Frame } from "@/lib/portraitFrame";
 import { Swap } from "./Swap";
+import { playScore, type SoundPlace } from "@/lib/scoreSound";
 import { flushVmixInteractions, readPendingVmixInteractions, readVmixScores, VMIX_POINTS_EVENT, type VmixAuditRow } from "@/lib/vmixInteractionAudit";
 
 export type StagePresenter = { nome: string; foto?: string | null };
@@ -39,7 +40,7 @@ const sameMonth = (row: { created_at: string }, month: string) => { const date =
 const people = (row: Pick<VmixAuditRow, "locutores" | "locutor_nome">) => row.locutores?.length ? row.locutores : row.locutor_nome ? [row.locutor_nome] : [];
 
 /** Points of the month of the presenter being shown. A pressed button sends its points flying here. */
-export function PresenterScore({ name, userId }: { name: string; userId?: string }) {
+export function PresenterScore({ name, userId, sound = "vmix" }: { name: string; userId?: string; sound?: SoundPlace }) {
   const badge = useRef<HTMLDivElement>(null), totals = useRef(new Map<string, number>()), shown = useRef(0), month = useRef(now()), nameRef = useRef(name), frame = useRef(0);
   const [value, setValue] = useState(0);
   const [flying, setFlying] = useState<{ id: string; points: number; path: { x: number; y: number }[] }[]>([]);
@@ -66,7 +67,7 @@ export function PresenterScore({ name, userId }: { name: string; userId?: string
   }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!userId) return;
-    let live = true, arrived = new Map<string, number>();
+    let live = true, arrived = new Map<string, number>(), known = "";
     const add = (map: Map<string, number>, key: string, points: number) => map.set(key, (map.get(key) ?? 0) + points);
     const load = async () => {
       await flushVmixInteractions(userId, true).catch(() => {});
@@ -80,7 +81,9 @@ export function PresenterScore({ name, userId }: { name: string; userId?: string
       // Presses not yet in the database, and the ones that arrived while it was being read.
       readPendingVmixInteractions(userId).filter(row => sameMonth(row, month.current)).forEach(row => people(row).forEach(person => add(next, person, row.points)));
       arrived.forEach((points, key) => { if (scores) add(next, key, points); });
-      totals.current = next; show(next.get(nameRef.current) ?? 0, false);
+      // Points made in another computer: the ones of who is on the screen make the same sound here.
+      const had = totals.current.get(nameRef.current), has = next.get(nameRef.current) ?? 0, more = known === month.current && had !== undefined && has > had + .01;
+      known = month.current; totals.current = next; show(has, more); if (more) playScore(sound);
     };
     void load();
     const timer = window.setInterval(() => void load(), 60_000);
@@ -91,6 +94,7 @@ export function PresenterScore({ name, userId }: { name: string; userId?: string
       if (row.user_id !== userId || !row.points || !people(row).length) return;
       const from = document.querySelector(`[data-vmix-button="${CSS.escape(row.button_id)}"]`)?.getBoundingClientRect(), to = badge.current?.getBoundingClientRect();
       const land = () => {
+        playScore(sound);
         people(row).forEach(person => { add(totals.current, person, row.points); add(arrived, person, row.points); });
         if (people(row).includes(nameRef.current)) { show(totals.current.get(nameRef.current) ?? 0, true); badge.current?.animate([{ transform: "scale(1)" }, { transform: "scale(1.16)" }, { transform: "scale(1)" }], { duration: 340, easing: "ease-out" }); }
       };

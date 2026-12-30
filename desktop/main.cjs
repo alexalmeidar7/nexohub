@@ -1341,8 +1341,8 @@ function configureDesktopIpc() {
       if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
       return result;
     }
-    if (["vmix-scores", "vmix-clicks", "vmix-keys", "news-text", "audience", "link-bio", "social"].includes(operation)) {
-      const result = await (operation === "audience" ? api.audience(token, value) : operation === "link-bio" ? api.linkBio(token, value) : operation === "social" ? api.social(token, value) : operation === "vmix-scores" ? api.vmixScores(token) : operation === "vmix-keys" ? api.vmixKeys(token, value) : operation === "vmix-clicks" ? api.vmixClicks(token, value) : api.newsText(token, value));
+    if (["presenter-swap", "vmix-scores", "vmix-clicks", "vmix-keys", "news-text", "audience", "link-bio", "social"].includes(operation)) {
+      const result = await (operation === "presenter-swap" ? api.presenterSwap(token, value) : operation === "audience" ? api.audience(token, value) : operation === "link-bio" ? api.linkBio(token, value) : operation === "social" ? api.social(token, value) : operation === "vmix-scores" ? api.vmixScores(token) : operation === "vmix-keys" ? api.vmixKeys(token, value) : operation === "vmix-clicks" ? api.vmixClicks(token, value) : api.newsText(token, value));
       if (programSessions.get(event.sender) !== token) throw new Error("invalid_local_session");
       return result;
     }

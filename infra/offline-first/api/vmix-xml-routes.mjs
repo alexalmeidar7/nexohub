@@ -1,3 +1,4 @@
+import { swapPresenters } from "./presenter-swap.mjs";
 import {stationZone} from "./station-zone.mjs";
 import {findCuriosity} from "./music-texts.mjs";
 import {renderLogosXml} from "./logos-xml.mjs";
@@ -24,7 +25,7 @@ const loaders = {
   async programs(tx, tenant) {
     const rows = await tx`SELECT id,data FROM housemix_local_programs WHERE tenant_id=${tenant}
       AND NOT (data ? 'deleted_at' AND data->>'deleted_at' IS NOT NULL) ORDER BY id`;
-    return rows.map(row => ({...row.data, id: row.id}));
+    return (await swapPresenters(tx, tenant, rows)).map(row => ({...row.data, id: row.id}));
   },
   async presenters(tx, tenant) {
     const rows = await tx`SELECT id,data FROM housemix_presenter_catalog WHERE tenant_id=${tenant} ORDER BY id`;

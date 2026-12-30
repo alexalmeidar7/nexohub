@@ -5,8 +5,10 @@ import { VmixPreviewSession } from "@/lib/vmixPreviewSession";
 import { captureNdiPreview, PREVIEW_VIDEO_RATES, previewRate, type PreviewVideoRate } from "@/lib/vmixPreviewMedia";
 import { supabase } from "@/integrations/supabase/client";
 import FloatingNdiPreview from "./FloatingNdiPreview";
+import MasterMeter from "./MasterMeter";
 
-export default function StudioPreview({ connectionId, remote, ...previewProps }: {
+export default function StudioPreview({ connectionId, remote, readXml, ...previewProps }: {
+  readXml?: () => Promise<string>;
   connectionId: string | null;
   remote: boolean;
   inputs: { key: string; number: string; title: string; type: string }[];
@@ -68,6 +70,7 @@ export default function StudioPreview({ connectionId, remote, ...previewProps }:
     if (stream) void video.current.play().catch(() => {});
   }, [stream]);
 
+  const meter = readXml ? <MasterMeter readXml={readXml}/> : null;
   const controls = host ? <button type="button" aria-pressed={enabled} disabled={!enabled && (!session || !image || !audioSource)} onClick={() => setEnabled(v => !v)} title={status} className={`flex-1 rounded-md px-2 py-2 text-[11px] font-bold text-white disabled:opacity-40 ${enabled ? "bg-red-700" : "bg-blue-600"}`}>{enabled ? "Parar transmissão" : "Transmitir"}</button> : undefined;
 
   const sourceSettings = host ? <div className="mb-2">
@@ -83,7 +86,7 @@ export default function StudioPreview({ connectionId, remote, ...previewProps }:
     </label>
   </div> : undefined;
 
-  if (!remote) return <FloatingNdiPreview {...previewProps} controls={controls} settings={sourceSettings} onSources={setSources} onImage={setImage} onPreviewHidden={() => setEnabled(false)} />;
+  if (!remote) return <FloatingNdiPreview {...previewProps} meter={meter} controls={controls} settings={sourceSettings} onSources={setSources} onImage={setImage} onPreviewHidden={() => setEnabled(false)} />;
   return <aside aria-label="Retorno remoto de vídeo e áudio" className="relative w-full min-w-0 overflow-hidden rounded-xl border border-[#314766] bg-[#111b2d] text-white shadow-2xl">
     <header className="flex items-center gap-2 border-b border-[#314766] bg-[#17243d] px-3 py-2">
       <span className={`h-2 w-2 rounded-full ${stream ? "bg-lime-400" : "bg-slate-500"}`} />
@@ -96,10 +99,10 @@ export default function StudioPreview({ connectionId, remote, ...previewProps }:
         <Maximize2 size={13} />
       </button>
     </header>
-    <div className="relative m-2 aspect-video overflow-hidden rounded-md bg-black">
+    <div className="vb-pv-row m-2"><div className="relative aspect-video overflow-hidden rounded-md bg-black">
       <video ref={video} autoPlay playsInline muted={muted} controls className="h-full w-full object-contain" />
       {!stream && <div className="absolute inset-0 flex items-center justify-center px-4 text-center text-[11px] text-slate-300">{status || "Preparando retorno remoto…"}</div>}
-    </div>
+    </div>{meter}</div>
     <div className="flex items-center gap-2 px-3 pb-2 text-[10px]">
       <button type="button" onClick={() => { setMuted(v => !v); void video.current?.play().catch(() => {}); }} className="flex items-center gap-1 rounded border border-white/20 px-2 py-1">{muted ? <VolumeX size={13} /> : <Volume2 size={13} />}{muted ? "Ouvir mesa" : "Silenciar"}</button>
       <span className="flex-1 truncate text-slate-400" role="status" title={status}>{stream ? "Áudio 64 Kbps" : status}</span>

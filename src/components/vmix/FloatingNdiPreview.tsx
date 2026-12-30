@@ -6,7 +6,7 @@ type NdiNetworkSource = { name: string; address: string };
 const NDI_ORIGIN = "http://127.0.0.1:8765";
 const SOURCE_KEY = "housemix:ndi-preview-network-source:v1";
 
-export default function FloatingNdiPreview({ targetSelector = "#custom-buttons-panel", onRefreshSources, controls, settings, onSources, onImage, onPreviewHidden }: {
+export default function FloatingNdiPreview({ targetSelector = "#custom-buttons-panel", onRefreshSources, controls, settings, onSources, onImage, onPreviewHidden, meter }: {
   inputs: { key: string; number: string; title: string; type: string }[];
   baseUrl: string;
   targetSelector?: string;
@@ -16,6 +16,7 @@ export default function FloatingNdiPreview({ targetSelector = "#custom-buttons-p
   onSources?: (sources: NdiNetworkSource[]) => void;
   onImage?: (image: HTMLImageElement | null) => void;
   onPreviewHidden?: () => void;
+  meter?: ReactNode;
 }) {
   const [visible, setVisible] = useState(true);
   const [expanded, setExpanded] = useState(false);
@@ -131,14 +132,14 @@ export default function FloatingNdiPreview({ targetSelector = "#custom-buttons-p
           {settings}
           {message && <p role="status" className="mt-1 px-1 text-[10px] leading-snug text-slate-400">{message}</p>}
         </div>}
-        <div className="relative aspect-video overflow-hidden rounded-md border border-[#25344b] bg-[#05080e]">
+        <div className="vb-pv-row"><div className="relative aspect-video overflow-hidden rounded-md border border-[#25344b] bg-[#05080e]">
           {selectedSource && !previewError && <img ref={onImage} key={`${selectedSource}-${previewRevision}`} crossOrigin="anonymous" src={`${NDI_ORIGIN}/ndi/preview?source=${encodeURIComponent(selectedSource)}&revision=${previewRevision}`} onLoad={() => setPreviewReady(true)} onError={() => { setPreviewError(true); setPreviewReady(false); }} alt={`Preview NDI: ${selectedSource}`} className="absolute inset-0 h-full w-full object-contain" />}
           {(!selectedSource || previewError) && <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-slate-300">
             {previewError && !connecting ? <AlertTriangle size={25} className="text-amber-400" /> : <MonitorPlay size={25} />}
             <span className="text-[10px] font-semibold">{connecting ? "Conectando ao vídeo..." : previewError ? "Fonte de vídeo desligada. Tentando de novo sozinho." : "Selecione uma fonte de vídeo."}</span>
             {previewError && !connecting && <button type="button" className="rounded bg-slate-700 px-2 py-1 text-[10px]" onClick={() => setPreviewRevision(v => v + 1)}>Reconectar</button>}
           </div>}
-        </div>
+        </div>{meter}</div>
       </div>
     </aside>
   );

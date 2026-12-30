@@ -16,7 +16,7 @@ export type LocalLocutorSnapshot = {
   shortcuts?: { id: string; nome: string; shortcut: string; category?: string }[];
 };
 export type LocalLocutorRequest = (
-  operation: "status" | "join" | "join-cancel" | "forget" | "resume" | "login" | "logout" | "snapshot" | "media" | "interactivity" | "audience" | "vmix-keys" | "vmix-scores", value?: unknown,
+  operation: "status" | "join" | "join-cancel" | "forget" | "resume" | "login" | "logout" | "snapshot" | "media" | "interactivity" | "audience" | "vmix-keys" | "vmix-scores" | "presenter-swap", value?: unknown,
 ) => Promise<unknown>;
 
 export const getLocalLocutor = () => (window as Window & {

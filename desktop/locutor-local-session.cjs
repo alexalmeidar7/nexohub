@@ -108,6 +108,8 @@ function createLocutorLocalSession(api, profile, watch) {
           // The Locutor presses and looks; receiving keys belongs to the vMix Control.
           if (value?.action !== "press" && value?.action !== "state") throw Error("invalid_locutor_local_operation");
           result = await api.vmixKeys(token, value);
+        } else if (operation === "presenter-swap") {
+          result = await api.presenterSwap(token, value);
         } else if (operation === "vmix-scores") {
           result = await api.vmixScores(token);
         } else throw Error("invalid_locutor_local_operation");

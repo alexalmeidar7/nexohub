@@ -48,7 +48,7 @@ export function teamMayWrite(modules, method, path) {
   if (domain) return Object.hasOwn(WRITES, domain) && has(WRITES[domain]);
   if (/^\/v1\/programs\/(?:scripts\/|news-text$)/.test(path)) return has(["noticias"]);
   if (path === "/v1/programs/feed") return has(["noticias", "broadcast", "cenario", "previsao"]);
-  if (path === "/v1/programs/vmix-keys") return has(["telapromo", "vmix"]);
+  if (/^\/v1\/programs\/(?:vmix-keys|presenter-swap)$/.test(path)) return has(["telapromo", "vmix"]);
   if (path === "/v1/programs/social") return has(["redessociais"]);
   if (path === "/v1/programs/linkbio-publish") return has(["linkbio"]);
   if (/^\/v1\/programs\/(?:vmix-clicks|vmix-command|vmix-keys\/.+)$/.test(path)) return has(["vmix"]);

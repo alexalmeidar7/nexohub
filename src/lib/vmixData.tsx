@@ -8,7 +8,7 @@ import { setVmixAuditStation } from "./vmixInteractionAudit";
 export const STATION_SETTINGS_ID = "70beb01c-ea85-4087-a149-77f61ab2e937";
 
 type Client = Pick<typeof supabase, "from" | "rpc">;
-type VmixData = { client: Client; local: boolean; ownerId: string | null };
+type VmixData = { client: Client; local: boolean; ownerId: string | null; request?: LocalProgramsRequest };
 const VmixDataContext = createContext<VmixData>({ client: supabase, local: false, ownerId: null });
 export const useVmixData = () => useContext(VmixDataContext);
 
@@ -42,7 +42,7 @@ export function LocalVmixData({ request, ownerId, children }: {
 }) {
   const value = useMemo<VmixData>(() => (setVmixAuditStation(request as unknown as Parameters<typeof setVmixAuditStation>[0]), {
     client: createLocalTableClient(request, ownerId, vmixLocalTables(() => localPrograms(request))) as unknown as Client,
-    local: true, ownerId,
+    local: true, ownerId, request,
   }), [request, ownerId]);
   return <VmixDataContext.Provider value={value}>{children}</VmixDataContext.Provider>;
 }
