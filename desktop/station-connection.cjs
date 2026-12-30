@@ -1,6 +1,6 @@
 "use strict";
-// The link of a separate program (Locutor, vMix Control, Player) with its station: first access with e-mail, password and
-// key inside the station, or with the owner's authorization outside; then it opens by itself, by the station's network
+// The link of a separate program (Locutor, vMix Control, Player) with its station: first access with e-mail and
+// password inside the station, or with the owner's authorization outside; then it opens by itself, by the station's network
 // when it is there and by the internet when it is not.
 const fs = require("node:fs"), path = require("node:path");
 const { createWorkstationPairing, workstationEnvironment } = require("./workstation-pairing.cjs");
@@ -42,19 +42,21 @@ function createStationConnection({ directory, encryption, label, sessionFile = "
     /** After signing in: the station tells its address on the internet, so this computer also works outside. */
     async learn(client, token) { try { const value = await client.team(token, { op: "link" }); if (value?.host) await keep(value.host); } catch { /* an older principal */ } },
     /** "network": linked, the password comes next. "internet": authorized and already signed in (open with the kept session). */
-    async join({ email: raw, password, key }) {
+    async join({ email: raw, password }) {
       if (!pairing || blocked || busy) throw new Error("station_pairing_unavailable");
       const email = String(raw ?? "").trim().toLowerCase(), mine = ++turn;
       if (isTeamEmail(email) ? profiles && !profiles.includes(email.split(".")[0]) : !stationEmail || !/^[^@\s]+@[^@\s]+$/.test(email)) throw new Error("team_email");
       busy = true;
       try {
-        if (isTeamEmail(email) && String(key ?? "").trim()) {
-          try { const joined = await join({ email, key, label }); await pairing.adopt(joined); forget(); profile = await pairing.load(); return "network"; }
-          catch (error) { if (error.message !== "team_not_found") throw error; }
+        // The station's network first; when the principal is not in it, the internet.
+        let inside = null;
+        {
+          try { const joined = await join({ email, password, label }); await pairing.adopt(joined); forget(); profile = await pairing.load(); return "network"; }
+          catch (error) { if (!["team_not_found", "team_old_principal"].includes(error.message)) throw error; inside = error; }
         }
         let entry;
         try { entry = await remote.enter({ email, password, label, onWaiting: value => notify({ waiting: value }), cancelled: () => mine !== turn }); }
-        catch (error) { if (["remote_not_found", "remote_offline", "remote_unreachable"].includes(error.message) && String(key ?? "").trim()) throw new Error("team_not_found"); throw error; }
+        catch (error) { if (inside.message === "team_old_principal" && ["remote_not_found", "remote_offline", "remote_unreachable"].includes(error.message)) throw inside; throw error; }
         const session = await remote.login(entry, { email, password });
         await pairing.adopt(await remote.link(entry, session.token)); profile = await pairing.load();
         remember({ resume: session.resume, email });

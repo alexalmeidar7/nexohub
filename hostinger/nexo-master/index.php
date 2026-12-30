@@ -23,13 +23,18 @@ function banco(string $pasta): PDO {
     CREATE TABLE IF NOT EXISTS uso_ia(dia TEXT NOT NULL,estacao TEXT NOT NULL,vezes INTEGER NOT NULL,PRIMARY KEY(dia,estacao));
     CREATE TABLE IF NOT EXISTS online(estacao TEXT PRIMARY KEY,endereco TEXT NOT NULL UNIQUE,tunel TEXT NOT NULL,mudou TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS online_contas(estacao TEXT NOT NULL,conta TEXT NOT NULL,PRIMARY KEY(estacao,conta)); CREATE INDEX IF NOT EXISTS online_conta ON online_contas(conta);
-    CREATE TABLE IF NOT EXISTS online_buscas(quem TEXT NOT NULL,quando INTEGER NOT NULL)");
+    CREATE TABLE IF NOT EXISTS online_buscas(quem TEXT NOT NULL,quando INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS acessos(email TEXT PRIMARY KEY,radio TEXT NOT NULL,dono TEXT NOT NULL UNIQUE,estacao TEXT NOT NULL,existe INTEGER NOT NULL DEFAULT 0,senha TEXT NOT NULL,pendente INTEGER NOT NULL DEFAULT 1,principal TEXT,computador TEXT,criado TEXT NOT NULL,usado TEXT);
+    CREATE TABLE IF NOT EXISTS acessos_erros(quem TEXT NOT NULL,quando INTEGER NOT NULL)");
   return $db;
 }
 function q(PDO $db, string $sql, array $v = []): PDOStatement { $s = $db->prepare($sql); $s->execute($v); return $s; }
 function agora(): string { return gmdate('Y-m-d\TH:i:s\Z'); }
 function uuid($v): bool { return is_string($v) && preg_match('/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/', $v) === 1; }
 function texto($v, int $max): string { return is_string($v) ? trim(mb_substr(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/u', '', mb_scrub($v, 'UTF-8')) ?? '', 0, $max)) : ''; }
+function novoUuid(): string { $b = random_bytes(16); $b[6] = chr(ord($b[6]) & 15 | 64); $b[8] = chr(ord($b[8]) & 63 | 128); return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($b), 4)); }
+/** First password of a station, easy to say by telephone. It works once: the station then keeps its own. */
+function novaSenha(): string { $p = ['Antena', 'Aurora', 'Canela', 'Cidade', 'Estrela', 'Farol', 'Girassol', 'Jardim', 'Lagoa', 'Laranja', 'Madeira', 'Morena', 'Navio', 'Palco', 'Pandeiro', 'Primavera', 'Quintal', 'Sereno', 'Tambor', 'Varanda', 'Violeta', 'Vitrola']; return $p[random_int(0, count($p) - 1)] . '-' . $p[random_int(0, count($p) - 1)] . '-' . random_int(1000, 9999); }
 function corpo(): array { $b = file_get_contents('php://input', false, null, 0, 6291456); $j = json_decode($b ?: '', true); if (!is_array($j)) sair(400, ['erro' => 'pedido_invalido']); return $j; }
 function proxima(PDO $db): int { return 1 + (int) q($db, 'SELECT coalesce(max(seq),0) FROM musicas')->fetchColumn(); }
 // The whole group goes again to the stations: every way of writing the song receives the text.
@@ -237,6 +242,25 @@ try {
     q($db, 'INSERT INTO online_buscas VALUES(?,?)', [$quem, time()]);
     sair(200, ['radios' => q($db, "SELECT e.nome,o.endereco FROM online_contas c JOIN online o ON o.estacao=c.estacao JOIN estacoes e ON e.id=c.estacao WHERE c.conta=? AND e.situacao='autorizada' ORDER BY e.nome LIMIT 20", [hash('sha256', $email)])->fetchAll()]);
   }
+  // First access of a House Mix (desktop/first-access.cjs). The password is only for the first computer: after it, the station has its own.
+  if ($r === 'acesso' && $metodo === 'POST') {
+    $c = corpo(); $email = mb_strtolower(texto($c['email'] ?? '', 254), 'UTF-8'); $senha = $c['senha'] ?? ''; $pc = $c['computador'] ?? '';
+    if (!str_contains($email, '@') || !is_string($senha) || $senha === '' || strlen($senha) > 256 || !uuid($pc)) sair(400, ['erro' => 'pedido_invalido']);
+    $quem = ['v:' . hash('sha256', (string) ($_SERVER['REMOTE_ADDR'] ?? '')), 'e:' . hash('sha256', $email)]; q($db, 'DELETE FROM acessos_erros WHERE quando<?', [time() - 900]);
+    foreach ($quem as $n => $x) if ((int) q($db, 'SELECT count(*) FROM acessos_erros WHERE quem=?', [$x])->fetchColumn() >= ($n ? 10 : 30)) sair(429, ['erro' => 'muitas_tentativas']);
+    $negar = function () use ($db, $quem) { foreach ($quem as $x) q($db, 'INSERT INTO acessos_erros VALUES(?,?)', [$x, time()]); usleep(300000); sair(401, ['erro' => 'acesso_recusado']); };
+    $a = q($db, 'SELECT * FROM acessos WHERE email=?', [$email])->fetch();
+    // The same work for an unknown e-mail: the time of the answer tells nothing.
+    $certa = password_verify($senha, $a['senha'] ?? '$2y$10$abcdefghijklmnopqrstuuYQeO3yS0n0B1Fv0f2o4R5m6T7u8v9wa');
+    if (!$a) $negar();
+    if (!$a['pendente']) { if ($a['principal'] && $a['principal'] !== $pc) sair(409, ['erro' => 'principal_existe', 'computador' => $a['computador']]); $negar(); }
+    if (!$certa) $negar();
+    if ($a['principal'] && $a['principal'] !== $pc) sair(409, ['erro' => 'principal_existe', 'computador' => $a['computador']]);
+    if (($c['acao'] ?? '') === 'pronto') { q($db, 'UPDATE acessos SET pendente=0,principal=?,computador=?,usado=? WHERE email=?', [$pc, texto($c['nome'] ?? '', 80), agora(), $email]); sair(200, ['ok' => true]); }
+    // Being prepared now: no other computer becomes the principal meanwhile, and this one may try again.
+    if (($c['acao'] ?? '') === 'reservar') q($db, 'UPDATE acessos SET principal=?,computador=? WHERE email=?', [$pc, texto($c['nome'] ?? '', 80), $email]);
+    sair(200, ['radio' => $a['radio'], 'dono' => $a['dono'], 'estacao' => $a['estacao'], 'existe' => (bool) $a['existe']]);
+  }
   if ($r === 'admin') {
     $certo = getenv('NX_ADMIN') ?: trim((string) @file_get_contents(__DIR__ . '/admin.hash'));
     if (strlen($certo) !== 64 || !hash_equals($certo, hash('sha256', (string) ($_SERVER['HTTP_X_ADMIN'] ?? '')))) { usleep(400000); sair(403, ['erro' => 'chave_invalida']); }
@@ -261,6 +285,18 @@ try {
     elseif ($acao === 'instagram') {
       $db->exec('COMMIT'); $n = (string) ($c['id'] ?? ''); $s = (string) ($c['segredo'] ?? ''); if (!preg_match('/^\d{8,25}$/', $n) || !preg_match('/^[a-f0-9]{20,80}$/i', $s)) sair(400, ['erro' => 'chave_instagram_invalida']);
       $f = $pasta . '/instagram.json'; file_put_contents($f . '.tmp', json_encode(['id' => $n, 'segredo' => $s])); @chmod($f . '.tmp', 0600); rename($f . '.tmp', $f); sair(200, ['ok' => true]); }
+    elseif ($acao === 'acesso-criar') {
+      $radio = texto($c['radio'] ?? '', 80); $email = mb_strtolower(texto($c['email'] ?? '', 254), 'UTF-8'); $dono = $c['dono'] ?? '';
+      if (mb_strlen($radio) < 3 || !preg_match('/^[^\s@]+@[^\s@]+\.[^\s@]+$/', $email) || str_ends_with($email, '@housemix.net') || $dono !== '' && !uuid($dono)) { $db->exec('ROLLBACK'); sair(400, ['erro' => 'acesso_invalido']); }
+      $dono = is_string($dono) && $dono !== '' ? $dono : ''; if ($dono !== '' && !q($db, 'SELECT 1 FROM estacoes WHERE id=?', [$dono])->fetchColumn()) { $db->exec('ROLLBACK'); sair(400, ['erro' => 'acesso_invalido']); }
+      if (q($db, 'SELECT 1 FROM acessos WHERE email=? OR dono=?', [$email, $dono ?: '-'])->fetchColumn()) { $db->exec('ROLLBACK'); sair(409, ['erro' => 'acesso_existe']); }
+      $senha = novaSenha(); q($db, 'INSERT INTO acessos(email,radio,dono,estacao,existe,senha,criado) VALUES(?,?,?,?,?,?,?)', [$email, $radio, $dono ?: novoUuid(), novoUuid(), $dono === '' ? 0 : 1, password_hash($senha, PASSWORD_BCRYPT), agora()]);
+      $db->exec('COMMIT'); sair(200, ['ok' => true, 'senha' => $senha]); }
+    elseif ($acao === 'acesso-senha' || $acao === 'acesso-liberar') {
+      // A new provisional password. "liberar" also frees the place of the principal, for another computer.
+      $senha = novaSenha(); $n = q($db, 'UPDATE acessos SET senha=?,pendente=1' . ($acao === 'acesso-liberar' ? ',principal=NULL,computador=NULL,usado=NULL' : '') . ' WHERE email=?', [password_hash($senha, PASSWORD_BCRYPT), (string) ($c['email'] ?? '')])->rowCount();
+      if (!$n) { $db->exec('ROLLBACK'); sair(404, ['erro' => 'acesso_nao_encontrado']); } $db->exec('COMMIT'); sair(200, ['ok' => true, 'senha' => $senha]); }
+    elseif ($acao === 'acesso-apagar') q($db, 'DELETE FROM acessos WHERE email=?', [(string) ($c['email'] ?? '')]);
     elseif ($acao === 'consertar') { $n = consertar($db); $db->exec('COMMIT'); sair(200, ['ok' => true, 'consertadas' => $n]); }
     elseif ($acao === 'imagem') { $db->exec('COMMIT'); sair(200, ['url' => imagem(base64_decode((string) ($c['base64'] ?? ''), true) ?: '', __DIR__ . '/imagens', ($c['para'] ?? '') === 'tv' ? 1920 : 1000)]); }
     elseif ($acao === 'canais') { $l = $c['canais'] ?? null; $j = is_array($l) ? json_encode(array_values($l), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) : '';
@@ -273,6 +309,7 @@ try {
     if ($acao !== 'lista') sair(200, ['ok' => true]);
     sair(200, ['estacoes' => q($db, "SELECT id,nome,CASE WHEN nova IS NOT NULL THEN 'pendente' ELSE situacao END AS situacao,visto FROM estacoes ORDER BY nome")->fetchAll(),
       'musicas' => q($db, "SELECT m.chave,m.artista,m.musica,m.grupo,g.texto,coalesce((SELECT sum(vezes) FROM tocadas t WHERE t.chave=m.chave),0) AS vezes,(SELECT group_concat(e.nome,', ') FROM tocadas t JOIN estacoes e ON e.id=t.estacao WHERE t.chave=m.chave) AS radios FROM musicas m JOIN grupos g ON g.id=m.grupo ORDER BY vezes DESC,m.criada DESC")->fetchAll(),
+      'acessos' => q($db, 'SELECT email,radio,dono,existe,pendente,computador,criado,usado FROM acessos ORDER BY radio')->fetchAll(),
       'diferentes' => q($db, 'SELECT a,b FROM diferentes')->fetchAll(), 'linkbio' => q($db, 'SELECT slug,publicado,mudou FROM linkbio ORDER BY slug')->fetchAll()]);
   }
   // Stations: each one has its own key, and only talks after being authorized in the management page.
@@ -281,7 +318,10 @@ try {
   $h = hash('sha256', $chave); $e = q($db, 'SELECT * FROM estacoes WHERE id=?', [$id])->fetch();
   if ($r === 'estacao' && $metodo === 'POST') {
     $nome = texto(corpo()['nome'] ?? '', 120) ?: 'Rádio';
-    if (!$e) { if ((int) q($db, "SELECT count(*) FROM estacoes WHERE situacao='pendente'")->fetchColumn() >= 50) sair(429, ['erro' => 'muitos_pedidos']); q($db, "INSERT INTO estacoes(id,nome,chave,visto) VALUES(?,?,?,?)", [$id, $nome, $h, agora()]); sair(200, ['situacao' => 'pendente']); }
+    if (!$e) { if ((int) q($db, "SELECT count(*) FROM estacoes WHERE situacao='pendente'")->fetchColumn() >= 50) sair(429, ['erro' => 'muitos_pedidos']); 
+      // A station the master created is already authorized: nobody else knows its number.
+      $sit = q($db, 'SELECT 1 FROM acessos WHERE dono=? AND existe=0 AND usado IS NOT NULL', [$id])->fetchColumn() ? 'autorizada' : 'pendente';
+      q($db, "INSERT INTO estacoes(id,nome,chave,situacao,visto) VALUES(?,?,?,?,?)", [$id, $nome, $h, $sit, agora()]); sair(200, ['situacao' => $sit]); }
     if (!hash_equals($e['chave'], $h)) {
       // Same station on a new installation: the new key waits for the approval again.
       if ($e['situacao'] === 'bloqueada') sair(403, ['erro' => 'estacao_bloqueada']);

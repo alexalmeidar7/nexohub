@@ -152,6 +152,10 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs", r
       if (op === "me") return request("/v1/team/me", { token });
       if (op === "link") return request("/v1/team/link", { token });
       if (op === "list") return request("/v1/team", { token });
+      if (op === "computers") return request("/v1/team/computers", { token });
+      if (op === "people") return request("/v1/team/people", { token });
+      if (op === "person") { const { do: action, name, color, photo, place, asks } = value; return request("/v1/team/people", { method: "POST", token, body: { op: action, id, name, color, photo, place, asks } }); }
+      if (op === "password" && profile === "radio") return request("/v1/team/radio/password", { method: "POST", token, body: { password: value.password, current: value.current } });
       if (op === "online") {
         if (typeof value.open !== "boolean") throw new Error("invalid_team_request");
         return request("/v1/team/online", { method: "PUT", token, body: { enabled: value.open } });
@@ -161,7 +165,7 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs", r
         return request(`/v1/team/devices/${id}/${op === "refuse" ? "remove" : op}`, { method: "POST", token, body: {} });
       }
       if (!/^(?:locutor|recepcao|producao|comercial|opec|vmix|player)$/.test(profile ?? "")) throw new Error("invalid_team_request");
-      if (op === "key") return request(`/v1/team/${profile}/key`, { method: "POST", token, body: {} });
+      if (op === "password") return request(`/v1/team/${profile}/password`, { method: "POST", token, body: { password: value.password || undefined } });
       if (op === "modules" && Array.isArray(modules)) return request(`/v1/team/${profile}`, { method: "PUT", token, body: { modules } });
       throw new Error("invalid_team_request");
     },

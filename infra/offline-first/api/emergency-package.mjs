@@ -10,6 +10,8 @@ import {createCipheriv,createDecipheriv,createHash,randomBytes,scrypt as scryptC
 import {open,readFile,writeFile,rename} from "node:fs/promises";
 import {promisify} from "node:util";
 
+import {cloudReader} from "./activation-cloud.mjs";
+
 const scrypt=promisify(scryptCb);
 const MAGIC=Buffer.from("HMPKG1\n");
 const KDF={N:32768,r:8,p:1,maxmem:64*1024*1024};
@@ -131,4 +133,14 @@ export function packageRequest(pkg){
     const bytes=pkg.blobs.subarray(m.offset,m.offset+m.size);
     return new Response(bytes,{status:200,headers:{"content-length":String(m.size),"content-type":m.type}});
   };
+}
+
+// First access of a new station (desktop/first-access.cjs): the same package, with nothing inside. It goes by the path that
+// already prepares, copies and checks a station, so a new one and a recovered one are the same for the rest of the House Mix.
+export async function writeEmptyPackage(file,{owner,station,name,email,key}){
+  const origin="https://estacaonova.supabase.co",tables={empresa_config:[{id:station,user_id:owner,nome:name,ativo:true}],user_settings:[{user_id:owner,infomusic_excecoes:"",music_source_mode:"online",music_xml_url:""}]};
+  const request=async url=>{const rows=tables[new URL(String(url)).pathname.split("/").pop()]??[];
+    return Response.json(rows,{headers:{"content-range":(rows.length?"0-"+(rows.length-1):"*")+"/"+rows.length}});};
+  const snapshot=await cloudReader({origin,apiKey:"sb_publishable_vazio",accessToken:"x",owner,deviceId:"00000000-0000-4000-8000-000000000001",request}).snapshot({station});
+  return writePackage(file,{identity:{owner,station,name,email,origin,backupAt:new Date().toISOString(),createdAt:new Date().toISOString(),counts:{programs:0},empty:true},snapshot,objects:[],key});
 }

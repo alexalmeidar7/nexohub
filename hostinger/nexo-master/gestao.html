@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>Curiosidades das músicas | House Mix</title>
+<title>Gestão da Nexo | House Mix</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f6fb;color:#0a1a3c;font:14px/1.45 Montserrat,"Segoe UI",system-ui,sans-serif}
 [hidden]{display:none!important}button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0;border-radius:999px;padding:9px 18px;font-weight:700;background:#0055ff;color:#fff}
@@ -14,9 +14,13 @@ main{max-width:1120px;margin:0 auto;padding:22px 20px 60px}#abas{display:flex;fl
 .item textarea{width:100%;min-height:74px;resize:vertical;border:1px solid #d5ddee;border-radius:12px;padding:10px 12px}.acoes{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center}
 .outros{margin-top:8px;font-size:12px;color:#55637f}.outros button{padding:3px 10px;font-size:12px;margin-left:6px}.aviso{padding:14px 18px;border-radius:14px;background:#fff4d6;margin-bottom:14px}.vazio{padding:50px 0;text-align:center;color:#55637f}
 #entrada{max-width:420px;margin:12vh auto;background:#fff;border-radius:20px;padding:28px}#entrada input{width:100%;padding:12px 14px;border:1px solid #d5ddee;border-radius:12px;margin:14px 0}
+.novo{display:grid;grid-template-columns:1fr 360px;background:#fff;border-radius:20px;overflow:hidden;margin-bottom:22px}.novo form{padding:26px;display:grid;gap:14px;align-content:start}.novo h2{margin:0;font-size:20px;font-weight:800}
+.novo label{display:grid;gap:6px;font-weight:700;font-size:13px}.novo input,.novo select{width:100%;padding:12px 14px;border:1px solid #c3cee4;border-radius:12px;background:#fff;font:inherit;font-weight:500;color:inherit}.novo form button{justify-self:start;padding:12px 26px}
+.mensagem{background:#0b2a6b;color:#fff;padding:26px;display:flex;flex-direction:column;gap:14px}.mensagem h2{font-size:17px}.mensagem pre{margin:0;padding:18px;border-radius:14px;background:#fff;color:#101a33;font:500 14px/1.55 inherit;font-family:inherit;white-space:pre-wrap;overflow-wrap:anywhere;flex:1}.mensagem button{background:#fff;color:#0b2a6b;padding:12px}
+@media(max-width:860px){.novo{grid-template-columns:1fr}}
 @media(max-width:700px){.item,.item.linha{grid-template-columns:1fr}}
 </style></head><body>
-<form id="entrada" hidden><div class="nome">Gestão das curiosidades</div><div class="sub">Cole a chave que está no arquivo CHAVE-DA-GESTAO, no seu computador.</div><input id="chave" type="password" autocomplete="current-password" aria-label="Chave da gestão"><button>Entrar</button></form>
-<div id="tela" hidden><header><h1>Curiosidades das músicas</h1><p id="resumo"></p></header>
+<form id="entrada" hidden><div class="nome">Gestão da Nexo</div><div class="sub">Cole a chave que está no arquivo CHAVE-DA-GESTAO, no seu computador.</div><input id="chave" type="password" autocomplete="current-password" aria-label="Chave da gestão"><button>Entrar</button></form>
+<div id="tela" hidden><header><h1>Gestão da Nexo</h1><p id="resumo"></p></header>
 <main><div id="aviso" class="aviso" role="status" hidden></div><div id="abas" role="tablist"></div><input class="busca" id="busca" type="search" placeholder="Procurar música, artista ou texto" aria-label="Procurar"><div id="lista"></div><div class="acoes"><button id="mais" class="claro" hidden>Mostrar mais</button></div></main></div>
 <script src="gestao.js"></script></body></html>

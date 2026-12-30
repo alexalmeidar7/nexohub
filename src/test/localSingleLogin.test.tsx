@@ -26,7 +26,7 @@ describe("Login único do modo local", () => {
     desktop(() => ({ ok: true }));
     render(<LoginScreen onLocalSignIn={onLocal} />);
     await waitFor(() => expect((document.querySelector('input[type="email"]') as HTMLInputElement).value).toBe("station@example.invalid"));
-    expect(screen.getByText("Senha local")).toBeTruthy();
+    expect(screen.getByText("Senha da rádio")).toBeTruthy();
     expect(screen.queryByText("Lembrar e-mail e senha")).toBeNull();
     expect(screen.queryByText("O servidor do House Mix não está respondendo.")).toBeNull();
     fireEvent.change(password(), { target: { value: "  senha com espaços  " } });
@@ -39,7 +39,7 @@ describe("Login único do modo local", () => {
     let locked = false;
     desktop(() => { throw new Error(`Error invoking remote method 'housemix:local-account': Error: ${locked ? "local-login-locked" : "local-login"}`); });
     render(<LoginScreen onLocalSignIn={vi.fn()} />);
-    await screen.findByText("Senha local");
+    await screen.findByText("Senha da rádio");
     fireEvent.change(password(), { target: { value: "senha errada 1" } });
     fireEvent.keyDown(password(), { key: "Enter" });
     expect(await screen.findByText("E-mail ou senha local incorretos.")).toBeTruthy();
@@ -60,7 +60,7 @@ describe("Login único do modo local", () => {
     expect(await screen.findByText("As duas senhas não são iguais.")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Repita a nova senha"), { target: { value: "Nova senha 2026" } });
     fireEvent.click(screen.getByText("Trocar a senha"));
-    expect(await screen.findByText("Senha local trocada. Entre com a nova senha.")).toBeTruthy();
+    expect(await screen.findByText("Senha da rádio trocada. Entre com a nova senha.")).toBeTruthy();
     expect(account).toHaveBeenCalledWith("reset-password", { key: "ABCD-EFGH", password: "Nova senha 2026" });
   });
   it("sem a chave guardada (carga feita na 1.0.118), pede o arquivo do pacote antes", async () => {
@@ -75,6 +75,6 @@ describe("Login único do modo local", () => {
     fireEvent.click(screen.getByText("Escolher o pacote"));
     expect(await screen.findByText("pacote.hmpkg")).toBeTruthy();
     fireEvent.click(screen.getByText("Trocar a senha"));
-    expect(await screen.findByText("Senha local trocada. Entre com a nova senha.")).toBeTruthy();
+    expect(await screen.findByText("Senha da rádio trocada. Entre com a nova senha.")).toBeTruthy();
   });
 });

@@ -90,14 +90,15 @@ export async function collectObjects(snapshot,input,report,store,request=fetch,s
 }
 // A copy is only valid when the cloud returned this station, its settings, at least one active program and
 // the music settings. An empty or partial answer (expired session, filtered read) must never be "verified".
-function requireStationData(snapshot,owner,station){
+function requireStationData(snapshot,owner,station,allowEmpty=false){
   // Settings are always present here: the cloud row, or the defaults the reader supplies after a
   // complete read that found no row (a new station). They are never written back to the cloud.
   check(snapshot.station?.id===station&&snapshot.station.user_id===owner&&snapshot.station.ativo===true&&
     snapshot.settings?.user_id===owner&&Array.isArray(snapshot.program?.programs)&&
     snapshot.music?.records?.some(r=>r.kind==="settings"&&r.id===owner),"incomplete");
   // A complete read with no active program: the station has no schedule yet.
-  check(snapshot.program.programs.some(p=>p.user_id===owner&&p.ativo===true),"programs");
+  // Only the first access of a new station starts without one (emergency-package.mjs, writeEmptyPackage).
+  check(allowEmpty&&!snapshot.program.programs.length||snapshot.program.programs.some(p=>p.user_id===owner&&p.ativo===true),"programs");
 }
 // A station already copied: its files are in the encrypted copy of this computer, so images left without a link are
 // linked now. No package, password or network; nothing else of the station changes.
@@ -150,7 +151,7 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
       check(await verifyOperatorPassword(password,account.password_verifier),"password");
       const {snapshot,manifest}=JSON.parse(await verifyArchive(folder,key,r.archiveId));
       check(snapshot.station.id===station&&snapshot.station.user_id===owner&&digest([digest(snapshot),manifest])===r.fingerprint,"archive");
-      requireStationData(snapshot,owner,station);
+      requireStationData(snapshot,owner,station,options.allowEmpty);
       const ids=new Set(manifest.map(entry=>entry.sha));
       for(const row of await tx`SELECT sha256 FROM housemix_station_media WHERE tenant_id=${t}`)ids.add(row.sha256);
       check(ids.size===r.files,"media");
@@ -165,7 +166,7 @@ export async function activate(db,input,report,reader=cloudReader({...input,repo
     if(recovered)return recovered;
   }
   const snapshot=await reader.snapshot(identity);
-  requireStationData(snapshot,owner,station);
+  requireStationData(snapshot,owner,station,options.allowEmpty);
   check(["import","activate"].includes(action));
   await mkdir(folder,{recursive:true});
   const objects=await collectObjects(snapshot,input,report,b=>archive(folder,key,b),request,options.skip);

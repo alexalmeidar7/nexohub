@@ -233,6 +233,29 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
     onLocalSession({resume:result.resume,email:result.email});
     return {ok:true,email:result.email};
   }
+  // First access of a new station: the person already chose everything in the screens, so no box asks again. "sure" exists
+  // only inside this file: nothing that comes from a screen can carry it.
+  const sure=Symbol("sure");
+  async function create({owner,station,name,email,password}){
+    ensure(!busy&&stateOf(root).state!=="partial","existing");
+    const {writeEmptyPackage,newPackageKey}=require(path.join(tools,"emergency-package.cjs"));
+    const key=newPackageKey(),file=path.join(os.tmpdir(),"housemix-"+crypto.randomUUID()+".hmpkg");
+    try{
+      await writeEmptyPackage(file,{owner,station,name,email,key});
+      pkg={path:file,key,identity:{owner,station,name,email,backupAt:new Date(now()).toISOString()}};
+      for(const [action,phase] of [["start","verified"],["activate","active"]]){
+        await handle(null,action,{owner,package:true,password,[sure]:true});
+        if(progress[owner]?.phase!==phase)throw Error(progress[owner]?.reason??"worker");
+      }
+    }finally{pkg=null;fs.rmSync(file,{force:true});}
+  }
+  // A new provisional password made by the master for this station (the desktop asked Nexo's site first).
+  async function setPassword(owner,password){
+    ensure(!busy&&stateOf(root).config?.owner===owner&&fs.existsSync(profileFile),"identity");
+    ensure(ready()&&await healthy(),"runtime");
+    await worker(exe,{action:"reset-password",owner,password},()=>{},60000);
+    log("local password renewed by the station access");
+  }
   async function handle(win,action,args){
     if(action==="local-login"){ensure(!busy,"busy");return localLogin(args?.email,args?.password);}
     if(action==="local-account"){
@@ -386,7 +409,7 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
         ensure(before?.phase==="verified","review");
       }
       const backupDate=fromPackage?new Date(pkg.identity.backupAt).toLocaleString("pt-BR"):"";
-      const confirmation=await dialog.showMessageBox(win,{type:"question",defaultId:0,cancelId:0,
+      const confirmation=args[sure]?{response:1}:await dialog.showMessageBox(win,{type:"question",defaultId:0,cancelId:0,
         message:identityData.name+" • "+device.deviceName,
         detail:fromPackage?{start:"Carregar neste computador os dados da rádio do backup de "+backupDate+"? Nada é enviado à internet e nada é apagado.",
           activate:"Abrir o House Mix no modo local neste computador? Tudo o que for alterado fica registrado aqui para enviar à nuvem depois."}[action]:{prepare:"Preparar o PostgreSQL neste computador? A operação continuará online.",
@@ -514,7 +537,8 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       if(packageStart){
         fs.writeFileSync(path.join(root,"package-loaded.json"),
           JSON.stringify({owner,station:pkg.identity.station,backupAt:pkg.identity.backupAt}));
-        saveKeyCheck(owner,pkg.key);
+        // The key of the empty package is known by nobody: the password comes back by Nexo's site.
+        if(!args[sure])saveKeyCheck(owner,pkg.key);
       }
       // Opened in local mode from the package: signed in right away with the password just created.
       if(fromPackage&&action==="activate"){
@@ -531,6 +555,6 @@ function createActivation({root,runtime,app,dialog,safeStorage,ready,start,stop=
       progress[owner]={...progress[owner],phase:reason==="cancelled"?"cancelled":"failed",reason,finishedAt:now(),updatedAt:now()};
     }finally{busy=false;cancellable=false;controller=null}
   }
-  return {load,handle,status,relinkMedia,isBusy:()=>busy};
+  return {load,handle,status,create,setPassword,relinkMedia,isBusy:()=>busy};
 }
 module.exports={createActivation,stateOf,sessionEnv,executeWorker};

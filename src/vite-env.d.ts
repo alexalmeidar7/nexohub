@@ -33,8 +33,8 @@ interface Window {
     provisionLocalServer?: (station: string) => Promise<boolean>;
     canPairWorkstation?: (recovery?: boolean) => Promise<boolean>;
     pairWorkstation?: (code: string) => Promise<boolean>;
-    teamAccess?: (value: { op: "me" | "list" | "network" | "key" | "modules" | "approve" | "remove" | "refuse" | "online"; profile?: string; modules?: string[]; id?: string; open?: boolean }) => Promise<unknown>;
-    teamJoin?: (value: { email: string; password: string; key: string }) => Promise<boolean>;
+    teamAccess?: (value: { op: "me" | "list" | "network" | "password" | "modules" | "approve" | "remove" | "refuse" | "online" | "computers" | "people" | "person"; profile?: string; password?: string; current?: string; do?: string; name?: string; color?: string; photo?: string | null; place?: string; asks?: boolean; modules?: string[]; id?: string; open?: boolean }) => Promise<unknown>;
+    firstAccess?: (op: "available" | "enter" | "about" | "prepare" | "progress" | "person" | "finish", value?: Record<string, unknown>) => Promise<unknown>;
     stationLink?: (operation: "list" | "create" | "unlink" | { revoke: string }) => Promise<unknown>;
     getLocalServerStatus?: () => Promise<HouseMixLocalServerStatus>;
     onLocalServerStatus?: (callback: (status: HouseMixLocalServerStatus) => void) => () => void;

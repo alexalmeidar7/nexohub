@@ -319,6 +319,33 @@ CREATE TABLE IF NOT EXISTS housemix_presenter_swaps (
   PRIMARY KEY (tenant_id,program_id)
 );
 `},
+  {name: "049_local_team_people", independent: true, present: "SELECT to_regclass('housemix_computers') IS NOT NULL AS present", sql: `
+-- Each function has a password of its own, readable by the owner in the principal: the short key is gone.
+ALTER TABLE housemix_team_access DROP CONSTRAINT IF EXISTS housemix_team_access_access_key_check;
+ALTER TABLE housemix_team_access ADD CONSTRAINT housemix_team_access_access_key_check CHECK (length(access_key) BETWEEN 8 AND 64);
+-- Who uses the computers of the station: only a name and a picture, never a login.
+CREATE TABLE IF NOT EXISTS housemix_people (
+  tenant_id uuid NOT NULL REFERENCES tenants(id) ON DELETE RESTRICT,
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  user_subject text NOT NULL,
+  name text NOT NULL CHECK (length(name) BETWEEN 1 AND 40),
+  color text NOT NULL CHECK (color ~ '^#[0-9a-f]{6}$'),
+  photo text CHECK (photo IS NULL OR length(photo) < 160000),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  removed_at timestamptz,
+  PRIMARY KEY (tenant_id,id)
+);
+CREATE TABLE IF NOT EXISTS housemix_computers (
+  tenant_id uuid NOT NULL, device_id uuid NOT NULL,
+  place text NOT NULL DEFAULT '' CHECK (length(place) <= 40),
+  person_id uuid,
+  ask_password boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id,device_id),
+  FOREIGN KEY (tenant_id,device_id) REFERENCES local_devices(tenant_id,id) ON DELETE RESTRICT,
+  FOREIGN KEY (tenant_id,person_id) REFERENCES housemix_people(tenant_id,id) ON DELETE RESTRICT
+);
+`},
 ];
 const LOCK = 7262033;
 

@@ -10,6 +10,7 @@ const { createLocalServerLog } = require("./local-server-log.cjs");
 const { createLocalRuntimeSupervisor } = require("./local-runtime-supervisor.cjs");
 const { createRuntimeRepair } = require("./local-runtime-repair.cjs");
 const stationLink = require("./station-link.cjs");
+const { createFirstAccess, createNexoAccess } = require("./first-access.cjs");
 const { createStationMediaCache } = require("./station-media-cache.cjs");
 const { createWorkstationPairing, workstationEnvironment } = require("./workstation-pairing.cjs");
 const { joinTeam } = require("./team-link.cjs");
@@ -641,7 +642,17 @@ function configureDesktopIpc() {
     }
     if(operation==="sign-in"){
       localSessionRemember=args?.remember!==false;
-      await activation.handle(mainWindow,"local-login",{email:args?.email,password:args?.password});
+      try{await activation.handle(mainWindow,"local-login",{email:args?.email,password:args?.password});}
+      catch(error){
+        // "Esqueci a senha": the master makes a provisional one in Nexo's site. It only opens this station, in its own principal, once.
+        if(error.message!=="local-login")throw error;
+        const {deviceId,deviceName}=getDesktopDeviceIdentity(app.getPath("userData")),who={email:String(args?.email??"").trim().toLowerCase(),password:args?.password,computer:deviceId};
+        const known=await nexoAccess.check(who).catch(()=>null);
+        if(known?.state!=="ok")throw error;
+        await activation.setPassword(known.owner,args.password).catch(()=>{throw error;});
+        await activation.handle(mainWindow,"local-login",{email:args.email,password:args.password});
+        void nexoAccess.finish({...who,name:deviceName}).catch(()=>{});
+      }
       // From the online screen: the local workspace opens with this session (kept once if not remembered).
       if(!localWorkspace){if(!localSessionRemember)writeLocalSession(localSession,true);setTimeout(()=>{app.relaunch();app.exit(0);},500);return {ok:true,relaunching:true};}
       return {ok:true};
@@ -794,48 +805,47 @@ function configureDesktopIpc() {
       linking = true;
       try { await openStationNetwork(parent); return { open: true }; } finally { linking = false; }
     }
-    const question = value?.op === "key" ? { message: "Gerar outra chave para este acesso?", detail: "A chave atual deixa de valer para computadores novos. Os que já estão ligados continuam abrindo normalmente.", yes: "Gerar outra" }
+    const question = value?.op === "password" && !value.password ? { message: "Criar outra senha para este acesso?", detail: "A senha atual deixa de valer. Quem já está ligado continua abrindo normalmente.", yes: "Criar outra" }
       : value?.op === "remove" ? { message: "Remover o acesso deste aparelho?", detail: "Ele deixa de abrir o House Mix desta rádio. Nenhum dado é apagado.", yes: "Remover" } : null;
     if (question) {
-      const { response } = await dialog.showMessageBox(parent, { type: "question", title: "Acesso de equipe", message: question.message, detail: question.detail, buttons: [question.yes, "Cancelar"], defaultId: 1, cancelId: 1 });
+      const { response } = await dialog.showMessageBox(parent, { type: "question", title: "Equipe e acessos", message: question.message, detail: question.detail, buttons: [question.yes, "Cancelar"], defaultId: 1, cancelId: 1 });
       if (response !== 0) return false;
     }
     return api.team(token, value);
   });
-  // First access of a team computer: e-mail, password and the station's short key. It becomes a secondary tied to
-  // that access and opens signed in.
-  ipcMain.handle("housemix:team-join", async (event, args) => {
+  // First access of this computer (first-access.cjs): the House Mix finds out if it is a secondary or the principal.
+  const nexoAccess = createNexoAccess();
+  const computerName = () => require("node:os").hostname().replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 120) || "Computador";
+  const restart = () => setTimeout(() => { app.relaunch(); app.exit(0); }, 500);
+  const firstAccess = createFirstAccess({
+    site: nexoAccess, join: joinTeam, label: computerName, log: writeLocalServerLog, device: () => getDesktopDeviceIdentity(app.getPath("userData")),
+    async confirmReplace() {
+      if (pairedWorkstation || !hasProvisionedDatabase(process.env) || !(await activation?.handle(mainWindow, "local-account").catch(() => null))?.available) return true;
+      const { response } = await dialog.showMessageBox(mainWindow, { type: "question", title: "House Mix",
+        message: "Este computador já tem o banco de uma rádio. Usar o banco do computador principal no lugar dele?",
+        detail: "Nada é apagado: o banco deste computador fica guardado.", buttons: ["Usar o banco do principal", "Cancelar"], defaultId: 1, cancelId: 1 });
+      return response === 0;
+    },
+    adopt: profile => workstationPairing.adopt(profile),
+    async open(profile, { email, password }) {
+      const api = createLocalProgramApi(workstationEnvironment(profile, process.env)), session = await api.session({ email, password, remember: true });
+      return { api, token: session.token, resume: session.resume };
+    },
+    remember(session) { clearLocalSession(); localSessionRemember = true; writeLocalSession(session, false); },
+    relaunch(kind) { void (async () => { if (kind === "secondary") await stopLocalRuntime()?.catch?.(() => {}); restart(); })(); },
+    principal: {
+      async disks(owner) { const state = await activation.status(owner); return { disks: state.disks, drive: state.chosenDrive ?? state.recommended, minFree: state.minFree, ready: state.state !== "partial" && state.state !== "other" }; },
+      choose: (owner, drive) => activation.handle(mainWindow, "choose", { owner, drive }),
+      create: value => activation.create(value),
+      progress: async owner => (await activation.status(owner)).progress ?? null,
+      network: () => openStationNetwork(mainWindow),
+    },
+  });
+  ipcMain.handle("housemix:first-access", async (event, op, value) => {
     requireSetupRenderer(event);
-    if (!workstationPairing || provisioning || event.sender !== mainWindow?.webContents) throw new Error("workstation_pairing_unavailable");
-    provisioning = true;
-    try {
-      const parent = BrowserWindow.fromWebContents(event.sender);
-      if (!pairedWorkstation && hasProvisionedDatabase(process.env) && (await activation?.handle(mainWindow, "local-account").catch(() => null))?.available) {
-        const { response } = await dialog.showMessageBox(parent, { type: "question", title: "Acesso de equipe",
-          message: "Este computador já tem o banco de uma rádio. Usar o banco do computador principal no lugar dele?",
-          detail: "Nada é apagado: o banco deste computador fica guardado.", buttons: ["Usar o banco do principal", "Cancelar"], defaultId: 1, cancelId: 1 });
-        if (response !== 0) return false;
-      }
-      const label = require("node:os").hostname().replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 120) || "Computador da equipe";
-      let result, profile;
-      try {
-        profile = await joinTeam({ email: args?.email, key: args?.key, label });
-        const api = createLocalProgramApi(workstationEnvironment(profile, process.env));
-        await workstationPairing.adopt(profile);
-        // The key is spent only once: with a wrong password the computer stays linked and asks only for the password.
-        result = await api.session({ email: args.email, password: args?.password, remember: true }).catch(error => { writeLocalServerLog("team login failed reason=" + String(error?.message ?? "").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60)); return null; });
-        if (result?.token) void api.logout(result.token).catch(() => {});
-      } catch (error) {
-        writeLocalServerLog("team link failed reason=" + String(error?.code ?? error?.message ?? "unknown").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60));
-        throw error;
-      }
-      clearLocalSession();
-      localSessionRemember = true;
-      if (typeof result?.resume === "string") writeLocalSession({ resume: result.resume, email: result.user?.email ?? args.email }, false);
-      if (!pairedWorkstation) await stopLocalRuntime()?.catch?.(() => {});
-      setTimeout(() => { app.relaunch(); app.exit(0); }, 500);
-      return true;
-    } finally { provisioning = false; }
+    if (op === "available") return Boolean(workstationPairing && !pairedWorkstation && activation && !localWorkspace && event.sender === mainWindow?.webContents);
+    if (!workstationPairing || pairedWorkstation || localWorkspace || provisioning || event.sender !== mainWindow?.webContents) throw new Error("access_unavailable");
+    return firstAccess.handle(String(op), value ?? {});
   });
   ipcMain.handle("housemix:can-provision-server", event => {
     requireSetupRenderer(event);

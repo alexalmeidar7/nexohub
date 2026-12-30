@@ -26,6 +26,8 @@ export async function hashOperatorPassword(password) {
   return `${PREFIX}:${salt.toString("hex")}:${key.toString("hex")}`;
 }
 
+/** The two parts of a verifier, for the proof of a computer that is entering the station (team-access.mjs). */
+export const verifierParts = verifier => { const match = /^scrypt-v1:([0-9a-f]{32}):([0-9a-f]{64})$/.exec(String(verifier ?? "")); return match && { salt: match[1], secret: Buffer.from(match[2], "hex") }; };
 export async function verifyOperatorPassword(password, verifier) {
   if (typeof password !== "string" || password.length > STRONG_PASSWORD_MAX ||
       typeof verifier !== "string") return false;

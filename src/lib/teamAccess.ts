@@ -1,7 +1,7 @@
 // The team accesses of the station (offline House Mix): what each function may open and what it is called.
 export type TeamProfile = "locutor" | "recepcao" | "producao" | "comercial" | "opec" | "vmix" | "player";
 export type TeamDevice = { id: string; label: string; online: boolean; since: string; used?: string | null };
-export type TeamCard = { profile: TeamProfile; email: string; key: string; modules: string[]; computers: TeamDevice[] };
+export type TeamCard = { profile: TeamProfile; email: string; password: string; modules: string[]; computers: TeamDevice[] };
 export type TeamList = { online: { enabled: boolean; state: "off" | "starting" | "on" | "error"; reason: string | null; host: string | null } | null; profiles: TeamCard[]; devices: (TeamDevice & { email: string | null; waiting: boolean })[] };
 
 export const TEAM_NAMES: Record<TeamProfile, { name: string; about: string; color: string }> = {
@@ -10,9 +10,11 @@ export const TEAM_NAMES: Record<TeamProfile, { name: string; about: string; colo
   producao: { name: "Produção", about: "Conteúdo e pauta", color: "#D98200" },
   comercial: { name: "Comercial", about: "Vendas e patrocínios", color: "#16A34A" },
   opec: { name: "OPEC", about: "Programação comercial", color: "#DB2777" },
-  vmix: { name: "vMix Control", about: "Programa separado do vMix Control", color: "#0055FF" },
-  player: { name: "Player", about: "Programa separado do Player", color: "#0F766E" },
+  vmix: { name: "vMix Control", about: "Quem corta", color: "#0055FF" },
+  player: { name: "Player", about: "Tela com a programação", color: "#0F766E" },
 };
+/** What goes in the computer of each one (page Downloads). */
+export const TEAM_PROGRAMS: Record<TeamProfile, string> = { locutor: "House Mix Locutor", recepcao: "House Mix Desktop", producao: "House Mix Desktop", comercial: "House Mix Desktop", opec: "House Mix Desktop", vmix: "House Mix vMix Control", player: "House Mix Player" };
 /** These open one program only: there is nothing to choose. */
 export const TEAM_FIXED: ReadonlySet<TeamProfile> = new Set(["vmix", "player"]);
 /** Only functions that open in the offline House Mix. */
@@ -35,24 +37,20 @@ export const teamPages = (modules: string[]) => new Set([...modules.map(key => k
 export const isTeamEmail = (value: string) => /^(?:locutor|recepcao|producao|comercial|opec|vmix|player)\.[a-z0-9]{1,63}@housemix\.net$/.test(value.trim().toLowerCase());
 /** The function of a team e-mail; null for the station's own login. */
 export const teamOf = (email: string | null | undefined) => email && isTeamEmail(email) ? email.trim().toLowerCase().split(".")[0] as TeamProfile : null;
-/** Typed key as K7M4-P2X9. */
-export function formatTeamKey(value: string) {
-  const text = value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
-  return text.length > 4 ? text.slice(0, 4) + "-" + text.slice(4) : text;
-}
-export const accessMessage = (card: TeamCard) => `Acesso ${TEAM_NAMES[card.profile].name} do House Mix\n\nE-mail: ${card.email}\nSenha: a mesma da rádio\nChave: ${card.key}\n\nA chave só é pedida na primeira vez em cada computador, dentro da rádio.`;
+/** The message for who is going to use it. Without a card, the one of the whole station: its password is never written. */
+export const accessMessage = (card: TeamCard | null, owner = "") => `Acesso do House Mix${card ? ", " + TEAM_NAMES[card.profile].name : ""}\n\n1. Baixe e instale o ${card ? TEAM_PROGRAMS[card.profile] : "House Mix Desktop"}.\n2. Entre com:\n${card ? card.email : owner}\n${card ? card.password : "a senha da rádio"}\n3. Coloque seu nome e avatar.\n\nO programa encontra a rádio sozinho.`;
 export function teamJoinMessage(reason: unknown) {
   const text = String((reason as Error)?.message ?? reason);
-  if (text.includes("team_key_format")) return "A chave tem 8 letras e números, como K7M4-P2X9. Confira no computador principal.";
-  if (text.includes("team_email")) return "Use o e-mail de equipe que está no computador principal, em Configurações.";
-  if (text.includes("team_refused")) return "O e-mail ou a chave não conferem. Copie de novo no computador principal, em Configurações, Acesso de equipe.";
-  if (text.includes("team_locked")) return "Muitas tentativas com a chave errada. Aguarde 10 minutos e tente de novo.";
-  if (text.includes("remote_not_found")) return "Este computador está fora da rede da rádio, e o acesso de fora está desligado lá. No computador principal, ligue o House Mix Online em Configurações, Computadores e acesso de equipe.";
+  if (text.includes("team_email")) return "Este programa abre com o acesso dele. O e-mail está no computador principal, em Configurações, Equipe e acessos.";
+  if (text.includes("team_refused")) return "O e-mail ou a senha não conferem. Confira na mensagem que você recebeu, ou no computador principal, em Configurações, Equipe e acessos.";
+  if (text.includes("team_old_principal")) return "O computador principal está com uma versão anterior do House Mix. Atualize o principal e tente de novo.";
+  if (text.includes("team_locked")) return "Muitas tentativas com a senha errada. Aguarde 10 minutos e tente de novo.";
+  if (text.includes("remote_not_found")) return "Não encontrei o computador principal. Na rádio: confira se ele está ligado, com o House Mix aberto e na mesma rede. Fora da rádio: ligue lá o House Mix Online, em Configurações, Equipe e acessos.";
   if (/remote_(?:offline|unreachable)/.test(text)) return "O computador principal da rádio não respondeu. Confira se ele está ligado, com o House Mix aberto e com internet.";
   if (text.includes("remote_refused")) return "A rádio não autorizou este computador.";
   if (text.includes("remote_many")) return "Muitas tentativas. Aguarde 15 minutos e tente de novo.";
-  if (text.includes("invalid_credentials")) return "A senha não confere. Use a senha da rádio.";
+  if (text.includes("invalid_credentials")) return "A senha não confere. Confira no computador principal, em Configurações, Equipe e acessos.";
   if (text.includes("team_not_found")) return "Não encontrei o computador principal. Na rádio: confira se ele está ligado e se a rede da rádio está aberta em Configurações. Fora da rádio: ligue lá o House Mix Online.";
   if (text.includes("team_station_not_ready")) return "O computador principal ainda não terminou de carregar os dados da rádio.";
-  return "Não foi possível entrar com a chave. Tente de novo.";
+  return "Não foi possível entrar. Tente de novo.";
 }

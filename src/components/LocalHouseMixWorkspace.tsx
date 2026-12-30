@@ -20,6 +20,7 @@ import ModulePageSkeleton from "./skeletons/ModulePageSkeleton";
 import {useLocalCommercial} from "@/hooks/useLocalCommercial";
 import {setLocalStationDatabase} from "@/lib/stationDatabaseService";
 import LoginScreen from "./LoginScreen";
+import DayGate from "./access/DayGate";
 import {supabase} from "@/integrations/supabase/client";
 import {LocalStationAuth} from "@/hooks/useAuth";
 import {installLocalSupabase,localStationRequest} from "@/lib/localSupabase";
@@ -409,7 +410,7 @@ export default function LocalHouseMixWorkspace(){
     setPage(target);
   };
   const programsReady=programState==="ready"&&request;
-  return <div data-app-shell className="h-screen flex flex-col animate-fade-in overflow-hidden relative"
+  return <>{programLogins>0&&!isOnline()&&desktop?.teamAccess&&<DayGate desktop={desktop} email={email} isPrincipal={badge==="P"} access={team?TEAM_NAMES[team.profile].name:undefined}/>}<div data-app-shell className="h-screen flex flex-col animate-fade-in overflow-hidden relative"
     style={{backgroundColor:"#080d18",backgroundImage:page==="dashboard"?"radial-gradient(ellipse at 15% 0%, rgba(0,101,249,0.22), transparent 42%), radial-gradient(ellipse at 100% 100%, rgba(0,66,163,0.18), transparent 45%)":"none"}}>
     {!allowed&&badge==="P"&&desktop?.teamAccess&&<OnlineApproval team={desktop.teamAccess}/>}
     {phone&&page==="dashboard"&&<OnlineMobileHome station={stationName} access={team?TEAM_NAMES[team.profile].name:boundTeam?"":"Login da rádio"} pages={allowed??new Set()} onOpen={navigate} onSignOut={signOut}/>}
@@ -512,5 +513,5 @@ export default function LocalHouseMixWorkspace(){
       </Suspense></div>:<ServerReturnNotice/>}
     </HouseMixWindow>)}
     {page==="dashboard"&&!phone&&<WindowDock pages={waiting} music={readerStatus} onOpen={navigate} onClose={close}/>}
-  </div>;
+  </div></>;
 }

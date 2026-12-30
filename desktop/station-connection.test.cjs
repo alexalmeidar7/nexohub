@@ -23,7 +23,7 @@ const folder = t => { const root = fs.mkdtempSync(path.join(os.tmpdir(), "lig-")
 test("first time outside: asks, waits for the owner, opens and is remembered", async t => {
   const directory = folder(t), news = [], { asked, remote } = outside(), make = () => createStationConnection({ directory, encryption, label: "PC (vMix Control)", profiles: ["vmix"], stationEmail: true, remote, notify: value => news.push(value), join: async () => { throw new Error("team_not_found"); } });
   const connection = make(); await connection.load();
-  assert.equal(await connection.join({ email: "vmix.radio@housemix.net", password: "certa", key: "K7M4-P2X9" }), "internet");
+  assert.equal(await connection.join({ email: "vmix.radio@housemix.net", password: "certa", }), "internet");
   assert.deepEqual(news[0], { waiting: { station: "Rádio" } }); assert.equal(connection.profile.online, HOST); assert.equal(connection.remembered().resume, "volta");
   const site = asked.find(([url]) => url.includes("r=onde")); assert.ok(!JSON.stringify(site).includes("certa"), "the password never goes to the site");
   assert.ok(!fs.readFileSync(path.join(directory, "workstation-pairing.enc"), "utf8").includes("certa"));
@@ -32,7 +32,7 @@ test("first time outside: asks, waits for the owner, opens and is remembered", a
 test("outside: wrong password, refused, unknown station and another function", async t => {
   const make = options => createStationConnection({ directory: folder(t), encryption, label: "PC", profiles: ["vmix"], stationEmail: true, remote: outside(options).remote, join: async () => { throw new Error("team_not_found"); } });
   await assert.rejects(make().join({ email: "dono@radio.com", password: "x" }), /invalid_credentials/); await assert.rejects(make({ states: ["waiting", "refused"] }).join({ email: "dono@radio.com", password: "certa" }), /remote_refused/);
-  await assert.rejects(make({ radios: [] }).join({ email: "dono@radio.com", password: "certa" }), /remote_not_found/); await assert.rejects(make({ radios: [] }).join({ email: "vmix.radio@housemix.net", password: "certa", key: "K7M4-P2X9" }), /team_not_found/);
+  await assert.rejects(make({ radios: [] }).join({ email: "dono@radio.com", password: "certa" }), /remote_not_found/); await assert.rejects(make({ radios: [] }).join({ email: "vmix.radio@housemix.net", password: "certa" }), /remote_not_found/);
   await assert.rejects(make().join({ email: "locutor.radio@housemix.net", password: "certa" }), /team_email/); await assert.rejects(make({ radios: [{ endereco: "evil.com" }] }).join({ email: "dono@radio.com", password: "certa" }), /remote_not_found/);
   const wrong = make({ states: ["waiting"] }), going = wrong.join({ email: "dono@radio.com", password: "certa" }); wrong.cancel(); await assert.rejects(going, /remote_cancelled/);
 });

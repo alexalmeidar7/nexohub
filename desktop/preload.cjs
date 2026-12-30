@@ -52,7 +52,7 @@ contextBridge.exposeInMainWorld("houseMixDesktop", Object.freeze({
   pairWorkstation: code => ipcRenderer.invoke("housemix:pair-workstation", code),
   stationLink: operation => ipcRenderer.invoke("housemix:station-link", operation),
   teamAccess: value => ipcRenderer.invoke("housemix:team-access", value),
-  teamJoin: value => ipcRenderer.invoke("housemix:team-join", value),
+  firstAccess: (op, value) => ipcRenderer.invoke("housemix:first-access", op, value),
   getLocalServerStatus: () => ipcRenderer.invoke("housemix:local-server-status"),
   onLocalServerStatus: callback => {
     const listener = (_event, status) => callback(status);

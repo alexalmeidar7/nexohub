@@ -1,0 +1,65 @@
+/* First access, "Oi, Juliana" and the accesses of the team: one look, over anything the page around brings. */
+.acx { box-sizing: border-box; font-family: Montserrat, system-ui, sans-serif; color: #fff; text-align: left; }
+.acx * { box-sizing: border-box; text-transform: none !important; letter-spacing: normal !important; }
+.acx h1, .acx h2, .acx h3, .acx p { margin: 0; font-family: Montserrat, system-ui, sans-serif !important; }
+.acx h1, .acx h2 { color: #fff !important; }
+.acx button { font-family: inherit; cursor: pointer; }
+.acx button:disabled { cursor: default; opacity: .5; }
+.acx :is(button, input, a):focus-visible { outline: 3px solid #7fb0ff !important; outline-offset: 3px; }
+.acx-full { position: fixed; z-index: 9000; inset: 0; display: flex; overflow: auto; background: #060b18; }
+.acx-page { display: flex; flex-direction: column; gap: 32px; width: 100%; max-width: 1180px; min-height: 100%; margin: 0 auto; padding: 40px 56px; }
+.acx-top { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 48px; }
+.acx-logo { width: 190px; height: auto; }
+.acx-body { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 28px; }
+.acx-foot { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 56px; }
+.acx h1 { font-size: 34px; font-weight: 800; line-height: 1.2; }
+.acx-sub { max-width: 760px; margin-top: 10px !important; font-size: 17px; font-weight: 500; line-height: 1.5; color: #a9b8d6 !important; }
+.acx .acx-main { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 56px; padding: 0 36px; border: 0; border-radius: 28px; background: #0055ff !important; font-size: 17px; font-weight: 800; color: #fff !important; }
+.acx .acx-main:hover:not(:disabled) { background: #1b68ff !important; }
+.acx .acx-link { min-height: 44px; padding: 0; border: 0; background: none !important; font-size: 15px !important; font-weight: 700; color: #a9c6ff !important; }
+.acx-steps { display: flex; gap: 28px; margin: 0; padding: 0; list-style: none; font-size: 14px; font-weight: 600; color: #a9b8d6; }
+.acx-steps li { display: flex; align-items: center; gap: 10px; }
+.acx-steps b { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 14px; background: #17233f; font-size: 13px; font-weight: 800; }
+.acx-steps [aria-current] { font-weight: 800; color: #fff; } .acx-steps [aria-current] b { background: #0055ff; } .acx-steps [data-done] b { background: #1f3f8a; color: #fff; }
+.acx-split { display: flex; width: 100%; min-height: 100%; }
+.acx-side { display: flex; flex-direction: column; justify-content: space-between; gap: 40px; width: 42%; max-width: 560px; padding: 56px; background: #0b2a6b; }
+.acx-side strong { font-size: 36px; font-weight: 800; line-height: 1.18; } .acx-side p { margin-top: 16px; font-size: 17px; font-weight: 500; line-height: 1.5; color: #cfddfb; }
+.acx-form { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 22px; max-width: 640px; margin: 0 auto; padding: 48px 56px; }
+.acx-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; font-size: 14px; font-weight: 700; color: #cfddfb; }
+.acx .acx-field input { width: 100%; height: 56px !important; padding: 0 18px !important; border: 1px solid #3a4d7a !important; border-radius: 12px !important; background: #0e1730 !important; box-shadow: none !important; font: 600 17px Montserrat, sans-serif !important; color: #fff !important; -webkit-text-fill-color: #fff; caret-color: #fff; }
+.acx .acx-field input:-webkit-autofill { -webkit-box-shadow: 0 0 0 60px #0e1730 inset !important; }
+.acx-pass { position: relative; display: block; } .acx .acx-pass input { padding-right: 56px !important; }
+.acx .acx-eye { position: absolute; top: 6px; right: 6px; display: grid; width: 44px; height: 44px; place-items: center; border: 0; border-radius: 10px; background: none !important; color: #cfddfb !important; }
+.acx-error { padding: 14px 18px; border-radius: 14px; background: #3a2a08; font-size: 15px; font-weight: 600; line-height: 1.45; color: #ffd98a !important; }
+.acx-card { padding: 20px 24px; border: 1px solid #263659; border-radius: 20px; background: #0e1730; }
+.acx-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; }
+.acx-cards .acx-card { display: flex; flex-direction: column; gap: 12px; font-size: 18px; font-weight: 700; line-height: 1.35; } .acx-cards small { font-size: 15px; font-weight: 500; line-height: 1.45; color: #cfddfb; }
+.acx .acx-pick { display: flex; flex-direction: column; gap: 8px; padding: 24px; border: 2px solid #263659; border-radius: 20px; background: #0e1730 !important; text-align: left; font-size: 16px; font-weight: 500; color: #cfddfb !important; }
+.acx .acx-pick b { font-size: 26px; font-weight: 800; color: #fff; } .acx .acx-pick[aria-pressed="true"] { border-color: #4d8dff; background: #0b2a6b !important; }
+.acx-avatar { display: grid; flex: none; overflow: hidden; place-items: center; border-radius: 50%; font-weight: 800; color: #fff; } .acx-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.acx-list { display: flex; flex-direction: column; gap: 10px; max-height: 46vh; overflow-y: auto; }
+.acx-pc { display: flex; align-items: center; gap: 18px; padding: 10px 22px; border: 2px solid #1c2a4b; border-radius: 18px; background: #0e1730; } .acx-pc[data-new] { border-color: #4d8dff; background: #0b2a6b; }
+.acx-pc > div { flex: 1; min-width: 0; } .acx-pc strong { display: block; overflow: hidden; font-size: 18px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; } .acx-pc span { font-size: 14px; font-weight: 500; color: #cfddfb; } .acx-pc em { font-size: 14px; font-style: normal; font-weight: 700; color: #cfddfb; } .acx-pc em[data-on] { color: #8fe3c1; }
+.acx-bar { overflow: hidden; height: 10px; border-radius: 5px; background: #17233f; } .acx-bar i { display: block; height: 100%; border-radius: 5px; background: #0055ff; transition: width .6s; }
+.acx-row { display: flex; align-items: center; gap: 18px; min-height: 52px; font-size: 18px; font-weight: 700; } .acx-row > b { display: grid; flex: none; width: 32px; height: 32px; place-items: center; border: 2px solid #3a4d7a; border-radius: 16px; font-size: 18px; font-weight: 800; }
+.acx-row span { flex: 1; } .acx-row small { font-size: 15px; font-weight: 600; color: #a9b8d6; } .acx-row[data-state="wait"] span { color: #a9b8d6; } .acx-row[data-state="ok"] > b { border: 0; background: #0055ff; } .acx-row[data-state="now"] > b { border: 4px solid #4d8dff; border-right-color: #1a2747; animation: acx-turn 1s linear infinite; } .acx-row[data-state="bad"] > b { border: 0; background: #ffb020; color: #1a1200; } .acx-row[data-state="bad"] small { color: #ffcf70; }
+@keyframes acx-turn { to { transform: rotate(360deg); } }
+.acx-person { display: flex; align-items: center; gap: 56px; } .acx-person > figure { display: flex; flex: none; flex-direction: column; align-items: center; gap: 18px; width: 240px; margin: 0; font-size: 22px; font-weight: 800; line-height: 1.25; text-align: center; overflow-wrap: anywhere; } .acx-person > div { display: flex; flex: 1; flex-direction: column; gap: 22px; min-width: 0; }
+.acx-looks { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; } .acx .acx-photo { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 20px; border: 1px solid #3a4d7a; border-radius: 24px; background: #0e1730 !important; font-size: 15px; font-weight: 700; color: #fff !important; }
+.acx .acx-color { width: 48px; height: 48px; padding: 0; border: 3px solid transparent; border-radius: 24px; background-clip: padding-box; } .acx .acx-color[aria-pressed="true"] { border-color: #fff; }
+.acx-link-draw { display: flex; align-items: flex-start; gap: 24px; } .acx-link-draw > div { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 180px; text-align: center; font-size: 18px; font-weight: 800; } .acx-link-draw small { font-size: 14px; font-weight: 600; color: #a9b8d6; }
+.acx-link-draw > i { display: flex; flex: 1; align-items: center; height: 96px; } .acx-link-draw > i::before, .acx-link-draw > i::after { flex: 1; height: 4px; background: #4d8dff; content: ""; } .acx-link-draw > i > b { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 24px; background: #0055ff; } .acx-link-draw[data-bad] > i::before, .acx-link-draw[data-bad] > i::after { background: #3a4d7a; } .acx-link-draw[data-bad] > i > b { background: #ffb020; font-size: 24px; font-weight: 800; color: #1a1200; }
+.acx-db { display: grid; width: 96px; height: 96px; place-items: center; border-radius: 48px; background: #1f3f8a; }
+.acx-hello { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 20px; width: 100%; max-width: 440px; margin: 0 auto; text-align: center; } .acx-hello > .acx-main, .acx-hello > .acx-field { width: 100%; } .acx-hello > .acx-field { text-align: left; } .acx-hello > p { font-size: 16px; font-weight: 600; color: #a9b8d6; }
+.acx-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 18px; max-height: 48vh; overflow-y: auto; padding: 4px; } .acx .acx-who { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 22px 14px; border: 2px solid #1c2a4b; border-radius: 20px; background: #0e1730 !important; font-size: 18px; font-weight: 800; color: #fff !important; } .acx .acx-who small { font-size: 14px; font-weight: 600; color: #cfddfb; } .acx .acx-who[aria-pressed="true"] { border-color: #4d8dff; background: #0b2a6b !important; }
+.acx-live { display: inline-flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; } .acx-live::before { width: 12px; height: 12px; border-radius: 6px; background: #4dd6a0; content: ""; }
+/* In the settings of the principal. */
+.acx-team { display: flex; overflow: hidden; border-radius: 24px; background: #060b18; } .acx-team > section { flex: 1; min-width: 0; padding: 36px; } .acx-team h2 { font-size: 26px; font-weight: 800; line-height: 1.25; } .acx-team h2 + p { margin-top: 8px; font-size: 16px; font-weight: 500; color: #a9b8d6; }
+.acx-functions { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; margin-top: 22px; } .acx .acx-function { min-height: 84px; padding: 14px 18px !important; border: 2px solid #1c2a4b; border-radius: 16px !important; background: #0e1730 !important; text-align: left; font-size: 14px !important; font-weight: 500 !important; line-height: 1.35; color: #cfddfb !important; } .acx .acx-function b { display: block; margin-bottom: 4px; font-size: 17px; font-weight: 800; color: #fff; } .acx .acx-function[aria-pressed="true"] { border-color: #4d8dff; background: #0b2a6b !important; }
+.acx-team > aside { display: flex; flex-direction: column; justify-content: center; gap: 18px; width: 380px; padding: 36px; background: #0b2a6b; } .acx-team > aside > p { font-size: 15px; font-weight: 500; line-height: 1.45; color: #cfddfb; }
+.acx-paper { display: flex; flex-direction: column; gap: 14px; padding: 22px; border-radius: 18px; background: #fff; color: #101a33; } .acx-paper small { display: block; font-size: 13px; font-weight: 600; color: #4a5878; } .acx-paper b { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; } .acx-paper b[data-big] { font-size: 23px; font-weight: 800; }
+.acx .acx-white { min-height: 52px; border: 0; border-radius: 26px; background: #fff !important; font-size: 16px !important; font-weight: 800; color: #0b2a6b !important; } .acx-two { display: flex; justify-content: space-between; gap: 12px; } .acx .acx-two .acx-link { color: #cfe0ff !important; }
+.acx-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 24px; margin-top: 22px; } .acx .acx-groups h3 { margin: 0 0 10px; font-size: 15px; font-weight: 700; color: #a9c6ff !important; } .acx-groups .acx-pc { margin-bottom: 10px; padding: 12px 18px; } .acx-groups .acx-pc strong { font-size: 17px; }
+@media (max-width: 900px) { .acx-split, .acx-team { flex-direction: column; } .acx-side { width: 100%; max-width: none; padding: 32px; } .acx-side strong { font-size: 26px; } .acx-team > aside { width: 100%; } .acx-page { padding: 28px 24px; } .acx-person { flex-direction: column; align-items: stretch; gap: 24px; } .acx-person > figure { width: 100%; } .acx-steps li:not([aria-current]) { font-size: 0; } }
+@media (max-height: 760px) { .acx-page { gap: 20px; padding-top: 24px; padding-bottom: 24px; } .acx-body { gap: 20px; } .acx h1 { font-size: 28px; } }
+@media (prefers-reduced-motion: reduce) { .acx-row[data-state="now"] > b { animation-duration: 4s; } }

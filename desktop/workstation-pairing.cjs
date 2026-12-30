@@ -66,12 +66,12 @@ function createWorkstationPairing({ filename, encryption, discover = discoverLoc
       for (const path of [filename, recoveryFile]) await unlink(path).catch(error => { if (error.code !== "ENOENT") throw error; });
     },
     pendingAttempt,
-    // A computer already accepted by the principal with a team key (team-link.cjs).
+    // A computer already accepted by the principal with e-mail and password (team-link.cjs).
     async adopt(profile) {
       if (inFlight) throw Error("workstation_pairing_in_progress");
       inFlight = true;
       try {
-        if (profile?.status !== "paired" || !(profile.online || /^[a-z]{3,20}$/.test(profile.team ?? ""))) throw Error("invalid_pairing_profile");
+        if (profile?.status !== "paired" || profile.team !== undefined && !/^(?:locutor|recepcao|producao|comercial|opec|vmix|player)$/.test(profile.team)) throw Error("invalid_pairing_profile");
         await save(validateProfile({ ...profile, ...(profile.certificate ? { certificate: certificatePem(profile.certificate) } : {}) }));
         await unlink(recoveryFile).catch(() => {});
       } finally { inFlight = false; }

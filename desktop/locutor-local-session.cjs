@@ -110,6 +110,8 @@ function createLocutorLocalSession(api, profile, watch) {
           result = await api.vmixKeys(token, value);
         } else if (operation === "presenter-swap") {
           result = await api.presenterSwap(token, value);
+        } else if (operation === "people" || operation === "person") {
+          result = await api.team(token, { ...value, op: operation });
         } else if (operation === "vmix-scores") {
           result = await api.vmixScores(token);
         } else throw Error("invalid_locutor_local_operation");

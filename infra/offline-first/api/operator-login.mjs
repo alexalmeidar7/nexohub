@@ -13,9 +13,13 @@ async function accountEmail(sql, tenantId, email) {
     AND regexp_replace(lower(t.slug), '[^a-z0-9]', '', 'g') = ${code}`;
   return row?.email ?? email;
 }
-// A team account (team-access.mjs) has no password of its own: it uses the station owner's.
+/** The password of a team is typed by many hands: capitals, accents, spaces and the hyphen do not matter. */
+export const teamPassword = value => String(value ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+// A team account (team-access.mjs) has the password of its function; the owner's opens it too.
 async function samePassword(tx, tenantId, row, password) {
   if (!row.user_subject.startsWith("equipe:")) return verifyOperatorPassword(password, row.password_verifier);
+  const [own] = await tx`SELECT access_key FROM housemix_team_access WHERE tenant_id = ${tenantId} AND profile = ${row.user_subject.slice(7)}`, typed = teamPassword(password);
+  if (own && typed.length >= 8 && crypto.timingSafeEqual(digest(typed), digest(teamPassword(own.access_key)))) return true;
   for (const owner of await tx`SELECT password_verifier FROM local_operator_accounts WHERE tenant_id = ${tenantId} AND role = 'owner' AND status = 'active' ORDER BY created_at LIMIT 5`) {
     if (await verifyOperatorPassword(password, owner.password_verifier)) return true;
   }

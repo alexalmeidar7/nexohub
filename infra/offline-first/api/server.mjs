@@ -37,6 +37,7 @@ import { registerFeedRoute } from "./feed-route.mjs";
 import { startMusicCleaning } from "./music-cleaning.mjs";
 import { registerVmixScores } from "./vmix-scores.mjs";
 import { registerVmixKeys } from "./vmix-keys.mjs";
+import { registerStationPeople } from "./station-people.mjs";
 import { registerPresenterSwap } from "./presenter-swap.mjs";
 import { registerSocial } from "./social-routes.mjs";
 import { registerVmixCommand } from "./vmix-command.mjs";
@@ -233,6 +234,7 @@ let master = null;
 // House Mix Online: off until the owner turns it on, in the principal.
 const online = process.env.HOUSEMIX_ENABLE_LOCAL_PROGRAMS === "true" && process.env.HOUSEMIX_ENABLE_LOCAL_MUSIC === "true" && process.env.HOUSEMIX_ONLINE !== "false" ? createOnlineStation(db, app, {
   ...(process.env.HOUSEMIX_MASTER_URL ? { url: process.env.HOUSEMIX_MASTER_URL } : {}), attach: attachOnlineRealtime, onError: reason => console.warn("House Mix online: " + reason) }) : null;
+registerStationPeople(app, db, authenticateDevice, resolveOperatorSession, { isOnline: (tenant, id) => distribution.devices(tenant).includes(id) });
 registerTeamAccess(app, db, authenticateDevice, resolveOperatorSession, {
   online,
   certificate: lanTls?.cert ? crypto.createHash("sha256").update(new crypto.X509Certificate(lanTls.cert).raw).digest("hex") : null,

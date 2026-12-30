@@ -11,5 +11,5 @@ export async function activateFromPackage(db,input,report){
   const accessToken=[b64({alg:"none",typ:"JWT"}),b64({sub:input.owner,role:"authenticated",iss:origin+"/auth/v1",exp:Math.floor(Date.now()/1000)+6*3600}),"pacote-local"].join(".");
   const {package:_omit,...rest}=input;
   return activate(db,{...rest,origin,apiKey:"sb_publishable_pacote_local",accessToken},report,packageReader(pkg,{deviceId:input.deviceId}),packageRequest(pkg),
-    {skip:new Set((pkg.manifest.skipped??[]).map(x=>x.url)),allowDeferredMedia:true});
+    {skip:new Set((pkg.manifest.skipped??[]).map(x=>x.url)),allowDeferredMedia:true,allowEmpty:pkg.identity.empty===true});
 }

@@ -82,6 +82,8 @@ function createModuleStation({ connection, send, setTimer = setTimeout, clearTim
       if (operation === "join-cancel") return connection.cancel();
       if (operation === "login") { const result = await open({ email: value?.email, password: value?.password }); follow(); return result; }
       if (operation === "resume") { const result = await resume(); follow(); return result; }
+      // How this computer appears for the team.
+      if (operation === "people" || operation === "person") return run(used => main().team(used, { ...value, op: operation }));
       if (operation === "logout") return this.logout();
       throw new Error("invalid_module_operation");
     },
