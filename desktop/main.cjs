@@ -835,7 +835,8 @@ function configureDesktopIpc() {
     relaunch(kind) { void (async () => { if (kind === "secondary") await stopLocalRuntime()?.catch?.(() => {}); restart(); })(); },
     principal: {
       async disks(owner) { const state = await activation.status(owner); return { disks: state.disks, drive: state.chosenDrive ?? state.recommended, minFree: state.minFree, ready: state.state !== "partial" && state.state !== "other" }; },
-      choose: (owner, drive) => activation.handle(mainWindow, "choose", { owner, drive }),
+      // A second try after a stop: the disk was already chosen and its folders exist.
+      choose: async (owner, drive) => { if ((await activation.status(owner)).state === "new") await activation.handle(mainWindow, "choose", { owner, drive }); },
       create: value => activation.create(value),
       progress: async owner => (await activation.status(owner)).progress ?? null,
       network: () => openStationNetwork(mainWindow),

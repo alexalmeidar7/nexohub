@@ -569,7 +569,7 @@ export default function LoginScreen({ onLocutorLogin, onLocalSignIn }: { onLocut
 
         {local && localForgot && <section className="mt-3 rounded-xl p-4 space-y-3" style={{ fontFamily: FONT_FAMILY, background: "#080F20", border: "1px solid #172B4B" }} role="region" aria-label="Esqueci a senha local">
           {resetDone ? <>
-            <p className="text-sm text-[#D8E2F4]">Senha local trocada. Entre com a nova senha.</p>
+            <p className="text-sm text-[#D8E2F4]">Senha da rádio trocada. Entre com a nova senha.</p>
             <button type="button" className="text-xs font-bold uppercase text-[#9AAAC4]" onClick={() => setLocalForgot(false)}>Fechar</button>
           </> : <>
             <p className="text-xs text-[#B9C7DD]">Peça uma senha nova para a Nexo: ela chega por mensagem e você entra com ela aqui, no computador principal, com internet. Se você tem a chave do pacote desta rádio, troque a senha abaixo. Os dados não são apagados.</p>
