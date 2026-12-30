@@ -28,6 +28,16 @@ export const compareVersions = (a: string, b: string) => { const x = a.split("."
 
 // What each version changed, kept in the program: the page also works without internet.
 const KNOWN_RELEASE_CHANGES: Record<string, string[]> = {
+  "1.0.140": [
+    "Primeiro acesso novo: entre com e-mail e senha, e o House Mix descobre se este computador é o principal ou um secundário.",
+    "Nome e avatar em cada computador, com troca de pessoa pela senha.",
+    "Equipe e acessos: uma senha própria para cada função, sem a chave. Quem já está ligado continua aberto.",
+    "Troca de locutor pela foto, no módulo Locutor: vale só para o programa que está no ar e volta sozinha.",
+    "vMix Control: medidor de áudio master ao lado do vídeo, sem barras pretas, e capa da música com cantos arredondados.",
+    "vMix Control: o botão Transmitir mostra o vídeo do estúdio nos outros computadores da rádio.",
+    "Som quando o locutor pontua, com liga e desliga, volume e teste. Vem desligado.",
+    "Roteiros: a aba Hoje mostra só os programas que têm roteiro.",
+  ],
   "1.0.139": [
     "Editor de Vídeo novo: acompanha o canal do YouTube e corta só o trecho que você marcar, com imagem e som.",
     "Cortes em 9:16, em 16:9 ou nos dois, com enquadramento, fila, pasta automática e histórico.",
