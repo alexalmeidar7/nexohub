@@ -27,10 +27,10 @@ export default function ScriptsList({ programs, scripts, scheduled, selected, on
   const act = async (name: string, task: () => Promise<void>) => { setBusy(name); try { await task(); } finally { setBusy(""); } };
   const script = current?.script ?? null, parts = scriptParts(script), filled = parts.blocks.some(b => b.noticias.some(n => n.titulo?.trim()));
   const wait = <Loader2 size={16} className="animate-spin"/>, names = parts.people.map(p => p.nome).filter(Boolean);
-  const EMPTY = { hoje: "Nenhum programa na grade de hoje.", agendados: "Nenhum roteiro agendado.", anteriores: "Nenhum roteiro de outros dias." };
+  const EMPTY = { hoje: "Nenhum roteiro para hoje.", agendados: "Nenhum roteiro agendado.", anteriores: "Nenhum roteiro de outros dias." };
   return <div className="flex h-full min-h-0 flex-col text-[#0a2540]" style={{ fontFamily: "'Montserrat', sans-serif" }}>
     <header className={(open ? "hidden lg:flex " : "flex ") + "shrink-0 flex-wrap items-center gap-3 border-b border-[#e6ebf3] bg-white px-4 py-4 sm:px-6"}>
-      <div className="min-w-[180px] flex-1"><h2 className="text-[22px] font-extrabold !normal-case !tracking-tight !text-[#0a2540]">Roteiros</h2><p className="mt-0.5 text-[13.5px] text-[#4a5b73]">Escolha um programa para ver o roteiro inteiro.</p></div>
+      <div className="min-w-[180px] flex-1"><h2 className="text-[22px] font-extrabold !normal-case !tracking-tight !text-[#0a2540]">Roteiros</h2><p className="mt-0.5 text-[13.5px] text-[#4a5b73]">Escolha um roteiro para ver inteiro.</p></div>
       <button type="button" onClick={() => onNew()} className={pill + "!h-11 !px-5 !text-[14px] " + strong}><Plus size={16}/>Novo roteiro</button>
     </header>
     <div className="flex min-h-0 flex-1">
