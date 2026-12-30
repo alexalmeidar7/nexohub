@@ -3,6 +3,7 @@ import { Clock, User, Radio, ArrowRight } from "lucide-react";
 import { useAlbumColors } from "@/hooks/useAlbumColors";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { inStudio, withPresenterSwaps } from "@/lib/presenterSwap";
 import { getProgramas, getProgramasSync, findCurrentProgram, invalidateProgramasCache } from "@/components/OnAirWidget";
 import { getApresentadores } from "@/components/ApresentadorForm";
 import { getZonedNow, resolveEffectiveOnAir } from "@/lib/onAirResolver";
@@ -56,6 +57,8 @@ type ProgramPresenters = {
 };
 
 function getProgramPresenters(program: ProgramPresenters | null | undefined, presenters: { id: string; nome: string; foto: string; stationKey?: string }[], station?: string | null) {
+  const swapped = inStudio(program);
+  if (swapped) return swapped.map(person => ({ id: person.id, nome: person.nome, foto: person.foto || "" }));
   const ids = program?.apresentadores_ids?.length ? program.apresentadores_ids : program?.apresentadoresIds;
   const uniqueIds = Array.from(new Set(ids?.filter(Boolean) || []));
   if (uniqueIds.length === 0) {
@@ -151,7 +154,7 @@ export default function FloatingOnAirPresenter({
     try {
       const uid = targetUid || user?.id;
       const [programasData, apresentadoresData] = await Promise.all([
-        getProgramas(uid, targetEmail),
+        getProgramas(uid, targetEmail).then(withPresenterSwaps),
         getApresentadores(uid, targetEmail),
       ]);
       if (!mountedRef.current) return false;

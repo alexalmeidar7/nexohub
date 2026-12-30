@@ -31,7 +31,7 @@ const DIAS_MAP: Record<number, string> = {
   1: "Segunda", 2: "Terça", 3: "Quarta", 4: "Quinta", 5: "Sexta", 6: "Sábado", 0: "Domingo",
 };
 
-import { withPresenterSwaps } from "@/lib/presenterSwap";
+import { inStudio, withPresenterSwaps } from "@/lib/presenterSwap";
 import { fetchStationDatabaseData, getStationDatabaseSync } from "@/lib/stationDatabaseService";
 
 export function getProgramasSync(userId?: string, userEmail?: string | null): Programa[] {
@@ -349,7 +349,9 @@ export default function OnAirWidget({ compact = false, nextProgram, effectiveUse
       setOnAir(current);
       if (current) {
         const resolved = resolvePresenterForProgram(current.programa, apresentadoresData, uid || user?.email);
-        if (resolved.nome && resolved.nome !== "—") {
+        const swapped = inStudio(current.programa);
+        if (swapped) setApresentadoresAtuais(swapped.map(person => ({ nome: person.nome, foto: person.foto || "", background_url: person.foto || "" })));
+        else if (resolved.nome && resolved.nome !== "—") {
           setApresentadoresAtuais([{ nome: resolved.nome, foto: resolved.foto, background_url: (resolved as any).background_url || resolved.foto }]);
         } else {
           const ids = current.programa.apresentadoresIds && current.programa.apresentadoresIds.length > 0 

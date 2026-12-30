@@ -30,9 +30,11 @@ export function usePresenterSwaps(request: Request | null | undefined, everyMs =
   const change = useCallback(async (program: string, presenters: string[]) => { if (!request) throw new Error("local_station_unavailable"); keep(await ask(request, { program, presenters })); }, [request, keep]);
   return { swaps, change };
 }
+/** Who took the place in this edition, already with name and photo. */
+export const inStudio = (program: unknown) => (program as { noEstudio?: SwapPerson[] } | null | undefined)?.noEstudio ?? null;
 /** The programmes of the home screen with who is really in the studio. Without an answer the grid stays. */
 export async function withPresenterSwaps<T extends { id: string; apresentadorId: string; apresentadoresIds: string[] }>(programs: T[]): Promise<T[]> {
   const desktop = (window as unknown as { houseMixDesktop?: { localPrograms?: Request } }).houseMixDesktop?.localPrograms;
   const swaps = desktop ? await ask(desktop).catch(() => []) : [];
-  return !swaps.length ? programs : programs.map(program => { const swap = activeSwap(swaps, program.id); return swap ? { ...program, apresentadorId: swap.presenters[0].id, apresentadoresIds: swap.presenters.map(person => person.id) } : program; });
+  return !swaps.length ? programs : programs.map(program => { const swap = activeSwap(swaps, program.id); return swap ? { ...program, apresentadorId: swap.presenters[0].id, apresentadoresIds: swap.presenters.map(person => person.id), noEstudio: swap.presenters } : program; });
 }
