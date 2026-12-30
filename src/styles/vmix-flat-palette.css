@@ -152,12 +152,15 @@ body:has(.vmix-flat-palette) [data-radix-dialog-content] * { text-shadow: none !
 .vb-music .vb-out { animation: vb-cover-out .42s cubic-bezier(.55, 0, 1, .45) both; }
 @keyframes vb-cover-in { from { opacity: 0; transform: translateY(262px) scale(.94); } }
 @keyframes vb-cover-out { to { opacity: 0; transform: translateY(262px) scale(.94); } }
-.vb-cover { position: relative; display: grid; width: 208px; height: 208px; place-items: center; overflow: hidden; border-radius: 16px; background: #ffffff1c; color: #ffffffb3; box-shadow: 0 10px 34px #0006; }
-.vb-cover > svg { margin-bottom: 46px; }
+.vb-cover { position: relative; display: grid; width: 208px; height: 208px; place-items: center; overflow: hidden; border-radius: 44px; background: #ffffff1c; color: #ffffffb3; box-shadow: 0 10px 34px #0006; }
+.vb-cover > svg { margin-bottom: 40px; }
 .vb-cover > img { width: 100%; height: 100%; object-fit: cover; animation: vb-fade .32s ease-out; }
-.vb-cover.vb-logo > img { height: 62%; margin-bottom: 46px; padding: 0 22px; object-fit: contain; }
-.vb-cover::after { content: ""; position: absolute; inset: 34% 0 0; background: linear-gradient(180deg, #0000, #000000a8 50%, #000000db); }
-.vb-song { position: absolute; z-index: 1; right: 14px; bottom: 12px; left: 14px; min-width: 0; text-align: center; }
+.vb-cover.vb-logo > img { height: 64%; margin-bottom: 38px; padding: 0 24px; object-fit: contain; }
+.vb-cover::after { content: ""; position: absolute; inset: 44% 0 0; background: linear-gradient(180deg, #0000, #00000094 52%, #000000c7); }
+/* The logo of the station needs no shade: the box keeps one colour and reads as a square. */
+.vb-cover.vb-logo { background: #ffffff26; }
+.vb-cover.vb-logo::after { background: none; }
+.vb-song { position: absolute; z-index: 1; right: 22px; bottom: 18px; left: 22px; min-width: 0; text-align: center; }
 .vmix-flat-palette .vb-now .vb-song small { font-size: 11px; }
 .vmix-flat-palette .vb-song :is(b, span) { display: block; overflow: hidden; font-size: 13px; font-weight: 500; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; color: #fff; }
 .vmix-flat-palette .vb-song b { display: -webkit-box; font-size: 17px; font-weight: 800; line-height: 1.18; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -255,5 +258,5 @@ body:has(.vmix-flat-palette) [data-radix-dialog-content] * { text-shadow: none !
 }
 @media (max-width: 1450px) { .vb-program { left: 232px; width: calc(50% - 356px); } .vb-stage { left: 10px; width: 210px; } .vb-progress { left: 232px; right: 20px; } .vb-next { right: 20px; } }
 @media (max-width: 1099px) { .vb-now { height: auto; min-height: 264px; padding: 0 0 46px; } .vb-stage { width: 150px; opacity: .5; } .vb-program { position: static; width: auto; padding: 18px 18px 0 172px; } .vb-music { display: none; } .vb-next { position: static; width: auto; max-width: none; padding: 14px 18px 0 172px; } .vb-side { text-align: left; } .vb-progress { left: 18px; right: 18px; } .vb-clock { display: none; } }
-@media (max-height: 760px) and (min-width: 1100px) { .vb-now { height: 206px; } .vb-stage { height: 200px; } .vb-program, .vb-next { top: 14px; } .vb-who { display: flex; align-items: center; gap: 14px; margin-top: 7px; } .vb-name { margin: 0; } .vb-music { top: 10px; width: 156px; margin-left: -78px; } .vb-cover { width: 156px; height: 156px; } .vmix-flat-palette .vb-song b { font-size: 14px; -webkit-line-clamp: 1; } .vb-next { gap: 6px; } }
+@media (max-height: 760px) and (min-width: 1100px) { .vb-now { height: 206px; } .vb-stage { height: 200px; } .vb-program, .vb-next { top: 14px; } .vb-who { display: flex; align-items: center; gap: 14px; margin-top: 7px; } .vb-name { margin: 0; } .vb-music { top: 10px; width: 156px; margin-left: -78px; } .vb-cover { width: 156px; height: 156px; border-radius: 34px; } .vmix-flat-palette .vb-song b { font-size: 14px; -webkit-line-clamp: 1; } .vb-next { gap: 6px; } }
 @media (prefers-reduced-motion: reduce) { .vb-program > small i, .vb-link svg { animation: none !important; } .vb-swap .vb-in { animation: vb-fade .3s both !important; } .vb-swap .vb-out { display: none; } }
