@@ -56,7 +56,7 @@ export function teamMayWrite(modules, method, path) {
   if (/^\/v1\/programs\/(?:vmix-keys|presenter-swap)$/.test(path)) return has(["telapromo", "vmix"]);
   if (path === "/v1/programs/social") return has(["redessociais"]);
   if (path === "/v1/programs/linkbio-publish") return has(["linkbio"]);
-  if (/^\/v1\/programs\/(?:vmix-clicks|vmix-command|vmix-keys\/.+)$/.test(path)) return has(["vmix"]);
+  if (/^\/v1\/programs\/(?:vmix-clicks|vmix-command|vmix-view|vmix-keys\/.+)$/.test(path)) return has(["vmix"]);
   if (/^\/v1\/programs\/teleprompter-/.test(path)) return has(["tp", "noticias"]);
   if (/^\/v1\/programs\/[a-f0-9-]{36}$/i.test(path)) return has(["programas"]);
   if (/^\/v1\/music\//.test(path)) return has(["musica"]);

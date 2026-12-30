@@ -4424,7 +4424,7 @@ function SwitcherUI({
       {isAutomationRoute && !isButtonDevicePreview && <div ref={setPresetSlot} className="vb-programs min-w-0"/>}
       </div>
       {isAutomationRoute && !isButtonDevicePreview && (
-        <div className="vb-preview"><StudioPreview connectionId={selectedConnectionId} remote={remoteOperator === true} inputs={inputs} baseUrl={savedUrl || vmixUrl} targetSelector="#custom-buttons-panel" onRefreshSources={reloadInputsAndSources} readXml={readMaster} /></div>
+        <div className="vb-preview"><StudioPreview request={vmixData.request as never} connectionId={selectedConnectionId} remote={remoteOperator === true} inputs={inputs} baseUrl={savedUrl || vmixUrl} targetSelector="#custom-buttons-panel" onRefreshSources={reloadInputsAndSources} readXml={readMaster} /></div>
       )}
       </div>
 

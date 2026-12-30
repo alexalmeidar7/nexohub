@@ -6,8 +6,9 @@ import { captureNdiPreview, PREVIEW_VIDEO_RATES, previewRate, type PreviewVideoR
 import { supabase } from "@/integrations/supabase/client";
 import FloatingNdiPreview from "./FloatingNdiPreview";
 import MasterMeter from "./MasterMeter";
+import StationPreview from "./StationPreview";
 
-export default function StudioPreview({ connectionId, remote, readXml, ...previewProps }: {
+type StudioProps = {
   readXml?: () => Promise<string>;
   connectionId: string | null;
   remote: boolean;
@@ -15,7 +16,15 @@ export default function StudioPreview({ connectionId, remote, readXml, ...previe
   baseUrl: string;
   targetSelector?: string;
   onRefreshSources?: () => Promise<unknown> | void;
-}) {
+};
+/** In the station everything passes by its own server (StationPreview); the room of the cloud is only of the online version. */
+export default function StudioPreview(props: StudioProps & { request?: (operation: never, value?: unknown) => Promise<unknown> }) {
+  const { request, ...rest } = props;
+  if (!request) return <CloudPreview {...rest}/>;
+  const { connectionId: _connection, remote: _remote, readXml, ...preview } = rest;
+  return <StationPreview {...preview} request={request} meter={readXml ? <MasterMeter readXml={readXml}/> : null}/>;
+}
+function CloudPreview({ connectionId, remote, readXml, ...previewProps }: StudioProps) {
   const host = !remote && !!window.houseMixDesktop?.isDesktop;
   const [session, setSession] = useState<VmixPreviewSession | null>(null);
   const [enabled, setEnabled] = useState(false);

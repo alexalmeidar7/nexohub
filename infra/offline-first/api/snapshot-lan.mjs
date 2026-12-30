@@ -8,7 +8,7 @@ export const lanWorkstationEnrollment = Symbol("lanWorkstationEnrollment");
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
 const stationReads = new RegExp("^/v1/(?:me|devices/station|operators/session|team(?:/(?:me|link|people|computers))?|programs(?:/(?!backup)[a-z0-9./-]+)?|telemetry/(?:dashboard|errors|report))$", "i");
 const stationWrites = {
-  POST: new RegExp(`^/v1/(?:programs/(?:commercial/media|vmix-clicks|vmix-command|presenter-swap|linkbio-publish|social|vmix-keys(?:/active|/${uuid}/(?:take|result))?|news-text|feed|blitz-expiry|teleprompter-active|teleprompter-live|scripts/${uuid}/fm-xml)|` +
+  POST: new RegExp(`^/v1/(?:programs/(?:commercial/media|vmix-clicks|vmix-command|vmix-view|presenter-swap|linkbio-publish|social|vmix-keys(?:/active|/${uuid}/(?:take|result))?|news-text|feed|blitz-expiry|teleprompter-active|teleprompter-live|scripts/${uuid}/fm-xml)|` +
     `telemetry/(?:errors|heartbeat|errors/${uuid}/resolve)|team/(?:people|[a-z]+/password|devices/${uuid}/(?:approve|remove)))$`, "i"),
   PUT: new RegExp(`^/v1/(?:team/[a-z]+|programs/(?:changes/checkpoint|${uuid}|scripts/${uuid}|commercial/[a-z-]+/${uuid}))$`, "i"),
 };

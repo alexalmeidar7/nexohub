@@ -1,6 +1,10 @@
-import type { VmixRemoteRoom } from "./vmixRemoteRoom";
 import { limitPreviewSender, PREVIEW_FRAME_RATE, previewRate, type PreviewVideoRate } from "./vmixPreviewMedia";
 
+/** Where the two sides leave notes for each other: the cloud room, or the station's own server (stationView.ts). */
+export interface PreviewRoom {
+  readonly actorId: string; state: { available: boolean; hostId: string | null };
+  listen(callback: () => void): () => void; listenMedia(callback: (message: any) => void): () => void; sendMedia(message: object): Promise<unknown>;
+}
 type Capture = { stream: MediaStream; stop: () => void; ended?: Promise<void> };
 type Publisher = (signal: AbortSignal, rate: PreviewVideoRate) => Promise<Capture>;
 export class VmixPreviewSession {
@@ -21,7 +25,7 @@ export class VmixPreviewSession {
   private unlisten: () => void;
   private timer: ReturnType<typeof setInterval>;
 
-  constructor(private room: VmixRemoteRoom, private host: boolean, private iceServers: RTCIceServer[],
+  constructor(private room: PreviewRoom, private host: boolean, private iceServers: RTCIceServer[],
     private status: (value: string) => void, private stream: (value: MediaStream | null) => void) {
     this.unsubscribe = room.listenMedia(message => { void this.receive(message).catch(error => { if (!message.session || message.session === this.session) this.fail(error); }); });
     this.unlisten = room.listen(() => {
@@ -58,7 +62,7 @@ export class VmixPreviewSession {
   private makePeer(target: string, session: string) {
     this.target = target; this.session = session;
     const pc = this.peer = new RTCPeerConnection({ iceServers: this.iceServers });
-    this.peerTimeout = setTimeout(() => { if (this.peer === pc && pc.connectionState !== "connected") this.fail(new Error("O retorno não conectou entre as redes. Verifique o relay gratuito do estúdio.")); }, 30_000);
+    this.peerTimeout = setTimeout(() => { if (this.peer === pc && pc.connectionState !== "connected") this.fail(new Error("O retorno não conectou entre as redes. A internet de um dos lados bloqueia a transmissão direta.")); }, 30_000);
     pc.onicecandidate = event => {
       if (event.candidate && this.peer === pc) void this.send("ice", target, { candidate: event.candidate.toJSON() });
     };
@@ -70,7 +74,7 @@ export class VmixPreviewSession {
         clearTimeout(this.peerTimeout);
         this.peerTimeout = setTimeout(() => { if (this.peer === pc && pc.connectionState !== "connected") this.fail(new Error("A conexão do retorno foi interrompida.")); }, 5000);
       }
-      if (pc.connectionState === "failed") this.fail(new Error("A conexão de mídia entre as redes falhou. Verifique o relay gratuito do estúdio."));
+      if (pc.connectionState === "failed") this.fail(new Error("A conexão de mídia entre as redes falhou. A internet de um dos lados bloqueia a transmissão direta."));
     };
     return pc;
   }

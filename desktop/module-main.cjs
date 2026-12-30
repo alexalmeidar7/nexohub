@@ -21,6 +21,8 @@ app.setName(about.product);
 app.setPath("userData", path.join(app.getPath("appData"), about.product));
 protocol.registerSchemesAsPrivileged([{ scheme: "housemix", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+// The preview of another vMix Control comes straight by the station's network: the addresses cannot be hidden from it.
+app.commandLine.appendSwitch("disable-features", "WebRtcHideLocalIpsWithMdns");
 let win = null;
 const page = which === "vmix" ? "/vmix-control/automation" : "/player", entry = `housemix://desktop${page}?modulo=${which}`;
 const trusted = event => { if (!win || event.sender !== win.webContents || event.senderFrame !== event.sender.mainFrame || event.senderFrame?.url.split("#")[0] !== entry) throw new Error("untrusted_renderer"); };

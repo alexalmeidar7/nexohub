@@ -22,12 +22,12 @@ export function Steps({ now, names = ["Entrar", "Este computador", "Conexão"] }
 export function Page({ top, title, sub, children, foot }: { top?: ReactNode; title?: ReactNode; sub?: ReactNode; children?: ReactNode; foot?: ReactNode }) {
   return <div className="acx-page"><div className="acx-top"><Logo/>{top}</div><div className="acx-body">{title && <div><h1>{title}</h1>{sub && <p className="acx-sub">{sub}</p>}</div>}{children}</div>{foot && <div className="acx-foot">{foot}</div>}</div>;
 }
-export const Main = ({ busy, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { busy?: boolean }) => <button type="button" {...rest} disabled={busy || rest.disabled} className="acx-main">{busy && <Loader2 size={19} className="animate-spin"/>}{children}</button>;
-export const Link = (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button type="button" {...props} className="acx-link"/>;
+export const Main = ({ busy, children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { busy?: boolean }) => <button data-nexo-skip="" type="button" {...rest} disabled={busy || rest.disabled} className="acx-main">{busy && <Loader2 size={19} className="animate-spin"/>}{children}</button>;
+export const Link = (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => <button data-nexo-skip="" type="button" {...props} className="acx-link"/>;
 export function Field({ label, ...rest }: React.InputHTMLAttributes<HTMLInputElement> & { label: string }) { return <label className="acx-field">{label}<input spellCheck={false} {...rest}/></label>; }
 export function PasswordField({ label = "Senha", ...rest }: React.InputHTMLAttributes<HTMLInputElement> & { label?: string }) {
   const [seen, setSeen] = useState(false);
-  return <label className="acx-field">{label}<span className="acx-pass"><input {...rest} type={seen ? "text" : "password"}/><button type="button" className="acx-eye" aria-label={seen ? "Ocultar senha" : "Mostrar senha"} onClick={() => setSeen(value => !value)}>{seen ? <EyeOff size={20}/> : <Eye size={20}/>}</button></span></label>;
+  return <label className="acx-field">{label}<span className="acx-pass"><input {...rest} type={seen ? "text" : "password"}/><button data-nexo-skip="" type="button" className="acx-eye" aria-label={seen ? "Ocultar senha" : "Mostrar senha"} onClick={() => setSeen(value => !value)}>{seen ? <EyeOff size={20}/> : <Eye size={20}/>}</button></span></label>;
 }
 export type RowState = "ok" | "now" | "wait" | "bad";
 const SAYS: Record<RowState, string> = { ok: "Pronto", now: "Fazendo agora", wait: "Esperando", bad: "Não respondeu" };
@@ -47,7 +47,7 @@ export function PersonFields({ value, onChange, code }: { value: PersonForm; onC
   const file = useRef<HTMLInputElement>(null), [error, setError] = useState("");
   return <div className="acx-person"><figure><Avatar person={{ ...value, name: value.name || "?" }} size={176}/>{value.name || "Seu nome"}{code && <small className="acx-live">{code}</small>}</figure>
     <div><Field label="Seu nome" value={value.name} maxLength={24} autoFocus onChange={event => onChange({ ...value, name: event.target.value })}/><Field label="Onde fica este computador" value={value.place} maxLength={30} placeholder="Estúdio, Recepção, Produção" onChange={event => onChange({ ...value, place: event.target.value })}/>
-      <div className="acx-field">Seu avatar<div className="acx-looks"><button type="button" className="acx-photo" onClick={() => value.photo ? onChange({ ...value, photo: null }) : file.current?.click()}><Camera size={21}/>{value.photo ? "Tirar a foto" : "Usar uma foto"}</button>
+      <div className="acx-field">Seu avatar<div className="acx-looks"><button data-nexo-skip="" type="button" className="acx-photo" onClick={() => value.photo ? onChange({ ...value, photo: null }) : file.current?.click()}><Camera size={21}/>{value.photo ? "Tirar a foto" : "Usar uma foto"}</button>
         {!value.photo && COLORS.map(([name, color]) => <button key={color} type="button" className="acx-color" aria-label={name} aria-pressed={value.color === color} style={{ background: color }} onClick={() => onChange({ ...value, color })}/>)}</div>
         <input ref={file} type="file" accept="image/*" hidden onChange={event => { const picked = event.target.files?.[0]; event.target.value = ""; setError(""); if (picked) void squarePhoto(picked).then(photo => onChange({ ...value, photo }), () => setError("Não consegui abrir esta imagem. Escolha outra foto.")); }}/>
         {error && <p role="alert" className="acx-error">{error}</p>}</div></div></div>;

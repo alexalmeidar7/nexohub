@@ -29,6 +29,15 @@ export async function captureNdiPreview(image: HTMLImageElement, audioSource: st
     videoTrack = video.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
   }
   videoTrack.contentHint = "motion";
+  // Only the picture: the sound of the desk was not chosen.
+  if (!audioSource) {
+    let timer = 0, over = false, finish!: () => void; const ended = new Promise<void>(resolve => { finish = resolve; });
+    const stop = () => { if (over) return; over = true; window.clearInterval(timer); video.getTracks().forEach(track => track.stop()); signal.removeEventListener("abort", stop); finish(); };
+    const paint = () => { if (!image.isConnected || !image.naturalWidth) return stop(); draw.drawImage(image, 0, 0, canvas.width, canvas.height); videoTrack.requestFrame?.(); };
+    if (signal.aborted || !image.isConnected || !image.naturalWidth) { stop(); throw new Error("O vídeo do estúdio ainda não chegou neste computador."); }
+    signal.addEventListener("abort", stop, { once: true }); paint(); timer = window.setInterval(paint, 1000 / PREVIEW_FRAME_RATE);
+    return { stream: new MediaStream(video.getTracks()), stop, ended };
+  }
   const context = new AudioContext({ sampleRate: 48000 });
   const output = context.createMediaStreamDestination();
   const socket = new WebSocket(`ws://127.0.0.1:8765/ndi/audio?source=${encodeURIComponent(audioSource)}`);

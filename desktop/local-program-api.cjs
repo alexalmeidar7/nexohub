@@ -385,6 +385,12 @@ function createLocalProgramApi(env, fetchRequest = fetch, domain = "programs", r
     },
     // Points of the presenters (vMix Control) and the texts suggested for a news item.
     vmixScores(token) { if (domain !== "programs") throw new Error("invalid_local_domain"); return request("/v1/programs/vmix-scores", {token}); },
+    // The preview of one vMix Control seen by the others (vmix-view.mjs).
+    vmixView(token, value) {
+      if (domain !== "programs" || !scriptId(value?.actor)) throw new Error("invalid_local_domain");
+      if (value.op === "read") return request("/v1/programs/vmix-view?" + new URLSearchParams({actor:value.actor,since:String(Number(value.since)||0),wait_ms:"20000"}), {token,timeoutMs:27000});
+      return request("/v1/programs/vmix-view", {method:"POST",token,body:{actor:value.actor,to:value.to??null,host:value.host,name:value.name,body:value.body}});
+    },
     // "Quem está no estúdio?": without a value it reads; an empty list goes back to the grid.
     presenterSwap(token, value) {
       if (domain !== "programs") throw new Error("invalid_local_domain");

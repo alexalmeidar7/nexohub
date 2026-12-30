@@ -37,6 +37,7 @@ import { registerFeedRoute } from "./feed-route.mjs";
 import { startMusicCleaning } from "./music-cleaning.mjs";
 import { registerVmixScores } from "./vmix-scores.mjs";
 import { registerVmixKeys } from "./vmix-keys.mjs";
+import { registerVmixView } from "./vmix-view.mjs";
 import { registerStationPeople } from "./station-people.mjs";
 import { registerPresenterSwap } from "./presenter-swap.mjs";
 import { registerSocial } from "./social-routes.mjs";
@@ -341,6 +342,7 @@ if (programsEnabled) {
   if(process.env.HOUSEMIX_PUBLIC_LOCAL_ADS_APPROVED==="true")registerPublicLocalAds(app,db);
   registerVmixScores(app, db, authenticateDevice, resolveOperatorSession);
   registerVmixKeys(app, db, authenticateDevice, resolveOperatorSession);
+  registerVmixView(app, authenticateDevice, resolveOperatorSession);
   registerPresenterSwap(app, db, authenticateDevice, resolveOperatorSession, { changed: tenant => master?.touch(tenant) });
   registerVmixCommand(app, db, authenticateDevice, resolveOperatorSession);
   registerAudience(app, db, authenticateDevice, resolveOperatorSession, audience);
